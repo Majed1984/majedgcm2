@@ -1,0 +1,348 @@
+import React, { useState, useEffect } from "react";
+import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Save, FileCode2, Building2, DollarSign, Percent, Calendar, FileText, CheckCircle2 } from "lucide-react";
+import axios from "axios";
+import { 
+  PageBreadcrumb, 
+  WorkflowStepper, 
+  ActionButton, 
+  FormError 
+} from "./SharedComponents";
+
+export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialRfqId = searchParams.get("rfqId") || "";
+  
+  const [rfqs, setRfqs] = useState<any[]>([]);
+  const [formData, setFormData] = useState({
+    title: "",
+    value: 0,
+    rfqId: initialRfqId,
+    clientId: "",
+    status: "DRAFT",
+    targetMargin: 20,
+    deliverables: "",
+    notes: ""
+  });
+  
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [hasLinkedTransaction, setHasLinkedTransaction] = useState(false);
+
+  useEffect(() => {
+    // Load Enquiries for dropdown
+    axios.get("/api/rfqs").then((res) => {
+      const data = Array.isArray(res.data) ? res.data : (res.data?.items || []);
+      setRfqs(data);
+      
+      // Auto-fill client ID if Enquiry is pre-selected
+      if (initialRfqId && !isEdit) {
+        const selectedRfq = data.find((r: any) => r.id === initialRfqId);
+        if (selectedRfq) {
+          setFormData(prev => ({ 
+            ...prev, 
+            clientId: selectedRfq.clientId,
+            title: `Proposal for ${selectedRfq.title}`
+          }));
+        }
+      }
+      
+      if (isEdit && id) {
+        Promise.all([
+          axios.get(`/api/proposals/${id}`),
+          axios.get(`/api/proposals/${id}/transaction`).catch(() => ({ data: null }))
+        ]).then(([propRes, trxRes]) => {
+          setFormData({
+            title: propRes.data.title || "",
+            value: propRes.data.value || 0,
+            rfqId: propRes.data.rfqId || "",
+            clientId: propRes.data.clientId || "",
+            status: propRes.data.status || "DRAFT",
+            targetMargin: propRes.data.targetMargin || 20,
+            deliverables: propRes.data.deliverables || "",
+            notes: propRes.data.notes || ""
+          });
+          setHasLinkedTransaction(!!trxRes.data);
+          setLoading(false);
+        });
+      } else {
+        setLoading(false);
+      }
+    }).catch((e) => {
+      console.error("Failed to load Enquiries or proposal:", e);
+      setLoading(false);
+    });
+  }, [isEdit, id, initialRfqId]);
+
+  const handleRfqChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const selectedRfqId = e.target.value;
+    const selectedRfq = rfqs.find(r => r.id === selectedRfqId);
+    setFormData({ 
+      ...formData, 
+      rfqId: selectedRfqId, 
+      clientId: selectedRfq ? selectedRfq.clientId : "",
+      ...( !formData.title && selectedRfq ? { title: `Proposal for ${selectedRfq.title}` } : {} )
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!formData.clientId) {
+      setFormError("Please select a valid Enquiry that has an associated client.");
+      return;
+    }
+    
+    setSaving(true);
+    try {
+      if (isEdit) {
+        await axios.put(`/api/proposals/${id}`, formData);
+        navigate(`/proposals/${id}`);
+      } else {
+        const res = await axios.post("/api/proposals", formData);
+        navigate(`/proposals/${res.data.id}`);
+      }
+    } catch (e: any) {
+      console.warn(e);
+      setFormError(e.response?.data?.error || "Failed to save Proposal.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+    const { name, value } = e.target;
+    setFormData({ 
+      ...formData, 
+      [name]: name === "value" || name === "targetMargin" ? parseFloat(value) || 0 : value 
+    });
+  };
+
+  const workflowSteps = [
+    { id: "step-1", stepNumber: 1, label: "Drafting & BoQ", subtitle: "Formulate Quotation", state: isEdit ? "completed" as const : "current" as const },
+    { id: "step-2", stepNumber: 2, label: "Cost Review", subtitle: "Direct & Indirect Costs", state: isEdit ? "current" as const : "upcoming" as const },
+    { id: "step-3", stepNumber: 3, label: "Executive Gate", subtitle: "Director Approval", state: "upcoming" as const },
+    { id: "step-4", stepNumber: 4, label: "Client Dispatch", subtitle: "Formal RFP Dispatch", state: "upcoming" as const },
+    { id: "step-5", stepNumber: 5, label: "Follow-Up", subtitle: "Outcome & Win/Loss", state: "upcoming" as const },
+    { id: "step-6", stepNumber: 6, label: "Revisions", subtitle: "Scope Adjustments", state: "upcoming" as const },
+    { id: "step-7", stepNumber: 7, label: "Contract Conversion", subtitle: "Binding Handover", state: "upcoming" as const },
+  ];
+
+  if (loading) {
+    return (
+      <div className="w-full space-y-6 animate-pulse">
+        <div className="h-6 bg-slate-200 rounded w-1/4 mb-4"></div>
+        <div className="h-40 bg-slate-200 rounded-2xl"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full space-y-6 animate-fade-in">
+      <PageBreadcrumb 
+        items={[
+          { label: "Commercial & Contracts" }, 
+          { label: "Proposals Matrix", href: "/proposals" }, 
+          { label: isEdit ? "Edit Proposal" : "New Proposal" }
+        ]} 
+      />
+
+      <WorkflowStepper 
+        title="Commercial Proposal Formulation • مرحلة صياغة العرض الفني والمالي"
+        steps={workflowSteps} 
+      />
+
+      <FormError message={formError} />
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Section 1: Identification & RFQ */}
+        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex items-center gap-2 border-b border-brand-border pb-3">
+            <FileCode2 size={18} className="text-brand-purple" />
+            <h2 className="text-sm font-bold text-brand-text-primary">
+              1. Proposal Identification & Linked Enquiry
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Proposal Title *
+              </label>
+              <input
+                type="text"
+                name="title"
+                required
+                value={formData.title}
+                onChange={handleChange}
+                placeholder="e.g. Turnkey Industrial Maintenance Contract 2026"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Source Enquiry / RFQ *
+              </label>
+              <select
+                name="rfqId"
+                required
+                value={formData.rfqId}
+                onChange={handleRfqChange}
+                disabled={isEdit}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple disabled:opacity-60"
+              >
+                <option value="" disabled>Select an inbound enquiry / RFQ</option>
+                {rfqs.map(r => (
+                  <option key={r.id} value={r.id}>
+                    {r.code ? `[${r.code}] ` : ""}{r.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Workflow Lifecycle Status
+              </label>
+              <select
+                name="status"
+                value={formData.status}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              >
+                <option value="DRAFT">DRAFT - Initial Formulation</option>
+                <option value="COSTING">COSTING - Under BoQ Estimation</option>
+                <option value="INTERNAL_APPROVAL_PENDING">INTERNAL_APPROVAL_PENDING - Gate Sign-off</option>
+                <option value="READY_FOR_SUBMISSION">READY_FOR_SUBMISSION - Cleared for Dispatch</option>
+                <option value="SUBMITTED">SUBMITTED - Delivered to Customer</option>
+                <option value="WON">WON - Client Awarded</option>
+                <option value="LOST">LOST - Client Rejected</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 2: Commercial Pricing & Margins */}
+        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex items-center gap-2 border-b border-brand-border pb-3">
+            <DollarSign size={18} className="text-brand-purple" />
+            <h2 className="text-sm font-bold text-brand-text-primary">
+              2. Commercial Valuation & Margin Targets
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Total Proposal Value (SAR) *
+              </label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-brand-text-secondary">
+                  SAR
+                </span>
+                <input
+                  type="number"
+                  name="value"
+                  step="0.01"
+                  required
+                  value={formData.value}
+                  onChange={handleChange}
+                  placeholder="0.00"
+                  className="w-full pl-14 pr-4 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-bold font-mono text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                />
+              </div>
+              {hasLinkedTransaction && (
+                <p className="text-[11px] text-brand-purple font-semibold">
+                  Note: Total value will sync with linked line-item quotation ledger.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Target Gross Margin (%)
+              </label>
+              <div className="relative">
+                <input
+                  type="number"
+                  name="targetMargin"
+                  step="0.1"
+                  value={formData.targetMargin}
+                  onChange={handleChange}
+                  placeholder="20"
+                  className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-bold font-mono text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                />
+                <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-brand-text-secondary">
+                  %
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 3: Deliverables & Scope */}
+        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex items-center gap-2 border-b border-brand-border pb-3">
+            <FileText size={18} className="text-brand-purple" />
+            <h2 className="text-sm font-bold text-brand-text-primary">
+              3. Technical Scope & Executive Deliverables
+            </h2>
+          </div>
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Scope & Key Deliverables
+              </label>
+              <textarea
+                name="deliverables"
+                rows={4}
+                value={formData.deliverables}
+                onChange={handleChange}
+                placeholder="Detail key milestone deliverables, equipment mobilized, shift schedules, and technical requirements..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-brand-text-primary">
+                Internal Commercial Notes
+              </label>
+              <textarea
+                name="notes"
+                rows={2}
+                value={formData.notes}
+                onChange={handleChange}
+                placeholder="Confidential notes, competitor intelligence, or special discount terms..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex items-center justify-end gap-3 pt-2">
+          <button
+            type="button"
+            onClick={() => navigate(isEdit && id ? `/proposals/${id}` : "/proposals")}
+            className="px-4 py-2 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+          <ActionButton
+            type="submit"
+            variant="primary"
+            icon={Save}
+            loading={saving}
+          >
+            {isEdit ? "Update Proposal" : "Save Proposal & Continue"}
+          </ActionButton>
+        </div>
+      </form>
+    </div>
+  );
+}

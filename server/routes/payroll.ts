@@ -1,0 +1,1221 @@
+import { format } from "date-fns";
+import crypto from "crypto";
+import express from "express";
+import path from "path";
+import fs from "fs";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser } from "../utils";
+import { generatePdfFromHtml } from "../lib/pdfGenerator";
+import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
+
+const router = express.Router();
+
+  router.get(["/payslips/:id/pdf", "/items/:id/pdf"], async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
+      return res.status(403).json({ error: "Access denied. Requires salary/payroll clearance to export payslip PDF." });
+    }
+    try {
+      const payslip = await prisma.payslip.findUnique({
+        where: { id: req.params.id },
+        include: { worker: true, batch: true }
+      });
+      if (!payslip) return res.status(404).json({ error: "Payslip not found" });
+
+      const html = generatePayslipHtml({ payslip });
+      const pdfBuffer = await generatePdfFromHtml(html);
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="GCM_PAYSLIP_${payslip.code || payslip.id}.pdf"`);
+      return res.send(pdfBuffer);
+    } catch (e: any) {
+      console.error("Failed to generate payslip PDF:", e);
+      return res.status(500).json({ error: "Failed to generate payslip PDF", details: e.message });
+    }
+  });
+
+  router.get("/batches", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "payroll", "view")) {
+      return res.status(403).json({ error: "Access denied." });
+    }
+    const items = await prisma.payrollBatch.findMany({
+      include: {
+        payslips: { include: { worker: true } },
+        sources: {
+          include: {
+            groupTimesheet: {
+              select: {
+                id: true,
+                code: true,
+                status: true,
+                period_start: true,
+                period_end: true,
+              },
+            },
+          },
+          orderBy: { consumedAt: "asc" },
+        },
+      },
+      orderBy: { createdAt: "desc" }
+    });
+    // Server-side recursive masking of sensitive wages, overtime rates, and allowances for restricted roles
+    const isRestricted = shouldMask(role, "payroll_salaries");
+    const processedItems = items.map(batch => {
+      const masked = maskEntity(batch, role);
+      // PayrollBatch.totalAmount is governed by payroll_salaries clearance (not finance_totals)
+      masked.totalAmount = isRestricted ? "Restricted" : batch.totalAmount;
+      return masked;
+    });
+    res.json(processedItems);
+  });
+
+  function parseStrictApprovedHours(
+    value: unknown,
+    fieldName: string
+  ): { ok: true; hours: number } | { ok: false; reason: string } {
+    if (value === null || value === undefined) {
+      return { ok: false, reason: `${fieldName} is missing (null/undefined)` };
+    }
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return { ok: false, reason: `${fieldName} must be a finite number` };
+    }
+    if (value < 0) {
+      return { ok: false, reason: `${fieldName} cannot be negative (${value})` };
+    }
+    return { ok: true, hours: value };
+  }
+
+  function parseNonNegativeRate(
+    value: unknown,
+    fieldName: string
+  ): { ok: true; amount: number } | { ok: false; reason: string } {
+    if (value === null || value === undefined || value === "") {
+      return { ok: true, amount: 0 };
+    }
+    const parsed = Number(typeof value === "object" && value !== null && "toString" in value ? (value as any).toString() : value);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return { ok: false, reason: `${fieldName} must be a finite non-negative number` };
+    }
+    return { ok: true, amount: parsed };
+  }
+
+  async function generateUniqueCodeInTx(
+    tx: any,
+    model: "payrollBatch" | "payslip",
+    prefix: string,
+    year: number,
+    startingSeq: number
+  ): Promise<{ code: string; nextSeq: number }> {
+    let seq = startingSeq;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const candidate =
+        attempt < 5
+          ? `${prefix}-${year}-${String(seq).padStart(6, "0")}`
+          : `${prefix}-${year}-${String(seq).padStart(6, "0")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      const existing = await tx[model].findUnique({ where: { code: candidate }, select: { id: true } });
+      if (!existing) {
+        return { code: candidate, nextSeq: seq + 1 };
+      }
+      seq += 1;
+    }
+    return {
+      code: `${prefix}-${year}-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+      nextSeq: seq + 1,
+    };
+  }
+
+  interface TimesheetRejectionDetail {
+    id: string;
+    code?: string;
+    status?: string;
+    lineId?: string;
+    reason:
+      | "NOT_FOUND"
+      | "ALREADY_CONSUMED"
+      | "ALREADY_PROCESSED"
+      | "READY_RECORD_ALREADY_PROCESSED"
+      | "NOT_APPROVED"
+      | "NO_WORKER_LINES"
+      | "MISSING_WORKER"
+      | "NO_ELIGIBLE_WORKER_LINES"
+      | "INVALID_APPROVED_HOURS"
+      | "INVALID_WORKER_RATE";
+    message: string;
+    existingBatchId?: string | null;
+    existingBatchCode?: string | null;
+  }
+
+  const CONSUMPTION_CONFLICT_REASONS = new Set<TimesheetRejectionDetail["reason"]>([
+    "ALREADY_CONSUMED",
+    "ALREADY_PROCESSED",
+    "READY_RECORD_ALREADY_PROCESSED",
+  ]);
+
+  router.post("/batches", async (req, res) => {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!hasPermission(role, "payroll", "create")) {
+      return res.status(403).json({ error: "Access denied: requires payroll creation permission." });
+    }
+
+    const rawName = req.body?.name;
+    if (rawName !== undefined && rawName !== null && typeof rawName !== "string") {
+      return res.status(400).json({
+        error: "Invalid payroll batch name.",
+        code: "INVALID_BATCH_NAME",
+      });
+    }
+    const batchName =
+      typeof rawName === "string" && rawName.trim().length > 0
+        ? rawName.trim()
+        : `Payroll Batch - ${format(new Date(), "MMM yyyy")}`;
+
+    const rawTimesheetIds = req.body?.timesheetIds;
+    let isExplicitSelection = false;
+    let explicitTimesheetIds: string[] = [];
+
+    if (rawTimesheetIds !== undefined && rawTimesheetIds !== null) {
+      if (!Array.isArray(rawTimesheetIds)) {
+        return res.status(400).json({
+          error: "timesheetIds must be an array of approved GroupTimesheet IDs.",
+          code: "INVALID_TIMESHEET_IDS",
+        });
+      }
+      if (rawTimesheetIds.length === 0) {
+        return res.status(400).json({
+          error: "Explicit timesheetIds selection cannot be empty. Provide at least one approved timesheet.",
+          code: "EMPTY_TIMESHEET_SELECTION",
+        });
+      }
+      const deduped = new Set<string>();
+      for (const item of rawTimesheetIds) {
+        if (typeof item !== "string" || item.trim().length === 0) {
+          return res.status(400).json({
+            error: "Every entry in timesheetIds must be a non-empty string.",
+            code: "INVALID_TIMESHEET_IDS",
+          });
+        }
+        deduped.add(item.trim());
+      }
+      isExplicitSelection = true;
+      explicitTimesheetIds = Array.from(deduped).sort();
+    }
+
+    const actorLabel = formatAuditUser(actor || role);
+    const isPostgres =
+      (process.env.DATABASE_URL || "").toLowerCase().startsWith("postgres://") ||
+      (process.env.DATABASE_URL || "").toLowerCase().startsWith("postgresql://");
+
+    try {
+      const compiled = await withSerializableTransaction(async (tx) => {
+        // 1. Lock and load candidate source timesheets inside the transaction.
+        let timesheets: any[] = [];
+        const rejectionDetails: TimesheetRejectionDetail[] = [];
+
+        if (isExplicitSelection) {
+          // Lock requested rows in deterministic ID order on PostgreSQL to serialize
+          // identical and overlapping concurrent requests without deadlocks.
+          if (isPostgres) {
+            for (const tsId of explicitTimesheetIds) {
+              await tx.$executeRaw`SELECT "id" FROM "GroupTimesheet" WHERE "id" = ${tsId} FOR UPDATE`;
+              const nonFiniteLines = await tx.$queryRaw<
+                Array<{ lineId: string; timesheetId: string; timesheetCode: string; timesheetStatus: string }>
+              >`
+                SELECT gtw."id" AS "lineId", gt."id" AS "timesheetId", gt."code" AS "timesheetCode", gt."status" AS "timesheetStatus"
+                FROM "GroupTimesheetWorker" gtw
+                JOIN "GroupTimesheet" gt ON gt."id" = gtw."group_timesheet_id"
+                WHERE gtw."group_timesheet_id" = ${tsId}
+                  AND (
+                    gtw."approved_regular_hours" IS NULL
+                    OR gtw."approved_overtime_hours" IS NULL
+                    OR gtw."approved_regular_hours" IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
+                    OR gtw."approved_overtime_hours" IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
+                  )
+              `;
+              for (const bad of nonFiniteLines) {
+                rejectionDetails.push({
+                  id: bad.timesheetId,
+                  code: bad.timesheetCode,
+                  status: bad.timesheetStatus,
+                  lineId: bad.lineId,
+                  reason: "INVALID_APPROVED_HOURS",
+                  message: `Timesheet ${bad.timesheetCode} line '${bad.lineId}': approved hours contain non-finite or missing numeric values.`,
+                });
+              }
+            }
+            if (rejectionDetails.length > 0) {
+              const err: any = new Error(
+                `Payroll compilation rejected: ${rejectionDetails.map((d) => d.message).join(" ")}`
+              );
+              err.httpStatus = 400;
+              err.code = "INVALID_APPROVED_HOURS";
+              err.payload = {
+                error: err.message,
+                code: "INVALID_APPROVED_HOURS",
+                invalidTimesheets: rejectionDetails,
+              };
+              throw err;
+            }
+          }
+
+          const foundTimesheets = await tx.groupTimesheet.findMany({
+            where: { id: { in: explicitTimesheetIds } },
+            include: {
+              payroll_batch_source: {
+                include: {
+                  payrollBatch: { select: { id: true, code: true } },
+                },
+              },
+              payroll_records: {
+                select: {
+                  id: true,
+                  status: true,
+                  processing_status: true,
+                  payroll_batch_id: true,
+                },
+              },
+              workers: {
+                include: { worker: true },
+                orderBy: { id: "asc" },
+              },
+            },
+            orderBy: { id: "asc" },
+          });
+
+          const foundById = new Map<string, any>(foundTimesheets.map((ts: any) => [ts.id, ts]));
+          for (const requestedId of explicitTimesheetIds) {
+            const ts = foundById.get(requestedId);
+            if (!ts) {
+              rejectionDetails.push({
+                id: requestedId,
+                reason: "NOT_FOUND",
+                message: `Timesheet '${requestedId}' was not found.`,
+              });
+              continue;
+            }
+            timesheets.push(ts);
+          }
+        } else {
+          // Automatic selection: ONLY unconsumed APPROVED timesheets; never PROCESSED.
+          if (isPostgres) {
+            await tx.$executeRaw`SELECT "id" FROM "GroupTimesheet" WHERE "status" = 'APPROVED' ORDER BY "id" ASC FOR UPDATE`;
+            const nonFiniteAuto = await tx.$queryRaw<
+              Array<{ lineId: string; timesheetId: string; timesheetCode: string; timesheetStatus: string }>
+            >`
+              SELECT gtw."id" AS "lineId", gt."id" AS "timesheetId", gt."code" AS "timesheetCode", gt."status" AS "timesheetStatus"
+              FROM "GroupTimesheetWorker" gtw
+              JOIN "GroupTimesheet" gt ON gt."id" = gtw."group_timesheet_id"
+              LEFT JOIN "PayrollBatchSource" pbs ON pbs."groupTimesheetId" = gt."id"
+              WHERE gt."status" = 'APPROVED'
+                AND pbs."id" IS NULL
+                AND (
+                  gtw."approved_regular_hours" IS NULL
+                  OR gtw."approved_overtime_hours" IS NULL
+                  OR gtw."approved_regular_hours" IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
+                  OR gtw."approved_overtime_hours" IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
+                )
+            `;
+            if (nonFiniteAuto.length > 0) {
+              for (const bad of nonFiniteAuto) {
+                rejectionDetails.push({
+                  id: bad.timesheetId,
+                  code: bad.timesheetCode,
+                  status: bad.timesheetStatus,
+                  lineId: bad.lineId,
+                  reason: "INVALID_APPROVED_HOURS",
+                  message: `Timesheet ${bad.timesheetCode} line '${bad.lineId}': approved hours contain non-finite or missing numeric values.`,
+                });
+              }
+              const err: any = new Error(
+                `Payroll compilation rejected: ${rejectionDetails.map((d) => d.message).join(" ")}`
+              );
+              err.httpStatus = 400;
+              err.code = "INVALID_APPROVED_HOURS";
+              err.payload = {
+                error: err.message,
+                code: "INVALID_APPROVED_HOURS",
+                invalidTimesheets: rejectionDetails,
+              };
+              throw err;
+            }
+          }
+
+          timesheets = await tx.groupTimesheet.findMany({
+            where: {
+              status: "APPROVED",
+              payroll_batch_source: { is: null },
+              NOT: {
+                payroll_records: {
+                  some: {
+                    OR: [
+                      { status: "PROCESSED" },
+                      { processing_status: "PROCESSED" },
+                      { payroll_batch_id: { not: null } },
+                    ],
+                  },
+                },
+              },
+            },
+            include: {
+              payroll_batch_source: {
+                include: {
+                  payrollBatch: { select: { id: true, code: true } },
+                },
+              },
+              payroll_records: {
+                select: {
+                  id: true,
+                  status: true,
+                  processing_status: true,
+                  payroll_batch_id: true,
+                },
+              },
+              workers: {
+                include: { worker: true },
+                orderBy: { id: "asc" },
+              },
+            },
+            orderBy: { id: "asc" },
+            take: 50,
+          });
+        }
+
+        // 2. Validate every source timesheet and every worker line strictly.
+        const eligibleTimesheets: Array<{
+          ts: any;
+          validLines: Array<{
+            line: any;
+            worker: any;
+            approvedRegularHours: number;
+            approvedOvertimeHours: number;
+          }>;
+          totalRegularHours: number;
+          totalOvertimeHours: number;
+          workerCount: number;
+        }> = [];
+
+        for (const ts of timesheets) {
+          // Check durable source-to-batch ownership first
+          if (ts.payroll_batch_source) {
+            rejectionDetails.push({
+              id: ts.id,
+              code: ts.code,
+              status: ts.status,
+              reason: "ALREADY_CONSUMED",
+              existingBatchId: ts.payroll_batch_source.payrollBatchId,
+              existingBatchCode: ts.payroll_batch_source.payrollBatch?.code || null,
+              message: `Timesheet ${ts.code} was already consumed by payroll batch ${ts.payroll_batch_source.payrollBatch?.code || ts.payroll_batch_source.payrollBatchId}.`,
+            });
+            continue;
+          }
+
+          if (ts.status === "PROCESSED") {
+            rejectionDetails.push({
+              id: ts.id,
+              code: ts.code,
+              status: ts.status,
+              reason: "ALREADY_PROCESSED",
+              message: `Timesheet ${ts.code} has already been processed into payroll.`,
+            });
+            continue;
+          }
+
+          const processedReadyRec = (ts.payroll_records || []).find(
+            (pr: any) =>
+              pr.payroll_batch_id !== null ||
+              pr.status === "PROCESSED" ||
+              pr.processing_status === "PROCESSED"
+          );
+          if (processedReadyRec) {
+            rejectionDetails.push({
+              id: ts.id,
+              code: ts.code,
+              status: ts.status,
+              reason: "READY_RECORD_ALREADY_PROCESSED",
+              existingBatchId: processedReadyRec.payroll_batch_id || null,
+              message: `Timesheet ${ts.code} has payroll-ready processing records already marked as PROCESSED.`,
+            });
+            continue;
+          }
+
+          // Strict approval gate: default 0 on approved_*_hours cannot distinguish unreviewed
+          // from approved zero, so only APPROVED timesheets may be compiled.
+          if (ts.status !== "APPROVED") {
+            rejectionDetails.push({
+              id: ts.id,
+              code: ts.code,
+              status: ts.status,
+              reason: "NOT_APPROVED",
+              message: `Timesheet ${ts.code} has status '${ts.status}'; only APPROVED timesheets may be compiled.`,
+            });
+            continue;
+          }
+
+          const rawLines: any[] = Array.isArray(ts.workers) ? ts.workers : [];
+          if (rawLines.length === 0) {
+            if (isExplicitSelection) {
+              rejectionDetails.push({
+                id: ts.id,
+                code: ts.code,
+                status: ts.status,
+                reason: "NO_WORKER_LINES",
+                message: `Timesheet ${ts.code} has no worker lines to compile.`,
+              });
+            }
+            continue;
+          }
+
+          const validLines: Array<{
+            line: any;
+            worker: any;
+            approvedRegularHours: number;
+            approvedOvertimeHours: number;
+          }> = [];
+          let tsHasLineError = false;
+
+          for (const line of rawLines) {
+            if (!line.worker_id || !line.worker) {
+              tsHasLineError = true;
+              rejectionDetails.push({
+                id: ts.id,
+                code: ts.code,
+                status: ts.status,
+                lineId: line.id,
+                reason: "MISSING_WORKER",
+                message: `Timesheet ${ts.code} line '${line.id}' references a missing worker.`,
+              });
+              continue;
+            }
+
+            // Validate approved hours strictly without ever substituting raw regular_hours/overtime_hours
+            const regCheck = parseStrictApprovedHours(line.approved_regular_hours, "approved_regular_hours");
+            if ("reason" in regCheck) {
+              tsHasLineError = true;
+              rejectionDetails.push({
+                id: ts.id,
+                code: ts.code,
+                status: ts.status,
+                lineId: line.id,
+                reason: "INVALID_APPROVED_HOURS",
+                message: `Timesheet ${ts.code} line '${line.id}': ${regCheck.reason}.`,
+              });
+              continue;
+            }
+
+            const otCheck = parseStrictApprovedHours(line.approved_overtime_hours, "approved_overtime_hours");
+            if ("reason" in otCheck) {
+              tsHasLineError = true;
+              rejectionDetails.push({
+                id: ts.id,
+                code: ts.code,
+                status: ts.status,
+                lineId: line.id,
+                reason: "INVALID_APPROVED_HOURS",
+                message: `Timesheet ${ts.code} line '${line.id}': ${otCheck.reason}.`,
+              });
+              continue;
+            }
+
+            // Exclude workers explicitly marked payroll_eligibility = false
+            if (line.worker.payroll_eligibility === false) {
+              continue;
+            }
+
+            // Validate worker pay rates and allowances are finite and non-negative
+            const hourlyRateCheck = parseNonNegativeRate(line.worker.hourly_rate, "hourly_rate");
+            const otRateCheck = parseNonNegativeRate(line.worker.overtime_rate, "overtime_rate");
+            const housingCheck = parseNonNegativeRate(line.worker.housing_allowance, "housing_allowance");
+            const transportCheck = parseNonNegativeRate(line.worker.transportation_allowance, "transportation_allowance");
+            const otherAllowCheck = parseNonNegativeRate(line.worker.other_allowances, "other_allowances");
+            const firstBadRate = [hourlyRateCheck, otRateCheck, housingCheck, transportCheck, otherAllowCheck].find(
+              (c): c is { ok: false; reason: string } => "reason" in c
+            );
+            if (firstBadRate) {
+              tsHasLineError = true;
+              rejectionDetails.push({
+                id: ts.id,
+                code: ts.code,
+                status: ts.status,
+                lineId: line.id,
+                reason: "INVALID_WORKER_RATE",
+                message: `Timesheet ${ts.code} worker '${line.worker.code}': ${firstBadRate.reason}.`,
+              });
+              continue;
+            }
+
+            validLines.push({
+              line,
+              worker: line.worker,
+              approvedRegularHours: regCheck.hours,
+              approvedOvertimeHours: otCheck.hours,
+            });
+          }
+
+          if (tsHasLineError) {
+            continue;
+          }
+
+          if (validLines.length === 0) {
+            if (isExplicitSelection) {
+              rejectionDetails.push({
+                id: ts.id,
+                code: ts.code,
+                status: ts.status,
+                reason: "NO_ELIGIBLE_WORKER_LINES",
+                message: `Timesheet ${ts.code} has no payroll-eligible worker lines.`,
+              });
+            }
+            continue;
+          }
+
+          const totalRegularHours = roundHalala(
+            validLines.reduce((sum, item) => sum + item.approvedRegularHours, 0)
+          );
+          const totalOvertimeHours = roundHalala(
+            validLines.reduce((sum, item) => sum + item.approvedOvertimeHours, 0)
+          );
+          const distinctWorkers = new Set(validLines.map((item) => item.worker.id));
+
+          eligibleTimesheets.push({
+            ts,
+            validLines,
+            totalRegularHours,
+            totalOvertimeHours,
+            workerCount: distinctWorkers.size,
+          });
+        }
+
+        // Fail closed on any rejection in explicit mode, or any corrupt approved-hours/rate error in automatic mode.
+        if (rejectionDetails.length > 0) {
+          const allConsumptionConflicts = rejectionDetails.every((d) =>
+            CONSUMPTION_CONFLICT_REASONS.has(d.reason)
+          );
+          const hasInvalidHours = rejectionDetails.some((d) => d.reason === "INVALID_APPROVED_HOURS");
+          const httpStatus = allConsumptionConflicts ? 409 : 400;
+          const code = allConsumptionConflicts
+            ? "TIMESHEET_ALREADY_CONSUMED"
+            : hasInvalidHours
+              ? "INVALID_APPROVED_HOURS"
+              : "INVALID_TIMESHEET_SELECTION";
+          const firstConflict = rejectionDetails[0];
+          const err: any = new Error(
+            allConsumptionConflicts
+              ? `Selected timesheet(s) have already been consumed into payroll: ${rejectionDetails.map((d) => d.code || d.id).join(", ")}.`
+              : `Payroll compilation rejected: ${rejectionDetails.map((d) => d.message).join(" ")}`
+          );
+          err.httpStatus = httpStatus;
+          err.code = code;
+          err.payload = {
+            error: err.message,
+            code,
+            ...(firstConflict?.existingBatchId ? { existingBatchId: firstConflict.existingBatchId } : {}),
+            ...(firstConflict?.existingBatchCode ? { existingBatchCode: firstConflict.existingBatchCode } : {}),
+            invalidTimesheets: rejectionDetails,
+          };
+          throw err;
+        }
+
+        // Never fabricate workers or attendance hours when no eligible approved work exists.
+        if (eligibleTimesheets.length === 0) {
+          const err: any = new Error(
+            "No eligible unconsumed APPROVED timesheets with valid approved worker hours were found for payroll compilation."
+          );
+          err.httpStatus = 400;
+          err.code = "NO_ELIGIBLE_APPROVED_WORK";
+          throw err;
+        }
+
+        // 3. Aggregate strictly validated approved hours by worker (explicit 0 stays 0).
+        const memberTimesheets: Record<
+          string,
+          { member: any; regularHours: number; overtimeHours: number }
+        > = {};
+
+        for (const entry of eligibleTimesheets) {
+          for (const item of entry.validLines) {
+            const workerId = item.worker.id;
+            if (!memberTimesheets[workerId]) {
+              memberTimesheets[workerId] = {
+                member: item.worker,
+                regularHours: 0,
+                overtimeHours: 0,
+              };
+            }
+            memberTimesheets[workerId].regularHours += item.approvedRegularHours;
+            memberTimesheets[workerId].overtimeHours += item.approvedOvertimeHours;
+          }
+        }
+
+        const workerEntries = Object.entries(memberTimesheets);
+        if (workerEntries.length === 0) {
+          const err: any = new Error(
+            "No eligible worker lines were found across the selected approved timesheets."
+          );
+          err.httpStatus = 400;
+          err.code = "NO_ELIGIBLE_APPROVED_WORK";
+          throw err;
+        }
+
+        // 4. Compute payslip figures using existing wage/allowance conventions with halala rounding.
+        let totalAmount = 0;
+        const payslipDataList: Array<{
+          workerId: string;
+          regularHours: number;
+          overtimeHours: number;
+          basicSalary: number;
+          overtimeSalary: number;
+          allowances: number;
+          netSalary: number;
+          workerName: string;
+        }> = [];
+
+        for (const [workerId, data] of workerEntries) {
+          const workerName = data.member?.full_name || "Unknown Worker";
+          const rate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
+          const rawOtRate = Number(data.member?.overtime_rate?.toString() || "0") || 0;
+          const overtimeRate = rawOtRate > 0 ? rawOtRate : rate * 1.5;
+
+          const regHours = roundHalala(data.regularHours);
+          const otHours = roundHalala(data.overtimeHours);
+          const basic = roundHalala(regHours * rate);
+          const ot = roundHalala(otHours * overtimeRate);
+          const allowances = roundHalala(
+            (Number(data.member?.housing_allowance?.toString() || "0") || 0) +
+              (Number(data.member?.transportation_allowance?.toString() || "0") || 0) +
+              (Number(data.member?.other_allowances?.toString() || "0") || 0)
+          );
+          const net = roundHalala(basic + ot + allowances);
+
+          totalAmount = roundHalala(totalAmount + net);
+          payslipDataList.push({
+            workerId,
+            regularHours: regHours,
+            overtimeHours: otHours,
+            basicSalary: basic,
+            overtimeSalary: ot,
+            allowances,
+            netSalary: net,
+            workerName,
+          });
+        }
+
+        // 5. Atomically claim all eligible APPROVED GroupTimesheets inside the transaction.
+        const eligibleTimesheetIds = eligibleTimesheets.map((e) => e.ts.id);
+        const claimRes = await tx.groupTimesheet.updateMany({
+          where: {
+            id: { in: eligibleTimesheetIds },
+            status: "APPROVED",
+          },
+          data: { status: "PROCESSED" },
+        });
+
+        if (claimRes.count !== eligibleTimesheetIds.length) {
+          const err: any = new Error(
+            "One or more selected timesheets were concurrently consumed by another payroll compilation."
+          );
+          err.httpStatus = 409;
+          err.code = "TIMESHEET_ALREADY_CONSUMED";
+          throw err;
+        }
+
+        // 6. Create PayrollBatch with collision-safe code inside the transaction.
+        const year = new Date().getFullYear();
+        const baseBatchCount = await tx.payrollBatch.count();
+        const { code: batchCode } = await generateUniqueCodeInTx(
+          tx,
+          "payrollBatch",
+          "PAY",
+          year,
+          baseBatchCount + 1
+        );
+
+        const batch = await tx.payrollBatch.create({
+          data: {
+            code: batchCode,
+            name: batchName,
+            status: "DRAFT",
+            totalAmount,
+            createdBy: actorLabel,
+          },
+        });
+
+        // 7. Persist durable 1-to-1 source-to-batch provenance rows (enforced by UNIQUE(groupTimesheetId)).
+        const createdSources: any[] = [];
+        for (const entry of eligibleTimesheets) {
+          const src = await tx.payrollBatchSource.create({
+            data: {
+              payrollBatchId: batch.id,
+              groupTimesheetId: entry.ts.id,
+              totalRegularHours: entry.totalRegularHours,
+              totalOvertimeHours: entry.totalOvertimeHours,
+              workerCount: entry.workerCount,
+              consumedBy: actorLabel,
+            },
+          });
+          createdSources.push(src);
+        }
+
+        // 8. Create Payslips inside the transaction.
+        let nextPayslipSeq = (await tx.payslip.count()) + 1;
+        const createdPayslips: any[] = [];
+        for (const ps of payslipDataList) {
+          const generated = await generateUniqueCodeInTx(
+            tx,
+            "payslip",
+            "SLP",
+            year,
+            nextPayslipSeq
+          );
+          nextPayslipSeq = generated.nextSeq;
+
+          const createdSlip = await tx.payslip.create({
+            data: {
+              code: generated.code,
+              batchId: batch.id,
+              workerId: ps.workerId,
+              regularHours: ps.regularHours,
+              overtimeHours: ps.overtimeHours,
+              basicSalary: ps.basicSalary,
+              overtimeSalary: ps.overtimeSalary,
+              allowances: ps.allowances,
+              deductions: 0,
+              netSalary: ps.netSalary,
+              status: "PENDING",
+            },
+          });
+          createdPayslips.push(createdSlip);
+        }
+
+        // 9. Update corresponding PayrollReadyRecords with PROCESSED state and batch provenance.
+        await tx.payrollReadyRecord.updateMany({
+          where: {
+            group_timesheet_id: { in: eligibleTimesheetIds },
+            payroll_batch_id: null,
+          },
+          data: {
+            status: "PROCESSED",
+            processing_status: "PROCESSED",
+            payroll_batch_id: batch.id,
+          },
+        });
+
+        // 10. Write authenticated audit record inside the same transaction.
+        const sourceCodes = eligibleTimesheets.map((e) => e.ts.code).join(", ");
+        await logAudit(
+          "CREATE",
+          "PayrollBatch",
+          batch.id,
+          `Compiled payroll batch ${batch.code} from ${eligibleTimesheets.length} approved timesheet(s) [${sourceCodes}] for ${payslipDataList.length} crew member(s), total: SAR ${totalAmount.toFixed(2)}`,
+          actor || role,
+          tx
+        );
+
+        return {
+          ...batch,
+          payslips: createdPayslips,
+          sources: createdSources,
+          sourceTimesheetIds: eligibleTimesheetIds,
+        };
+      });
+
+      return res.json(compiled);
+    } catch (e: any) {
+      if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
+        return res.status(e.httpStatus).json(
+          e.payload || {
+            error: e.message || "Payroll compilation rejected.",
+            ...(e.code ? { code: e.code } : {}),
+          }
+        );
+      }
+
+      if (isUniqueConstraintViolation(e)) {
+        const msg = String(e?.message || "");
+        const targets = Array.isArray(e?.meta?.target) ? e.meta.target.map(String) : [];
+        const isSourceConflict =
+          targets.includes("groupTimesheetId") ||
+          msg.includes("PayrollBatchSource_groupTimesheetId_key") ||
+          msg.includes("groupTimesheetId");
+        if (isSourceConflict) {
+          return res.status(409).json({
+            error: "One or more selected timesheets have already been consumed by another payroll batch.",
+            code: "TIMESHEET_ALREADY_CONSUMED",
+          });
+        }
+      }
+
+      if (e?.status !== 429 && e?.status !== 503) {
+        console.error(e);
+      }
+      return res.status(500).json({
+        error: "Failed to compile payroll batch.",
+        ...(e?.code ? { code: e.code } : {}),
+      });
+    }
+  });
+
+
+  const PRIVILEGED_PAYROLL_STATUSES = new Set(["APPROVED", "PAID", "REJECTED"]);
+
+  router.put("/batches/:id", async (req, res) => {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    const canEdit = hasPermission(role, "payroll", "edit");
+    const canApprove = hasPermission(role, "payroll", "approve");
+    if (!canEdit && !canApprove) {
+      return res.status(403).json({ error: "Access denied." });
+    }
+
+    const rawStatus = req.body?.status;
+    if (rawStatus !== undefined && rawStatus !== null && typeof rawStatus !== "string") {
+      return res.status(400).json({ error: "Invalid status value." });
+    }
+    const requestedStatus =
+      typeof rawStatus === "string" && rawStatus.trim() !== ""
+        ? rawStatus.trim().toUpperCase()
+        : undefined;
+
+    const rawName = req.body?.name;
+    if (rawName !== undefined && rawName !== null && typeof rawName !== "string") {
+      return res.status(400).json({ error: "Invalid batch name value." });
+    }
+    const requestedName =
+      typeof rawName === "string" && rawName.trim() !== ""
+        ? rawName.trim()
+        : undefined;
+
+    const rawPaymentMethod = req.body?.paymentMethod;
+    if (rawPaymentMethod !== undefined && rawPaymentMethod !== null && typeof rawPaymentMethod !== "string") {
+      return res.status(400).json({ error: "Invalid paymentMethod value." });
+    }
+    const normalizedPaymentMethod =
+      typeof rawPaymentMethod === "string" && rawPaymentMethod.trim() !== ""
+        ? rawPaymentMethod.trim()
+        : "WPS";
+
+    // Pre-DB fail-closed authorization checks before any mutation or state transition:
+    // 1. Approval, rejection, and payment disbursement transitions strictly require payroll.approve.
+    if (requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus) && !canApprove) {
+      return res.status(403).json({
+        error: `Access denied: payroll approval permission is required to transition a batch to ${requestedStatus}.`
+      });
+    }
+
+    // 2. Ordinary metadata edits (such as renaming a draft batch) strictly require payroll.edit.
+    if (requestedName && !canEdit) {
+      return res.status(403).json({
+        error: "Access denied: payroll edit permission is required to modify batch details."
+      });
+    }
+
+    const batchId = req.params.id;
+    const isPostgres =
+      (process.env.DATABASE_URL || "").toLowerCase().startsWith("postgres://") ||
+      (process.env.DATABASE_URL || "").toLowerCase().startsWith("postgresql://");
+
+    try {
+      const txResult = await withSerializableTransaction(async (tx) => {
+        // On PostgreSQL, acquire a row-level exclusive lock before inspecting batch state
+        // so concurrent approval/disbursement requests serialize at the database level.
+        if (isPostgres) {
+          await tx.$executeRaw`SELECT "id" FROM "PayrollBatch" WHERE "id" = ${batchId} FOR UPDATE`;
+        }
+
+        const batch = await tx.payrollBatch.findUnique({
+          where: { id: batchId },
+          include: { payslips: true }
+        });
+        if (!batch) {
+          const err: any = new Error("Payroll batch not found.");
+          err.httpStatus = 404;
+          err.code = "PAYROLL_BATCH_NOT_FOUND";
+          throw err;
+        }
+
+        const isPrivilegedTarget = Boolean(
+          requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus)
+        );
+        const isApprovedOrPaidBatch = batch.status === "APPROVED" || batch.status === "PAID";
+        const isPrivilegedReversal =
+          isApprovedOrPaidBatch && requestedStatus !== undefined && requestedStatus !== batch.status;
+
+        // Modifying or reverting an already APPROVED/PAID batch requires payroll.approve.
+        if ((isPrivilegedTarget || isApprovedOrPaidBatch) && !canApprove) {
+          const err: any = new Error(
+            "Access denied: payroll approval permission is required for approval, disbursement, or post-approval changes."
+          );
+          err.httpStatus = 403;
+          err.code = "FORBIDDEN";
+          throw err;
+        }
+
+        // Ordinary edits (non-privileged status updates or draft metadata edits) require payroll.edit.
+        const isOrdinaryEdit = !isPrivilegedTarget && !isPrivilegedReversal;
+        if (isOrdinaryEdit && !canEdit) {
+          const err: any = new Error(
+            "Access denied: payroll edit permission is required to edit a draft payroll batch."
+          );
+          err.httpStatus = 403;
+          err.code = "FORBIDDEN";
+          throw err;
+        }
+
+        // Reject duplicate or concurrent disbursement attempts cleanly with zero mutations.
+        if (requestedStatus === "PAID" && batch.status === "PAID") {
+          const err: any = new Error("Payroll batch has already been paid and disbursed.");
+          err.httpStatus = 409;
+          err.code = "PAYROLL_BATCH_ALREADY_PAID";
+          err.payload = {
+            error: "Payroll batch has already been paid and disbursed.",
+            code: "PAYROLL_BATCH_ALREADY_PAID",
+            batchId: batch.id,
+            batchCode: batch.code,
+            status: batch.status,
+          };
+          throw err;
+        }
+
+        if (requestedStatus && !checkTransition("PayrollBatch", batch.status, requestedStatus)) {
+          const err: any = new Error("Invalid status transition");
+          err.httpStatus = 400;
+          err.code = "INVALID_STATUS_TRANSITION";
+          throw err;
+        }
+
+        const isDisbursement = requestedStatus === "PAID" && batch.status === "APPROVED";
+        if (isDisbursement && roundHalala(batch.totalAmount) < 0) {
+          const err: any = new Error("Cannot disburse a payroll batch with a negative total amount.");
+          err.httpStatus = 400;
+          err.code = "INVALID_PAYROLL_AMOUNT";
+          throw err;
+        }
+
+        const updateData: { status?: string; name?: string } = {};
+        if (requestedStatus) updateData.status = requestedStatus;
+        if (requestedName) updateData.name = requestedName;
+
+        if (Object.keys(updateData).length > 0) {
+          // Conditional status compare-and-swap inside the transaction prevents race conditions
+          // across both SQLite and PostgreSQL.
+          const claim = await tx.payrollBatch.updateMany({
+            where: {
+              id: batch.id,
+              status: batch.status,
+            },
+            data: updateData,
+          });
+
+          if (claim.count !== 1) {
+            const current = await tx.payrollBatch.findUnique({ where: { id: batch.id } });
+            if (requestedStatus === "PAID" && current?.status === "PAID") {
+              const err: any = new Error("Payroll batch has already been paid and disbursed.");
+              err.httpStatus = 409;
+              err.code = "PAYROLL_BATCH_ALREADY_PAID";
+              err.payload = {
+                error: "Payroll batch has already been paid and disbursed.",
+                code: "PAYROLL_BATCH_ALREADY_PAID",
+                batchId: current.id,
+                batchCode: current.code,
+                status: current.status,
+              };
+              throw err;
+            }
+            const err: any = new Error("Payroll batch was concurrently modified. Please retry.");
+            err.httpStatus = 409;
+            err.code = "PAYROLL_BATCH_CONCURRENT_MODIFICATION";
+            throw err;
+          }
+        }
+
+        if (requestedStatus === "APPROVED" || isDisbursement) {
+          await tx.payslip.updateMany({
+            where: { batchId: batch.id },
+            data: {
+              status: isDisbursement ? "PAID" : "PENDING",
+              paymentMethod: normalizedPaymentMethod,
+            },
+          });
+        }
+
+        // Automated SOCPA / IFRS General Ledger Double-Entry Posting for Paid Payroll Batch.
+        // Participates strictly in the same transaction (`tx`); any failure rolls back the entire payment.
+        let journalEntry: any = null;
+        if (isDisbursement && roundHalala(batch.totalAmount) > 0) {
+          journalEntry = await AccountingAutomationService.postPayrollDisbursed({
+            batch: {
+              id: batch.id,
+              code: batch.code,
+              name: requestedName || batch.name,
+              totalAmount: batch.totalAmount,
+            },
+            performedBy: actor || role,
+            txClient: tx,
+          });
+        }
+
+        const updatedBatch =
+          Object.keys(updateData).length > 0
+            ? await tx.payrollBatch.findUnique({ where: { id: batch.id } })
+            : batch;
+
+        const auditDetails = isDisbursement
+          ? `Disbursed payroll batch ${batch.code} (status: PAID, method: ${normalizedPaymentMethod}${journalEntry ? `, GL Journal: ${journalEntry.code}, amount: SAR ${roundHalala(batch.totalAmount).toFixed(2)}` : ""})`
+          : requestedStatus
+            ? `Updated payroll batch ${batch.code} status to ${requestedStatus}`
+            : `Updated payroll batch ${batch.code}`;
+
+        await logAudit(
+          "UPDATE",
+          "PayrollBatch",
+          batch.id,
+          auditDetails,
+          actor || role,
+          tx
+        );
+
+        return {
+          updatedBatch: updatedBatch || batch,
+          journalEntry,
+        };
+      });
+
+      return res.json({
+        ...txResult.updatedBatch,
+        ...(txResult.journalEntry
+          ? {
+              journalEntryId: txResult.journalEntry.id,
+              journalEntryCode: txResult.journalEntry.code,
+            }
+          : {}),
+      });
+    } catch (e: any) {
+      if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
+        return res.status(e.httpStatus).json(
+          e.payload || {
+            error: e.message || "Request rejected.",
+            ...(e.code ? { code: e.code } : {}),
+          }
+        );
+      }
+
+      if (isUniqueConstraintViolation(e)) {
+        const msg = String(e?.message || "");
+        const targets = Array.isArray(e?.meta?.target) ? e.meta.target.map(String) : [];
+        const isPayrollJournalConflict =
+          targets.includes("referenceType") ||
+          targets.includes("referenceId") ||
+          msg.includes("JournalEntry_referenceType_referenceId_key") ||
+          msg.includes("referenceType");
+        if (isPayrollJournalConflict) {
+          return res.status(409).json({
+            error: "Payroll batch has already been paid and disbursed.",
+            code: "PAYROLL_BATCH_ALREADY_PAID",
+            batchId: req.params.id,
+          });
+        }
+      }
+
+      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      return res.status(500).json({
+        error: "Failed to update payroll batch.",
+        ...(e?.code ? { code: e.code } : {}),
+      });
+    }
+  });
+
+  // --- Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export ---
+
+  router.get(["/batches/:id/export-sif", "/batches/:id/sif"], async (req, res) => {
+    try {
+      const role = (req as any).user?.role as string;
+      if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
+        return res.status(403).json({ error: "Access denied: Role cannot export official WPS files." });
+      }
+
+      const batch = await prisma.payrollBatch.findUnique({
+        where: { id: req.params.id },
+        include: {
+          payslips: {
+            include: { worker: true }
+          }
+        }
+      });
+
+      if (!batch) {
+        return res.status(404).json({ error: "Payroll batch not found." });
+      }
+
+      const now = new Date();
+      const fileDate = format(now, "yyyy-MM-dd");
+      const fileTime = format(now, "HH:mm:ss");
+
+      const employerCr = "2050012345";
+      const bankCode = "RIBL";
+      const totalSalaries = Number(batch.totalAmount || 0).toFixed(2);
+      const employeeCount = batch.payslips.length;
+
+      // Header Record (SCR): Employer CR, Bank, Creation Date, Creation Time, Total Net Amount, Employee Count, Currency
+      const headerRecord = `SCR|${employerCr}|${bankCode}|${fileDate}|${fileTime}|${totalSalaries}|${employeeCount}|SAR`;
+
+      // Helper to detect Saudi bank routing codes from IBAN
+      const detectBankCode = (iban?: string | null): string => {
+        if (!iban) return "RIBL";
+        const cleanIban = iban.toUpperCase().replace(/\s+/g, "");
+        if (cleanIban.length >= 6) {
+          const bankId = cleanIban.substring(4, 6);
+          switch (bankId) {
+            case "80": return "RJHI"; // Al Rajhi Bank
+            case "15": return "ALBI"; // Bank AlBilad
+            case "60": return "BJAZ"; // Bank AlJazira
+            case "10": return "NCBK"; // Saudi National Bank (SNB / NCB)
+            case "20": return "RIBL"; // Riyad Bank
+            case "05": return "ALIN"; // Alinma Bank
+            case "45":
+            case "50": return "SABB"; // Saudi Awwal Bank (SAB / SABB)
+            case "55":
+            case "65": return "BSFR"; // Banque Saudi Fransi
+            case "30": return "ARNB"; // Arab National Bank
+          }
+        }
+        return "RIBL";
+      };
+
+      // Employee Records (SDR): Iqama/ID, Name, Bank Code, IBAN, Basic Salary, Housing, Other Earnings, Deductions
+      const employeeRecords = batch.payslips.map(ps => {
+        const worker = ps.worker;
+        const iqamaNumber = worker?.iqama_number || worker?.passport_number || "2000000001";
+        const empName = worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`.trim();
+        const empBankCode = detectBankCode(worker?.iban);
+        const iban = (worker?.iban && worker.iban.trim().length > 10) ? worker.iban.trim() : "SA0380000000608010167519";
+        
+        const basicSalary = Number(ps.basicSalary || 0).toFixed(2);
+        const housingAllowance = Number(worker?.housing_allowance || 0).toFixed(2);
+        const otherEarnings = Number((Number(ps.overtimeSalary || 0) + Number(ps.allowances || 0))).toFixed(2);
+        const deductions = Number(ps.deductions || 0).toFixed(2);
+
+        return `SDR|${iqamaNumber}|${empName}|${empBankCode}|${iban}|${basicSalary}|${housingAllowance}|${otherEarnings}|${deductions}`;
+      });
+
+      const sifContent = [headerRecord, ...employeeRecords].join("\n");
+
+      await logAudit(
+        "EXPORT",
+        "PayrollBatch",
+        batch.id,
+        `Exported official MHRSD Wage Protection System (WPS / SIF) file for batch ${batch.code} (${employeeCount} workers, SR ${Number(totalSalaries).toLocaleString()})`,
+        role
+      );
+
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="GCM_WPS_BATCH_${batch.code}.sif"`);
+      return res.send(sifContent);
+    } catch (e: any) {
+      console.error("WPS SIF export failed:", e);
+      res.status(500).json({ error: "Failed to generate WPS SIF export file", message: e.message });
+    }
+  });
+
+export default router;

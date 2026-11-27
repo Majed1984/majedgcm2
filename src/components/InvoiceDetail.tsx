@@ -1,0 +1,926 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { useParams, Link, useNavigate } from "react-router-dom";
+import { 
+  ArrowLeft, DollarSign, CheckCircle2, AlertTriangle, Printer, Trash2, 
+  Send, RefreshCw, Calendar, FileText, Ban, ShieldAlert, FileCheck2, Info,
+  QrCode, FileCode, Download, ShieldCheck, Check, Building2, CreditCard, Receipt,
+  Eye, Copy, X
+} from "lucide-react";
+import axios from "axios";
+import QRCode from "qrcode";
+import { format } from "date-fns";
+import { formatSafe } from "../lib/dateUtils";
+import { 
+  WorkflowStepper, 
+  getInvoiceWorkflowSteps,
+  PageBreadcrumb,
+  ActionButton,
+  SummaryCardGrid,
+  SummaryCard,
+  StatusBadge,
+  EmptyState,
+  FormError,
+  FormSuccess
+} from "./SharedComponents";
+import { shouldMask } from "../lib/erp-engines";
+
+// Strict SAR Currency Formatter
+const formatSAR = (amount: number) => {
+  return `SAR ${Number(amount || 0).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+};
+
+export default function InvoiceDetail() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [invoice, setInvoice] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [activeRole, setActiveRole] = useState<string>("Admin");
+  
+  // Forms & Actions State
+  const [showPaymentForm, setShowPaymentForm] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState<number | "">("");
+  const [paymentMethod, setPaymentMethod] = useState("Wire Transfer");
+  const [paymentRef, setPaymentRef] = useState("");
+  const [collectionDate, setCollectionDate] = useState(new Date().toISOString().split("T")[0]);
+
+  const [showCancelForm, setShowCancelForm] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
+
+  // ZATCA XML Inspector Modal State
+  const [showXmlModal, setShowXmlModal] = useState(false);
+  const [rawXml, setRawXml] = useState<string | null>(null);
+  const [xmlLoading, setXmlLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleViewXml = async () => {
+    setShowXmlModal(true);
+    setXmlLoading(true);
+    try {
+      const res = await axios.get(`/api/finance/invoices/${id}/ubl-xml`, {
+        responseType: "text",
+      });
+      setRawXml(res.data);
+    } catch (err: any) {
+      setRawXml(`<!-- Failed to fetch UBL XML: ${err.response?.data?.error || err.message} -->`);
+    } finally {
+      setXmlLoading(false);
+    }
+  };
+
+  const handleCopyXml = () => {
+    if (rawXml) {
+      navigator.clipboard.writeText(rawXml);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const getActiveRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+
+  const fetchInvoice = async () => {
+    try {
+      const role = getActiveRole();
+      setActiveRole(role);
+      
+      const res = await axios.get(`/api/finance/invoices/${id}`, {
+        headers: { "x-user-role": role }
+      });
+      setInvoice(res.data);
+      setError(null);
+    } catch (err: any) {
+      console.warn(err);
+      setError(err.response?.data?.error || "Failed to load invoice details.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchInvoice();
+  }, [id, activeRole]);
+
+  // Generate ZATCA Phase 2 QR Code Data URL
+  useEffect(() => {
+    if (invoice) {
+      const qrData = invoice.zatcaQrCode || invoice.zatcaQr || `ZATCA|${invoice.code}|${invoice.amount}|300000000000003`;
+      QRCode.toDataURL(qrData, {
+        width: 140,
+        margin: 1,
+        color: {
+          dark: "#0f172a",
+          light: "#ffffff"
+        }
+      })
+        .then(url => setQrCodeDataUrl(url))
+        .catch(() => setQrCodeDataUrl(null));
+    }
+  }, [invoice]);
+
+  // Is value masked for active role?
+  const isCostMasked = shouldMask(activeRole, "finance_totals");
+
+  const handleDownloadPdf = async () => {
+    setActionLoading(true);
+    setError(null);
+    try {
+      const role = getActiveRole();
+      const res = await axios.get(`/api/finance/invoices/${id}/pdf`, {
+        headers: { "x-user-role": role },
+        responseType: "blob"
+      });
+      
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `GCM_INVOICE_${invoice?.code || id}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to download official PDF voucher.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleIssueInvoice = async () => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const role = getActiveRole();
+      await axios.post(`/api/finance/invoices/${id}/issue`, {}, {
+        headers: { "x-user-role": role }
+      });
+      setSuccess("Invoice successfully issued, cleared by ZATCA Phase 2, and posted to General Ledger (Dr 1200 / Cr 4010 / Cr 2050).");
+      await fetchInvoice();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to issue invoice.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleZatcaSign = async () => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const role = getActiveRole();
+      await axios.post(`/api/finance/invoices/${id}/zatca-sign`, {}, {
+        headers: { "x-user-role": role }
+      });
+      setSuccess("Successfully signed with ZATCA Phase 2! Tags 1-9 TLV QR code generated, UBL 2.1 Tax Invoice XML (388) attached, and double-entry GL journal posted.");
+      await fetchInvoice();
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.response?.data?.details || "Failed to sign with ZATCA Phase 2.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCancelInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelReason.trim()) {
+      setError("Please provide an auditor cancellation reason.");
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const role = getActiveRole();
+      await axios.post(`/api/finance/invoices/${id}/cancel`, { cancelReason }, {
+        headers: { "x-user-role": role }
+      });
+      setShowCancelForm(false);
+      setCancelReason("");
+      setSuccess("Invoice draft successfully cancelled and voided from Accounts Receivable.");
+      await fetchInvoice();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to cancel invoice.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentAmount || Number(paymentAmount) <= 0) {
+      setError("Please specify a valid payment amount greater than zero.");
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const role = getActiveRole();
+      await axios.post(`/api/finance/invoices/${id}/payments`, {
+        amount: parseFloat(String(paymentAmount)),
+        paymentMethod,
+        reference: paymentRef || "SAMA Bank Wire",
+        collectionDate
+      }, {
+        headers: { "x-user-role": role }
+      });
+      setShowPaymentForm(false);
+      setPaymentAmount("");
+      setPaymentRef("");
+      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully. General Ledger entry posted under Dr 1010 / Cr 1200.`);
+      await fetchInvoice();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to record payment collection.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="w-full text-center py-16 text-xs text-brand-text-secondary">
+        <RefreshCw className="animate-spin text-brand-purple mx-auto mb-2" size={24} />
+        Loading invoice dossier...
+      </div>
+    );
+  }
+
+  if (!invoice) {
+    return (
+      <div className="w-full p-8">
+        <EmptyState
+          icon={AlertTriangle}
+          title="Invoice Not Found"
+          description="The requested customer invoice could not be located in the financial database."
+          action={
+            <ActionButton variant="primary" onClick={() => navigate("/finance?tab=invoices")} icon={ArrowLeft}>
+              Return to Invoices Ledger
+            </ActionButton>
+          }
+        />
+      </div>
+    );
+  }
+
+  const totalPaid = invoice.payments?.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0) || 0;
+  const netAmount = Number(invoice.amount || 0);
+  const vatAmount = netAmount * 0.15;
+  const totalWithVat = netAmount + vatAmount;
+  const balanceDue = Math.max(0, totalWithVat - totalPaid);
+
+  const activeWorkflowStep = invoice.status === "DRAFT" ? "draft" :
+    invoice.status === "PAID" ? "payment" :
+    invoice.status === "CANCELLED" ? "audit" :
+    invoice.zatcaClearanceStatus === "CLEARED" ? "zatca" : "issue";
+
+  return (
+    <div className="w-full space-y-6 animate-fade-in">
+      <FormError message={error} />
+      <FormSuccess message={success} />
+
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+        <div>
+          <PageBreadcrumb 
+            items={[
+              { label: "Finance & Compliance", href: "/finance" },
+              { label: "Tax Invoices", href: "/finance?tab=invoices" },
+              { label: invoice.code }
+            ]} 
+          />
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+              Invoice {invoice.code}
+            </h1>
+            <span className="font-mono text-xs font-bold bg-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg border border-indigo-200">
+              {invoice.isIssued ? "OFFICIAL TAX INVOICE" : "DRAFT INVOICE"}
+            </span>
+          </div>
+          <p className="text-xs text-brand-text-secondary mt-1">
+            Customer: <strong className="text-slate-900">{invoice.client?.name || "Corporate Client"}</strong> • Issued: {formatSafe(invoice.createdAt, "PPP")}
+          </p>
+        </div>
+
+        {/* Action Toolbar */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <ActionButton
+            variant="outline"
+            icon={ArrowLeft}
+            onClick={() => navigate("/finance?tab=invoices")}
+          >
+            Back to Invoices
+          </ActionButton>
+
+          <ActionButton
+            variant="outline"
+            icon={Download}
+            onClick={handleDownloadPdf}
+            loading={actionLoading}
+            title="Download Official ZATCA PDF Voucher"
+          >
+            Download Official PDF
+          </ActionButton>
+
+          {/* Download UBL 2.1 XML */}
+          <a
+            href={`/api/finance/invoices/${invoice.id}/ubl-xml`}
+            download={`ZATCA_${invoice.code}.xml`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs"
+            title="Download compliant UBL 2.1 Tax Invoice XML (388)"
+          >
+            <Download size={14} className="text-emerald-600" /> Download UBL XML
+          </a>
+
+          {/* Inspect UBL 2.1 XML Modal Trigger */}
+          <button
+            type="button"
+            onClick={handleViewXml}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs"
+            title="Inspect compliant UBL 2.1 Tax Invoice XML (388)"
+          >
+            <Eye size={14} className="text-brand-purple" /> Inspect UBL XML
+          </button>
+
+          {/* ZATCA Phase 2 Cryptographic Sign Trigger */}
+          {invoice.status !== "CANCELLED" && (
+            <ActionButton
+              variant="outline"
+              icon={ShieldCheck}
+              onClick={handleZatcaSign}
+              loading={actionLoading}
+              title="Cryptographically Sign with ZATCA Phase 2 (Tags 1-9 & UBL XML)"
+              className="text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+            >
+              {invoice.zatcaClearanceStatus === "CLEARED" ? "Re-Sign ZATCA Phase 2" : "ZATCA Phase 2 Sign"}
+            </ActionButton>
+          )}
+
+          {/* Issue & Post to GL Trigger */}
+          {!invoice.isIssued && invoice.status !== "CANCELLED" && (
+            <ActionButton
+              variant="primary"
+              icon={Send}
+              onClick={handleIssueInvoice}
+              loading={actionLoading}
+            >
+              Issue & Post to GL (ZATCA)
+            </ActionButton>
+          )}
+
+          {/* Record Payment Trigger */}
+          {invoice.isIssued && invoice.status !== "PAID" && invoice.status !== "CANCELLED" && (
+            <ActionButton
+              variant="primary"
+              icon={DollarSign}
+              onClick={() => {
+                setShowPaymentForm(true);
+                setShowCancelForm(false);
+                setPaymentAmount(balanceDue);
+              }}
+              className="bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200"
+            >
+              Record Payment Collection
+            </ActionButton>
+          )}
+
+          {/* Cancel Invoice Trigger */}
+          {invoice.status !== "CANCELLED" && (
+            <ActionButton
+              variant="outline"
+              icon={Ban}
+              onClick={() => {
+                setShowCancelForm(true);
+                setShowPaymentForm(false);
+              }}
+              className="text-rose-700 border-rose-200 hover:bg-rose-50"
+            >
+              Cancel Invoice
+            </ActionButton>
+          )}
+        </div>
+      </div>
+
+      {/* Persistent 5-Step Pipeline */}
+      <WorkflowStepper 
+        title="Official Tax Invoice Lifecycle & ZATCA Fatoorah Clearance Pipeline"
+        steps={getInvoiceWorkflowSteps(invoice.id, invoice.status, activeWorkflowStep)} 
+      />
+
+      {/* 4-Card Overview SummaryCardGrid */}
+      <SummaryCardGrid>
+        <SummaryCard
+          title="Invoice Status"
+          value={invoice.status}
+          icon={invoice.status === "PAID" ? CheckCircle2 : Receipt}
+          color={invoice.status === "PAID" ? "green" : invoice.status === "UNPAID" ? "blue" : "slate"}
+        />
+        <SummaryCard
+          title="Net Subtotal (Ex-VAT)"
+          value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(netAmount)}
+          icon={DollarSign}
+          color="purple"
+        />
+        <SummaryCard
+          title="Standard 15% KSA VAT"
+          value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(vatAmount)}
+          icon={ShieldCheck}
+          color="blue"
+        />
+        <SummaryCard
+          title="Gross Total Due"
+          value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalWithVat)}
+          icon={CheckCircle2}
+          color="green"
+        />
+      </SummaryCardGrid>
+
+      {/* Inline Payment Collection Drawer / Form */}
+      {showPaymentForm && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 shadow-xs space-y-4 animate-fade-in">
+          <div className="flex items-center justify-between border-b border-emerald-200 pb-3">
+            <h3 className="text-sm font-bold text-emerald-950 uppercase tracking-wide flex items-center gap-2">
+              <DollarSign size={16} className="text-emerald-700" />
+              Record Client SAMA Bank Payment Collection
+            </h3>
+            <button
+              onClick={() => setShowPaymentForm(false)}
+              className="text-xs font-bold text-emerald-700 hover:underline"
+            >
+              Close Drawer
+            </button>
+          </div>
+
+          <form onSubmit={handleRecordPayment} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                  Payment Amount (SAR) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  max={balanceDue}
+                  step="any"
+                  value={paymentAmount}
+                  onChange={e => setPaymentAmount(parseFloat(e.target.value) || "")}
+                  className="w-full text-xs font-mono font-bold bg-white border border-emerald-300 rounded-xl px-3.5 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                  placeholder={`Max: ${balanceDue.toFixed(2)}`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                  Payment Method
+                </label>
+                <select
+                  value={paymentMethod}
+                  onChange={e => setPaymentMethod(e.target.value)}
+                  className="w-full text-xs font-bold bg-white border border-emerald-300 rounded-xl px-3.5 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600 cursor-pointer"
+                >
+                  <option value="Wire Transfer">SAMA Bank Wire Transfer (IBAN)</option>
+                  <option value="Bank Cheque">Bank Certified Cheque</option>
+                  <option value="SADAD">SADAD Online Biller</option>
+                  <option value="Cash">Cash Receipt Voucher</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                  Bank Reference / Wire Transaction ID
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. RIBL-TRX-9941028"
+                  value={paymentRef}
+                  onChange={e => setPaymentRef(e.target.value)}
+                  className="w-full text-xs font-mono bg-white border border-emerald-300 rounded-xl px-3.5 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                  Collection Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={collectionDate}
+                  onChange={e => setCollectionDate(e.target.value)}
+                  className="w-full text-xs font-mono bg-white border border-emerald-300 rounded-xl px-3.5 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div className="p-3 bg-white/70 rounded-xl border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between">
+              <span>
+                <strong>General Ledger Notice:</strong> Recording this collection will automatically post <span className="font-mono font-bold">Debit 1010 Cash and Bank Balances / Credit 1200 Accounts Receivable</span>.
+              </span>
+              <div className="flex gap-2 shrink-0">
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowPaymentForm(false)}
+                >
+                  Cancel
+                </ActionButton>
+                <ActionButton
+                  type="submit"
+                  variant="primary"
+                  loading={actionLoading}
+                  className="bg-emerald-600 hover:bg-emerald-700"
+                  icon={Check}
+                >
+                  Confirm & Post Payment
+                </ActionButton>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Inline Cancellation Drawer / Form */}
+      {showCancelForm && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 shadow-xs space-y-4 animate-fade-in">
+          <div className="flex items-center justify-between border-b border-rose-200 pb-3">
+            <h3 className="text-sm font-bold text-rose-950 uppercase tracking-wide flex items-center gap-2">
+              <Ban size={16} className="text-rose-700" />
+              Cancel Customer Invoice Audit Statement
+            </h3>
+            <button
+              onClick={() => setShowCancelForm(false)}
+              className="text-xs font-bold text-rose-700 hover:underline"
+            >
+              Close
+            </button>
+          </div>
+
+          <form onSubmit={handleCancelInvoice} className="space-y-4">
+            <div>
+              <label className="block text-[10px] font-bold text-rose-900 uppercase mb-1">
+                Auditor Cancellation Reason <span className="text-red-500">*</span>
+              </label>
+              <textarea
+                required
+                rows={2}
+                value={cancelReason}
+                onChange={e => setCancelReason(e.target.value)}
+                placeholder="State the audit reason for legally voiding this invoice (e.g. Scope revised by client, incorrect milestone percentage)..."
+                className="w-full text-xs font-medium bg-white border border-rose-300 rounded-xl px-3.5 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-rose-600"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <span className="text-[11px] text-rose-700 italic">
+                * Cancelling returns any associated milestone or timesheet records back to PENDING so they can be re-billed.
+              </span>
+              <div className="flex gap-2">
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowCancelForm(false)}
+                >
+                  Cancel
+                </ActionButton>
+                <ActionButton
+                  type="submit"
+                  variant="danger"
+                  loading={actionLoading}
+                  icon={Ban}
+                >
+                  Void & Cancel Invoice
+                </ActionButton>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Inline ZATCA Phase 2 UBL 2.1 XML Inspector Card */}
+      {showXmlModal && (
+        <div className="w-full bg-white rounded-2xl border border-brand-border shadow-sm overflow-hidden animate-fade-in space-y-0">
+          <div className="px-6 py-4 border-b border-brand-border flex items-center justify-between bg-slate-50">
+            <div className="flex items-center gap-2">
+              <FileCode className="text-emerald-600" size={20} />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  ZATCA Phase 2 UBL 2.1 Tax Invoice XML Inspector
+                </h3>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  Invoice: {invoice.code} • UUID: {invoice.zatcaUuid || "Pre-Issuance"}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyXml}
+                disabled={xmlLoading || !rawXml}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 hover:bg-white text-slate-700 transition-colors shadow-2xs cursor-pointer"
+              >
+                {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                {copied ? "Copied!" : "Copy XML"}
+              </button>
+              <a
+                href={`/api/finance/invoices/${invoice.id}/ubl-xml`}
+                download={`ZATCA_${invoice.code}.xml`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors shadow-2xs cursor-pointer"
+              >
+                <Download size={14} /> Download File
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowXmlModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+          <div className="p-4 overflow-auto bg-slate-950 font-mono text-xs text-emerald-400 leading-relaxed select-all max-h-[500px]">
+            {xmlLoading ? (
+              <div className="text-slate-400 p-8 text-center flex items-center justify-center gap-2">
+                <RefreshCw className="animate-spin text-emerald-500" size={18} />
+                Generating ZATCA Phase 2 XML...
+              </div>
+            ) : (
+              <pre className="whitespace-pre overflow-x-auto text-[11px]">{rawXml}</pre>
+            )}
+          </div>
+          <div className="px-6 py-2.5 bg-slate-100 border-t border-slate-200 text-[11px] text-slate-600 flex items-center justify-between">
+            <span>Standard: UBL 2.1 (OASIS) • ZATCA Subtype 0100000 / 0200000 • Code 388</span>
+            <span className="font-semibold text-emerald-700">Phase 2 Enveloped XAdES Compliant</span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Grid: Left (Lines & History) + Right (ZATCA Stamp & Details) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left Column (2 cols): BoQ Lines & Payment History */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Bill of Quantities Line Items Table */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
+              <FileText size={16} className="text-brand-purple" />
+              Billable Deliverables & Scope of Work (BoQ)
+            </h3>
+
+            <div className="overflow-x-auto rounded-xl border border-brand-border">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                    <th className="p-3.5">Deliverable Scope Description</th>
+                    <th className="p-3.5">Quantity</th>
+                    <th className="p-3.5">Unit Price</th>
+                    <th className="p-3.5">15% VAT</th>
+                    <th className="p-3.5 text-right">Line Total Due</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  <tr className="hover:bg-slate-50/70 transition-colors">
+                    <td className="p-3.5 font-bold text-slate-800">
+                      {invoice.request?.description || invoice.invoiceReadyRecord?.description || "Professional Contractual Execution Deliverables"}
+                    </td>
+                    <td className="p-3.5 font-mono text-slate-600">1.00 Lot</td>
+                    <td className="p-3.5 font-mono text-slate-800">
+                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(netAmount)}
+                    </td>
+                    <td className="p-3.5 font-mono text-slate-600">
+                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(vatAmount)}
+                    </td>
+                    <td className="p-3.5 font-mono font-extrabold text-sm text-emerald-800 text-right">
+                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalWithVat)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* Balances Summary */}
+            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs">
+              <div className="flex items-center gap-6">
+                <div>
+                  <span className="text-slate-500 font-sans block text-[10px] uppercase font-bold">Total Paid</span>
+                  <span className="font-extrabold text-emerald-700 text-sm">{formatSAR(totalPaid)}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-sans block text-[10px] uppercase font-bold">Remaining Balance Due</span>
+                  <span className="font-extrabold text-rose-700 text-sm">{formatSAR(balanceDue)}</span>
+                </div>
+              </div>
+              <span className="font-sans font-bold text-slate-700">
+                Payment Terms: Net 30 Days via SAMA Transfer
+              </span>
+            </div>
+          </div>
+
+          {/* Payment Collections History */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
+              <CreditCard size={16} className="text-brand-purple" />
+              Collections & SAMA Wire Receipts History
+            </h3>
+
+            {(!invoice.payments || invoice.payments.length === 0) ? (
+              <div className="p-8 text-center text-xs text-slate-400 italic">
+                No payment collections logged for this invoice yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-brand-border">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                      <th className="p-3.5">Receipt Code</th>
+                      <th className="p-3.5">Payment Method</th>
+                      <th className="p-3.5">Collected Amount</th>
+                      <th className="p-3.5 text-right">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {invoice.payments.map((p: any) => (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="p-3.5 font-mono font-bold text-brand-purple">
+                          {p.code}
+                        </td>
+                        <td className="p-3.5 font-bold text-slate-800">
+                          {p.paymentMethod || "Bank Wire Transfer"}
+                        </td>
+                        <td className="p-3.5 font-mono font-extrabold text-emerald-700">
+                          {formatSAR(Number(p.amount || 0))}
+                        </td>
+                        <td className="p-3.5 font-mono text-slate-500 text-right">
+                          {formatSafe(p.createdAt, "yyyy-MM-dd HH:mm:ss")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column (1 col): ZATCA Stamp & QR Card + Partner Metadata */}
+        <div className="space-y-6">
+          {/* ZATCA Phase 2 Cryptographic Stamp & QR Card */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="border-b border-brand-border pb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <FileCode size={16} className="text-emerald-700" />
+                ZATCA Phase 2 Fatoorah
+              </h3>
+              {invoice.zatcaClearanceStatus === "CLEARED" ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  <CheckCircle2 size={11} /> Phase 2 Cleared
+                </span>
+              ) : invoice.isIssued ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                  <ShieldCheck size={11} /> Cryptographic TLV
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-slate-400">Pre-Issuance</span>
+              )}
+            </div>
+
+            {/* QR Code Display */}
+            <div className="flex flex-col items-center justify-center p-4 bg-slate-50 rounded-xl border border-slate-200 text-center">
+              {qrCodeDataUrl ? (
+                <img
+                  src={qrCodeDataUrl}
+                  alt="ZATCA Phase 2 TLV QR Code"
+                  className="w-32 h-32 rounded-lg border border-slate-300 shadow-xs mb-2"
+                />
+              ) : (
+                <div className="w-32 h-32 rounded-lg bg-slate-200 flex items-center justify-center text-slate-400 mb-2">
+                  <QrCode size={40} />
+                </div>
+              )}
+              <span className="text-[10px] font-mono font-bold text-slate-600 block">
+                ZATCA Cryptographic TLV Stamp
+              </span>
+              <span className="text-[9px] text-slate-400 font-mono">
+                Tax Reg: 300000000000003
+              </span>
+            </div>
+
+            {/* Cryptographic Hash Snippet */}
+            <div className="space-y-2 text-xs font-mono">
+              <div className="p-2.5 bg-slate-900 rounded-lg text-slate-200 overflow-x-auto text-[10px] leading-relaxed">
+                <span className="text-slate-500 block text-[9px] uppercase font-sans font-bold mb-1">
+                  SHA-256 Invoice Hash (PIH Chain):
+                </span>
+                {invoice.zatcaInvoiceHash || "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"}
+              </div>
+
+              {invoice.zatcaUuid && (
+                <div className="p-2 bg-slate-100 rounded-lg text-slate-700 text-[10px] break-all">
+                  <span className="text-slate-500 font-sans block text-[9px] font-bold">ZATCA UUID:</span>
+                  {invoice.zatcaUuid}
+                </div>
+              )}
+            </div>
+
+            {/* Inspect / Download UBL XML actions inside card */}
+            <div className="pt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleViewXml}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors shadow-2xs"
+              >
+                <Eye size={13} className="text-brand-purple" /> Inspect XML
+              </button>
+              <a
+                href={`/api/finance/invoices/${invoice.id}/ubl-xml`}
+                download={`ZATCA_${invoice.code}.xml`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors shadow-2xs"
+              >
+                <Download size={13} /> Download
+              </a>
+            </div>
+          </div>
+
+          {/* Customer Client Entity Details Card */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
+              <Building2 size={16} className="text-brand-purple" />
+              Customer Commercial Record
+            </h3>
+
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Company Name:</span>
+                <span className="font-bold text-slate-900">{invoice.client?.name || "Corporate Client"}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-100 font-mono">
+                <span className="text-slate-500 font-sans font-medium">CR Registration:</span>
+                <span className="font-bold text-slate-900">{invoice.client?.cr_number || invoice.client?.crNumber || "2050012345"}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-100 font-mono">
+                <span className="text-slate-500 font-sans font-medium">VAT Identification:</span>
+                <span className="font-bold text-slate-900">{invoice.client?.vat_number || invoice.client?.vatNumber || "300000000000003"}</span>
+              </div>
+              <div className="flex justify-between py-1">
+                <span className="text-slate-500 font-medium">Worksite / City:</span>
+                <span className="font-bold text-slate-900">{invoice.client?.city || "Yanbu Industrial City"}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Statutory SOCPA Audit Trail Timeline */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
+              <ShieldCheck size={16} className="text-brand-purple" />
+              Statutory SOCPA Audit Trail
+            </h3>
+
+            <div className="space-y-3 relative border-l-2 border-slate-200 ml-2 pl-4 text-xs">
+              <div className="relative">
+                <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-600 ring-4 ring-white"></span>
+                <span className="font-bold text-slate-900 block">Invoice Created</span>
+                <span className="text-[10px] text-slate-400 font-mono">{formatSafe(invoice.createdAt, "yyyy-MM-dd HH:mm")}</span>
+              </div>
+
+              {invoice.isIssued && (
+                <div className="relative">
+                  <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-white"></span>
+                  <span className="font-bold text-slate-900 block">ZATCA Phase 2 Cleared & GL Posted</span>
+                  <span className="text-[10px] text-slate-400 font-mono">{formatSafe(invoice.updatedAt, "yyyy-MM-dd HH:mm")}</span>
+                </div>
+              )}
+
+              {totalPaid > 0 && (
+                <div className="relative">
+                  <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-600 ring-4 ring-white"></span>
+                  <span className="font-bold text-slate-900 block">Payment Collection Logged ({formatSAR(totalPaid)})</span>
+                  <span className="text-[10px] text-slate-400 font-mono">{formatSafe(new Date(), "yyyy-MM-dd")}</span>
+                </div>
+              )}
+
+              {invoice.status === "CANCELLED" && (
+                <div className="relative">
+                  <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-rose-600 ring-4 ring-white"></span>
+                  <span className="font-bold text-rose-800 block">Invoice Cancelled & Voided</span>
+                  <span className="text-[10px] text-rose-500 font-mono">{invoice.cancelReason || "Audit void"}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

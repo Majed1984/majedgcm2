@@ -1,0 +1,304 @@
+import express from "express";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, InvoiceRequestUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
+
+const router = express.Router();
+
+  router.get("/", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const items = await prisma.invoiceRequest.findMany({
+      include: { project: { include: { contract: { include: { client: true } } } } },
+      orderBy: { createdAt: 'desc' }
+    });
+    res.json(maskEntity(items, role));
+  });
+
+
+  router.put("/:id", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    
+    const validation = InvoiceRequestUpdateSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({ error: "Invalid fields", details: validation.error.issues });
+    }
+
+    try {
+      const current = await prisma.invoiceRequest.findUnique({ where: { id: req.params.id } });
+      if (!current) return res.status(404).json({ error: "Not found" });
+      
+      if (validation.data.status && !checkTransition("InvoiceRequest", current.status, validation.data.status)) {
+        return res.status(400).json({ error: "Invalid status transition" });
+      }
+
+      if (validation.data.status === "APPROVED") {
+        if (!hasPermission(role, "finance", "approve")) {
+          return res.status(403).json({ error: "Access denied: Insufficient permissions to approve invoice request." });
+        }
+        // Unconditional SOD check (including executives)
+        const firstAudit = await prisma.auditLog.findFirst({
+          where: { entity: "InvoiceRequest", entityId: current.id, action: { in: ["create", "CREATE"] } },
+          orderBy: { createdAt: "asc" }
+        });
+        if (firstAudit && isSameActor(firstAudit.details, user, role)) {
+          return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own billing request." });
+        }
+      }
+
+      const result = await withSerializableTransaction(async (tx) => {
+        const ir = await tx.invoiceRequest.update({
+          where: { id: req.params.id },
+          data: validation.data
+        });
+
+        if (validation.data.status === "APPROVED") {
+          const existingReady = await tx.invoiceReadyRecord.findFirst({
+            where: {
+              OR: [
+                { source_key: current.id },
+                { source_key: current.code }
+              ]
+            }
+          });
+          if (!existingReady) {
+            const project = current.projectId ? await tx.project.findUnique({
+              where: { id: current.projectId },
+              include: { contract: true }
+            }) : null;
+
+            const clientId = project?.clientId || project?.contract?.clientId || null;
+            const contractId = project?.contractId || null;
+            const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
+            const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
+            const vatRate = 0.15;
+            const vatAmount = Math.round(((baseAmount * vatRate) + Number.EPSILON) * 100) / 100;
+            const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
+
+            await tx.invoiceReadyRecord.create({
+              data: {
+                code: irCode,
+                project_id: current.projectId,
+                projectId: current.projectId,
+                contract_id: contractId,
+                contractId: contractId,
+                client_id: clientId,
+                clientId: clientId,
+                amount: baseAmount,
+                billing_amount: baseAmount,
+                total_billable_amount: baseAmount,
+                total_billing: baseAmount,
+                vatAmount,
+                totalAmount,
+                status: "READY",
+                source_module: "PROJECT",
+                sourceModule: "projects",
+                source_type: "BILLING_REQUEST",
+                sourceType: "milestone_completed",
+                source_key: current.id,
+                description: current.description || `Billing Approval for ${current.code}`
+              }
+            });
+          }
+        }
+        return ir;
+      });
+      
+      await logAudit(
+        "UPDATE",
+        "InvoiceRequest",
+        result.id,
+        `Updated Invoice Request ${result.code}`,
+        user || role
+      );
+      
+      res.json(maskEntity(result, role));
+    } catch(e: any) {
+      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      res.status(500).json({ error: "Failed to update IR" });
+    }
+  });
+
+  router.post("/", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "projects", "edit") && !hasPermission(role, "finance", "create") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const { projectId, milestoneId, stageId, requestType, amount, description, progressPercent, quantity } = req.body;
+      if (!projectId) {
+        return res.status(400).json({ error: "projectId is required" });
+      }
+
+      const project = await prisma.project.findUnique({ where: { id: projectId } });
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+
+      const rawAmount = parseFloat(amount);
+      if (isNaN(rawAmount) || rawAmount <= 0) {
+        return res.status(400).json({ error: "Valid positive amount is required" });
+      }
+      const parsedAmount = Math.round(((rawAmount) + Number.EPSILON) * 100) / 100;
+
+      if (progressPercent !== undefined && progressPercent !== null) {
+        const pp = parseFloat(progressPercent);
+        if (isNaN(pp) || pp < 0 || pp > 100) {
+          return res.status(400).json({ error: "progressPercent must be between 0 and 100" });
+        }
+      }
+
+      if (milestoneId) {
+        const ms = await prisma.milestone.findFirst({ where: { id: milestoneId, projectId } });
+        if (!ms) return res.status(400).json({ error: "Milestone does not belong to the specified project" });
+      }
+
+      if (stageId) {
+        const stg = await prisma.stage.findFirst({ where: { id: stageId, milestone: { projectId } } });
+        if (!stg) return res.status(400).json({ error: "Stage does not belong to the specified project" });
+      }
+
+      const generatedCode = await generateCode("BREQ", "BillingRequest");
+      const irCode = req.body.code || generatedCode;
+      const ir = await prisma.invoiceRequest.create({
+        data: {
+          code: irCode,
+          projectId,
+          milestoneId: milestoneId || null,
+          stageId: stageId || null,
+          requestType: requestType || "PROGRESS",
+          amount: parsedAmount,
+          description: description || "Progress Billing Request",
+          progressPercent: progressPercent !== undefined && progressPercent !== null ? parseFloat(progressPercent) : null,
+          quantity: quantity ? parseFloat(quantity) : null,
+          status: "PENDING"
+        }
+      });
+
+      await logAudit(
+        "create",
+        "InvoiceRequest",
+        ir.id,
+        `Created Invoice Request ${ir.code} for SAR ${ir.amount}`,
+        user || role
+      );
+
+      res.status(201).json(maskEntity(ir, role));
+    } catch (e: any) {
+      console.error("Failed to create invoice request:", e);
+      res.status(500).json({ error: "Failed to create invoice request" });
+    }
+  });
+
+  router.post("/:id/approve", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: Role cannot approve billing requests." });
+    }
+    try {
+      const current = await prisma.invoiceRequest.findUnique({
+        where: { id: req.params.id },
+        include: { project: true }
+      });
+      if (!current) return res.status(404).json({ error: "Invoice request not found" });
+
+      if (current.status === "APPROVED") {
+        const existingReady = await prisma.invoiceReadyRecord.findFirst({
+          where: { source_key: current.id }
+        });
+        return res.json({ invoiceRequest: current, invoiceReadyRecord: existingReady, idempotent: true });
+      }
+
+      if (current.status !== "PENDING") {
+        return res.status(400).json({ error: `Cannot approve invoice request in status '${current.status}'.` });
+      }
+
+      // Unconditional SOD check: Creator cannot approve own request (even if executive)
+      const firstAudit = await prisma.auditLog.findFirst({
+        where: { entity: "InvoiceRequest", entityId: current.id, action: { in: ["create", "CREATE"] } },
+        orderBy: { createdAt: "asc" }
+      });
+      if (firstAudit && isSameActor(firstAudit.details, user, role)) {
+        return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own billing request." });
+      }
+
+      const { updated, readyRecord, idempotent } = await withSerializableTransaction(async (tx) => {
+        const claim = await tx.invoiceRequest.updateMany({
+          where: { id: req.params.id, status: "PENDING" },
+          data: { status: "APPROVED" }
+        });
+
+        if (claim.count === 0) {
+          const alreadyApproved = await tx.invoiceRequest.findUnique({ where: { id: req.params.id } });
+          const existingReady = await tx.invoiceReadyRecord.findFirst({ where: { source_key: current.id } });
+          return { updated: alreadyApproved, readyRecord: existingReady, idempotent: true };
+        }
+
+        const updatedIr = await tx.invoiceRequest.findUnique({ where: { id: req.params.id } });
+
+        // Generate InvoiceReadyRecord
+        const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
+        const project = current.projectId ? await tx.project.findUnique({
+          where: { id: current.projectId },
+          include: { contract: true }
+        }) : null;
+        const clientId = project?.clientId || project?.contract?.clientId || null;
+        const contractId = project?.contractId || null;
+        const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
+        const vatRate = 0.15;
+        const vatAmount = Math.round(((baseAmount * vatRate) + Number.EPSILON) * 100) / 100;
+        const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
+
+        const newReadyRecord = await tx.invoiceReadyRecord.create({
+          data: {
+            code: irCode,
+            project_id: current.projectId,
+            projectId: current.projectId,
+            contract_id: contractId,
+            contractId: contractId,
+            client_id: clientId,
+            clientId: clientId,
+            amount: baseAmount,
+            billing_amount: baseAmount,
+            total_billable_amount: baseAmount,
+            total_billing: baseAmount,
+            vatAmount,
+            totalAmount,
+            status: "READY",
+            source_module: "PROJECT",
+            sourceModule: "projects",
+            source_type: "BILLING_REQUEST",
+            sourceType: "milestone_completed",
+            source_key: current.id,
+            description: current.description || `Billing Approval for ${current.code}`
+          }
+        });
+
+        await logAudit(
+          "approve",
+          "InvoiceRequest",
+          current.id,
+          `Approved Invoice Request ${current.code}. Generated Invoice Ready ${newReadyRecord.code}.`,
+          user || role,
+          tx
+        );
+
+        return { updated: updatedIr, readyRecord: newReadyRecord, idempotent: false };
+      });
+
+      res.json({ invoiceRequest: updated, invoiceReadyRecord: readyRecord, ...(idempotent ? { idempotent: true } : {}) });
+    } catch (e: any) {
+      console.error("Failed to approve billing request:", e);
+      res.status(500).json({ error: "Failed to approve billing request" });
+    }
+  });
+
+export default router;

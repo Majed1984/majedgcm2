@@ -1,11 +1,97 @@
-<div align="center">
+# GCM Smart ERP3 — Enterprise Platform Master Documentation
+**Organization**: Gulf Contracting & Manpower Co. (AMOAGC)  
+**Location**: Yanbu Industrial City, Al Madinah Province, Kingdom of Saudi Arabia  
+**Version**: 3.0.0 (Production Release)  
+**Target Infrastructure**: Google Cloud Run (Dammam, Saudi Arabia • `me-central2`)  
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+---
 
-  <h1>Built with AI Studio</h2>
+## 1. Executive Summary & Core Concept
+GCM Smart ERP3 is a workflow-first enterprise platform designed specifically for industrial general contracting, certified manpower supply, heavy machinery leasing, and material supply operations in Saudi Arabia (with deep specialization in Royal Commission for Jubail & Yanbu and Saudi Aramco industrial frameworks).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+---
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## 2. Standardized 12-Module Value Chain
+Every module is built on unified Tier-1 enterprise standards (`SAR` currency, 3-section forms, full-width responsive layouts, zero modal popups, persistent horizontal workflow steppers, and role-based data masking):
 
-</div>
+1. **CRM, Clients & Vendors**: Commercial partner directory, CR/VAT duplicate validation, and 5-step commercial pipeline.
+2. **Commercial Enquiries & RFQs**: Industrial city selectors, AI pre-sales estimations, and 6-step qualification stepper.
+3. **Proposals & Quotations**: 7-step commercial pipeline, BoQ line items, 15% VAT, gross margin engine, and contract conversion gates.
+4. **Commercial Contracts & Scope Routing**: Bilateral execution, Yanbu 40/25/20/15 auto-partitioning matrix (Civil 40%, Manpower 25%, Fleet 20%, Materials 15%), and direct downstream operational dispatch links.
+5. **Project Control & Execution WBS**: 6-step project execution stepper, milestone weight checks (100% total), `StageCostLineItem` tracking, and S-Curve physical progress monitoring.
+6. **Manpower & Labour Logistics**: Candidate matching matrix, site muster sheets, biometric adjustments, 3-section WPS banking forms, and role salary masking.
+7. **Heavy Fleet & Machinery Logistics**: Equipment registry, mobilization (Internal Project vs Rental), running hours logs, and preventive maintenance work orders.
+8. **Supply Chain & Procurement**: 5-step PO stepper, warehouse GRN intake, and SOCPA 3-Way Match AP reconciliation (`0% Price / 5% Qty`) with automated GL posting (Dr 5010 / Cr 2010).
+9. **Materials & Warehouse Inventory**: Master SKU cataloguing, inbound receipt manifest with projected balance preview, outbound project dispatch with overdraft prevention, and append-only movement ledger.
+10. **Payroll, WPS SIF & Compensation**: Timesheet compilation, executive DOA approval, individual worker PDF payslips, and Saudi MHRSD / SAMA WPS SIF terminal with SCR/SDR record validation.
+11. **Finance, Invoicing & ZATCA Phase 2**: 5-bucket AR aging breakdown, unbilled ready queue, ZATCA Phase 2 Cryptographic Stamp and TLV Base64 QR code preview, inline payment collection drawer with GL posting (Dr 1010 / Cr 1110), double-entry JV engine, and Box 1–14 VAT return calculator.
+12. **Governance, Documents & Admin**: Anti-orphan document linking, 6-domain BI reporting with PDF/XLSX export, 12-role RBAC directory, sequence numbering engines, ZATCA EGS telemetry with CSID countdown timers, append-only SOCPA statutory audit trail, and grounded ERP AI Copilot.
+
+---
+
+## 3. Saudi Statutory Compliance
+- **ZATCA Fatoorah Phase 2**: Standard B2B & Simplified B2C tax invoices, SHA-256 cryptographic hashes, UUIDs, ECDSA digital signatures, and live TLV Base64 QR codes.
+- **MHRSD Wage Protection System (WPS)**: Compliant pipe-delimited SIF bank transfer files (SCR/SDR records) with automated IBAN routing detection for Saudi banks (Riyad Bank, Al Rajhi, SNB, Alinma, SABB).
+- **SOCPA Audit Trail**: Append-only event history logging all financial mutations, approvals, and GL double-entry postings.
+
+---
+
+## 4. Bilingual Localization (Arabic & English)
+- **RTL & Typography**: Document-level `dir="rtl"` with Cairo Google Font typography.
+- **Dynamic Translation**: 569-term dictionary translating breadcrumbs, workflow steppers, status badges, pagination footers, and dashboard telemetry.
+
+---
+
+## 5. CLI & Operational Commands
+```bash
+# Development Server
+npm run dev
+
+# TypeScript Linting & Static Analysis (0 Errors)
+npm run lint
+
+# Automated Test Suite (11 Suites, 105 Tests)
+npm test
+
+# Dedicated Contracts & Scope Routing Test Suite
+npm run test:contracts
+
+# Database Schema & Model Sync Verification
+npm run verify-db
+
+# Automated Pipeline Smoke Test (5 Stages)
+npm run smoke-test
+
+# Pre-Flight Production Readiness Check
+npm run production-check
+
+# Database Backup (PostgreSQL SQL Dump / SQLite)
+npm run backup-db
+
+# Production Build (Vite & ESBuild)
+npm run build
+```
+
+---
+
+## 6. Backup, Recovery & Disaster Resilience
+
+### Creating a Database Backup
+```bash
+npm run backup-db
+```
+- **Output Location**: Backups are saved in the project's `backups/` directory with a timestamped filename:
+  `backups/gcm-erp-backup-YYYY-MM-DD-HHmmss.sql` (PostgreSQL) or `.db` (Dev SQLite).
+- **PostgreSQL (Production)**: Uses `pg_dump` with `--clean --if-exists --no-owner --no-privileges` to generate self-contained, idempotent SQL dumps.
+
+### Restoring from a PostgreSQL Backup
+```bash
+# Using connection string directly
+psql "$DATABASE_URL" -f backups/gcm-erp-backup-YYYY-MM-DD-HHmmss.sql
+
+# Or targeting host and database
+psql -h <db_host> -U <db_user> -d <database_name> -f backups/gcm-erp-backup-YYYY-MM-DD-HHmmss.sql
+```
+
+### Automated Cloud Scheduling (GCP / Cloud Run)
+Configure Google Cloud Scheduler triggering a Cloud Run Job or Cloud Function that executes `npm run backup-db` and uploads the resulting dump to a regional Google Cloud Storage (GCS) cold-line bucket in Dammam (`me-central2`).

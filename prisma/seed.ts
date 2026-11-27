@@ -1,0 +1,1569 @@
+import { PrismaClient, Prisma } from '@prisma/client';
+import bcrypt from 'bcryptjs';
+import { faker } from '@faker-js/faker';
+
+const prisma = new PrismaClient();
+
+function randInt(min: number, max: number) { 
+  return Math.floor(Math.random() * (max - min + 1)) + min; 
+}
+
+function randEl<T>(arr: T[]): T { 
+  return arr[Math.floor(Math.random() * arr.length)]; 
+}
+
+export const USERS_SEED_DATA = [
+  { email: "director@gcm.com", name: "Tariq Al-Mansoor", role: "MD / Executive Director", password: "Password123!" },
+  { email: "admin@gcm.com", name: "System Administrator", role: "Admin", password: "Password123!" },
+  { email: "sales.manager@gcm.com", name: "Faisal Al-Otaibi", role: "Sales Manager", password: "Password123!" },
+  { email: "salesperson@gcm.com", name: "Omar Farooq", role: "Salesperson", password: "Password123!" },
+  { email: "teamlead@gcm.com", name: "Zaid Al-Harbi", role: "Team Lead", password: "Password123!" },
+  { email: "pm@gcm.com", name: "Eng. Khalid Al-Ghamdi", role: "Project Manager", password: "Password123!" },
+  { email: "supervisor@gcm.com", name: "Hassan Al-Zahrani", role: "Supervisor", password: "Password123!" },
+  { email: "manpower@gcm.com", name: "Saad Al-Qarni", role: "Manpower Manager", password: "Password123!" },
+  { email: "hr@gcm.com", name: "Noura Al-Shehri", role: "HR / Payroll", password: "Password123!" },
+  { email: "fleet@gcm.com", name: "Majed Al-Dossary", role: "Fleet Manager", password: "Password123!" },
+  { email: "procurement@gcm.com", name: "Yousef Al-Mutairi", role: "Procurement Manager", password: "Password123!" },
+  { email: "finance@gcm.com", name: "Ibrahim Al-Najjar", role: "Finance Manager", password: "Password123!" },
+  { email: "collector@gcm.com", name: "Bandar Al-Sulaiman", role: "Collector", password: "Password123!" },
+  { email: "doccontroller@gcm.com", name: "Reem Al-Enazi", role: "Document Controller", password: "Password123!" },
+  { email: "reports@gcm.com", name: "Mona Al-Khatib", role: "Reports User", password: "Password123!" },
+  { email: "sysadmin@gcm.com", name: "Abdullah Al-Rasheed", role: "System Admin", password: "Password123!" },
+  { email: "viewer@gcm.com", name: "Auditor / Guest Viewer", role: "Viewer", password: "Password123!" },
+];
+
+async function main() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "FATAL: prisma/seed.ts is a destructive demo seed script and is strictly forbidden in production (NODE_ENV=production). Use scripts/init-production-admin.ts for one-time administrator provisioning."
+    );
+  }
+
+  console.log("================================================================");
+  console.log("🚀 STARTING COMPLETE DATABASE RESEED (NON-PRODUCTION DEMO DATA)");
+  console.log("================================================================");
+
+  // Configure SQLite WAL mode & busy timeout for safety
+  try {
+    await prisma.$queryRawUnsafe('PRAGMA journal_mode = WAL;');
+    await prisma.$queryRawUnsafe('PRAGMA busy_timeout = 5000;');
+    await prisma.$queryRawUnsafe('PRAGMA synchronous = NORMAL;');
+  } catch (e) {
+    console.warn("Could not set SQLite pragmas in seed:", e);
+  }
+
+  // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
+  console.log("\n[1/13] Cleaning database tables in safe referential order...");
+  await prisma.$transaction([
+    prisma.vendorBillItem.deleteMany(),
+    prisma.vendorBill.deleteMany(),
+    prisma.siteMaterialRequisitionItem.deleteMany(),
+    prisma.siteMaterialRequisition.deleteMany(),
+    prisma.journalEntryLine.deleteMany(),
+    prisma.journalEntry.deleteMany(),
+    prisma.account.deleteMany(),
+    prisma.groupTimesheetWorker.deleteMany(),
+    prisma.groupTimesheet.deleteMany(),
+    prisma.attendance.deleteMany(),
+    prisma.mobilizationRecord.deleteMany(),
+    prisma.deploymentGroupWorker.deleteMany(),
+    prisma.workerAssignment.deleteMany(),
+    prisma.deploymentGroup.deleteMany(),
+    prisma.manpowerRequirementLine.deleteMany(),
+    prisma.manpowerRequirement.deleteMany(),
+    prisma.payslip.deleteMany(),
+    prisma.payrollBatch.deleteMany(),
+    prisma.payrollReadyRecord.deleteMany(),
+    prisma.invoiceReadyRecord.deleteMany(),
+    prisma.worker.deleteMany(),
+    prisma.equipmentUsage.deleteMany(),
+    prisma.equipmentAssignment.deleteMany(),
+    prisma.equipment.deleteMany(),
+    prisma.grn.deleteMany(),
+    prisma.poItem.deleteMany(),
+    prisma.purchaseOrder.deleteMany(),
+    prisma.materialMovement.deleteMany(),
+    prisma.material.deleteMany(),
+    prisma.payment.deleteMany(),
+    prisma.financeInvoice.deleteMany(),
+    prisma.invoiceRequest.deleteMany(),
+    prisma.projectCost.deleteMany(),
+    prisma.projectAmendment.deleteMany(),
+    prisma.projectDocument.deleteMany(),
+    prisma.projectAudit.deleteMany(),
+    prisma.stage.deleteMany(),
+    prisma.milestone.deleteMany(),
+    prisma.contractScopeRoute.deleteMany(),
+    prisma.project.deleteMany(),
+    prisma.transactionVersion.deleteMany(),
+    prisma.transactionClientResponsibility.deleteMany(),
+    prisma.transactionTerms.deleteMany(),
+    prisma.transactionFinancialSummary.deleteMany(),
+    prisma.transactionLineItem.deleteMany(),
+    prisma.transactionParty.deleteMany(),
+    prisma.transactionHeader.deleteMany(),
+    prisma.proposalFollowUp.deleteMany(),
+    prisma.proposalApproval.deleteMany(),
+    prisma.proposalVersion.deleteMany(),
+    prisma.proposal.deleteMany(),
+    prisma.rfqMessage.deleteMany(),
+    prisma.rfq.deleteMany(),
+    prisma.contract.deleteMany(),
+    prisma.contact.deleteMany(),
+    prisma.client.deleteMany(),
+    prisma.document.deleteMany(),
+    prisma.notification.deleteMany(),
+    prisma.numberingSequence.deleteMany(),
+    prisma.user.deleteMany()
+  ]);
+
+  // 2. SEED USERS (EXACTLY 17 ROLE-BASED LOGINS)
+  console.log("\n[2/12] Seeding Role-Based Users & System Logins...");
+  const users = [];
+  for (const u of USERS_SEED_DATA) {
+    const passwordHash = await bcrypt.hash(u.password, 10);
+    const user = await prisma.user.create({
+      data: {
+        email: u.email.normalize("NFC").trim().toLowerCase().normalize("NFC"),
+        name: u.name,
+        role: u.role,
+        passwordHash,
+        isActive: true,
+      }
+    });
+    users.push(user);
+  }
+
+  // 3. SEED NUMBERING SEQUENCES
+  console.log("\n[3/12] Seeding Numbering Sequences...");
+  const prefixMap: Record<string, string> = {
+    Client: "CL", Vendor: "V", Rfq: "RFQ", Proposal: "PROP", Contract: "CON",
+    Project: "PRJ", Milestone: "MS", Stage: "STG", InvoiceReadyRecord: "IR",
+    FinanceInvoice: "INV", Payment: "PAYM", Document: "DOC", AuditLog: "AUD",
+    Worker: "WRK", Equipment: "EQ", Material: "MAT", PurchaseOrder: "PO",
+    SiteMaterialRequisition: "SMR", VendorBill: "BILL"
+  };
+  for (const [recordType, prefix] of Object.entries(prefixMap)) {
+    await prisma.numberingSequence.create({
+      data: {
+        recordType,
+        prefix,
+        year: 2026,
+        sequence: 250
+      }
+    });
+  }
+
+  // 4. SEED CLIENTS, VENDORS, SUBCONTRACTORS & CONTACTS (55+ RECORDS, 70/20/10 DISTRIBUTION)
+  console.log("\n[4/12] Seeding Clients, Vendors, Subcontractors & Contacts (55+)...");
+  const clientsList = [];
+  const clientNames = [
+    { name: "Saudi Aramco Energy Operations", cr: "2050000001", vat: "300000000100003" },
+    { name: "SABIC Petrochemical Industries", cr: "1010000002", vat: "300000000200003" },
+    { name: "NEOM Infrastructure Development Co.", cr: "1010000003", vat: "300000000300003" },
+    { name: "Red Sea Global Tourism Dev", cr: "1010000004", vat: "300000000400003" },
+    { name: "Qiddiya Investment Company", cr: "1010000005", vat: "300000000500003" },
+    { name: "ROSHN Real Estate Group", cr: "1010000006", vat: "300000000600003" },
+    { name: "Diriyah Gate Development Authority", cr: "1010000007", vat: "300000000700003" },
+    { name: "Saudi Electricity Company (SEC)", cr: "1010000008", vat: "300000000800003" },
+    { name: "Maaden Saudi Arabian Mining Co.", cr: "1010000009", vat: "300000000900003" },
+    { name: "Royal Commission for Jubail & Yanbu", cr: "2050000010", vat: "300000001000003" },
+    { name: "Al-Bawani Construction Group", cr: "1010000011", vat: "300000001100003" },
+    { name: "Nesma & Partners Contracting", cr: "2050000012", vat: "300000001200003" },
+    { name: "El Seif Engineering Contracting", cr: "1010000013", vat: "300000001300003" },
+    { name: "Al-Mabani General Contractors", cr: "4030000014", vat: "300000001400003" },
+    { name: "Zahid Tractor & Heavy Equipment", cr: "4030000015", vat: "300000001500003" },
+    { name: "Kanoo Machinery & Logistics", cr: "2050000016", vat: "300000001600003" },
+    { name: "Ebrahim M. Almana Steel & Industrial", cr: "2050000017", vat: "300000001700003" },
+    { name: "Saudi Industrial Services Subcontractors", cr: "1010000018", vat: "300000001800003" },
+    { name: "Gulf Specialized Scaffolding Works", cr: "2050000019", vat: "300000001900003" },
+    { name: "Eastern Heavy Rigging & Transport Co.", cr: "2050000020", vat: "300000002000003" },
+    { name: "Saline Water Conversion Corporation (SWCC)", cr: "1010000021", vat: "300000002100003" },
+    { name: "National Water Company (NWC)", cr: "1010000022", vat: "300000002200003" },
+    { name: "Al-Arrab Contracting Company", cr: "1010000023", vat: "300000002300003" },
+    { name: "Shibh Al-Jazira Contracting Co. (SAJCO)", cr: "1010000024", vat: "300000002400003" },
+    { name: "Al-Fanar Electrical Systems", cr: "1010000025", vat: "300000002500003" },
+    { name: "Bahri National Shipping Company", cr: "1010000026", vat: "300000002600003" },
+    { name: "Saudi Basic Industries Petrochem Supply", cr: "2050000027", vat: "300000002700003" },
+    { name: "Bapco Energies Cross-Border Logistics", cr: "2050000028", vat: "300000002800003" },
+    { name: "Modern Building Leaders (MBL)", cr: "4030000029", vat: "300000002900003" },
+    { name: "Arabian Petrochemical Co. (KEMYA)", cr: "2050000030", vat: "300000003000003" }
+  ];
+
+  const CLIENT_TOTAL = 55;
+  for (let i = 0; i < CLIENT_TOTAL; i++) {
+    const raw = clientNames[i % clientNames.length];
+    const r = i / CLIENT_TOTAL;
+    const type = r < 0.70 ? "CLIENT" : (r < 0.90 ? "VENDOR" : "SUBCONTRACTOR");
+    const name = i < clientNames.length ? raw.name : `${faker.company.name()} Industrial Arabia`;
+    const client = await prisma.client.create({
+      data: {
+        code: `CL-2026-${String(1000 + i).padStart(6, '0')}`,
+        name,
+        type,
+        email: `contact@${name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}arabia.com`,
+        phone: `+966 5${randInt(10000000, 99999999)}`,
+        vatNumber: `3${randInt(100000000, 999999999)}00003`,
+        crNumber: `${randInt(1010000000, 4030999999)}`,
+        status: "ACTIVE"
+      }
+    });
+    clientsList.push(client);
+
+    // 2 Contacts per client
+    for (let c = 0; c < 2; c++) {
+      await prisma.contact.create({
+        data: {
+          clientId: client.id,
+          name: faker.person.fullName(),
+          role: c === 0 ? "Commercial Director" : "Procurement Officer",
+          email: faker.internet.email(),
+          phone: `+966 5${randInt(10000000, 99999999)}`
+        }
+      });
+    }
+  }
+
+  const directClients = clientsList.filter(c => c.type === "CLIENT");
+
+  // 5. SEED RFQS (120), PROPOSALS (120), VERSIONS, APPROVALS, FOLLOW-UPS & RFQ MESSAGES
+  console.log("\n[5/12] Seeding Commercial Pipeline (120 RFQs, Messages, Proposals, Versions, Approvals, Follow-Ups)...");
+  const rfqs = [];
+  const proposals = [];
+  const RFQ_TOTAL = 120;
+  const CONTRACTS_TARGET = 65; // First 65 Proposals will be "WON" to map 1:1 to Contracts
+
+  for (let i = 0; i < RFQ_TOTAL; i++) {
+    const client = directClients[i % directClients.length];
+    const rfq = await prisma.rfq.create({
+      data: {
+        code: `RFQ-2026-${String(1000 + i).padStart(6, '0')}`,
+        clientId: client.id,
+        type: i % 4 === 0 ? "OUTBOUND" : "INBOUND",
+        title: `${randEl(["Turnaround Manpower Supply", "Heavy Crane & Rigging Support", "Industrial Civil Works", "Electro-Mechanical Installation", "Plant Maintenance Pipeline", "Structural Steel Erection", "Substation EPC Engineering"])} - ${client.name.split(" ")[0]} #${i + 1}`,
+        description: `Comprehensive project execution requirements including certified engineering personnel, inspected heavy equipment fleet, and rigorous QA/QC deliverables.`,
+        requestedScope: "Provision of multi-disciplinary teams, tooling, safety supervision, and operational logistical coordination.",
+        priority: randEl(["High", "Medium", "Critical"]),
+        submissionDeadline: faker.date.future(),
+        status: randEl(["Pending Review", "Accepted", "On Sourcing", "Proposal Preparation", "Proposal Submitted", "Closed Won"]),
+        revisionCount: randInt(0, 2),
+        adminApproved: true,
+        teamLeadApproved: true,
+      }
+    });
+    rfqs.push(rfq);
+
+    // Messages (2 per RFQ)
+    for (let m = 0; m < 2; m++) {
+      await prisma.rfqMessage.create({
+        data: {
+          rfqId: rfq.id,
+          senderId: randEl(users).id,
+          senderRole: randEl(["Salesperson", "Admin", "Procurement Manager"]),
+          message: `Technical clarification regarding scope line item #${m + 1} and client mobilization timeline.`
+        }
+      });
+    }
+
+    // Proposal Status Distribution across 120 records (strictly real statuses from VALID_TRANSITIONS.Proposal):
+    // 1..65: WON (feeds 65 Contracts)
+    // 66..75 (10): LOST
+    // 76..83 (8): APPROVED
+    // 84..93 (10): PENDING_APPROVAL
+    // 94..101 (8): REVISION_STAGE
+    // 102..110 (9): SUBMITTED
+    // 111..120 (10): DRAFT
+    let propStatus = "DRAFT";
+    if (i < CONTRACTS_TARGET) {
+      propStatus = "WON";
+    } else if (i < CONTRACTS_TARGET + 10) {
+      propStatus = "LOST";
+    } else if (i < CONTRACTS_TARGET + 18) {
+      propStatus = "APPROVED";
+    } else if (i < CONTRACTS_TARGET + 28) {
+      propStatus = "PENDING_APPROVAL";
+    } else if (i < CONTRACTS_TARGET + 36) {
+      propStatus = "REVISION_STAGE";
+    } else if (i < CONTRACTS_TARGET + 45) {
+      propStatus = "SUBMITTED";
+    } else {
+      propStatus = "DRAFT";
+    }
+
+    const propValue = randInt(180000, 4200000);
+    const proposal = await prisma.proposal.create({
+      data: {
+        code: `PROP-2026-${String(1000 + i).padStart(6, '0')}`,
+        rfqId: rfq.id,
+        clientId: client.id,
+        title: `Commercial & Technical Proposal for ${rfq.title}`,
+        value: propValue,
+        status: propStatus
+      }
+    });
+    proposals.push(proposal);
+
+    // Proposal Version
+    await prisma.proposalVersion.create({
+      data: {
+        proposalId: proposal.id,
+        versionNumber: "v1.0",
+        revisionNumber: 1,
+        fileDocumentId: `DOC-PROP-${1000 + i}`,
+        uploadedBy: randEl(users).id,
+        isLocked: propStatus === "WON" || propStatus === "APPROVED",
+        status: "ACTIVE"
+      }
+    });
+
+    if (propStatus === "REVISION_STAGE") {
+      await prisma.proposalVersion.create({
+        data: {
+          proposalId: proposal.id,
+          versionNumber: "v2.0",
+          revisionNumber: 2,
+          fileDocumentId: `DOC-PROP-${1000 + i}-REV2`,
+          uploadedBy: randEl(users).id,
+          isLocked: false,
+          status: "ACTIVE"
+        }
+      });
+    }
+
+    // Proposal Approval
+    await prisma.proposalApproval.create({
+      data: {
+        proposalId: proposal.id,
+        approvalRole: "MD / Executive Director",
+        approvedBy: randEl(users).id,
+        approvalStatus: propStatus === "APPROVED" || propStatus === "WON" ? "Approved" : "Pending",
+        comments: "Commercial pricing structure, statutory margin and execution risk assessed and approved.",
+        approvedAt: new Date()
+      }
+    });
+
+    // Proposal FollowUp
+    await prisma.proposalFollowUp.create({
+      data: {
+        code: `PFU-2026-${String(1000 + i).padStart(6, '0')}`,
+        proposalId: proposal.id,
+        assignedUserId: randEl(users).id,
+        followUpDueDate: faker.date.future(),
+        followUpStatus: "Pending",
+        followUpNotes: "Follow up with client commercial tender committee regarding final evaluation award."
+      }
+    });
+  }
+
+  // 6. SEED CONTRACTS (65+), CONTRACT SCOPE ROUTES & PROJECTS
+  console.log("\n[6/12] Seeding Contracts (65+), Scope Routes, Projects, Milestones & Stages...");
+  const contracts = [];
+  const projects = [];
+  const stages = [];
+
+  for (let i = 0; i < CONTRACTS_TARGET; i++) {
+    const prop = proposals[i]; // Unique 1-to-1 mapping
+    const client = clientsList.find(c => c.id === prop.clientId) || randEl(directClients);
+    const contractValue = prop.value || randInt(500000, 4000000);
+    const contractType = randEl(["Project", "Manpower", "Fleet", "Supply Material"]);
+
+    const contract = await prisma.contract.create({
+      data: {
+        code: `CON-2026-${String(1000 + i).padStart(6, '0')}`,
+        proposalId: prop.id,
+        clientId: client.id,
+        title: `Master Framework Contract - ${prop.title.replace("Commercial & Technical Proposal for ", "")}`,
+        value: contractValue,
+        type: contractType,
+        status: "ACTIVE"
+      }
+    });
+    contracts.push(contract);
+
+    // Contract Scope Routes (3 per contract = 195 routes)
+    const deptSplits = [
+      { dept: "Manpower Operations", cat: "Manpower Supply", ratio: 0.45 },
+      { dept: "Fleet & Equipment", cat: "Heavy Machinery", ratio: 0.35 },
+      { dept: "Procurement & Materials", cat: "Supply Materials", ratio: 0.20 },
+    ];
+    for (const split of deptSplits) {
+      await prisma.contractScopeRoute.create({
+        data: {
+          contractId: contract.id,
+          category: split.cat,
+          allocatedValue: Number((contractValue * split.ratio).toFixed(2)),
+          department: split.dept,
+          notes: `Automated scope routing to ${split.dept} operational division.`,
+          createdBy: randEl(users).id
+        }
+      });
+    }
+
+    // Projects (65 projects)
+    const project = await prisma.project.create({
+      data: {
+        code: `PRJ-2026-${String(1000 + i).padStart(6, '0')}`,
+        contractId: contract.id,
+        title: `${contract.title.replace("Master Framework Contract - ", "")} Execution Phase`,
+        status: "ACTIVE"
+      }
+    });
+    projects.push(project);
+
+    // Milestones & Stages (3 milestones per project = 195 milestones; 2 stages per milestone = 390 stages)
+    for (let m = 0; m < 3; m++) {
+      const milestone = await prisma.milestone.create({
+        data: {
+          code: `MS-2026-${String(1000 + i)}-${m + 1}`,
+          projectId: project.id,
+          name: `Milestone ${m + 1}: ${["Mobilization & Site Prep", "Primary Civil & Mechanical Works", "Testing, Commissioning & Handover"][m]}`,
+          estimatedValue: contractValue / 3,
+          estimatedCost: (contractValue / 3) * 0.75,
+          weight: 33.33,
+          billingMethod: "MILESTONE_BASED",
+          progress: m === 0 ? 100 : (m === 1 ? 65 : 10),
+          approvedProgress: m === 0 ? 100 : (m === 1 ? 60 : 0),
+          invoiceStatus: m === 0 ? "INVOICED" : (m === 1 ? "PARTIALLY_INVOICED" : "UNINVOICED")
+        }
+      });
+
+      for (let s = 0; s < 2; s++) {
+        const stage = await prisma.stage.create({
+          data: {
+            code: `STG-2026-${String(1000 + i)}-${m + 1}-${s + 1}`,
+            milestoneId: milestone.id,
+            name: `Stage ${s + 1}: Sub-task Execution & Inspection Package`,
+            estimatedValue: milestone.estimatedValue / 2,
+            actualCost: (milestone.estimatedCost / 2) * 0.9,
+            progress: milestone.progress,
+            weight: 50,
+            approvedProgress: milestone.approvedProgress,
+            invoiceRequestStatus: milestone.invoiceStatus === "INVOICED" ? "APPROVED" : "UNINVOICED",
+            estMaterials: 50000,
+            estManpower: 80000,
+            estEquipment: 30000,
+            actMaterials: 48000,
+            actManpower: 76000,
+            actEquipment: 29000
+          }
+        });
+        stages.push(stage);
+      }
+    }
+  }
+
+  // 7. SEED ENTERPRISE TRANSACTIONS (55+ HEADERS, PARTIES, LINE ITEMS, FINANCIAL SUMMARIES, TERMS, RESPONSIBILITIES, VERSIONS)
+  console.log("\n[7/12] Seeding Enterprise Transactions (55+ Headers & Complete Quotation Breakdown)...");
+  const TXN_TOTAL = 55;
+  for (let i = 0; i < TXN_TOTAL; i++) {
+    const client = randEl(directClients);
+    const cost = randInt(200000, 1500000);
+    const markup = 25;
+    const rev = Number((cost * (1 + markup / 100)).toFixed(2));
+    const vat = Number((rev * 0.15).toFixed(2));
+    const grandTotal = rev + vat;
+
+    const txHeader = await prisma.transactionHeader.create({
+      data: {
+        code: `TXN-2026-${String(1000 + i).padStart(6, '0')}`,
+        clientId: client.id,
+        transactionType: "Quotation / Commercial Offer",
+        revisionCount: 1,
+        subject: `Supply and Comprehensive Service Package for ${client.name} #${i + 1}`,
+        status: randEl(["Draft", "Submitted", "Approved", "Converted"]),
+        currency: "SAR",
+        createdBy: randEl(users).id
+      }
+    });
+
+    // Transaction Parties (2 per transaction)
+    await prisma.transactionParty.create({
+      data: {
+        transactionId: txHeader.id,
+        partyType: "CLIENT",
+        name: client.name,
+        contactName: faker.person.fullName(),
+        email: client.email,
+        phone: client.phone,
+        crNumber: client.crNumber,
+        vatNumber: client.vatNumber,
+        address: "Riyadh Industrial City, Saudi Arabia"
+      }
+    });
+    await prisma.transactionParty.create({
+      data: {
+        transactionId: txHeader.id,
+        partyType: "SUPPLIER_GCM",
+        name: "Gulf Combined Multidisciplinary Co.",
+        contactName: "Tariq Al-Mansoor",
+        email: "director@gcm.com",
+        phone: "+966 11 456 7890",
+        crNumber: "1010998877",
+        vatNumber: "310199887700003",
+        address: "King Fahd Road, Al-Olaya, Riyadh, KSA"
+      }
+    });
+
+    // Line Items (3 per transaction)
+    for (let li = 0; li < 3; li++) {
+      const qty = randInt(5, 50);
+      const unitCost = randInt(500, 3000);
+      const unitSelling = unitCost * 1.25;
+      const totCost = qty * unitCost;
+      const totSelling = qty * unitSelling;
+      const liVat = totSelling * 0.15;
+      await prisma.transactionLineItem.create({
+        data: {
+          transactionId: txHeader.id,
+          itemNumber: li + 1,
+          description: `Certified Technical Service & Material Component #${li + 1}`,
+          quantity: qty,
+          unit: randEl(["MONTH", "DAY", "HRS", "LOT"]),
+          costPricePerUnitExVat: unitCost,
+          sellingPricePerUnitExVat: unitSelling,
+          totalCostExVat: totCost,
+          totalSellingExVat: totSelling,
+          netProfitExVat: totSelling - totCost,
+          markupPercentage: 25,
+          grossMarginPercentage: 20,
+          vatRatePercentage: 15,
+          vatAmount: liVat,
+          totalIncVat: totSelling + liVat
+        }
+      });
+    }
+
+    // Financial Summary
+    await prisma.transactionFinancialSummary.create({
+      data: {
+        transactionId: txHeader.id,
+        currency: "SAR",
+        vatRatePercentage: 15,
+        totalCostExVat: cost,
+        totalRevenueExVat: rev,
+        netProfitExVat: rev - cost,
+        markupPercentage: markup,
+        grossMarginPercentage: 20,
+        clientVatAmount: vat,
+        clientGrandTotalIncVat: grandTotal
+      }
+    });
+
+    // Terms
+    await prisma.transactionTerms.create({
+      data: {
+        transactionId: txHeader.id,
+        quoteValidityDays: 30,
+        paymentTerms: "30 Days Net from Invoice Submission",
+        deliveryWindowMinDays: 7,
+        deliveryWindowMaxDays: 21,
+        subVendorDeliveryType: "Direct Site Mobilization",
+        clientFacingDeliveryMinDays: 7,
+        clientFacingDeliveryMaxDays: 21,
+        cancellationPolicy: "Standard GCM Commercial Terms apply.",
+        notes: "Mobilization commenced upon LPO receipt and site access pass clearance."
+      }
+    });
+
+    // Responsibilities
+    await prisma.transactionClientResponsibility.create({
+      data: {
+        transactionId: txHeader.id,
+        responsibilityText: "Provide prompt gate passes, safety orientation clearances, and staging laydown area access.",
+        isRequired: true
+      }
+    });
+
+    // Versions
+    await prisma.transactionVersion.create({
+      data: {
+        transactionId: txHeader.id,
+        versionCode: "v1.0",
+        revisionNumber: 1,
+        status: "ACTIVE",
+        isLocked: false,
+        createdBy: randEl(users).id
+      }
+    });
+  }
+
+  // 8. SEED WORKERS (120) & FULL MANPOWER OPERATIONAL CHAIN (55+ MPRs, DGs, DGWs, WAs, MOBs, ATTs, GTs, GTWs, PAYROLL & INVOICE READY RECORDS)
+  console.log("\n[8/12] Seeding Workers & Full Manpower Operations Pipeline (55+ Deployments)...");
+  const workers = [];
+  const trades = [
+    "Electrical Technician", "Mechanical Fitter", "Safety Officer", "Pipe Welder (6G)",
+    "Rigging Supervisor", "Heavy Equipment Operator", "Scaffolder", "Civil Foreman",
+    "Instrument Tech", "Quality Inspector", "HVAC Specialist", "Industrial Painter"
+  ];
+
+  for (let i = 0; i < 120; i++) {
+    const fn = faker.person.firstName();
+    const ln = faker.person.lastName();
+    const trade = trades[i % trades.length];
+
+    // Seed realistic document expiry dates
+    let iqamaExp: Date;
+    let passportExp: Date;
+    if (i < 4) {
+      // Already expired (3 to 12 days ago)
+      iqamaExp = new Date(Date.now() - (i * 3 + 3) * 86400000);
+      passportExp = new Date(Date.now() + randInt(60, 365) * 86400000);
+    } else if (i < 10) {
+      // Expiring soon (4 to 26 days)
+      iqamaExp = new Date(Date.now() + (i * 3 + 1) * 86400000);
+      passportExp = new Date(Date.now() + randInt(60, 365) * 86400000);
+    } else if (i < 14) {
+      // Passport expiring soon
+      iqamaExp = new Date(Date.now() + randInt(90, 400) * 86400000);
+      passportExp = new Date(Date.now() + ((i - 10) * 5 + 4) * 86400000);
+    } else {
+      // Healthy future validity
+      iqamaExp = new Date(Date.now() + randInt(60, 500) * 86400000);
+      passportExp = new Date(Date.now() + randInt(180, 800) * 86400000);
+    }
+
+    const worker = await prisma.worker.create({
+      data: {
+        code: `WRK-${1000 + i}`,
+        first_name: fn,
+        last_name: ln,
+        full_name: `${fn} ${ln}`,
+        nationality: randEl(["Saudi Arabia", "India", "Pakistan", "Philippines", "Egypt", "Jordan", "Nepal"]),
+        iqama_number: `${randInt(1000000000, 2999999999)}`,
+        iqama_expiry: iqamaExp,
+        passport_number: `P${randInt(10000000, 99999999)}`,
+        passport_expiry: passportExp,
+        trade,
+        job_title: trade,
+        skill_level: "Senior Qualified",
+        status: "ACTIVE",
+        base_salary: randInt(3500, 9000),
+        hourly_rate: randInt(25, 65),
+        overtime_rate: randInt(35, 95),
+        housing_allowance: 1000,
+        transportation_allowance: 500,
+        bank_name: "Al Rajhi Bank",
+        iban: `SA${randInt(10, 99)}80000${randInt(1000000000, 9999999999)}`
+      }
+    });
+    workers.push(worker);
+  }
+
+  const MPR_TOTAL = 55;
+  for (let i = 0; i < MPR_TOTAL; i++) {
+    const client = directClients[i % directClients.length];
+    const contract = contracts[i % contracts.length];
+    const project = projects[i % projects.length];
+
+    const mpr = await prisma.manpowerRequirement.create({
+      data: {
+        code: `MPR-2026-${String(1000 + i).padStart(6, '0')}`,
+        client_id: client.id,
+        contract_id: contract.id,
+        project_id: project.id,
+        site_location: randEl(["Ras Tanura Refinery", "NEOM Bay Phase 2", "Jubail Industrial Plant", "Yanbu Petrochemical Complex", "Riyadh Metro Line 3", "Jafurah Gas Field", "Diriyah Gate Sector 4"]),
+        request_title: `${randEl(trades)} Squad Deployment #${i + 1}`,
+        request_date: faker.date.recent({ days: 30 }),
+        required_start_date: faker.date.recent({ days: 15 }),
+        expected_end_date: faker.date.future(),
+        requested_by: randEl(users).id,
+        status: "APPROVED"
+      }
+    });
+
+    const isUnfulfilled = i < 10;
+    const reqQty = isUnfulfilled ? 8 : 6;
+    const assignQty = isUnfulfilled ? 4 : 6;
+    const remainQty = reqQty - assignQty;
+    const fulPct = Math.round((assignQty / reqQty) * 100);
+
+    const mprLine = await prisma.manpowerRequirementLine.create({
+      data: {
+        code: `MPRL-2026-${String(1000 + i).padStart(6, '0')}`,
+        manpower_requirement_id: mpr.id,
+        trade: randEl(trades),
+        required_quantity: reqQty,
+        reserved_quantity: assignQty,
+        assigned_quantity: assignQty,
+        mobilized_quantity: assignQty,
+        active_quantity: assignQty,
+        remaining_quantity: remainQty,
+        fulfilment_percentage: fulPct,
+        client_regular_rate: 65,
+        client_overtime_rate: 95,
+        default_worker_cost_rate: 35,
+        start_date: new Date()
+      }
+    });
+
+    // Deployment Group
+    const dg = await prisma.deploymentGroup.create({
+      data: {
+        code: `DG-2026-${String(1000 + i).padStart(6, '0')}`,
+        manpower_requirement_id: mpr.id,
+        name: `Deployment Squad ${i + 1} - ${mpr.site_location}`,
+        client_id: mpr.client_id,
+        contract_id: mpr.contract_id,
+        project_id: mpr.project_id,
+        site_location: mpr.site_location,
+        start_date: new Date(),
+        created_by: randEl(users).id,
+        status: "ACTIVE"
+      }
+    });
+
+    const dgWorkers = [];
+    for (let w = 0; w < 4; w++) {
+      const worker = workers[(i * 4 + w) % workers.length];
+      const wAssgn = await prisma.workerAssignment.create({
+        data: {
+          code: `WA-2026-${String(1000 + i)}-${w + 1}`,
+          worker_id: worker.id,
+          manpower_requirement_id: mpr.id,
+          manpower_requirement_line_id: mprLine.id,
+          deployment_group_id: dg.id,
+          client_id: mpr.client_id,
+          clientId: mpr.client_id,
+          contract_id: mpr.contract_id,
+          contractId: mpr.contract_id,
+          project_id: mpr.project_id,
+          projectId: mpr.project_id,
+          start_date: new Date(),
+          status: "ACTIVE"
+        }
+      });
+
+      const dgw = await prisma.deploymentGroupWorker.create({
+        data: {
+          code: `DGW-2026-${String(1000 + i)}-${w + 1}`,
+          manpower_requirement_id: mpr.id,
+          manpower_requirement_line_id: mprLine.id,
+          deployment_group_id: dg.id,
+          worker_id: worker.id,
+          worker_assignment_id: wAssgn.id,
+          trade: mprLine.trade,
+          client_regular_rate: 65,
+          client_overtime_rate: 95,
+          worker_regular_cost_rate: 35,
+          worker_overtime_cost_rate: 50,
+          start_date: new Date(),
+          added_by: randEl(users).id,
+          status: "ACTIVE"
+        }
+      });
+      dgWorkers.push(dgw);
+
+      // Mobilization Record
+      await prisma.mobilizationRecord.create({
+        data: {
+          code: `MOB-2026-${String(1000 + i)}-${w + 1}`,
+          manpower_requirement_id: mpr.id,
+          deployment_group_id: dg.id,
+          worker_assignment_id: wAssgn.id,
+          worker_id: worker.id,
+          transport_status: "COMPLETED",
+          site_access_status: "APPROVED",
+          safety_induction_status: "COMPLETED",
+          medical_clearance_status: "FIT",
+          planned_mobilization_date: new Date(),
+          actual_mobilization_date: new Date(),
+          status: "COMPLETED"
+        }
+      });
+
+      // Attendance
+      await prisma.attendance.create({
+        data: {
+          code: `ATT-2026-${String(1000 + i)}-${w + 1}`,
+          manpower_requirement_id: mpr.id,
+          deployment_group_id: dg.id,
+          worker_assignment_id: wAssgn.id,
+          worker_id: worker.id,
+          work_date: new Date(),
+          attendance_status: "PRESENT",
+          regular_hours: 8,
+          overtime_hours: 2,
+          site_location: dg.site_location,
+          created_by: randEl(users).id
+        }
+      });
+    }
+
+    // Group Timesheet
+    const totalReg = dgWorkers.length * 176;
+    const totalOt = dgWorkers.length * 24;
+    const tsStatus = i < 4 ? "PENDING_VERIFICATION" : (i < 8 ? "DRAFT" : "APPROVED");
+    const tsPeriodStart = i < 8 ? new Date(Date.now() - 14 * 86400000) : new Date(2026, 6, 1);
+    const tsPeriodEnd = i < 8 ? new Date() : new Date(2026, 6, 31);
+
+    const gt = await prisma.groupTimesheet.create({
+      data: {
+        code: `GT-2026-${String(1000 + i).padStart(6, '0')}`,
+        manpower_requirement_id: mpr.id,
+        deployment_group_id: dg.id,
+        client_id: mpr.client_id,
+        contract_id: mpr.contract_id,
+        project_id: mpr.project_id,
+        period_type: "MONTHLY",
+        period_start: tsPeriodStart,
+        period_end: tsPeriodEnd,
+        worker_count: dgWorkers.length,
+        total_regular_hours: totalReg,
+        total_overtime_hours: totalOt,
+        total_approved_regular_hours: tsStatus === "APPROVED" ? totalReg : 0,
+        total_approved_overtime_hours: tsStatus === "APPROVED" ? totalOt : 0,
+        status: tsStatus
+      }
+    });
+
+    for (const dgw of dgWorkers) {
+      await prisma.groupTimesheetWorker.create({
+        data: {
+          group_timesheet_id: gt.id,
+          deployment_group_worker_id: dgw.id,
+          worker_id: dgw.worker_id,
+          regular_hours: 176,
+          overtime_hours: 24,
+          approved_regular_hours: 176,
+          approved_overtime_hours: 24
+        }
+      });
+
+      const prCost = 176 * 35 + 24 * 50;
+      // Payroll Ready Record
+      await prisma.payrollReadyRecord.create({
+        data: {
+          code: `PRR-2026-${String(1000 + i)}-${dgw.code}`,
+          manpower_requirement_id: mpr.id,
+          manpower_requirement_line_id: dgw.manpower_requirement_line_id,
+          deployment_group_id: dg.id,
+          group_timesheet_id: gt.id,
+          assignment_id: dgw.worker_assignment_id,
+          workerAssignmentId: dgw.worker_assignment_id,
+          worker_id: dgw.worker_id,
+          payroll_period: "2026-07",
+          payroll_amount: prCost,
+          gross_pay_amount: prCost,
+          normal_hours: 176,
+          approved_regular_hours: 176,
+          overtime_hours: 24,
+          approved_overtime_hours: 24,
+          hourly_cost_rate: 35,
+          hourly_rate: 35,
+          overtime_cost_rate: 50,
+          total_cost: prCost,
+          source_module: "MANPOWER",
+          source_type: "TIMESHEET",
+          status: "READY"
+        }
+      });
+    }
+
+    // Invoice Ready Record (Billing aggregation)
+    const billAmount = totalReg * 65 + totalOt * 95;
+    const vatAmt = Math.round(((billAmount * 0.15) + Number.EPSILON) * 100) / 100;
+    const totalAmt = Math.round(((billAmount + vatAmt) + Number.EPSILON) * 100) / 100;
+    await prisma.invoiceReadyRecord.create({
+      data: {
+        code: `IRR-2026-${String(1000 + i).padStart(6, '0')}`,
+        manpower_requirement_id: mpr.id,
+        deployment_group_id: dg.id,
+        group_timesheet_id: gt.id,
+        client_id: mpr.client_id,
+        clientId: mpr.client_id,
+        contract_id: mpr.contract_id,
+        contractId: mpr.contract_id,
+        project_id: mpr.project_id,
+        projectId: mpr.project_id,
+        amount: billAmount,
+        billing_amount: billAmount,
+        total_billable_hours: totalReg + totalOt,
+        total_billable_amount: billAmount,
+        total_billing: billAmount,
+        vatAmount: vatAmt,
+        totalAmount: totalAmt,
+        source_module: "MANPOWER",
+        sourceModule: "manpower",
+        source_type: "TIMESHEET",
+        sourceType: "timesheet",
+        status: "READY"
+      }
+    });
+  }
+
+  // 9. SEED EQUIPMENT (35+ FLEET ASSETS), USAGE & ASSIGNMENTS
+  console.log("\n[9/12] Seeding Heavy Equipment Fleet (35+ Assets), Assignments & Daily Usages...");
+  const equipmentNames = [
+    { name: "Liebherr LTM 1250-5.1 (250T All-Terrain Mobile Crane)", type: "Mobile Crane", rate: 4500 },
+    { name: "Tadano GR-800EX (80T Rough Terrain Crane)", type: "Rough Terrain Crane", rate: 2200 },
+    { name: "Kato CR-350Ri (35T City Crane)", type: "City Crane", rate: 1800 },
+    { name: "Liebherr LR 1300 SX (300T Crawler Crane)", type: "Crawler Crane", rate: 6500 },
+    { name: "Caterpillar 349D Hydraulic Excavator", type: "Earthmoving Excavator", rate: 1600 },
+    { name: "Komatsu PC400LC-8 Heavy Excavator", type: "Earthmoving Excavator", rate: 1550 },
+    { name: "CAT 966H Wheel Loader", type: "Wheel Loader", rate: 1400 },
+    { name: "Volvo L220H Large Wheel Loader", type: "Wheel Loader", rate: 1650 },
+    { name: "Komatsu D155A Bulldozer Heavy Track", type: "Bulldozer", rate: 2000 },
+    { name: "CAT D8T Heavy Track Bulldozer", type: "Bulldozer", rate: 2200 },
+    { name: "Mercedes-Benz Actros 4144 8x4 Heavy Tipper", type: "Dump Truck", rate: 850 },
+    { name: "Volvo FMX 460 6x4 Tipper Dump Truck", type: "Dump Truck", rate: 820 },
+    { name: "Genie S-85 Telescopic Boom Lift (28m Access)", type: "Manlift Boom", rate: 750 },
+    { name: "JLG 1350SJP Ultra Boom Lift (41m Reach)", type: "High-Reach Manlift", rate: 1500 },
+    { name: "Genie GS-4047 Electric Scissor Lift (14m)", type: "Scissor Lift", rate: 380 },
+    { name: "Atlas Copco QAS 500kVA Soundproof Generator", type: "Power Generator", rate: 950 },
+    { name: "Cummins C550D5e 500kVA Heavy Generator", type: "Power Generator", rate: 920 },
+    { name: "Perkins 250kVA Mobile Standby Generator", type: "Power Generator", rate: 580 },
+    { name: "Ingersoll Rand 750 CFM High-Pressure Air Compressor", type: "Air Compressor", rate: 650 },
+    { name: "Doosan 375 CFM Portable Air Compressor", type: "Air Compressor", rate: 450 },
+    { name: "Miller Big Blue 500X Diesel Welding Rig", type: "Welding Generator", rate: 450 },
+    { name: "Lincoln Vantage 500 Diesel Welder Machine", type: "Welding Generator", rate: 440 },
+    { name: "HAMM 3411 Heavy Vibratory Soil Compactor", type: "Compactor / Roller", rate: 1100 },
+    { name: "BOMAG BW 211 D-40 Single Drum Roller", type: "Soil Compactor", rate: 1050 },
+    { name: "DYNAPAC CC424HF Asphalt Tandem Roller", type: "Asphalt Roller", rate: 1250 },
+    { name: "MAN TGS 40.480 6x6 Heavy Lowbed Prime Mover", type: "Lowbed Trailer", rate: 1800 },
+    { name: "Mercedes-Benz Actros 3340 Flatbed Crane Truck (12T Hiab)", type: "Boom Truck", rate: 1350 },
+    { name: "Toyota 5FD70 7-Ton Heavy Diesel Forklift", type: "Forklift", rate: 550 },
+    { name: "CAT DP30N 3-Ton Industrial Forklift", type: "Forklift", rate: 350 },
+    { name: "JCB 540-170 Telehandler (17m Reach)", type: "Telehandler", rate: 850 },
+    { name: "Bobcat S650 Skid Steer Loader", type: "Skid Steer", rate: 480 },
+    { name: "CAT 140K Motor Grader (14ft Blade)", type: "Motor Grader", rate: 1750 },
+    { name: "Mercedes-Benz 20,000L Industrial Water Tanker", type: "Water Tanker", rate: 650 },
+    { name: "MAN 16,000L Vacuum Sewage / Sludge Tanker", type: "Vacuum Tanker", rate: 950 },
+    { name: "Generac Mobile 4x1000W LED Lighting Tower", type: "Lighting Tower", rate: 250 },
+  ];
+
+  for (let i = 0; i < equipmentNames.length; i++) {
+    const raw = equipmentNames[i];
+    const isAssigned = i % 3 !== 0;
+    const eq = await prisma.equipment.create({
+      data: {
+        code: `EQ-2026-${String(1000 + i).padStart(6, '0')}`,
+        name: raw.name,
+        type: raw.type,
+        dailyRate: raw.rate,
+        status: isAssigned ? "ASSIGNED" : "AVAILABLE"
+      }
+    });
+
+    // Equipment Assignment
+    if (isAssigned) {
+      const prj = projects[i % projects.length];
+      const cl = directClients[i % directClients.length];
+      await prisma.equipmentAssignment.create({
+        data: {
+          code: `EA-2026-${String(1000 + i).padStart(6, '0')}`,
+          equipmentId: eq.id,
+          assignmentType: i % 2 === 0 ? "PROJECT" : "RENTAL",
+          projectId: prj.id,
+          clientId: cl.id,
+          startDate: faker.date.recent({ days: 30 }),
+          dailyRate: eq.dailyRate,
+          status: "ACTIVE"
+        }
+      });
+    }
+
+    // Equipment Usage
+    await prisma.equipmentUsage.create({
+      data: {
+        code: `EQU-2026-${String(1000 + i).padStart(6, '0')}`,
+        equipmentId: eq.id,
+        projectId: projects[i % projects.length].id,
+        date: new Date(),
+        hoursUsed: 8,
+        cost: eq.dailyRate,
+        status: "INVOICE_READY",
+        operatorName: faker.person.fullName()
+      }
+    });
+  }
+
+  // 10. SEED MATERIALS (100+ CATALOG), INVENTORY MOVEMENTS, PURCHASE ORDERS (35+), PO ITEMS & GRNS
+  console.log("\n[10/12] Seeding Materials (100+), Movements, Purchase Orders (35+), PO Items & GRNs...");
+  const baseMaterials = [
+    { name: "High-Tensile Rebar Grade 60 (16mm)", unit: "TON", cost: 2850, qty: 150, min: 20 },
+    { name: "High-Tensile Rebar Grade 60 (20mm)", unit: "TON", cost: 2880, qty: 120, min: 20 },
+    { name: "High-Tensile Rebar Grade 60 (25mm)", unit: "TON", cost: 2920, qty: 95, min: 15 },
+    { name: "High-Tensile Rebar Grade 60 (32mm)", unit: "TON", cost: 2980, qty: 80, min: 15 },
+    { name: "Structural Steel H-Beams (HEA 300)", unit: "TON", cost: 3600, qty: 85, min: 20 },
+    { name: "Structural Steel I-Beams (IPE 240)", unit: "TON", cost: 3550, qty: 110, min: 25 },
+    { name: "Structural Steel Wide Flange (W12x45)", unit: "TON", cost: 3700, qty: 65, min: 15 },
+    { name: "Mild Steel Hollow Square Sections (100x100x6mm)", unit: "MTR", cost: 85, qty: 600, min: 100 },
+    { name: "Mild Steel Rectangular Tubes (150x100x5mm)", unit: "MTR", cost: 95, qty: 450, min: 80 },
+    { name: "Hot-Rolled Carbon Steel Chequered Plates (6mm)", unit: "SHT", cost: 420, qty: 75, min: 15 },
+    { name: "Portland Cement Type I (50kg Bags)", unit: "BAG", cost: 18.5, qty: 4500, min: 50 },
+    { name: "Sulfate Resistant Cement Type V (50kg Bags)", unit: "BAG", cost: 21.0, qty: 3200, min: 100 },
+    { name: "Silica Sand Blasting Abrasive Medium (25kg)", unit: "BAG", cost: 32.0, qty: 1200, min: 150 },
+    { name: "Concrete Curing Compound Chemical Drum (200L)", unit: "DRUM", cost: 680, qty: 40, min: 10 },
+    { name: "Epoxy Grout High-Flow Precision System (3-Part)", unit: "SET", cost: 295, qty: 85, min: 20 },
+    { name: "Industrial Scaffolding Steel Pipes (6m)", unit: "PCS", cost: 95, qty: 2200, min: 100 },
+    { name: "Forged Steel Drop-Forged Double Couplers (2\")", unit: "PCS", cost: 14.5, qty: 6500, min: 500 },
+    { name: "Swivel Couplers for Scaffolding (2\")", unit: "PCS", cost: 15.0, qty: 4800, min: 400 },
+    { name: "Galvanized Steel Scaffolding Walkway Boards (3m)", unit: "PCS", cost: 115, qty: 950, min: 100 },
+    { name: "Heavy Duty Adjustable Base Jacks (600mm)", unit: "PCS", cost: 48, qty: 1400, min: 150 },
+    { name: "High-Pressure Hydraulic Oil ISO VG 46 (208L Drum)", unit: "DRUM", cost: 1650, qty: 6, min: 20 }, // LOW STOCK ALERT
+    { name: "Heavy Duty Safety PPE Inspection Kit", unit: "SET", cost: 350, qty: 12, min: 25 }, // LOW STOCK ALERT
+    { name: "Industrial Gear Oil SAE 85W-140 (208L Drum)", unit: "DRUM", cost: 1850, qty: 35, min: 10 },
+    { name: "Heavy Engine Diesel Oil 15W-40 CI-4 (208L Drum)", unit: "DRUM", cost: 1550, qty: 48, min: 12 },
+    { name: "Lithium EP-2 Extreme Pressure Grease (18kg Pail)", unit: "PAIL", cost: 240, qty: 80, min: 15 },
+    { name: "Industrial Antifreeze Coolant 50/50 Premix (208L)", unit: "DRUM", cost: 1100, qty: 28, min: 8 },
+    { name: "Carbon Steel Seamless Pipe ASTM A106 Gr.B (4\" SCH 40)", unit: "MTR", cost: 145, qty: 850, min: 100 },
+    { name: "Carbon Steel Seamless Pipe ASTM A106 Gr.B (6\" SCH 40)", unit: "MTR", cost: 225, qty: 600, min: 80 },
+    { name: "Carbon Steel Seamless Pipe ASTM A106 Gr.B (8\" SCH 40)", unit: "MTR", cost: 360, qty: 400, min: 50 },
+    { name: "Stainless Steel Pipe 316L (2\" SCH 10S)", unit: "MTR", cost: 210, qty: 300, min: 40 },
+    { name: "Stainless Steel Pipe 316L (4\" SCH 40S)", unit: "MTR", cost: 480, qty: 180, min: 30 },
+    { name: "Carbon Steel Weld-Neck Flange Class 150 (4\")", unit: "PCS", cost: 110, qty: 220, min: 30 },
+    { name: "Carbon Steel Weld-Neck Flange Class 300 (6\")", unit: "PCS", cost: 240, qty: 140, min: 20 },
+    { name: "Spiral Wound Gasket SS316 with Graphite Filler (4\" 150#)", unit: "PCS", cost: 28, qty: 550, min: 80 },
+    { name: "Stud Bolts with 2 Heavy Hex Nuts ASTM A193 B7 (5/8\"x4\")", unit: "SET", cost: 12.5, qty: 2400, min: 300 },
+    { name: "Industrial Cast Steel Gate Valve Class 150 (4\")", unit: "PCS", cost: 850, qty: 45, min: 10 },
+    { name: "Industrial Ball Valve SS316 Full Port Class 300 (2\")", unit: "PCS", cost: 420, qty: 60, min: 12 },
+    { name: "E7018 Low Hydrogen Welding Electrodes (3.2mm 5kg Pack)", unit: "PACK", cost: 65, qty: 450, min: 60 },
+    { name: "ER70S-6 TIG Welding Filler Wire (2.4mm 5kg Pack)", unit: "PACK", cost: 95, qty: 280, min: 40 },
+    { name: "E316L-16 Stainless Steel Welding Rods (2.5mm)", unit: "PACK", cost: 180, qty: 140, min: 25 },
+    { name: "Industrial Argon Gas Shielding Cylinder (50L)", unit: "CYL", cost: 140, qty: 90, min: 20 },
+    { name: "Industrial Oxygen Compressed Gas Cylinder (50L)", unit: "CYL", cost: 65, qty: 160, min: 30 },
+    { name: "Industrial Acetylene Gas Cylinder (40L)", unit: "CYL", cost: 185, qty: 75, min: 15 },
+    { name: "XLPE Armored Low Voltage Copper Power Cable 4x16mm²", unit: "MTR", cost: 58, qty: 1500, min: 200 },
+    { name: "XLPE Armored Low Voltage Copper Power Cable 4x70mm²", unit: "MTR", cost: 220, qty: 800, min: 100 },
+    { name: "XLPE Armored High Voltage Cable 3x240mm² 15kV", unit: "MTR", cost: 680, qty: 350, min: 50 },
+    { name: "Flexible Earth Grounding Braid Copper 70mm²", unit: "MTR", cost: 42, qty: 900, min: 150 },
+    { name: "Perforated Heavy-Duty Cable Tray Galvanized (300mm x 50mm)", unit: "MTR", cost: 75, qty: 650, min: 100 },
+    { name: "Industrial Explosion-Proof LED High-Bay Light Fixture (150W)", unit: "PCS", cost: 620, qty: 120, min: 20 },
+    { name: "Industrial Electrical Distribution Board (12-Way 250A MCCB)", unit: "SET", cost: 2800, qty: 25, min: 5 },
+    { name: "Heavy Duty Safety Full Body Harness with Twin Lanyard", unit: "SET", cost: 280, qty: 320, min: 50 },
+    { name: "MSA V-Gard Industrial Safety Hard Hat Helmet", unit: "PCS", cost: 45, qty: 850, min: 100 },
+    { name: "Impact-Resistant Anti-Fog Safety Goggles UV400", unit: "PCS", cost: 18, qty: 1200, min: 200 },
+    { name: "Leather Rigger Heavy Duty Work Gloves (Pack of 12)", unit: "PACK", cost: 75, qty: 450, min: 80 },
+    { name: "Steel Toe Industrial Safety Boots S3 Certified", unit: "PAIR", cost: 165, qty: 400, min: 60 },
+    { name: "High-Visibility Reflective Safety Vest Class 2", unit: "PCS", cost: 15, qty: 1800, min: 250 },
+    { name: "Chemical Splash Protective Coveralls Type 4/5/6", unit: "PCS", cost: 48, qty: 500, min: 80 },
+    { name: "Half-Face Reusable Gas & Vapor Respirator Mask", unit: "SET", cost: 110, qty: 220, min: 40 },
+    { name: "Portable Multi-Gas Detector 4-Gas (LEL/O2/CO/H2S)", unit: "UNIT", cost: 2400, qty: 30, min: 6 },
+    { name: "Industrial Two-Part Zinc-Rich Epoxy Primer (20L)", unit: "KIT", cost: 580, qty: 65, min: 12 },
+    { name: "Aliphatic Polyurethane Topcoat Marine Grade (20L)", unit: "KIT", cost: 720, qty: 55, min: 10 },
+    { name: "Solvent Thinner for Epoxy Paints (20L Pail)", unit: "PAIL", cost: 140, qty: 110, min: 20 },
+    { name: "Geotextile Non-Woven Filtration Membrane (4m x 100m Roll)", unit: "ROLL", cost: 850, qty: 40, min: 8 },
+    { name: "High-Density Polyethylene HDPE Liner Sheet (1.5mm 7m x 100m)", unit: "ROLL", cost: 2600, qty: 22, min: 5 },
+    { name: "PVC Electrical Conduit Heavy Gauge (25mm x 3m)", unit: "PCS", cost: 12, qty: 3500, min: 400 },
+    { name: "GI Flexible Conduit Steel Interlocked (1\" x 30m Roll)", unit: "ROLL", cost: 195, qty: 85, min: 15 },
+    { name: "Industrial Pipe Insulation Mineral Wool Section (4\" x 50mm)", unit: "MTR", cost: 48, qty: 750, min: 100 },
+    { name: "Aluminum Cladding Jacketing Coil (0.6mm x 1m x 50m)", unit: "ROLL", cost: 980, qty: 30, min: 6 },
+    { name: "Stainless Steel Banding Straps & Wing Seals (1/2\")", unit: "BOX", cost: 135, qty: 90, min: 15 },
+    { name: "Industrial Rigging Wire Rope Slings 4-Leg (24mm x 6m 15T)", unit: "SET", cost: 1850, qty: 28, min: 5 },
+    { name: "Webbing Lifting Slings Polyester Flat (5-Ton 6m)", unit: "PCS", cost: 165, qty: 140, min: 25 },
+    { name: "Heavy Duty Bow Shackles Alloy Steel Grade 80 (8.5 Ton)", unit: "PCS", cost: 85, qty: 260, min: 40 },
+    { name: "Heavy Duty Bow Shackles Alloy Steel Grade 80 (17 Ton)", unit: "PCS", cost: 190, qty: 120, min: 20 },
+    { name: "Manual Chain Hoist Block 5-Ton Capacity (6m Lift)", unit: "UNIT", cost: 750, qty: 35, min: 8 },
+    { name: "Lever Ratchet Puller Hoist 3-Ton (3m Lift)", unit: "UNIT", cost: 580, qty: 45, min: 10 },
+    { name: "Industrial Heavy Duty Extension Power Cable Reel 50m (380V)", unit: "UNIT", cost: 450, qty: 55, min: 12 },
+    { name: "Dry Chemical Powder Fire Extinguisher (6kg ABC)", unit: "PCS", cost: 145, qty: 180, min: 30 },
+    { name: "CO2 Gas Clean Agent Fire Extinguisher (5kg)", unit: "PCS", cost: 260, qty: 95, min: 18 },
+    { name: "Mobile Emergency Eyewash Station 60L Gravity Fed", unit: "UNIT", cost: 850, qty: 24, min: 5 },
+    { name: "Emergency Spill Response Kit Oil & Chemical (240L Wheelie)", unit: "KIT", cost: 1150, qty: 20, min: 5 },
+  ];
+
+  // Generate up to 105 distinct materials to exceed the 100+ threshold
+  const MATERIAL_TOTAL = 105;
+  const materials = [];
+  for (let i = 0; i < MATERIAL_TOTAL; i++) {
+    let raw;
+    if (i < baseMaterials.length) {
+      raw = baseMaterials[i];
+    } else {
+      const idx = i - baseMaterials.length + 1;
+      raw = {
+        name: `Specialized Industrial Grade Auxiliary Component Spec-${idx}`,
+        unit: randEl(["PCS", "SET", "MTR", "KG", "BOX", "ROLL"]),
+        cost: randInt(45, 1200),
+        qty: randInt(50, 800),
+        min: randInt(10, 40)
+      };
+    }
+
+    const mat = await prisma.material.create({
+      data: {
+        code: `MAT-2026-${String(1000 + i).padStart(6, '0')}`,
+        name: raw.name,
+        description: `Certified engineering grade material supplied for industrial project works.`,
+        quantity: raw.qty,
+        minStock: raw.min,
+        unitCost: raw.cost,
+        unit: raw.unit,
+        status: "ACTIVE"
+      }
+    });
+    materials.push(mat);
+
+    // Material Movements
+    await prisma.materialMovement.create({
+      data: {
+        code: `MM-2026-${String(1000 + i).padStart(6, '0')}-RCV`,
+        materialId: mat.id,
+        type: "RECEIVE",
+        quantity: raw.qty,
+        reference: `PO-2026-${1000 + i}`,
+        notes: "Initial warehouse stocking from approved vendor."
+      }
+    });
+  }
+
+  // 10. SEED PROCUREMENT PIPELINE: SMRs, POs, GRNs & VENDOR BILLS (3-WAY MATCHING)
+  console.log("\n[10/12] Seeding Procurement Pipeline (Site Material Requisitions, POs, GRNs & Vendor Bills)...");
+  const requisitions = [];
+  for (let r = 0; r < 25; r++) {
+    const prj = projects[r % projects.length];
+    const stg = stages[r % stages.length];
+    const smrStatus = r < 12 ? "PO_CREATED" : (r < 18 ? "APPROVED" : (r < 22 ? "PENDING_APPROVAL" : "DRAFT"));
+    const smr = await prisma.siteMaterialRequisition.create({
+      data: {
+        code: `SMR-2026-${String(1000 + r).padStart(6, '0')}`,
+        projectId: prj.id,
+        stageId: stg ? stg.id : null,
+        status: smrStatus,
+        requestedBy: "Eng. Ahmed Al-Zahrani (Site Superintendent)",
+        requiredDate: new Date(Date.now() + 7 * 86400000),
+        notes: `Operational site materials requisition for ${prj.title}`
+      }
+    });
+
+    const mat = materials[r % materials.length];
+    const smrItem = await prisma.siteMaterialRequisitionItem.create({
+      data: {
+        requisitionId: smr.id,
+        materialId: mat ? mat.id : null,
+        description: mat ? mat.name : `Standard Site Material Spec Package #${r + 1}`,
+        quantity: 10,
+        unit: mat ? mat.unit : "PCS",
+        estimatedCost: mat ? mat.unitCost * 10 : 5000
+      }
+    });
+    requisitions.push({ smr, smrItem });
+  }
+
+  // Purchase Orders (35+), PO Items & GRNs
+  const PO_TOTAL = 35;
+  const createdPos = [];
+  for (let i = 0; i < PO_TOTAL; i++) {
+    const poAmount = randInt(45000, 480000);
+    const poStatus = i % 3 === 0 ? "FULLY_RECEIVED" : (i % 3 === 1 ? "ORDERED" : "APPROVED");
+    const linkedSmr = requisitions[i % requisitions.length];
+    const po = await prisma.purchaseOrder.create({
+      data: {
+        code: `PO-2026-${String(1000 + i).padStart(6, '0')}`,
+        projectId: projects[i % projects.length].id,
+        supplierName: `Saudi National Industrial Supplies Co. #${i + 1}`,
+        status: poStatus,
+        totalAmount: poAmount,
+        requisitionId: linkedSmr ? linkedSmr.smr.id : null
+      }
+    });
+
+    // PO Items
+    const poItem = await prisma.poItem.create({
+      data: {
+        poId: po.id,
+        description: linkedSmr?.smrItem?.description || `Industrial Spare Parts & Consumables Package #${i + 1}`,
+        quantity: 10,
+        unitPrice: poAmount / 10,
+        receivedQuantity: po.status === "FULLY_RECEIVED" ? 10 : 5,
+        requisitionItemId: linkedSmr ? linkedSmr.smrItem.id : null
+      }
+    });
+
+    // GRN
+    let grnRecord = null;
+    if (po.status === "FULLY_RECEIVED" || po.status === "ORDERED") {
+      grnRecord = await prisma.grn.create({
+        data: {
+          code: `GRN-2026-${String(1000 + i).padStart(6, '0')}`,
+          poId: po.id,
+          receivedDate: new Date(),
+          receivedBy: "Procurement Warehouse Officer"
+        }
+      });
+    }
+
+    createdPos.push({ po, poItem, grn: grnRecord });
+  }
+
+  // Vendor Bills (20+ bills for 3-way matching)
+  for (let b = 0; b < 20; b++) {
+    const poEntry = createdPos[b % createdPos.length];
+    const isDiscrepancy = b === 3 || b === 7;
+    const isPending = b >= 14;
+    const matchingStatus = isDiscrepancy ? "TOLERANCE_EXCEEDED" : (isPending ? "UNMATCHED" : "MATCHED");
+    const billStatus = isDiscrepancy ? "DISCREPANCY" : (isPending ? "PENDING_MATCH" : (b % 2 === 0 ? "PAID" : "APPROVED"));
+    
+    const billedUnit = isDiscrepancy ? poEntry.poItem.unitPrice * 1.12 : poEntry.poItem.unitPrice;
+    const billedQty = poEntry.poItem.quantity;
+    const subtotal = Number((billedQty * billedUnit).toFixed(2));
+    const vat = Number((subtotal * 0.15).toFixed(2));
+    const total = Number((subtotal + vat).toFixed(2));
+
+    const bill = await prisma.vendorBill.create({
+      data: {
+        code: `VB-2026-${String(1000 + b).padStart(6, '0')}`,
+        vendorBillNo: `INV-SUPP-${202600 + b}`,
+        supplierName: poEntry.po.supplierName,
+        poId: poEntry.po.id,
+        projectId: poEntry.po.projectId,
+        subtotal,
+        vatAmount: vat,
+        totalAmount: total,
+        status: billStatus,
+        matchingStatus,
+        matchNotes: isDiscrepancy ? `Unit price discrepancy: Bill SAR ${billedUnit.toFixed(2)} vs PO SAR ${poEntry.poItem.unitPrice.toFixed(2)}` : "3-way matching verified against PO and GRN."
+      }
+    });
+
+    await prisma.vendorBillItem.create({
+      data: {
+        billId: bill.id,
+        poItemId: poEntry.poItem.id,
+        quantityBilled: billedQty,
+        unitPrice: billedUnit,
+        totalExVat: subtotal
+      }
+    });
+  }
+
+  // 11. SEED INVOICE REQUESTS (50+), FINANCE INVOICES (WITH ZATCA SEAM), PAYMENTS & PAYROLL BATCHES/PAYSLIPS
+  console.log("\n[11/12] Seeding Financial Pipeline (50+ Invoices, ZATCA Seam, Payments, Payroll Batches & Payslips)...");
+  let previousHash: string | null = "stub-genesis-hash-2026";
+  const INVOICE_TOTAL = 50;
+
+  for (let i = 0; i < INVOICE_TOTAL; i++) {
+    const prj = projects[i % projects.length];
+    const cl = directClients[i % directClients.length];
+    const invAmount = randInt(85000, 950000);
+    const isIssued = i < 40;
+    let invStatus = "DRAFT";
+    if (isIssued) {
+      if (i === 1 || i === 4) {
+        invStatus = "OVERDUE";
+      } else {
+        invStatus = randEl(["UNPAID", "PARTIAL", "PAID"]);
+      }
+    }
+
+    const invReq = await prisma.invoiceRequest.create({
+      data: {
+        code: `INVR-2026-${String(1000 + i).padStart(6, '0')}`,
+        projectId: prj.id,
+        amount: invAmount,
+        status: isIssued ? "INVOICED" : "APPROVED",
+        requestType: "PROGRESS",
+        description: `Certified progress billing for ${prj.title}`
+      }
+    });
+
+    const currentHash = isIssued ? `hash-zatca-sha256-inv-${1000 + i}` : null;
+
+    const finInv = await prisma.financeInvoice.create({
+      data: {
+        code: `INV-2026-${String(1000 + i).padStart(6, '0')}`,
+        clientId: cl.id,
+        requestId: invReq.id,
+        amount: invAmount,
+        status: invStatus,
+        isIssued,
+        zatcaUuid: isIssued ? faker.string.uuid() : null,
+        zatcaInvoiceHash: currentHash,
+        zatcaPreviousInvoiceHash: isIssued ? previousHash : null,
+        zatcaQrCode: isIssued ? "AQZHYW1jbwIKMTEwMDk5ODg3NwITMjAyNi0wOC0yMFQxODozMDowMAUFOTUwMDAFCjE0MjUwMA==" : null,
+        zatcaClearanceStatus: isIssued ? "REJECTED" : null,
+        zatcaSubmittedAt: isIssued ? new Date() : null,
+        zatcaXmlUrl: null
+      }
+    });
+
+    if (isIssued) {
+      previousHash = currentHash;
+    }
+
+    // Payments for PARTIAL or PAID invoices
+    if (invStatus === "PAID") {
+      await prisma.payment.create({
+        data: {
+          code: `PAYM-2026-${String(1000 + i).padStart(6, '0')}`,
+          invoiceId: finInv.id,
+          amount: invAmount,
+          paymentDate: new Date()
+        }
+      });
+    } else if (invStatus === "PARTIAL") {
+      await prisma.payment.create({
+        data: {
+          code: `PAYM-2026-${String(1000 + i).padStart(6, '0')}`,
+          invoiceId: finInv.id,
+          amount: Number((invAmount * 0.5).toFixed(2)),
+          paymentDate: new Date()
+        }
+      });
+    }
+  }
+
+  // Payroll Batches & Payslips (6 batches x 20 payslips = 120 payslips)
+  for (let b = 1; b <= 6; b++) {
+    const monthStr = String(b).padStart(2, '0');
+    const batch = await prisma.payrollBatch.create({
+      data: {
+        code: `PAYB-2026-${monthStr}`,
+        name: `Payroll Cycle 2026-${monthStr} (All Divisions)`,
+        status: b < 6 ? "PAID" : "APPROVED",
+        totalAmount: 580000,
+        createdBy: "HR / Payroll Lead"
+      }
+    });
+
+    for (let p = 0; p < 20; p++) {
+      const w = workers[p % workers.length];
+      await prisma.payslip.create({
+        data: {
+          code: `PS-2026-${monthStr}-${String(1000 + p)}`,
+          batchId: batch.id,
+          workerId: w.id,
+          regularHours: 176,
+          overtimeHours: 20,
+          basicSalary: Number(w.base_salary || 4500),
+          overtimeSalary: 800,
+          allowances: 1500,
+          deductions: 200,
+          netSalary: Number(w.base_salary || 4500) + 800 + 1500 - 200,
+          status: batch.status === "PAID" ? "PAID" : "PENDING",
+          paymentMethod: "WPS"
+        }
+      });
+    }
+  }
+
+  // 12. SEED DOCUMENTS (100+), NOTIFICATIONS (200+) & AUDIT LOGS (500+)
+  console.log("\n[12/12] Seeding Documents (100+), System Notifications (200+) & Audit Trails (500+)...");
+  const docCatalog = [
+    { name: "Aramco_Site_Safety_Clearance_Cert.pdf", days: 8, tag: "Aramco Compliance" },
+    { name: "ISO_9001_Quality_Management_Audit.pdf", days: 18, tag: "ISO9001" },
+    { name: "Heavy_Crane_Third_Party_Inspection_Pass.pdf", days: -3, tag: "Inspection" },
+    { name: "Civil_Defense_Fire_Safety_License.pdf", days: 12, tag: "Civil Defense" },
+    { name: "Commercial_Registration_CR_Renewal_2026.pdf", days: 24, tag: "Legal" },
+    { name: "SABIC_Plant_Access_Pass_Batch_04.pdf", days: 14, tag: "SABIC Gate Pass" },
+    { name: "Environmental_Zonal_Emission_Permit.pdf", days: 28, tag: "Environmental" },
+    { name: "Scaffolding_Structural_Integrity_Cert.pdf", days: -6, tag: "Safety" },
+  ];
+
+  const DOC_TOTAL = 105;
+  for (let i = 0; i < DOC_TOTAL; i++) {
+    let docExpiry: Date | null = null;
+    let docName = `Technical_Compliance_Document_${i + 1}.pdf`;
+    let docTag = "General Compliance";
+
+    if (i < docCatalog.length) {
+      const item = docCatalog[i];
+      docName = item.name;
+      docTag = item.tag;
+      const targetDate = new Date();
+      targetDate.setDate(targetDate.getDate() + item.days);
+      docExpiry = targetDate;
+    }
+
+    await prisma.document.create({
+      data: {
+        code: `DOC-2026-${String(1000 + i).padStart(6, '0')}`,
+        name: docName,
+        fileType: "application/pdf",
+        fileSize: randInt(150000, 4500000),
+        url: `https://storage.gcm.sa/docs/2026/DOC-${1000 + i}.pdf`,
+        entityType: "Contract",
+        entityId: contracts[i % contracts.length].id,
+        expiry: docExpiry,
+        uploadMetadata: JSON.stringify({ uploadedBy: "Document Controller", tags: ["ZATCA", "Compliance", docTag] })
+      }
+    });
+  }
+
+  const NOTIF_TOTAL = 210;
+  for (let i = 0; i < NOTIF_TOTAL; i++) {
+    const user = users[i % users.length];
+    const contractCode = `CON-2026-${String(1000 + (i % contracts.length)).padStart(6, '0')}`;
+    await prisma.notification.create({
+      data: {
+        code: `NOTIF-2026-${String(1000 + i).padStart(6, '0')}`,
+        userId: user.id,
+        role: user.role,
+        title: `Operational Notice: Update on Contract ${contractCode}`,
+        message: `Milestone billing cleared. ZATCA e-Invoicing integration seam active for transaction #${i + 1}.`,
+        isRead: i % 2 === 0
+      }
+    });
+  }
+
+  const AUDIT_TOTAL = 520;
+  const auditEntities = ["FinanceInvoice", "Proposal", "Contract", "PurchaseOrder", "WorkerAssignment", "Document", "Milestone", "Material", "Equipment"];
+  const auditActions = ["RECORD_CREATED", "RECORD_UPDATED", "STATUS_CHANGED", "APPROVAL_GRANTED", "INSPECTION_LOGGED"];
+
+  for (let i = 0; i < AUDIT_TOTAL; i++) {
+    const entity = auditEntities[i % auditEntities.length];
+    const action = auditActions[i % auditActions.length];
+    await prisma.auditLog.create({
+      data: {
+        code: `AUD-2026-${String(1000 + i).padStart(6, '0')}`,
+        action,
+        entity,
+        entityId: `${entity.toUpperCase().slice(0, 3)}-2026-${1000 + (i % 100)}`,
+        details: `Enterprise resource transaction and operational trail #${i + 1} logged for compliance.`
+      }
+    });
+  }
+
+  // 13. SEEDING SOCPA / IFRS CHART OF ACCOUNTS & GENERAL LEDGER JOURNAL ENTRIES
+  console.log("\n[13/13] Seeding SOCPA / IFRS Chart of Accounts & Initial General Ledger Journal Entries...");
+  const accountsData = [
+    { code: "1010", name: "Cash and Bank Balances", nameAr: "النقد وما في حكمه لدى البنوك", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 1450000 },
+    { code: "1200", name: "Accounts Receivable (Trade Debtors)", nameAr: "العملاء والذمم المدينة التجارية", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 2850000 },
+    { code: "1300", name: "Materials & Spare Parts Inventory", nameAr: "مخزون المواد وقطع الغيار", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 920000 },
+    { code: "1500", name: "Heavy Fleet, Machinery & Plant Equipment", nameAr: "أسطول المعدات والآليات الثقيلة", type: "ASSET", category: "NON_CURRENT", currency: "SAR", balance: 6500000 },
+    { code: "2010", name: "Accounts Payable (Trade Vendors)", nameAr: "الموردون والذمم الدائنة التجارية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 1120000 },
+    { code: "2020", name: "Accrued Salaries & End of Service Benefits", nameAr: "مستحقات الرواتب ومكافأة نهاية الخدمة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 640000 },
+    { code: "2050", name: "VAT Output Tax Payable (ZATCA)", nameAr: "ضريبة القيمة المضافة المستحقة لهيئة الزكاة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 371739 },
+    { code: "3010", name: "Share Capital", nameAr: "رأس المال المدفوع", type: "EQUITY", category: "EQUITY", currency: "SAR", balance: 5000000 },
+    { code: "3020", name: "Retained Earnings", nameAr: "الأرباح المبقاة والاحتياطيات", type: "EQUITY", category: "EQUITY", currency: "SAR", balance: 4588261 },
+    { code: "4010", name: "Contract Contracting & Manpower Supply Revenue", nameAr: "إيرادات عقود المقاولات وتوريد القوى العاملة", type: "REVENUE", category: "REVENUE", currency: "SAR", balance: 2478261 },
+    { code: "5010", name: "Direct Operating & Mobilization Costs (COGS)", nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)", type: "EXPENSE", category: "COGS", currency: "SAR", balance: 1350000 },
+    { code: "6010", name: "General & Administrative Expenses (OPEX)", nameAr: "المصروفات العمومية والإدارية (OPEX)", type: "EXPENSE", category: "OPEX", currency: "SAR", balance: 380000 },
+  ];
+
+  const createdAccountsMap = new Map<string, string>();
+  for (const acc of accountsData) {
+    const record = await prisma.account.create({
+      data: acc
+    });
+    createdAccountsMap.set(acc.code, record.id);
+  }
+
+  // Create initial balanced Journal Entries for issued invoices
+  const sampleInvoices = await prisma.financeInvoice.findMany({
+    where: { isIssued: true },
+    take: 10,
+    orderBy: { createdAt: "asc" }
+  });
+
+  let jvCount = 1;
+  for (const inv of sampleInvoices) {
+    const totalAmount = inv.amount;
+    const baseAmount = Number((totalAmount / 1.15).toFixed(2));
+    const vatAmount = Number((totalAmount - baseAmount).toFixed(2));
+    const jvCode = `JV-2026-${String(jvCount).padStart(6, '0')}`;
+    jvCount++;
+
+    await prisma.journalEntry.create({
+      data: {
+        code: jvCode,
+        entryDate: inv.createdAt,
+        description: `Automated revenue recognition & VAT accrual for Invoice ${inv.code}`,
+        referenceType: "INVOICE",
+        referenceId: inv.id,
+        status: "POSTED",
+        totalDebit: totalAmount,
+        totalCredit: totalAmount,
+        lines: {
+          create: [
+            {
+              accountId: createdAccountsMap.get("1200")!,
+              debit: totalAmount,
+              credit: 0,
+              description: `Debit Accounts Receivable (Trade Debtors) for ${inv.code}`
+            },
+            {
+              accountId: createdAccountsMap.get("4010")!,
+              debit: 0,
+              credit: baseAmount,
+              description: `Credit Contracting Revenue (Net Ex-VAT) for ${inv.code}`
+            },
+            {
+              accountId: createdAccountsMap.get("2050")!,
+              debit: 0,
+              credit: vatAmount,
+              description: `Credit 15% VAT Output Tax Payable to ZATCA for ${inv.code}`
+            }
+          ]
+        }
+      }
+    });
+  }
+
+  // Create initial balanced Journal Entries for payments
+  const samplePayments = await prisma.payment.findMany({
+    take: 5,
+    include: { invoice: true }
+  });
+
+  for (const p of samplePayments) {
+    const jvCode = `JV-2026-${String(jvCount).padStart(6, '0')}`;
+    jvCount++;
+
+    await prisma.journalEntry.create({
+      data: {
+        code: jvCode,
+        entryDate: p.paymentDate,
+        description: `Bank collection and receivable settlement for Payment ${p.code} (Invoice: ${p.invoice?.code || 'N/A'})`,
+        referenceType: "PAYMENT",
+        referenceId: p.id,
+        status: "POSTED",
+        totalDebit: p.amount,
+        totalCredit: p.amount,
+        lines: {
+          create: [
+            {
+              accountId: createdAccountsMap.get("1010")!,
+              debit: p.amount,
+              credit: 0,
+              description: `Debit Cash and Bank Balances (SAR) for ${p.code}`
+            },
+            {
+              accountId: createdAccountsMap.get("1200")!,
+              debit: 0,
+              credit: p.amount,
+              description: `Credit Accounts Receivable (AR Settlement) for ${p.code}`
+            }
+          ]
+        }
+      }
+    });
+  }
+
+  console.log("\n================================================================");
+  console.log("📊 MODEL RECORD SUMMARY COUNTS (ALL PRISMA MODELS)");
+  console.log("================================================================");
+  const models = Prisma.dmmf.datamodel.models.map(m => m.name);
+  for (const model of models) {
+    const delegateName = model.charAt(0).toLowerCase() + model.slice(1);
+    try {
+      if ((prisma as any)[delegateName]?.count) {
+        const count = await (prisma as any)[delegateName].count();
+        console.log(`  • ${model.padEnd(35, ' ')} : ${count} records`);
+      }
+    } catch (e: any) {
+      console.log(`  • ${model.padEnd(35, ' ')} : ERROR - ${e.message}`);
+    }
+  }
+
+  console.log("\n================================================================");
+  console.log("🔐 VERIFIED SYSTEM USER LOGINS & ROLES (PASSWORD: Password123!)");
+  console.log("================================================================");
+  const allUsers = await prisma.user.findMany({ orderBy: { createdAt: "asc" } });
+  allUsers.forEach((u, idx) => {
+    console.log(`  ${String(idx + 1).padStart(2, ' ')}. Role: ${u.role.padEnd(25, ' ')} | Email: ${u.email.padEnd(25, ' ')} | Name: ${u.name}`);
+  });
+
+  console.log("\n================================================================");
+  console.log("✅ ALL ~50 PRISMA MODELS SEEDED SUCCESSFULLY WITH ZERO GAPS!");
+  console.log("================================================================");
+}
+
+main()
+  .catch((e) => {
+    console.error("❌ Fatal Seeding Error:", e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

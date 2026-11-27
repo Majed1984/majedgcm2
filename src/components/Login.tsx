@@ -1,0 +1,523 @@
+import { useEffect, useState } from "react";
+import axios from "axios";
+import { ShieldCheck, Loader2, KeyRound, UserCheck, Globe, AlertTriangle, Lock, Terminal } from "lucide-react";
+import { useLanguage, translateTerm } from "../lib/i18n";
+import { validateCanonicalEmail } from "../lib/emailValidation";
+
+const DEMO_ACCOUNTS = [
+  { label: "Admin", email: "admin@gcm.com", password: "Password123!", role: "Admin" },
+  { label: "Executive Director", email: "director@gcm.com", password: "Password123!", role: "MD / Executive Director" },
+  { label: "Finance Manager", email: "finance@gcm.com", password: "Password123!", role: "Finance Manager" },
+  { label: "HR / Payroll", email: "hr@gcm.com", password: "Password123!", role: "HR / Payroll" },
+  { label: "Procurement", email: "procurement@gcm.com", password: "Password123!", role: "Procurement Manager" },
+  { label: "Manpower Lead", email: "manpower@gcm.com", password: "Password123!", role: "Manpower Manager" },
+];
+
+export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
+  const [email, setEmail] = useState("admin@gcm.com");
+  const [password, setPassword] = useState("Password123!");
+  const [setupToken, setSetupToken] = useState("");
+  const [setupName, setSetupName] = useState("System Administrator");
+  const [setupEmail, setSetupEmail] = useState("");
+  const [setupPassword, setSetupPassword] = useState("");
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState("");
+  const [needsInitialAdmin, setNeedsInitialAdmin] = useState(false);
+  const [browserBootstrapEnabled, setBrowserBootstrapEnabled] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const { language, toggleLanguage, isRtl } = useLanguage();
+
+  useEffect(() => {
+    let active = true;
+    axios
+      .get("/api/auth/setup-status")
+      .then((res) => {
+        if (!active) return;
+        const data = res.data || {};
+        setNeedsInitialAdmin(data.needsInitialAdmin === true);
+        setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
+        setPreviewMode(data.previewMode === true);
+        if (data.previewMode === true || data.needsInitialAdmin === true) {
+          setEmail("");
+          setPassword("");
+        }
+      })
+      .catch(() => {
+        // Default to standard login form if setup check is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const emailCheck = validateCanonicalEmail(email);
+    if (!emailCheck.valid || !password) {
+      setError(
+        isRtl
+          ? "يرجى إدخال بريد إلكتروني صحيح وكلمة مرور صالحة."
+          : "Please enter a valid email address and password."
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await axios.post("/api/auth/login", {
+        email: email.trim(),
+        password,
+      });
+      onLogin(res.data.token, res.data.user);
+    } catch (err: any) {
+      const serverMsg = typeof err.response?.data?.error === "string" ? err.response.data.error : "";
+      const serverCode = err.response?.data?.code;
+      if (serverCode === "INVALID_LOGIN_INPUT") {
+        setError(
+          isRtl
+            ? "يرجى إدخال بريد إلكتروني صحيح وكلمة مرور صالحة."
+            : serverMsg || "Please enter a valid email address and password."
+        );
+      } else if (err.response?.status === 401 || serverMsg === "Invalid credentials") {
+        setError(
+          isRtl
+            ? "بيانات الدخول غير صحيحة. يرجى التحقق من البريد الإلكتروني وكلمة المرور."
+            : "Invalid credentials"
+        );
+      } else if (err.response?.status === 429) {
+        setError(
+          isRtl
+            ? "تم تجاوز الحد الأقصى لمحاولات تسجيل الدخول. يرجى المحاولة لاحقاً."
+            : serverMsg || "Too many login attempts. Please try again later."
+        );
+      } else if (!err.response || err.response.status >= 500) {
+        setError(
+          isRtl
+            ? "تعذر الاتصال بخادم النظام حالياً. يرجى المحاولة بعد لحظات."
+            : "Unable to reach the authentication server right now. Please retry in a moment."
+        );
+      } else if (serverMsg) {
+        setError(serverMsg);
+      } else {
+        setError(
+          isRtl ? "فشل تسجيل الدخول. يرجى التحقق من صحة البيانات." : "Login failed. Please verify credentials."
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBootstrapAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (!setupToken.trim()) {
+      setError(
+        isRtl
+          ? "رمز الإعداد المصرح به من المشغّل مطلوب لإنشاء حساب المدير الأولي."
+          : "Operator-configured setup credential is required to provision the initial administrator."
+      );
+      return;
+    }
+    if (!setupName.trim() || setupName.trim().length < 2) {
+      setError(
+        isRtl
+          ? "يرجى إدخال الاسم الكامل للمدير (حرفان على الأقل)."
+          : "Administrator full name must be at least 2 characters."
+      );
+      return;
+    }
+    const setupEmailCheck = validateCanonicalEmail(setupEmail);
+    if (!setupEmailCheck.valid) {
+      setError(
+        isRtl
+          ? "يرجى إدخال بريد إلكتروني صحيح لحساب المدير."
+          : "Please enter a valid administrator email address."
+      );
+      return;
+    }
+    if (setupPassword.length < 12) {
+      setError(
+        isRtl
+          ? "يجب أن تتكون كلمة المرور من 12 حرفاً على الأقل وتحتوي على أحرف كبيرة وصغيرة وأرقام ورموز."
+          : "Password must be at least 12 characters with uppercase, lowercase, numeric, and special characters."
+      );
+      return;
+    }
+    if (setupPassword !== setupConfirmPassword) {
+      setError(
+        isRtl
+          ? "كلمة المرور وتأكيدها غير متطابقتين."
+          : "Passwords do not match."
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await axios.post("/api/auth/bootstrap-admin", {
+        setupToken: setupToken.trim(),
+        name: setupName,
+        email: setupEmail,
+        password: setupPassword,
+      });
+      setSetupToken("");
+      setSetupPassword("");
+      setSetupConfirmPassword("");
+      onLogin(res.data.token, res.data.user);
+    } catch (err: any) {
+      const code = err.response?.data?.code;
+      if (err.response?.status === 409) {
+        setNeedsInitialAdmin(false);
+        setBrowserBootstrapEnabled(false);
+      } else if (code === "BOOTSTRAP_DISABLED") {
+        setBrowserBootstrapEnabled(false);
+      }
+
+      if (code === "INVALID_SETUP_CREDENTIAL") {
+        setError(
+          isRtl
+            ? "رمز الإعداد غير صالح أو مفقود. تحقق من متغير INITIAL_ADMIN_SETUP_TOKEN لدى مشغّل النشر."
+            : "Invalid or missing administrator setup credential. Verify INITIAL_ADMIN_SETUP_TOKEN with the deployment operator."
+        );
+      } else if (code === "BOOTSTRAP_DISABLED") {
+        setError(
+          isRtl
+            ? "الإعداد الأولي عبر المتصفح معطّل في هذا النشر. استخدم سطر الأوامر (npm run init-admin) أو فعّل الإعداد المصرح به."
+            : "Browser initial administrator setup is disabled on this deployment. Run `npm run init-admin` or explicitly enable authorized setup."
+        );
+      } else if (code === "ADMIN_ALREADY_PROVISIONED") {
+        setError(
+          isRtl
+            ? "تم إعداد حساب المدير الأولي مسبقاً. يرجى تسجيل الدخول بحسابك."
+            : "Initial administrator has already been provisioned. Please sign in with your account."
+        );
+      } else if (code === "BOOTSTRAP_RATE_LIMITED") {
+        setError(
+          isRtl
+            ? "تم تجاوز الحد الأقصى لمحاولات الإعداد الأولي. يرجى المحاولة لاحقاً."
+            : err.response?.data?.error || "Too many initial administrator setup attempts. Please try again later."
+        );
+      } else {
+        setError(
+          err.response?.data?.error ||
+            (isRtl
+              ? "تعذر إنشاء حساب المدير الأولي. يرجى التحقق من البيانات والمحاولة مرة أخرى."
+              : "Could not provision the initial administrator account.")
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const selectDemoAccount = (acc: typeof DEMO_ACCOUNTS[0]) => {
+    setEmail(acc.email);
+    setPassword(acc.password);
+    setError("");
+  };
+
+  const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
+  const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
+  const showDemoQuickPicker = !previewMode && !needsInitialAdmin;
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" dir={isRtl ? "rtl" : "ltr"}>
+      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-lg border border-slate-200 relative">
+        {/* Top-Right Language Toggle */}
+        <div className={`absolute top-5 ${isRtl ? "left-5" : "right-5"}`}>
+          <button
+            type="button"
+            data-testid="login-language-toggle"
+            onClick={toggleLanguage}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all shadow-2xs cursor-pointer"
+            title={language === "en" ? "التبديل إلى اللغة العربية" : "Switch to English"}
+          >
+            <Globe size={14} className="text-indigo-600" />
+            <span>{language === "en" ? "العربية" : "English"}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-col items-center mb-5 pt-2">
+          <div className="w-12 h-12 bg-indigo-600 rounded-xl flex items-center justify-center mb-3 shadow-md shadow-indigo-200">
+            <ShieldCheck size={24} className="text-white" />
+          </div>
+          <h1 className="text-2xl font-bold text-slate-900">GCM Smart ERP</h1>
+          <p className="text-xs text-slate-500 mt-1 font-medium text-center">
+            {showAuthorizedBootstrapForm
+              ? isRtl
+                ? "الإعداد المصرح به لمدير النظام الأولي (لمرة واحدة)"
+                : "Authorized One-Time Initial System Administrator Setup"
+              : showBootstrapDisabledNotice
+                ? isRtl
+                  ? "يتطلب تهيئة مدير النظام من قِبل المشغّل"
+                  : "Operator Administrator Provisioning Required"
+                : isRtl
+                  ? "نظام الإدارة المؤسسية • تسجيل الدخول"
+                  : "Enterprise Management System • Sign In"}
+          </p>
+        </div>
+
+        {/* Explicit Ephemeral Preview Mode Banner */}
+        {previewMode && (
+          <div
+            data-testid="login-preview-banner"
+            className="mb-4 p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 leading-relaxed"
+          >
+            <div className="flex items-center gap-2 font-bold text-amber-900 mb-1">
+              <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+              <span>
+                {isRtl
+                  ? "وضع المعاينة المؤقتة (Ephemeral Preview Mode)"
+                  : "Ephemeral Preview Mode (Non-Production)"}
+              </span>
+            </div>
+            <p className="text-[11px] text-amber-900/90">
+              {isRtl
+                ? "التخزين مؤقت (SQLite محلي يتم فقده عند إعادة التشغيل)، الجلسات محلية للنسخة فقط، وإرسال فواتير زاتكا (ZATCA) في وضع المحاكاة حصراً."
+                : "Data uses temporary SQLite storage (not persistent across restarts), sessions are instance-local, and ZATCA submissions are restricted to simulation only."}
+            </p>
+          </div>
+        )}
+
+        {error && (
+          <div
+            data-testid="login-error-alert"
+            role="alert"
+            className="mb-4 p-3 bg-red-50 text-red-700 text-xs font-semibold rounded-lg border border-red-200"
+          >
+            {error}
+          </div>
+        )}
+
+        {showAuthorizedBootstrapForm ? (
+          <form onSubmit={handleBootstrapAdmin} noValidate data-testid="authorized-bootstrap-form" className="space-y-3.5">
+            <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-950 leading-relaxed">
+              <div className="flex items-center gap-1.5 font-bold text-indigo-900 mb-1">
+                <Lock size={14} className="text-indigo-600 shrink-0" />
+                <span>
+                  {isRtl ? "التحقق من صلاحية المشغّل مطلوب" : "Operator Authorization Required"}
+                </span>
+              </div>
+              <p className="text-[11px] text-indigo-900/90">
+                {isRtl
+                  ? "أدخل رمز الإعداد المكوّن من قِبل المشغّل لإنشاء حساب مدير النظام الأولي لمرة واحدة فقط."
+                  : "Enter the operator-configured setup credential to claim the single initial System Admin account. Browser setup closes permanently after creation."}
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isRtl ? "رمز الإعداد المصرح به (Setup Credential)" : "Operator Setup Credential"}
+              </label>
+              <input
+                type="password"
+                name="setupToken"
+                data-testid="bootstrap-setup-token"
+                required
+                autoComplete="off"
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                placeholder={isRtl ? "أدخل رمز الإعداد من بيئة النشر" : "Enter deployment setup credential"}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isRtl ? "الاسم الكامل" : "Full Name"}
+              </label>
+              <input
+                type="text"
+                name="name"
+                data-testid="bootstrap-name"
+                required
+                value={setupName}
+                onChange={(e) => setSetupName(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isRtl ? "البريد الإلكتروني للمدير" : "Administrator Email"}
+              </label>
+              <input
+                type="email"
+                name="email"
+                data-testid="bootstrap-email"
+                required
+                value={setupEmail}
+                onChange={(e) => setSetupEmail(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                placeholder="director@company.sa"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isRtl
+                  ? "كلمة المرور (12 حرفاً على الأقل: كبير، صغير، رقم، رمز)"
+                  : "Strong Password (12+ chars: upper, lower, digit, symbol)"}
+              </label>
+              <input
+                type="password"
+                name="password"
+                data-testid="bootstrap-password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={setupPassword}
+                onChange={(e) => setSetupPassword(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isRtl ? "تأكيد كلمة المرور" : "Confirm Password"}
+              </label>
+              <input
+                type="password"
+                name="confirmPassword"
+                data-testid="bootstrap-confirm-password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={setupConfirmPassword}
+                onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+              />
+            </div>
+            <button
+              type="submit"
+              data-testid="bootstrap-submit-btn"
+              disabled={loading}
+              className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm cursor-pointer"
+            >
+              {loading ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>{isRtl ? "جاري الإنشاء..." : "Provisioning Admin Account..."}</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck size={16} />
+                  <span>{isRtl ? "إنشاء حساب مدير النظام والدخول" : "Provision System Admin & Sign In"}</span>
+                </>
+              )}
+            </button>
+          </form>
+        ) : (
+          <>
+            {showBootstrapDisabledNotice && (
+              <div
+                data-testid="bootstrap-disabled-notice"
+                className="mb-5 p-4 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 space-y-2 leading-relaxed"
+              >
+                <div className="flex items-center gap-2 font-bold text-slate-900">
+                  <Terminal size={15} className="text-indigo-600 shrink-0" />
+                  <span>
+                    {isRtl
+                      ? "الإعداد الأولي عبر المتصفح معطّل افتراضياً"
+                      : "Browser Initial Setup Is Disabled by Default"}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  {isRtl
+                    ? "لم يتم إنشاء حساب مدير النظام الأولي بعد. لحماية النشر من الاستيلاء غير المصرح به، يجب على المشغّل تهيئة المدير عبر سطر الأوامر أو تفعيل الإعداد المصرح به:"
+                    : "No initial administrator has been provisioned yet. To prevent unauthorized account takeover, the deployment operator must provision the initial administrator via CLI or explicitly enable authorized setup:"}
+                </p>
+                <div className="bg-slate-900 text-slate-100 font-mono text-[11px] rounded-lg p-2.5 overflow-x-auto" dir="ltr">
+                  <div>npm run init-admin</div>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  {isRtl
+                    ? "أو لتمكين الإعداد لمرة واحدة عبر المتصفح، اضبط INITIAL_ADMIN_BOOTSTRAP_ENABLED=true ورمزاً قوياً في INITIAL_ADMIN_SETUP_TOKEN ثم أعد التشغيل."
+                    : "Or to enable one-time browser setup, set INITIAL_ADMIN_BOOTSTRAP_ENABLED=true with a strong INITIAL_ADMIN_SETUP_TOKEN and restart the server."}
+                </p>
+              </div>
+            )}
+
+            {/* Demo Credentials Quick Picker (local development only) */}
+            {showDemoQuickPicker && (
+              <div className="mb-6 p-4 bg-indigo-50/70 rounded-xl border border-indigo-100">
+                <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                    <KeyRound size={13} className="text-indigo-600" />
+                    {isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}
+                  </span>
+                  <span className="text-[11px] font-medium text-indigo-600 bg-white px-2 py-0.5 rounded border border-indigo-200">
+                    {isRtl ? "كلمة المرور: Password123!" : "Password: Password123!"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-2">
+                  {DEMO_ACCOUNTS.map((acc) => (
+                    <button
+                      key={acc.email}
+                      type="button"
+                      onClick={() => selectDemoAccount(acc)}
+                      className={`text-start px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                        email === acc.email
+                          ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50"
+                      }`}
+                    >
+                      <div className="truncate font-bold">
+                        {isRtl ? translateTerm(acc.label, language) : acc.label}
+                      </div>
+                      <div className={`text-[10px] truncate ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
+                        {acc.email}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} noValidate data-testid="standard-login-form" className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {isRtl ? "البريد الإلكتروني" : "Email Address"}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                  placeholder={isRtl ? "مثال: director@company.sa" : "e.g. director@company.sa"}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {isRtl ? "كلمة المرور" : "Password"}
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                  placeholder={isRtl ? "أدخل كلمة المرور" : "Enter your password"}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm cursor-pointer"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    <span>{isRtl ? "جاري الدخول..." : "Signing in..."}</span>
+                  </>
+                ) : (
+                  <>
+                    <UserCheck size={16} />
+                    <span>{isRtl ? "تسجيل الدخول إلى النظام" : "Sign In to ERP"}</span>
+                  </>
+                )}
+              </button>
+            </form>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

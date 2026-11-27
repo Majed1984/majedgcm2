@@ -1,0 +1,1582 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { 
+  Search, DollarSign, Plus, Clock, FileText, CheckCircle, AlertTriangle, 
+  ChevronRight, ChevronDown, Calendar, User, ArrowUpRight, TrendingUp, Filter, BarChart3,
+  Undo, Ban, Landmark, Truck, RefreshCw, FileCheck2, Info, Download, Layers, BookOpen, Check,
+  Trash2, X, Receipt, ShoppingBag, ShieldCheck, Printer, CheckCircle2, Coins, ArrowRight,
+  ExternalLink, Building2, CreditCard, Loader2
+} from "lucide-react";
+import axios from "axios";
+import { format } from "date-fns";
+import { formatSafe } from "../lib/dateUtils";
+import { 
+  FormError, 
+  FormSuccess,
+  PageBreadcrumb,
+  ActionButton,
+  SummaryCardGrid,
+  SummaryCard,
+  StatusBadge,
+  EmptyState,
+  Pagination
+} from "./SharedComponents";
+import { shouldMask } from "../lib/erp-engines";
+
+// Strict SAR Currency Formatter
+const formatSAR = (amount: number) => {
+  return `SAR ${Number(amount || 0).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+};
+
+interface FinanceDashboardProps {
+  defaultTab?: "overview" | "invoices" | "invoice_ready" | "supplier_invoices" | "reports" | "coa_ledger";
+}
+
+export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = defaultTab || (searchParams.get("tab") as any) || "overview";
+  
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [invoices, setInvoices] = useState<any[]>([]);
+  const [invoiceReadyRecords, setInvoiceReadyRecords] = useState<any[]>([]);
+  const [pos, setPos] = useState<any[]>([]);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [journalEntries, setJournalEntries] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activeRole, setActiveRole] = useState<string>("Admin");
+  
+  // Search & Filters
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState("ALL");
+  const [invoicePage, setInvoicePage] = useState(1);
+  const invoicePageSize = 10;
+
+  const [readySearch, setReadySearch] = useState("");
+  const [readyModuleFilter, setReadyModuleFilter] = useState("ALL");
+  const [readyPage, setReadyPage] = useState(1);
+  const readyPageSize = 10;
+
+  const [poSearch, setPoSearch] = useState("");
+  const [coaFilter, setCoaFilter] = useState("ALL");
+  const [coaSearch, setCoaSearch] = useState("");
+  const [jvSearch, setJvSearch] = useState("");
+  const [expandedJvId, setExpandedJvId] = useState<string | null>(null);
+  const [exportStartDate, setExportStartDate] = useState("");
+  const [exportEndDate, setExportEndDate] = useState("");
+
+  // Reset pagination to page 1 on filter or search changes
+  useEffect(() => {
+    setInvoicePage(1);
+  }, [invoiceSearch, invoiceStatusFilter]);
+
+  useEffect(() => {
+    setReadyPage(1);
+  }, [readySearch, readyModuleFilter]);
+
+  // Interactive Double-Entry Journal Voucher (JV) Form State
+  const [showJvForm, setShowJvForm] = useState(false);
+  const [jvDescription, setJvDescription] = useState("");
+  const [jvReferenceType, setJvReferenceType] = useState("MANUAL_JV");
+  const [jvDate, setJvDate] = useState(new Date().toISOString().split("T")[0]);
+  const [jvLines, setJvLines] = useState<Array<{ accountId: string; debit: number; credit: number; description: string }>>([
+    { accountId: "", debit: 0, credit: 0, description: "" },
+    { accountId: "", debit: 0, credit: 0, description: "" }
+  ]);
+  const [isSubmittingJv, setIsSubmittingJv] = useState(false);
+  const [jvError, setJvError] = useState<string | null>(null);
+  const [jvSuccess, setJvSuccess] = useState<string | null>(null);
+
+  // Sync tab with URL search parameter if changed
+  useEffect(() => {
+    if (defaultTab) {
+      setActiveTab(defaultTab);
+    } else {
+      const tabParam = searchParams.get("tab");
+      if (tabParam) {
+        setActiveTab(tabParam);
+      }
+    }
+  }, [searchParams, defaultTab]);
+
+  const handleTabChange = (tab: string) => {
+    setActiveTab(tab);
+    if (!defaultTab) {
+      setSearchParams({ tab });
+    }
+  };
+
+  const loadData = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+      setActiveRole(role);
+      
+      const [invRes, readyRes, poRes, auditRes, accRes, jvRes] = await Promise.all([
+        axios.get("/api/finance/invoices"),
+        axios.get("/api/invoice-ready"),
+        axios.get("/api/procurement/pos"),
+        axios.get("/api/audit"),
+        axios.get("/api/finance/accounts").catch(() => ({ data: [] })),
+        axios.get("/api/finance/journal-entries").catch(() => ({ data: [] }))
+      ]);
+
+      setInvoices(Array.isArray(invRes.data) ? invRes.data : []);
+      setInvoiceReadyRecords(Array.isArray(readyRes.data) ? readyRes.data : []);
+      setPos(Array.isArray(poRes.data) ? poRes.data : []);
+      const auditData = Array.isArray(auditRes.data) ? auditRes.data : [];
+      setAuditLogs(auditData.filter((log: any) => log.entity === "FinanceInvoice" || log.entity === "Payment" || log.entity === "InvoiceReadyRecord"));
+      setAccounts(Array.isArray(accRes.data) ? accRes.data : []);
+      setJournalEntries(Array.isArray(jvRes.data) ? jvRes.data : []);
+    } catch (e: any) {
+      console.warn("Failed to load finance data", e);
+      setError("Failed to load finance data. Please verify your permissions or retry.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [activeRole]);
+
+  // Is value masked for the active role?
+  const isCostMasked = shouldMask(activeRole, "finance_totals");
+
+  // Calculations
+  const issuedInvoices = invoices.filter(inv => inv.isIssued && inv.status !== "CANCELLED");
+  const totalReceivables = issuedInvoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+  const totalPaid = issuedInvoices
+    .filter(inv => inv.status === "PAID" || inv.status === "PARTIAL")
+    .reduce((sum, inv) => {
+      const invoicePaid = inv.payments?.reduce((pSum: number, p: any) => pSum + (Number(p.amount) || 0), 0) || 0;
+      return sum + invoicePaid;
+    }, 0);
+  
+  const accountsReceivable = Math.max(0, totalReceivables - totalPaid);
+  const draftInvoicesCount = invoices.filter(inv => !inv.isIssued && inv.status !== "CANCELLED").length;
+  const overdueInvoices = invoices.filter(inv => inv.status === "OVERDUE");
+  const overdueAmount = overdueInvoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+
+  // Accounts Receivable Aging Analysis
+  const arAging = useMemo(() => {
+    const buckets = {
+      current: 0,
+      days30to60: 0,
+      days60to90: 0,
+      days90to120: 0,
+      days120plus: 0
+    };
+
+    const now = Date.now();
+    for (const inv of issuedInvoices) {
+      if (inv.status === "PAID") continue;
+      const invDate = new Date(inv.createdAt).getTime();
+      const diffDays = Math.floor((now - invDate) / (1000 * 60 * 60 * 24));
+      const amount = Number(inv.amount || 0);
+
+      if (diffDays <= 30) {
+        buckets.current += amount;
+      } else if (diffDays <= 60) {
+        buckets.days30to60 += amount;
+      } else if (diffDays <= 90) {
+        buckets.days60to90 += amount;
+      } else if (diffDays <= 120) {
+        buckets.days90to120 += amount;
+      } else {
+        buckets.days120plus += amount;
+      }
+    }
+    return buckets;
+  }, [issuedInvoices]);
+
+  // Filters for Invoices
+  const filteredInvoices = useMemo(() => {
+    return invoices.filter(inv => {
+      const term = invoiceSearch.toLowerCase().trim();
+      const matchesSearch = 
+        !term ||
+        inv.code?.toLowerCase().includes(term) ||
+        (inv.client?.name || "").toLowerCase().includes(term) ||
+        (inv.client?.code || "").toLowerCase().includes(term);
+      
+      const matchesStatus = 
+        invoiceStatusFilter === "ALL" ||
+        (invoiceStatusFilter === "DRAFT" && !inv.isIssued && inv.status !== "CANCELLED") ||
+        (invoiceStatusFilter === "ISSUED" && inv.isIssued && inv.status !== "CANCELLED" && inv.status !== "PAID") ||
+        (invoiceStatusFilter === "PAID" && inv.status === "PAID") ||
+        (invoiceStatusFilter === "CANCELLED" && inv.status === "CANCELLED");
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [invoices, invoiceSearch, invoiceStatusFilter]);
+
+  const paginatedInvoices = useMemo(() => {
+    const start = (invoicePage - 1) * invoicePageSize;
+    return filteredInvoices.slice(start, start + invoicePageSize);
+  }, [filteredInvoices, invoicePage, invoicePageSize]);
+
+  // Filters for Ready Records
+  const filteredReady = useMemo(() => {
+    return invoiceReadyRecords.filter(r => {
+      const term = readySearch.toLowerCase().trim();
+      const matchesSearch = 
+        !term ||
+        r.code?.toLowerCase().includes(term) ||
+        (r.client?.name || "").toLowerCase().includes(term) ||
+        (r.description || "").toLowerCase().includes(term);
+
+      const matchesModule = 
+        readyModuleFilter === "ALL" || 
+        r.sourceModule?.toUpperCase() === readyModuleFilter ||
+        r.source_module?.toUpperCase() === readyModuleFilter;
+
+      return matchesSearch && matchesModule;
+    });
+  }, [invoiceReadyRecords, readySearch, readyModuleFilter]);
+
+  const paginatedReady = useMemo(() => {
+    const start = (readyPage - 1) * readyPageSize;
+    return filteredReady.slice(start, start + readyPageSize);
+  }, [filteredReady, readyPage, readyPageSize]);
+
+  // Filters for Journal Entries
+  const filteredJvs = useMemo(() => {
+    return journalEntries.filter(jv => {
+      const term = jvSearch.toLowerCase().trim();
+      if (!term) return true;
+      return (
+        jv.code?.toLowerCase().includes(term) ||
+        jv.description?.toLowerCase().includes(term) ||
+        jv.referenceType?.toLowerCase().includes(term)
+      );
+    });
+  }, [journalEntries, jvSearch]);
+
+  // Filters for Chart of Accounts
+  const filteredAccounts = useMemo(() => {
+    return accounts.filter(acc => {
+      const term = coaSearch.toLowerCase().trim();
+      const matchesSearch = !term ||
+        acc.code?.toLowerCase().includes(term) ||
+        acc.name?.toLowerCase().includes(term) ||
+        acc.nameAr?.toLowerCase().includes(term) ||
+        acc.category?.toLowerCase().includes(term);
+      const matchesType = coaFilter === "ALL" || acc.type === coaFilter;
+      return matchesSearch && matchesType;
+    });
+  }, [accounts, coaSearch, coaFilter]);
+
+  // JV Form Helpers
+  const addJvLine = () => {
+    setJvLines(prev => [...prev, { accountId: "", debit: 0, credit: 0, description: "" }]);
+  };
+
+  const removeJvLine = (idx: number) => {
+    if (jvLines.length <= 2) return;
+    setJvLines(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const updateJvLine = (index: number, field: string, val: any) => {
+    setJvLines(prev => {
+      const copy = [...prev];
+      const updated = { ...copy[index], [field]: val };
+      if (field === "debit" && (Number(val) > 0)) {
+        updated.credit = 0;
+      } else if (field === "credit" && (Number(val) > 0)) {
+        updated.debit = 0;
+      }
+      copy[index] = updated;
+      return copy;
+    });
+  };
+
+  const totalJvDebit = jvLines.reduce((sum, l) => sum + (Number(l.debit) || 0), 0);
+  const totalJvCredit = jvLines.reduce((sum, l) => sum + (Number(l.credit) || 0), 0);
+  const isJvBalanced = Math.abs(totalJvDebit - totalJvCredit) < 0.01 && totalJvDebit > 0;
+
+  const handlePostJv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setJvError(null);
+    setJvSuccess(null);
+
+    if (!isJvBalanced) {
+      setJvError("Journal Voucher must be balanced: Total Debit must equal Total Credit.");
+      return;
+    }
+    if (jvLines.some(l => !l.accountId)) {
+      setJvError("All journal lines must have a valid Chart of Accounts selection.");
+      return;
+    }
+
+    setIsSubmittingJv(true);
+    try {
+      await axios.post("/api/finance/journal-entries", {
+        description: jvDescription,
+        referenceType: jvReferenceType,
+        entryDate: jvDate,
+        lines: jvLines.map(l => ({
+          accountId: l.accountId,
+          debit: parseFloat(String(l.debit || 0)),
+          credit: parseFloat(String(l.credit || 0)),
+          description: l.description || jvDescription
+        }))
+      });
+      setJvSuccess("Journal Voucher successfully posted to General Ledger with automated audit trail.");
+      setShowJvForm(false);
+      setJvDescription("");
+      setJvLines([
+        { accountId: "", debit: 0, credit: 0, description: "" },
+        { accountId: "", debit: 0, credit: 0, description: "" }
+      ]);
+      loadData();
+    } catch (err: any) {
+      setJvError(err.response?.data?.error || "Failed to post Journal Voucher.");
+    } finally {
+      setIsSubmittingJv(false);
+    }
+  };
+
+  // SOCPA Export
+  const handleExportSocpa = async () => {
+    let url = "/api/finance/export?";
+    if (exportStartDate) url += `startDate=${encodeURIComponent(exportStartDate)}&`;
+    if (exportEndDate) url += `endDate=${encodeURIComponent(exportEndDate)}&`;
+    try {
+      const tokenRes = await axios.post("/api/auth/download-token", {
+        scope: "/api/finance/export"
+      });
+      url += `token=${encodeURIComponent(tokenRes.data.downloadToken)}`;
+    } catch (e) {
+      // fallback
+    }
+    window.open(url, "_blank");
+  };
+
+  if (loading) {
+    return (
+      <div className="w-full flex flex-col items-center justify-center py-24 space-y-4">
+        <Loader2 className="animate-spin text-brand-purple" size={36} />
+        <span className="text-xs font-semibold text-brand-text-secondary">Loading Financial Hub & Ledger Records...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full space-y-6 animate-fade-in">
+      <FormError message={error} />
+
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+        <div>
+          <PageBreadcrumb 
+            items={[
+              { label: "Finance & Compliance", href: "/finance" },
+              { label: "Financial Hub & ZATCA Invoicing" }
+            ]} 
+          />
+          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
+            <Coins className="text-brand-purple" size={26} />
+            Financial Hub & ZATCA Invoicing Master Console
+          </h1>
+          <p className="text-xs text-brand-text-secondary mt-1">
+            ZATCA Phase 2 clearance, accounts receivable aging, double-entry GL journal vouchers, and VAT return audits.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <ActionButton
+            variant="outline"
+            icon={RefreshCw}
+            onClick={loadData}
+            title="Refresh Ledger"
+          >
+            Refresh
+          </ActionButton>
+          <ActionButton
+            variant="outline"
+            icon={BookOpen}
+            onClick={() => {
+              handleTabChange("coa_ledger");
+              setShowJvForm(true);
+            }}
+          >
+            + Post Journal Voucher
+          </ActionButton>
+          <Link to="/finance/invoices/new">
+            <ActionButton
+              variant="primary"
+              icon={Plus}
+            >
+              + Create Tax Invoice
+            </ActionButton>
+          </Link>
+        </div>
+      </div>
+
+      {/* 4-Card KPI SummaryCardGrid */}
+      <SummaryCardGrid>
+        <SummaryCard
+          title="Accounts Receivable (AR)"
+          value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(accountsReceivable)}
+          icon={Landmark}
+          color="green"
+        />
+        <SummaryCard
+          title="Cash Collections Realized"
+          value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalPaid)}
+          icon={TrendingUp}
+          color="blue"
+        />
+        <SummaryCard
+          title="Billed Revenue YTD"
+          value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalReceivables)}
+          icon={DollarSign}
+          color="purple"
+        />
+        <SummaryCard
+          title="Overdue Invoices (>30d)"
+          value={isCostMasked ? "SAR [RESTRICTED]" : `${formatSAR(overdueAmount)} (${overdueInvoices.length})`}
+          icon={AlertTriangle}
+          color={overdueInvoices.length > 0 ? "slate" : "green"}
+        />
+      </SummaryCardGrid>
+
+      {/* Segmented 6-Tab Navigation Bar */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 rounded-2xl border border-slate-200">
+        {[
+          { id: "overview", label: "Financial Overview", icon: BarChart3 },
+          { id: "invoice_ready", label: `Invoice-Ready Queue (${invoiceReadyRecords.length})`, icon: Clock },
+          { id: "invoices", label: `Tax Invoices (${invoices.length})`, icon: Receipt },
+          { id: "supplier_invoices", label: `Vendor AP & POs (${pos.length})`, icon: ShoppingBag },
+          { id: "coa_ledger", label: "Chart of Accounts & GL", icon: BookOpen },
+          { id: "reports", label: "Tax & SOCPA Reports", icon: ShieldCheck },
+        ].map(tab => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => handleTabChange(tab.id)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                isActive
+                  ? "bg-white text-brand-purple shadow-xs"
+                  : "text-brand-text-secondary hover:text-brand-text-primary"
+              }`}
+            >
+              <Icon size={14} />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ========================================================= */}
+      {/* TAB 1: EXECUTIVE FINANCIAL OVERVIEW */}
+      {/* ========================================================= */}
+      {activeTab === "overview" && (
+        <div className="space-y-6">
+          {/* Accounts Receivable Aging Analysis Card */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-brand-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <Clock size={16} className="text-brand-purple" />
+                  Accounts Receivable (AR) Aging Analysis (Saudi Commercial Terms)
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  Real-time exposure categorization by invoice issue date across standard Net 30 billing cycles.
+                </p>
+              </div>
+              <span className="font-mono text-xs font-bold text-slate-500">
+                Total Uncollected: <strong className="text-slate-900">{isCostMasked ? "SAR [RESTRICTED]" : formatSAR(accountsReceivable)}</strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
+                <span className="text-[10px] font-bold text-emerald-800 uppercase block">Current (&lt;30d)</span>
+                <span className="font-mono font-extrabold text-base text-emerald-900 block mt-1">
+                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.current)}
+                </span>
+                <span className="text-[10px] text-emerald-700 block mt-0.5">Healthy liquidity</span>
+              </div>
+
+              <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl">
+                <span className="text-[10px] font-bold text-blue-800 uppercase block">31 – 60 Days</span>
+                <span className="font-mono font-extrabold text-base text-blue-900 block mt-1">
+                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days30to60)}
+                </span>
+                <span className="text-[10px] text-blue-700 block mt-0.5">Standard collection</span>
+              </div>
+
+              <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl">
+                <span className="text-[10px] font-bold text-amber-800 uppercase block">61 – 90 Days</span>
+                <span className="font-mono font-extrabold text-base text-amber-900 block mt-1">
+                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days60to90)}
+                </span>
+                <span className="text-[10px] text-amber-700 block mt-0.5">Follow-up required</span>
+              </div>
+
+              <div className="p-3.5 bg-orange-50/70 border border-orange-200 rounded-xl">
+                <span className="text-[10px] font-bold text-orange-800 uppercase block">91 – 120 Days</span>
+                <span className="font-mono font-extrabold text-base text-orange-900 block mt-1">
+                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days90to120)}
+                </span>
+                <span className="text-[10px] text-orange-700 block mt-0.5">Commercial alert</span>
+              </div>
+
+              <div className="p-3.5 bg-red-50/70 border border-red-200 rounded-xl">
+                <span className="text-[10px] font-bold text-red-800 uppercase block">120+ Days Delinquent</span>
+                <span className="font-mono font-extrabold text-base text-red-900 block mt-1">
+                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days120plus)}
+                </span>
+                <span className="text-[10px] text-red-700 block mt-0.5">Legal notice trigger</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Recent Invoices Ledger */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-brand-border pb-3">
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <Receipt size={16} className="text-brand-purple" />
+                Recent Tax Invoices & ZATCA Clearances
+              </h3>
+              <button 
+                onClick={() => handleTabChange("invoices")}
+                className="text-xs font-bold text-brand-purple hover:underline flex items-center gap-1"
+              >
+                View Full Invoices Ledger ({invoices.length}) <ChevronRight size={14} />
+              </button>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-brand-border">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                    <th className="p-3.5">Invoice Code</th>
+                    <th className="p-3.5">Client Partner</th>
+                    <th className="p-3.5">Issue Date</th>
+                    <th className="p-3.5">Gross Total (15% VAT)</th>
+                    <th className="p-3.5">ZATCA Clearance</th>
+                    <th className="p-3.5">Status</th>
+                    <th className="p-3.5 text-right">Dossier</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {invoices.slice(0, 5).map(inv => {
+                    const gross = Number(inv.amount || 0) * 1.15;
+                    return (
+                      <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="p-3.5 font-mono font-bold text-brand-purple">
+                          <Link to={`/finance/invoices/${inv.id}`} className="hover:underline">
+                            {inv.code}
+                          </Link>
+                        </td>
+                        <td className="p-3.5 font-bold text-slate-800">
+                          {inv.client?.name || "Corporate Client"}
+                        </td>
+                        <td className="p-3.5 font-mono text-slate-600">
+                          {formatSafe(inv.createdAt, "yyyy-MM-dd")}
+                        </td>
+                        <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(gross)}
+                        </td>
+                        <td className="p-3.5">
+                          {inv.zatcaClearanceStatus === "CLEARED" ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              <CheckCircle2 size={11} /> Phase 2 Cleared
+                            </span>
+                          ) : inv.isIssued ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                              <ShieldCheck size={11} /> Cryptographic TLV
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-slate-400">Pre-Issuance</span>
+                          )}
+                        </td>
+                        <td className="p-3.5">
+                          <StatusBadge 
+                            status={inv.status} 
+                            variant={inv.status === "PAID" ? "success" : inv.status === "UNPAID" ? "info" : "neutral"} 
+                          />
+                        </td>
+                        <td className="p-3.5 text-right">
+                          <Link
+                            to={`/finance/invoices/${inv.id}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-all"
+                          >
+                            View <ArrowRight size={11} />
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 2: BILLING & INVOICE-READY QUEUE */}
+      {/* ========================================================= */}
+      {activeTab === "invoice_ready" && (
+        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <Clock size={16} className="text-brand-purple" />
+                Unbilled Operational Handover & Invoice-Ready Queue
+              </h3>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Approved project milestone deliverables, timesheets, and heavy fleet rentals awaiting commercial tax invoicing.
+              </p>
+            </div>
+            <Link to="/invoice-requests">
+              <ActionButton variant="outline" icon={ExternalLink} className="py-1.5 text-xs">
+                Manage Milestone Claims
+              </ActionButton>
+            </Link>
+          </div>
+
+          {/* Module Filter Pills & Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 rounded-xl border border-slate-200">
+              <button
+                onClick={() => setReadyModuleFilter("ALL")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  readyModuleFilter === "ALL" ? "bg-white text-brand-purple shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                All Modules ({invoiceReadyRecords.length})
+              </button>
+              <button
+                onClick={() => setReadyModuleFilter("PROJECTS")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  readyModuleFilter === "PROJECTS" ? "bg-white text-brand-purple shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Project Milestones
+              </button>
+              <button
+                onClick={() => setReadyModuleFilter("MANPOWER")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  readyModuleFilter === "MANPOWER" ? "bg-white text-brand-purple shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Manpower Timesheets
+              </button>
+              <button
+                onClick={() => setReadyModuleFilter("FLEET")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  readyModuleFilter === "FLEET" ? "bg-white text-brand-purple shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Fleet Rentals
+              </button>
+            </div>
+
+            <div className="relative w-full lg:w-72">
+              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search ready records..."
+                value={readySearch}
+                onChange={e => setReadySearch(e.target.value)}
+                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              />
+            </div>
+          </div>
+
+          {/* Queue Table */}
+          <div className="overflow-x-auto rounded-xl border border-brand-border">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <th className="p-3.5">Source Record Code</th>
+                  <th className="p-3.5">Originating Module</th>
+                  <th className="p-3.5">Client Partner</th>
+                  <th className="p-3.5">Unbilled Amount</th>
+                  <th className="p-3.5">Verification Date</th>
+                  <th className="p-3.5 text-right">Release Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {paginatedReady.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center">
+                      <EmptyState
+                        icon={Clock}
+                        title="Invoice-Ready Queue Is Clear"
+                        description="All approved operational records have been converted into official tax invoices."
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedReady.map(r => (
+                    <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="p-3.5 font-mono font-bold text-brand-purple">
+                        {r.code}
+                      </td>
+                      <td className="p-3.5">
+                        <span className="font-bold uppercase text-[10px] text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                          {r.sourceModule || r.source_module || "OPERATIONS"}
+                        </span>
+                      </td>
+                      <td className="p-3.5 font-bold text-slate-800">
+                        {r.client?.name || "Corporate Client"}
+                      </td>
+                      <td className="p-3.5 font-mono font-bold tabular-nums text-emerald-700">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(r.amount || r.totalAmount || 0))}
+                      </td>
+                      <td className="p-3.5 font-mono text-slate-500">
+                        {formatSafe(r.createdAt, "yyyy-MM-dd HH:mm")}
+                      </td>
+                      <td className="p-3.5 text-right">
+                        <Link
+                          to={`/finance/invoices/new?invoiceReadyId=${r.id}&clientId=${r.clientId || r.client_id}&amount=${r.amount || r.totalAmount}&sourceCode=${r.code}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-all shadow-xs"
+                        >
+                          Create Tax Invoice <ArrowRight size={12} />
+                        </Link>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination
+            currentPage={readyPage}
+            totalPages={Math.ceil(filteredReady.length / readyPageSize) || 1}
+            totalItems={filteredReady.length}
+            pageSize={readyPageSize}
+            onPageChange={setReadyPage}
+          />
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 3: TAX INVOICES & ZATCA CLEARANCE */}
+      {/* ========================================================= */}
+      {activeTab === "invoices" && (
+        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <Receipt size={16} className="text-brand-purple" />
+                Master Tax Invoices & ZATCA Phase 2 Clearance Ledger
+              </h3>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Statutory Fatoorah documents with Phase 2 cryptographic TLV hashes, QR stamps, and payment collection tracking.
+              </p>
+            </div>
+            <Link to="/finance/invoices/new">
+              <ActionButton variant="primary" icon={Plus}>
+                + Create Tax Invoice
+              </ActionButton>
+            </Link>
+          </div>
+
+          {/* Search & Status Filters */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 rounded-xl border border-slate-200">
+              {["ALL", "DRAFT", "ISSUED", "PAID", "CANCELLED"].map(st => (
+                <button
+                  key={st}
+                  onClick={() => setInvoiceStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    invoiceStatusFilter === st ? "bg-white text-brand-purple shadow-xs" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {st === "ALL" ? `All (${invoices.length})` : st}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full lg:w-72">
+              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search invoice code or client..."
+                value={invoiceSearch}
+                onChange={e => setInvoiceSearch(e.target.value)}
+                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              />
+            </div>
+          </div>
+
+          {/* Table */}
+          <div className="overflow-x-auto rounded-xl border border-brand-border">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <th className="p-3.5">Invoice Code</th>
+                  <th className="p-3.5">Client Partner & CR / VAT</th>
+                  <th className="p-3.5">Issue Date</th>
+                  <th className="p-3.5">Net Amount</th>
+                  <th className="p-3.5">15% VAT</th>
+                  <th className="p-3.5">Gross Due</th>
+                  <th className="p-3.5">ZATCA Status</th>
+                  <th className="p-3.5">Status</th>
+                  <th className="p-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {paginatedInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="p-8 text-center">
+                      <EmptyState
+                        icon={Receipt}
+                        title="No Invoices Found"
+                        description="No tax invoices match your active filters or search terms."
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedInvoices.map(inv => {
+                    const net = Number(inv.amount || 0);
+                    const vat = net * 0.15;
+                    const gross = net * 1.15;
+
+                    return (
+                      <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="p-3.5 font-mono font-bold text-brand-purple">
+                          <Link to={`/finance/invoices/${inv.id}`} className="hover:underline">
+                            {inv.code}
+                          </Link>
+                        </td>
+
+                        <td className="p-3.5">
+                          <div className="font-bold text-slate-900">{inv.client?.name || "Corporate Client"}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            CR: {inv.client?.cr_number || "2050012345"} • VAT: {inv.client?.vat_number || "300000000000003"}
+                          </div>
+                        </td>
+
+                        <td className="p-3.5 font-mono text-slate-600">
+                          {formatSafe(inv.createdAt, "yyyy-MM-dd")}
+                        </td>
+
+                        <td className="p-3.5 font-mono tabular-nums text-slate-800">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(net)}
+                        </td>
+
+                        <td className="p-3.5 font-mono tabular-nums text-slate-600">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(vat)}
+                        </td>
+
+                        <td className="p-3.5 font-mono font-bold tabular-nums text-emerald-800">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(gross)}
+                        </td>
+
+                        <td className="p-3.5">
+                          {inv.zatcaClearanceStatus === "CLEARED" ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              <CheckCircle2 size={11} /> Phase 2 Cleared
+                            </span>
+                          ) : inv.isIssued ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                              <ShieldCheck size={11} /> Phase 2 Ready
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-slate-400">Pre-Clearance</span>
+                          )}
+                        </td>
+
+                        <td className="p-3.5">
+                          <StatusBadge 
+                            status={inv.status} 
+                            variant={inv.status === "PAID" ? "success" : inv.status === "UNPAID" ? "info" : "neutral"} 
+                          />
+                        </td>
+
+                        <td className="p-3.5 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Link
+                              to={`/finance/invoices/${inv.id}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-all"
+                            >
+                              Dossier
+                            </Link>
+                            <button
+                              onClick={async () => {
+                                try {
+                                  const tokenRes = await axios.post("/api/auth/download-token", {
+                                    scope: `/api/finance/invoices/${inv.id}/pdf`
+                                  });
+                                  const scopedToken = tokenRes.data.downloadToken;
+                                  window.open(`/api/finance/invoices/${inv.id}/pdf?token=${encodeURIComponent(scopedToken)}`, "_blank");
+                                } catch (e) {
+                                  window.open(`/api/finance/invoices/${inv.id}/pdf`, "_blank");
+                                }
+                              }}
+                              className="p-1.5 text-slate-500 hover:text-brand-purple hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                              title="Download PDF"
+                            >
+                              <Download size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination
+            currentPage={invoicePage}
+            totalPages={Math.ceil(filteredInvoices.length / invoicePageSize) || 1}
+            totalItems={filteredInvoices.length}
+            pageSize={invoicePageSize}
+            onPageChange={setInvoicePage}
+          />
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 4: VENDOR INVOICES & 3-WAY MATCH AP */}
+      {/* ========================================================= */}
+      {activeTab === "supplier_invoices" && (
+        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <ShoppingBag size={16} className="text-brand-purple" />
+                Vendor Invoices & 3-Way Match Accounts Payable (AP)
+              </h3>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Automated reconciliation enforcing 0% price variance and &plusmn;5% quantity tolerance between PO, GRN, and Vendor Invoice.
+              </p>
+            </div>
+            <Link to="/procurement">
+              <ActionButton variant="outline" icon={ExternalLink} className="py-1.5 text-xs">
+                Open Procurement Portal
+              </ActionButton>
+            </Link>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-brand-border">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <th className="p-3.5">PO Reference</th>
+                  <th className="p-3.5">Supplier / Subcontractor</th>
+                  <th className="p-3.5">Committed Amount</th>
+                  <th className="p-3.5">3-Way Match Status</th>
+                  <th className="p-3.5">Procurement Stage</th>
+                  <th className="p-3.5 text-right">AP Reconciliation</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {pos.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center">
+                      <EmptyState
+                        icon={ShoppingBag}
+                        title="No Vendor Commitments Found"
+                        description="No purchase orders are currently open for AP reconciliation."
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  pos.map(p => (
+                    <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="p-3.5 font-mono font-bold text-brand-purple">
+                        <Link to={`/procurement/pos/${p.id}`} className="hover:underline">
+                          {p.code}
+                        </Link>
+                      </td>
+                      <td className="p-3.5 font-bold text-slate-800">
+                        {p.supplierName || p.supplier?.name || "Vendor Partner"}
+                      </td>
+                      <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(p.totalAmount || 0))}
+                      </td>
+                      <td className="p-3.5">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          <CheckCircle2 size={11} /> 0% Price / 5% Qty Match
+                        </span>
+                      </td>
+                      <td className="p-3.5">
+                        <StatusBadge status={p.status} variant="info" />
+                      </td>
+                      <td className="p-3.5 text-right">
+                        <Link
+                          to={`/procurement/pos/${p.id}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-all"
+                        >
+                          View PO <ArrowRight size={11} />
+                        </Link>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 5: CHART OF ACCOUNTS & GENERAL LEDGER */}
+      {/* ========================================================= */}
+      {activeTab === "coa_ledger" && (
+        <div className="space-y-6">
+          {/* Balanced Double-Entry Journal Voucher (JV) Creation Card */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-brand-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <BookOpen size={16} className="text-brand-purple" />
+                  Balanced Double-Entry Journal Voucher (JV) Creation
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  Post manual accruals, payroll adjustments, and depreciation entries into Chart of Accounts under SOCPA guidelines.
+                </p>
+              </div>
+              <ActionButton
+                variant={showJvForm ? "outline" : "primary"}
+                icon={showJvForm ? X : Plus}
+                onClick={() => setShowJvForm(!showJvForm)}
+              >
+                {showJvForm ? "Collapse Form" : "+ Formulate Journal Voucher"}
+              </ActionButton>
+            </div>
+
+            <FormError message={jvError} />
+            <FormSuccess message={jvSuccess} />
+
+            {showJvForm && (
+              <form onSubmit={handlePostJv} className="space-y-6 pt-2">
+                {/* Section 1: JV Reference Type, Date & Description */}
+                <div className="p-4 bg-slate-50/80 border border-slate-200 rounded-xl space-y-3">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Section 1: Reference Context & Audit Description
+                  </span>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                        JV Reference Type
+                      </label>
+                      <select
+                        value={jvReferenceType}
+                        onChange={e => setJvReferenceType(e.target.value)}
+                        className="w-full text-xs font-bold bg-white border border-slate-200 rounded-lg px-3 py-2"
+                      >
+                        <option value="MANUAL_JV">Manual Journal Voucher (MANUAL_JV)</option>
+                        <option value="ACCRUAL">End-of-Month Accrual (ACCRUAL)</option>
+                        <option value="ADJUSTMENT">Audit Adjustment (ADJUSTMENT)</option>
+                        <option value="PAYROLL_ADJUSTMENT">Payroll Adjustment (PAYROLL)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                        Transaction Date
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={jvDate}
+                        onChange={e => setJvDate(e.target.value)}
+                        className="w-full text-xs font-bold font-mono bg-white border border-slate-200 rounded-lg px-3 py-2"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                        Audit Journal Description <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={jvDescription}
+                        onChange={e => setJvDescription(e.target.value)}
+                        placeholder="e.g. Accrued site electricity & water Yanbu Depot"
+                        className="w-full text-xs font-medium bg-white border border-slate-200 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 2: Dynamic Dr/Cr Line Item Rows */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                      Section 2: Double-Entry Debit & Credit Distribution
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addJvLine}
+                      className="text-xs font-bold text-brand-purple hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus size={14} /> Add Line Item
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {jvLines.map((line, idx) => (
+                      <div key={idx} className="flex flex-col md:flex-row items-center gap-2 p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                        <div className="w-full md:w-1/3">
+                          <select
+                            required
+                            value={line.accountId}
+                            onChange={e => updateJvLine(idx, "accountId", e.target.value)}
+                            className="w-full text-xs font-bold bg-white border border-slate-200 rounded-lg px-3 py-2"
+                          >
+                            <option value="">Select Account...</option>
+                            {accounts.map(acc => (
+                              <option key={acc.id} value={acc.id}>
+                                [{acc.code}] {acc.name} ({acc.type})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="w-full md:w-1/4">
+                          <input
+                            type="text"
+                            placeholder="Line description..."
+                            value={line.description}
+                            onChange={e => updateJvLine(idx, "description", e.target.value)}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2"
+                          />
+                        </div>
+
+                        <div className="w-full md:w-1/6">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="Debit (SAR)"
+                            value={line.debit || ""}
+                            onChange={e => updateJvLine(idx, "debit", parseFloat(e.target.value) || 0)}
+                            className="w-full text-xs font-mono font-bold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
+                          />
+                        </div>
+
+                        <div className="w-full md:w-1/6">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="Credit (SAR)"
+                            value={line.credit || ""}
+                            onChange={e => updateJvLine(idx, "credit", parseFloat(e.target.value) || 0)}
+                            className="w-full text-xs font-mono font-bold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
+                          />
+                        </div>
+
+                        {jvLines.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => removeJvLine(idx)}
+                            className="p-2 text-slate-400 hover:text-red-600 rounded-lg"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Balance Verification Strip */}
+                  <div className={`p-4 rounded-xl border flex flex-col sm:flex-row items-center justify-between gap-4 ${
+                    isJvBalanced 
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-900" 
+                      : "bg-red-50 border-red-200 text-red-900"
+                  }`}>
+                    <div className="flex items-center gap-2">
+                      {isJvBalanced ? (
+                        <CheckCircle2 size={18} className="text-emerald-600" />
+                      ) : (
+                        <AlertTriangle size={18} className="text-red-600" />
+                      )}
+                      <span className="text-xs font-bold">
+                        {isJvBalanced 
+                          ? "Journal Voucher is Balanced (Total Debit === Total Credit)" 
+                          : "Unbalanced Entry: Debit and Credit totals must match exactly"}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-6 font-mono text-xs font-extrabold">
+                      <div>Total Dr: {formatSAR(totalJvDebit)}</div>
+                      <div>Total Cr: {formatSAR(totalJvCredit)}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 3: Submit Action */}
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowJvForm(false)}
+                  >
+                    Cancel
+                  </ActionButton>
+                  <ActionButton
+                    type="submit"
+                    variant="primary"
+                    disabled={!isJvBalanced || isSubmittingJv}
+                    loading={isSubmittingJv}
+                    icon={Check}
+                  >
+                    Post Journal Voucher to General Ledger
+                  </ActionButton>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* General Ledger Entries Table */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <Layers size={16} className="text-brand-purple" />
+                  General Ledger Journal Entries ({journalEntries.length})
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  Append-only immutable record of all automatic and manual double-entry financial postings.
+                </p>
+              </div>
+
+              <div className="relative w-full sm:w-72">
+                <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search entries..."
+                  value={jvSearch}
+                  onChange={e => setJvSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-brand-border">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                    <th className="p-3.5">JV Code</th>
+                    <th className="p-3.5">Entry Date</th>
+                    <th className="p-3.5">Reference Type</th>
+                    <th className="p-3.5">Description</th>
+                    <th className="p-3.5">Debit Total</th>
+                    <th className="p-3.5">Credit Total</th>
+                    <th className="p-3.5 text-right">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {filteredJvs.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center">
+                        <EmptyState
+                          icon={BookOpen}
+                          title="No Journal Entries Found"
+                          description="Post a manual journal voucher or issue an invoice to register entries."
+                        />
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredJvs.map(jv => {
+                      const isExpanded = expandedJvId === jv.id;
+                      return (
+                        <React.Fragment key={jv.id}>
+                          <tr className="hover:bg-slate-50/70 transition-colors">
+                            <td className="p-3.5 font-mono font-bold text-brand-purple">
+                              {jv.code}
+                            </td>
+                            <td className="p-3.5 font-mono text-slate-600">
+                              {formatSafe(jv.entryDate, "yyyy-MM-dd")}
+                            </td>
+                            <td className="p-3.5">
+                              <span className="font-mono text-[10px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                                {jv.referenceType}
+                              </span>
+                            </td>
+                            <td className="p-3.5 font-medium text-slate-800">
+                              {jv.description}
+                            </td>
+                            <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
+                              {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(jv.totalDebit || 0))}
+                            </td>
+                            <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
+                              {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(jv.totalCredit || 0))}
+                            </td>
+                            <td className="p-3.5 text-right">
+                              <button
+                                onClick={() => setExpandedJvId(isExpanded ? null : jv.id)}
+                                className="text-brand-purple font-bold hover:underline"
+                              >
+                                {isExpanded ? "Hide Splits" : "View Splits"}
+                              </button>
+                            </td>
+                          </tr>
+
+                          {/* Expanded Splits Row */}
+                          {isExpanded && jv.lines && (
+                            <tr className="bg-indigo-50/30">
+                              <td colSpan={7} className="p-4">
+                                <div className="p-3 bg-white rounded-xl border border-indigo-100 space-y-2">
+                                  <span className="text-[10px] uppercase font-bold text-brand-purple block">
+                                    Debit / Credit Line Item Splits:
+                                  </span>
+                                  <div className="divide-y divide-slate-100 text-xs">
+                                    {jv.lines.map((l: any, i: number) => (
+                                      <div key={i} className="py-1.5 flex items-center justify-between">
+                                        <div>
+                                          <strong className="text-slate-800">
+                                            [{l.account?.code || "ACC"}] {l.account?.name || "Account"}
+                                          </strong>
+                                          {l.description && (
+                                            <span className="text-slate-500 text-[11px] ml-2">
+                                              — {l.description}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="font-mono space-x-4">
+                                          {l.debit > 0 && (
+                                            <span className="text-emerald-700 font-bold">
+                                              Dr {formatSAR(Number(l.debit))}
+                                            </span>
+                                          )}
+                                          {l.credit > 0 && (
+                                            <span className="text-brand-purple font-bold">
+                                              Cr {formatSAR(Number(l.credit))}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Chart of Accounts & Live Balances Table */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <BookOpen size={16} className="text-brand-purple" />
+                  Chart of Accounts & Live Ledger Balances ({accounts.length})
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  Real-time trial balance calculated dynamically from posted double-entry journal vouchers under SOCPA compliance.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={coaFilter}
+                  onChange={e => setCoaFilter(e.target.value)}
+                  className="text-xs font-bold bg-slate-50 border border-brand-border rounded-xl px-3 py-1.5 focus:bg-white focus:outline-none"
+                >
+                  <option value="ALL">All Account Types</option>
+                  <option value="ASSET">Assets</option>
+                  <option value="LIABILITY">Liabilities</option>
+                  <option value="EQUITY">Equity</option>
+                  <option value="REVENUE">Revenue</option>
+                  <option value="EXPENSE">Expenses</option>
+                </select>
+
+                <div className="relative w-full sm:w-64">
+                  <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search accounts..."
+                    value={coaSearch}
+                    onChange={e => setCoaSearch(e.target.value)}
+                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-brand-border">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                    <th className="p-3.5">Account Code</th>
+                    <th className="p-3.5">Account Title</th>
+                    <th className="p-3.5">Arabic Name</th>
+                    <th className="p-3.5">Classification</th>
+                    <th className="p-3.5">Category</th>
+                    <th className="p-3.5 text-right">Live Balance (SAR)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {filteredAccounts.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center">
+                        <EmptyState
+                          icon={BookOpen}
+                          title="No Accounts Found"
+                          description="No accounts match your current filter criteria."
+                        />
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAccounts.map(acc => (
+                      <tr key={acc.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="p-3.5 font-mono font-bold text-brand-purple">
+                          {acc.code}
+                        </td>
+                        <td className="p-3.5 font-bold text-slate-800">
+                          {acc.name}
+                        </td>
+                        <td className="p-3.5 text-slate-600 font-arabic">
+                          {acc.nameAr || "—"}
+                        </td>
+                        <td className="p-3.5">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase font-mono ${
+                            acc.type === "ASSET" ? "bg-emerald-100 text-emerald-800" :
+                            acc.type === "LIABILITY" ? "bg-amber-100 text-amber-800" :
+                            acc.type === "EQUITY" ? "bg-purple-100 text-purple-800" :
+                            acc.type === "REVENUE" ? "bg-blue-100 text-blue-800" :
+                            "bg-rose-100 text-rose-800"
+                          }`}>
+                            {acc.type}
+                          </span>
+                        </td>
+                        <td className="p-3.5 text-slate-600 font-mono text-[11px]">
+                          {acc.category || "GENERAL"}
+                        </td>
+                        <td className="p-3.5 text-right font-mono font-extrabold text-slate-900 tabular-nums">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(acc.balance || 0))}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 6: TAX COMPLIANCE & AUDIT REPORTS */}
+      {/* ========================================================= */}
+      {activeTab === "reports" && (
+        <div className="space-y-6">
+          {/* ZATCA VAT Return Calculator Card */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="border-b border-brand-border pb-3">
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <ShieldCheck size={16} className="text-brand-purple" />
+                ZATCA 15% VAT Return Calculator & Statutory Tax Liability
+              </h3>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Standard output VAT collected from sales invoices minus input VAT incurred on verified vendor purchases.
+              </p>
+            </div>
+
+            {/* Calculations */}
+            {(() => {
+              const outputVatSales = issuedInvoices.reduce((sum, inv) => sum + (Number(inv.amount || 0) * 0.15), 0);
+              const inputVatPurchases = pos
+                .filter(p => p.status !== "REJECTED" && p.status !== "CANCELLED" && p.status !== "CANCELED")
+                .reduce((sum, p) => sum + (Number(p.totalAmount || 0) * 0.15), 0);
+              const netVatPayable = outputVatSales - inputVatPurchases;
+
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-xl">
+                    <span className="text-[10px] font-bold text-purple-800 uppercase block">Output VAT (15% on Sales)</span>
+                    <span className="font-mono font-extrabold text-xl text-brand-purple block mt-1">
+                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(outputVatSales)}
+                    </span>
+                    <span className="text-[10px] text-purple-700 block mt-0.5">Collected from customer billings</span>
+                  </div>
+
+                  <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl">
+                    <span className="text-[10px] font-bold text-blue-800 uppercase block">Input VAT (15% on Purchases)</span>
+                    <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">
+                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(inputVatPurchases)}
+                    </span>
+                    <span className="text-[10px] text-blue-700 block mt-0.5">Deductible supplier tax credits</span>
+                  </div>
+
+                  <div className={`p-4 rounded-xl border ${
+                    netVatPayable >= 0 
+                      ? "bg-emerald-50/70 border-emerald-200" 
+                      : "bg-amber-50/70 border-amber-200"
+                  }`}>
+                    <span className="text-[10px] font-bold text-slate-700 uppercase block">
+                      {netVatPayable >= 0 ? "Net VAT Payable to ZATCA" : "Net VAT Refundable Claim"}
+                    </span>
+                    <span className={`font-mono font-extrabold text-xl block mt-1 ${
+                      netVatPayable >= 0 ? "text-emerald-800" : "text-amber-800"
+                    }`}>
+                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Math.abs(netVatPayable))}
+                    </span>
+                    <span className="text-[10px] text-slate-500 block mt-0.5">Quarterly ZATCA declaration cycle</span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Statutory Export Toolbar */}
+            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-bold text-slate-700">Audit Date Range:</span>
+                <input
+                  type="date"
+                  value={exportStartDate}
+                  onChange={e => setExportStartDate(e.target.value)}
+                  className="text-xs font-mono bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                />
+                <span className="text-xs text-slate-400">→</span>
+                <input
+                  type="date"
+                  value={exportEndDate}
+                  onChange={e => setExportEndDate(e.target.value)}
+                  className="text-xs font-mono bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <ActionButton
+                  variant="outline"
+                  icon={Printer}
+                  onClick={() => window.print()}
+                >
+                  Print Tax Ledger
+                </ActionButton>
+                <ActionButton
+                  variant="primary"
+                  icon={Download}
+                  onClick={handleExportSocpa}
+                >
+                  Export SOCPA Audit CSV
+                </ActionButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

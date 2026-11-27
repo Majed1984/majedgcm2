@@ -1,0 +1,954 @@
+import express from "express";
+export const notificationsRouter = express.Router();
+
+if (!process.env.JWT_SECRET) {
+  throw new Error("FATAL: JWT_SECRET environment variable is missing or empty. Server cannot start securely without a configured JWT_SECRET.");
+}
+export const JWT_SECRET = process.env.JWT_SECRET;
+
+import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+import path from "path";
+import fs from "fs";
+import crypto from "crypto";
+import { prisma } from "./db";
+import { normalizeEmail, resolveLoginUserIdentity } from "./lib/email-identity";
+import { GoogleGenAI, Type } from "@google/genai";
+import { format } from "date-fns";
+import { 
+  generateCode, 
+  hasPermission, 
+  validateApprover, 
+  shouldMask, 
+  maskValue, 
+  logAudit, 
+  getDocumentDownloadUrl, 
+  createInvoiceReadyRecord,
+  ROLES,
+  Role,
+  PERMISSIONS,
+  normalizeRole,
+  formatAuditUser,
+  AuditUserActor,
+  EXECUTIVE_DASHBOARD_ROLES,
+  canAccessExecutiveDashboard
+} from "../src/lib/erp-engines";
+
+/**
+ * Exact 2-decimal Saudi Halala rounding (0.01 SAR) per ZATCA Fatoora BR-KSA-DEC-01 & SOCPA GL rules.
+ */
+export function roundHalala(val: number | string | null | undefined): number {
+  const num = Number(val) || 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+// In-memory revocation set for instant session invalidation upon user deactivation
+const revokedUserIds = new Set<string>();
+const revokedUserEmails = new Set<string>();
+
+export function revokeUserSession(userId?: string | null, email?: string | null) {
+  if (userId) revokedUserIds.add(String(userId));
+  if (email) {
+    const normalized = normalizeEmail(email);
+    if (normalized) revokedUserEmails.add(normalized);
+  }
+}
+
+export function restoreUserSession(userId?: string | null, email?: string | null) {
+  if (userId) revokedUserIds.delete(String(userId));
+  if (email) {
+    const normalized = normalizeEmail(email);
+    if (normalized) revokedUserEmails.delete(normalized);
+  }
+}
+
+export function escapeHtml(val: unknown): string {
+  if (val === null || val === undefined) return "";
+  return String(val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function isSameActor(
+  auditDetailsOrCreator: string | null | undefined,
+  user: any,
+  role: string
+): boolean {
+  if (!auditDetailsOrCreator) return false;
+  const match = auditDetailsOrCreator.match(/\[User: (.*?)\]/);
+  const creatorStr = match ? match[1].trim() : auditDetailsOrCreator.trim();
+  if (!creatorStr) return false;
+
+  const creatorIdMatch = creatorStr.match(/\[id:(.*?)\]/);
+  const creatorEmailMatch = creatorStr.match(/<(.*?)>/);
+  const creatorId = creatorIdMatch ? creatorIdMatch[1].trim() : null;
+  const creatorEmail = creatorEmailMatch ? creatorEmailMatch[1].trim().toLowerCase() : null;
+
+  const currentId = user?.id ? String(user.id).trim() : null;
+  const currentEmail = user?.email ? String(user.email).trim().toLowerCase() : null;
+  const currentName = user?.name ? String(user.name).trim() : null;
+
+  if (creatorId && currentId) {
+    return creatorId === currentId;
+  }
+  if (creatorEmail && currentEmail) {
+    return creatorEmail === currentEmail;
+  }
+  if (currentId && creatorStr === currentId) return true;
+  if (currentEmail && creatorStr.toLowerCase() === currentEmail) return true;
+  if (currentName && creatorStr === currentName) return true;
+  if (creatorStr === formatAuditUser(user || role)) return true;
+
+  if (!creatorId && !creatorEmail && creatorStr === role) {
+    return true;
+  }
+  return false;
+}
+
+export const MAX_LOCAL_TOKEN_CACHE_SIZE = 500;
+export const consumedDownloadTokens = new Set<string>();
+const consumedTokenExpiryMap = new Map<string, number>();
+
+export function recordLocalConsumedToken(jti: string, expiresAtMs: number): void {
+  const now = Date.now();
+  // Prune expired entries first
+  for (const [k, exp] of consumedTokenExpiryMap.entries()) {
+    if (exp <= now) {
+      consumedTokenExpiryMap.delete(k);
+      consumedDownloadTokens.delete(k);
+    }
+  }
+  // Bound cache size using FIFO eviction
+  while (consumedDownloadTokens.size >= MAX_LOCAL_TOKEN_CACHE_SIZE) {
+    const oldestKey = consumedDownloadTokens.values().next().value;
+    if (!oldestKey) break;
+    consumedDownloadTokens.delete(oldestKey);
+    consumedTokenExpiryMap.delete(oldestKey);
+  }
+  consumedDownloadTokens.add(jti);
+  consumedTokenExpiryMap.set(jti, expiresAtMs);
+}
+
+/**
+ * Structured detection for unique constraint violations on ConsumedDownloadToken.jti
+ * across Prisma (P2002), PostgreSQL (SQLSTATE 23505), and SQLite (SQLITE_CONSTRAINT_UNIQUE).
+ */
+export function isUniqueConstraintViolation(err: any): boolean {
+  if (!err || typeof err !== "object") return false;
+  if (err.code === "P2002") return true;
+  if (err.code === "23505" || err?.cause?.code === "23505" || err?.meta?.code === "23505") return true;
+  if (err.code === "SQLITE_CONSTRAINT_UNIQUE" || err.code === "SQLITE_CONSTRAINT") return true;
+  if (Array.isArray(err?.meta?.target) && err.meta.target.includes("jti")) return true;
+  const msg = String(err.message || "");
+  if (
+    msg.includes("Unique constraint failed") ||
+    msg.includes("duplicate key value violates unique constraint") ||
+    msg.includes("ConsumedDownloadToken_jti_key") ||
+    msg.includes("SQLITE_CONSTRAINT_UNIQUE")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function createScopedDownloadToken(
+  user: { id: string; email?: string; name?: string; role: string },
+  resourcePath: string,
+  expiresInSeconds: number = 60
+): string {
+  const normalizedResourcePath = String(resourcePath || "").split("?")[0].trim();
+  const jti = `dt-${crypto.randomUUID()}-${crypto.randomBytes(12).toString("hex")}`;
+  return jwt.sign(
+    {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      purpose: "download",
+      jti,
+      resourcePath: normalizedResourcePath,
+    },
+    JWT_SECRET,
+    { expiresIn: `${Math.max(5, Math.min(300, expiresInSeconds))}s` }
+  );
+}
+
+export async function cleanupExpiredConsumedTokens(customPrisma: any = prisma): Promise<number> {
+  const now = new Date();
+  const nowMs = now.getTime();
+  for (const [k, exp] of consumedTokenExpiryMap.entries()) {
+    if (exp <= nowMs) {
+      consumedTokenExpiryMap.delete(k);
+      consumedDownloadTokens.delete(k);
+    }
+  }
+  const result = await customPrisma.consumedDownloadToken.deleteMany({
+    where: {
+      expiresAt: {
+        lt: now,
+      },
+    },
+  });
+  return result.count;
+}
+
+let cleanupIntervalHandle: ReturnType<typeof setInterval> | null = null;
+
+export function startConsumedTokenCleanupScheduler(
+  intervalMs: number = 5 * 60 * 1000,
+  customPrisma: any = prisma
+): ReturnType<typeof setInterval> {
+  if (cleanupIntervalHandle) {
+    clearInterval(cleanupIntervalHandle);
+  }
+  cleanupIntervalHandle = setInterval(async () => {
+    try {
+      await cleanupExpiredConsumedTokens(customPrisma);
+    } catch (_err) {
+      // Ignore transient DB errors during background cleanup tick
+    }
+  }, intervalMs);
+  if (typeof cleanupIntervalHandle.unref === "function") {
+    cleanupIntervalHandle.unref();
+  }
+  return cleanupIntervalHandle;
+}
+
+export function stopConsumedTokenCleanupScheduler(): void {
+  if (cleanupIntervalHandle) {
+    clearInterval(cleanupIntervalHandle);
+    cleanupIntervalHandle = null;
+  }
+}
+
+export const authenticateToken = (req: any, res: any, next: any) => {
+  const authHeader = req.headers["authorization"];
+  const bearerToken = authHeader && authHeader.split(" ")[1];
+  const queryToken = (req.query?.downloadToken || req.query?.token) as string | undefined;
+  const isFromQuery = !bearerToken && Boolean(queryToken);
+  const token = bearerToken || queryToken;
+
+  if (!token) {
+    return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
+  }
+
+  jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
+    if (err || !decoded) {
+      return res.status(401).json({
+        error: "Unauthorized",
+        message: err?.name === "TokenExpiredError" ? "Session expired. Please log in again." : "Invalid authentication token",
+        code: err?.name === "TokenExpiredError" ? "TOKEN_EXPIRED" : "INVALID_TOKEN"
+      });
+    }
+
+    // Reject reusable session tokens passed in URL query parameters (?token=...)
+    if (isFromQuery && decoded.purpose !== "download") {
+      return res.status(401).json({
+        error: "Unauthorized",
+        message: "Reusable session tokens are forbidden in URL query strings. Use Authorization header or a short-lived scoped download token.",
+        code: "QUERY_SESSION_TOKEN_FORBIDDEN"
+      });
+    }
+
+    // Pre-validate method and resource path for scoped download tokens before any DB calls
+    let downloadScope: string | null = null;
+    if (decoded.purpose === "download") {
+      if (req.method !== "GET") {
+        return res.status(403).json({
+          error: "Access denied",
+          message: "Scoped download tokens are only valid for GET requests.",
+          code: "SCOPED_TOKEN_METHOD_FORBIDDEN"
+        });
+      }
+      const reqFullPath = (req.originalUrl || `${req.baseUrl || ""}${req.path || ""}`).split("?")[0];
+      const reqSubPath = `${req.baseUrl || ""}${req.path || ""}`.split("?")[0];
+      const allowedPath = String(decoded.resourcePath || "").split("?")[0];
+      const allowedWithoutApi = allowedPath.replace(/^\/api/, "");
+      if (
+        !allowedPath ||
+        (reqFullPath !== allowedPath &&
+          reqSubPath !== allowedPath &&
+          reqFullPath !== `/api${allowedWithoutApi}` &&
+          reqSubPath !== allowedWithoutApi)
+      ) {
+        return res.status(403).json({
+          error: "Access denied",
+          message: `Scoped download token is not valid for resource path '${reqFullPath}'.`,
+          code: "SCOPED_TOKEN_PATH_MISMATCH"
+        });
+      }
+      downloadScope = allowedPath || reqFullPath;
+    }
+
+    // 1. Check in-memory revocation list BEFORE consuming any download token
+    if (
+      (decoded.id && revokedUserIds.has(String(decoded.id))) ||
+      (decoded.email && revokedUserEmails.has(normalizeEmail(decoded.email)))
+    ) {
+      return res.status(401).json({
+        error: "Account deactivated",
+        message: "Your user account has been deactivated. Access is revoked.",
+        code: "USER_DEACTIVATED"
+      });
+    }
+
+    // 2. Complete live session validation against database BEFORE inserting consumption record
+    let dbUser: any = null;
+    try {
+      if (decoded.id) {
+        dbUser = await prisma.user.findUnique({
+          where: { id: String(decoded.id) },
+          select: { id: true, email: true, name: true, role: true, isActive: true }
+        });
+      }
+      if (!dbUser && decoded.email) {
+        const resolution = await resolveLoginUserIdentity(prisma, String(decoded.email));
+        if (resolution.status === "RESOLVED") {
+          dbUser = {
+            id: resolution.user.id,
+            email: resolution.user.email,
+            name: resolution.user.name,
+            role: resolution.user.role,
+            isActive: resolution.user.isActive,
+          };
+        }
+      }
+    } catch (_dbErr) {
+      // Temporary database failure during user lookup: return retryable 503 with Retry-After and DO NOT consume token
+      res.setHeader("Retry-After", "1");
+      return res.status(503).json({
+        error: "Service Unavailable",
+        message: "Unable to verify session status against database. Please retry.",
+        code: "AUTH_DB_UNAVAILABLE",
+        retryable: true
+      });
+    }
+
+    if (!dbUser) {
+      return res.status(401).json({
+        error: "Unauthorized",
+        message: "Authenticated user record does not exist.",
+        code: "USER_NOT_FOUND"
+      });
+    }
+
+    if (!dbUser.isActive) {
+      revokeUserSession(dbUser.id, dbUser.email);
+      return res.status(401).json({
+        error: "Account deactivated",
+        message: "Your user account has been deactivated. Access is revoked.",
+        code: "USER_DEACTIVATED"
+      });
+    }
+
+    const normalizedLiveRole = normalizeRole(dbUser.role);
+    if (!normalizedLiveRole) {
+      return res.status(403).json({
+        error: "Access denied",
+        message: "Authenticated user has an unrecognized or invalid role assignment.",
+        code: "INVALID_USER_ROLE"
+      });
+    }
+
+    // 3. Enforce atomic single-use consumption via database uniqueness constraint AFTER live user validation succeeds
+    if (decoded.purpose === "download") {
+      const tokenId = String(decoded.jti || token);
+      const expiresAtDate = new Date((decoded.exp || Math.floor(Date.now() / 1000) + 60) * 1000);
+
+      // The database unique index on ConsumedDownloadToken.jti is the sole authority for one-time consumption
+      try {
+        await prisma.consumedDownloadToken.create({
+          data: {
+            jti: tokenId,
+            scope: downloadScope || "/",
+            userId: dbUser.id ? String(dbUser.id) : null,
+            expiresAt: expiresAtDate,
+          }
+        });
+        recordLocalConsumedToken(tokenId, expiresAtDate.getTime());
+      } catch (tokenErr: any) {
+        if (isUniqueConstraintViolation(tokenErr)) {
+          recordLocalConsumedToken(tokenId, expiresAtDate.getTime());
+          return res.status(401).json({
+            error: "Unauthorized",
+            message: "Scoped download token has already been consumed. Download tokens are strictly single-use to prevent replay across all server instances.",
+            code: "TOKEN_ALREADY_USED"
+          });
+        }
+
+        // Temporary database failure: return a retryable 503 with Retry-After and DO NOT mark the token as consumed
+        res.setHeader("Retry-After", "1");
+        return res.status(503).json({
+          error: "Service Unavailable",
+          message: "Database temporarily unavailable to verify download token. Please retry.",
+          code: "DATABASE_TEMPORARILY_UNAVAILABLE",
+          retryable: true
+        });
+      }
+    }
+
+    // Always use live DB role, name, email, and id — never honor x-user-role or stale JWT role claims
+    req.user = {
+      ...decoded,
+      id: dbUser.id,
+      email: dbUser.email,
+      name: dbUser.name,
+      role: normalizeRole(dbUser.role) || dbUser.role
+    };
+    return next();
+  });
+};
+
+export async function withSerializableTransaction<T>(
+  fn: (tx: any) => Promise<T>,
+  options: { maxRetries?: number; timeoutMs?: number; dbClient?: any } = {}
+): Promise<T> {
+  const maxRetries = options.maxRetries ?? 10;
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const db = options.dbClient || prisma;
+  const isPostgres =
+    (process.env.DATABASE_URL || "").startsWith("postgres://") ||
+    (process.env.DATABASE_URL || "").startsWith("postgresql://");
+
+  let lastErr: any;
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      if (isPostgres) {
+        return await db.$transaction(fn, {
+          isolationLevel: "Serializable" as any,
+          maxWait: 10000,
+          timeout: timeoutMs,
+        });
+      } else {
+        return await db.$transaction(fn, {
+          maxWait: 10000,
+          timeout: timeoutMs,
+        });
+      }
+    } catch (err: any) {
+      lastErr = err;
+      if (err?.httpStatus && err.httpStatus < 500) {
+        throw err;
+      }
+      if (
+        err?.code === "GL_ACCOUNT_MISSING" ||
+        err?.code === "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" ||
+        err?.code === "OVERPAYMENT_REJECTED" ||
+        err?.code === "INVOICE_ALREADY_ISSUED" ||
+        err?.code === "INVOICE_ISSUANCE_IN_PROGRESS" ||
+        err?.code === "PAYROLL_BATCH_ALREADY_PAID" ||
+        err?.code === "PAYROLL_BATCH_CONCURRENT_MODIFICATION" ||
+        err?.code === "TIMESHEET_ALREADY_CONSUMED" ||
+        err?.code === "INVALID_TIMESHEET_SELECTION" ||
+        err?.code === "INVALID_APPROVED_HOURS" ||
+        err?.code === "NO_ELIGIBLE_APPROVED_WORK"
+      ) {
+        throw err;
+      }
+      const msg = String(err?.message || "");
+      const code = String(err?.code || "");
+      const metaCode = String(err?.meta?.code || err?.cause?.code || "");
+      const isTransientConcurrencyError =
+        code === "P2034" ||
+        code === "P2028" ||
+        code === "40001" ||
+        code === "40P01" ||
+        metaCode === "40001" ||
+        metaCode === "40P01" ||
+        msg.includes("database is locked") ||
+        msg.includes("SQLITE_BUSY") ||
+        msg.includes("Unable to start a transaction") ||
+        msg.includes("Transaction already closed") ||
+        msg.includes("could not serialize access") ||
+        msg.includes("deadlock detected") ||
+        msg.includes("Transaction failed due to a write conflict");
+      if (!isTransientConcurrencyError || attempt === maxRetries) {
+        throw err;
+      }
+      const delayMs = Math.min(500, 25 * attempt + Math.floor(Math.random() * 50));
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr;
+}
+
+
+export async function sendNotification(role: string, title: string, message: string) {
+  try {
+    const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const code = `NOTIF-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}-${uniqueSuffix}`;
+    await prisma.notification.create({
+      data: {
+        code,
+        role,
+        title,
+        message
+      }
+    });
+    console.log(`[NOTIFICATION to ${role}] ${title}: ${message}`);
+  } catch (err) {
+    console.error("Failed to send notification:", err);
+  }
+}
+export const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    }
+  }
+});
+
+    const PORT = 3000;
+
+
+  notificationsRouter.get("/", async (req: any, res: any) => {
+    try {
+      const role = (req as any).user?.role as string;
+      const notifs = await prisma.notification.findMany({
+        where: { role: role },
+        orderBy: { createdAt: "desc" },
+        take: 20
+      });
+      res.json(notifs);
+    } catch (err) {
+      res.status(500).json({ error: "Failed to load notifications" });
+    }
+  });
+
+  notificationsRouter.post("/:id/read", async (req: any, res: any) => {
+    try {
+      await prisma.notification.update({
+        where: { id: req.params.id },
+        data: { isRead: true }
+      });
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to mark as read" });
+    }
+  });
+
+  // --- Helper: Secure Masking & RBAC Enforcer ---
+  function maskEntity(entity: any, role: string, seen: WeakSet<object> = new WeakSet()): any {
+    if (!entity || typeof entity !== "object") return entity;
+    if (entity instanceof Date) return entity;
+    if (seen.has(entity)) return entity;
+    seen.add(entity);
+    
+    // If it's an array, map over it
+    if (Array.isArray(entity)) {
+      return entity.map(item => maskEntity(item, role, seen));
+    }
+
+    const copy = { ...entity };
+    
+    // finance gross totals
+    if (shouldMask(role, "finance_totals")) {
+      const financeFields = [
+        "value", "amount", "estimatedValue", "totalAmount", "vatAmount", "totalReceivables", "totalPaid", "totalOutstanding",
+        "client_regular_rate", "client_overtime_rate", "billing_amount", "total_billable_amount", "total_billing",
+        "calculated_billing_amount", "estimated_billing"
+      ];
+      for (const f of financeFields) {
+        if (f in copy) {
+          copy[f] = "Restricted";
+        }
+      }
+    }
+    
+    // payroll salaries & worker compensation (including overtime_rate and nested payslip fields)
+    if (shouldMask(role, "payroll_salaries")) {
+      const payrollFields = [
+        "hourly_rate", "overtime_rate", "salary", "paymentAmount", "base_salary",
+        "housing_allowance", "transportation_allowance", "other_allowances",
+        "hourlyRate", "overtimeRate", "baseSalary", "housingAllowance", "transportationAllowance", "otherAllowances",
+        "basicSalary", "overtimeSalary", "allowances", "deductions", "netSalary",
+        "worker_regular_cost_rate", "worker_overtime_cost_rate", "hourly_cost_rate", "overtime_cost_rate",
+        "calculated_cost_amount", "total_cost", "payroll_amount"
+      ];
+      for (const f of payrollFields) {
+        if (f in copy) {
+          copy[f] = "Restricted";
+        }
+      }
+    }
+    
+    // procurement costs (including SMR line item estimatedCost, totalPrice, subtotal, estMaterials, actMaterials)
+    if (shouldMask(role, "procurement_costs")) {
+      const procurementFields = [
+        "unitPrice", "actualCost", "estimatedCost", "totalPrice", "subtotal", "estMaterials", "actMaterials"
+      ];
+      for (const f of procurementFields) {
+        if (f in copy) {
+          copy[f] = "Restricted";
+        }
+      }
+    }
+
+    // projects financial costs & contract values
+    if (shouldMask(role, "projects")) {
+      const projectFields = [
+        "contractValue", "actualCost", "estimatedCost", "costVariance", "totalBilled"
+      ];
+      for (const f of projectFields) {
+        if (f in copy) {
+          copy[f] = "Restricted";
+        }
+      }
+    }
+
+    // fleet rental rates & costs
+    if (shouldMask(role, "fleet_rates")) {
+      const fleetFields = ["dailyRate", "cost", "repairCost", "rentalRate"];
+      for (const f of fleetFields) {
+        if (f in copy) {
+          copy[f] = "Restricted";
+        }
+      }
+    }
+    
+    // Recursively mask properties that are objects or arrays
+    for (const key of Object.keys(copy)) {
+      if (copy[key] && typeof copy[key] === "object" && !(copy[key] instanceof Date)) {
+        const constructorName = copy[key].constructor?.name;
+        if (constructorName && constructorName !== "Object" && constructorName !== "Array") {
+          continue;
+        }
+        copy[key] = maskEntity(copy[key], role, seen);
+      }
+    }
+    
+    return copy;
+  }
+
+export interface PersistedSystemSettings {
+  companyName: string;
+  companyNameAr: string;
+  vatNumber: string;
+  vatRegistrationNumber: string;
+  crNumber: string;
+  address: string;
+  street: string;
+  buildingNumber: string;
+  city: string;
+  postalCode: string;
+  postalZone: string;
+  country: string;
+  vatRate: number;
+  currency: string;
+  defaultCurrency?: string;
+  fiscalYearStart: string;
+  zatcaEnvironment: string;
+  zatcaSimulationMode: boolean;
+  iqamaExpiryWarningDays: number;
+  contractExpiryWarningDays: number;
+  insuranceExpiryWarningDays: number;
+  updatedAt?: string;
+  updatedBy?: string;
+  [key: string]: any;
+}
+
+export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
+  companyName: "Gulf Contracting & Manpower Co.",
+  companyNameAr: "شركة الخليج للمقاولات والقوى العاملة",
+  vatNumber: "300000000000003",
+  vatRegistrationNumber: "300000000000003",
+  crNumber: "1010123456",
+  address: "King Fahd Road, Al Olaya",
+  street: "King Fahd Road, Al Olaya",
+  buildingNumber: "1234",
+  city: "Riyadh",
+  postalCode: "12214",
+  postalZone: "12214",
+  country: "SA",
+  vatRate: 0.15,
+  currency: "SAR",
+  defaultCurrency: "SAR",
+  fiscalYearStart: "01-01",
+  zatcaEnvironment: process.env.ZATCA_ENV || "SANDBOX",
+  zatcaSimulationMode: process.env.ZATCA_SIMULATION_MODE !== "false",
+  iqamaExpiryWarningDays: 60,
+  contractExpiryWarningDays: 30,
+  insuranceExpiryWarningDays: 30
+};
+
+import { z } from "zod";
+
+export const SystemSettingsUpdateSchema = z
+  .object({
+    companyName: z.string().trim().min(1, "Company name cannot be empty").optional(),
+    companyNameAr: z.string().trim().min(1).optional(),
+    vatNumber: z
+      .string()
+      .regex(/^3\d{13}3$/, "VAT number must be 15 digits starting and ending with 3")
+      .optional(),
+    vatRegistrationNumber: z
+      .string()
+      .regex(/^3\d{13}3$/, "VAT registration number must be 15 digits starting and ending with 3")
+      .optional(),
+    crNumber: z.string().trim().min(5, "CR number must be at least 5 characters").optional(),
+    address: z.string().trim().min(1).optional(),
+    street: z.string().trim().min(1).optional(),
+    buildingNumber: z.string().trim().min(1).optional(),
+    city: z.string().trim().min(1).optional(),
+    postalCode: z.string().trim().min(1).optional(),
+    postalZone: z.string().trim().min(1).optional(),
+    country: z.string().trim().length(2, "Country code must be 2-letter ISO code").optional(),
+    vatRate: z.coerce.number().min(0).max(100).optional(),
+    currency: z.string().trim().min(1).optional(),
+    defaultCurrency: z.string().trim().min(1).optional(),
+    fiscalYearStart: z.string().trim().min(1).optional(),
+    zatcaEnvironment: z.string().trim().min(1).optional(),
+    zatcaSimulationMode: z.boolean().optional(),
+    iqamaExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
+    contractExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
+    insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
+  })
+  .passthrough();
+
+export async function getSystemSettings(dbClient?: any): Promise<PersistedSystemSettings> {
+  const db = dbClient || prisma;
+  const row = await db.systemSetting.findUnique({
+    where: { key: "global_settings" },
+  });
+  if (row && row.value) {
+    const parsed = JSON.parse(row.value);
+    return {
+      ...DEFAULT_SYSTEM_SETTINGS,
+      ...parsed,
+      updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : parsed.updatedAt,
+      updatedBy: row.updatedBy || parsed.updatedBy,
+    };
+  }
+  return { ...DEFAULT_SYSTEM_SETTINGS };
+}
+
+export async function updateSystemSettings(
+  updates: Partial<PersistedSystemSettings>,
+  actor: AuditUserActor,
+  dbClient?: any
+): Promise<PersistedSystemSettings> {
+  const parsedValidation = SystemSettingsUpdateSchema.safeParse(updates || {});
+  if (!parsedValidation.success) {
+    const err: any = new Error(
+      `Invalid system settings payload: ${parsedValidation.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`
+    );
+    err.httpStatus = 400;
+    err.code = "INVALID_SETTINGS_PAYLOAD";
+    throw err;
+  }
+
+  const db = dbClient || prisma;
+  const actorStr = formatAuditUser(actor);
+  const nowIso = new Date().toISOString();
+
+  return await withSerializableTransaction(
+    async (tx: any) => {
+      const current = await getSystemSettings(tx);
+
+      const rawVat = updates.vatRate !== undefined ? Number(updates.vatRate) : current.vatRate;
+      const normalizedVatRate = rawVat > 1 ? rawVat / 100 : rawVat;
+
+      const nextVatNumber =
+        updates.vatRegistrationNumber ||
+        updates.vatNumber ||
+        current.vatRegistrationNumber ||
+        current.vatNumber;
+      const nextStreet = updates.street || updates.address || current.street || current.address;
+      const nextPostal = updates.postalZone || updates.postalCode || current.postalZone || current.postalCode;
+      const nextCurrency = updates.currency || updates.defaultCurrency || current.currency || "SAR";
+
+      const merged: PersistedSystemSettings = {
+        ...current,
+        ...updates,
+        vatNumber: nextVatNumber,
+        vatRegistrationNumber: nextVatNumber,
+        address: nextStreet,
+        street: nextStreet,
+        postalCode: nextPostal,
+        postalZone: nextPostal,
+        currency: nextCurrency,
+        defaultCurrency: nextCurrency,
+        vatRate: isNaN(normalizedVatRate) ? current.vatRate : normalizedVatRate,
+        iqamaExpiryWarningDays:
+          updates.iqamaExpiryWarningDays !== undefined
+            ? Number(updates.iqamaExpiryWarningDays)
+            : current.iqamaExpiryWarningDays,
+        contractExpiryWarningDays:
+          updates.contractExpiryWarningDays !== undefined
+            ? Number(updates.contractExpiryWarningDays)
+            : current.contractExpiryWarningDays,
+        insuranceExpiryWarningDays:
+          updates.insuranceExpiryWarningDays !== undefined
+            ? Number(updates.insuranceExpiryWarningDays)
+            : current.insuranceExpiryWarningDays,
+        updatedAt: nowIso,
+        updatedBy: actorStr,
+      };
+
+      const payloadStr = JSON.stringify(merged);
+
+      await tx.systemSetting.upsert({
+        where: { key: "global_settings" },
+        update: {
+          value: payloadStr,
+          updatedBy: actorStr,
+        },
+        create: {
+          key: "global_settings",
+          value: payloadStr,
+          updatedBy: actorStr,
+        },
+      });
+
+      if (process.env.NODE_ENV !== "production" && (updates as any)?.__simulatePersistenceFailure === true) {
+        throw new Error("Simulated audit storage failure after settings upsert");
+      }
+
+      await logAudit("ADMIN_SETTINGS_UPDATE", "SystemSettings", "GLOBAL", payloadStr, actor, tx);
+      return merged;
+    },
+    { dbClient: db }
+  );
+}
+
+export { Type, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, ROLES, PERMISSIONS, normalizeRole, formatAuditUser, EXECUTIVE_DASHBOARD_ROLES, canAccessExecutiveDashboard };
+
+export const RfqUpdateSchema = z.object({
+  type: z.string().optional(),
+  title: z.string().optional(),
+  description: z.string().optional().nullable(),
+  requestedScope: z.string().optional().nullable(),
+  priority: z.string().optional(),
+  submissionDeadline: z.string().optional().nullable(),
+  status: z.string().optional(),
+  clientId: z.string().optional(),
+  notes: z.string().optional().nullable(),
+  declineReason: z.string().optional().nullable(),
+  adminApproved: z.boolean().optional(),
+  teamLeadApproved: z.boolean().optional(),
+  revisionCount: z.number().optional(),
+}).passthrough();
+
+export const ProposalUpdateSchema = z.object({
+  title: z.string().optional(),
+  value: z.coerce.number().optional(),
+  status: z.string().optional(),
+  rejectReason: z.string().optional().nullable(),
+  rfqId: z.string().optional(),
+  clientId: z.string().optional(),
+}).passthrough();
+
+
+export const InvoiceRequestUpdateSchema = z.object({
+  status: z.string().optional(),
+  description: z.string().optional()
+}).passthrough();
+
+export const PurchaseOrderUpdateSchema = z.object({
+  supplierName: z.string().optional(),
+  status: z.string().optional(),
+  totalAmount: z.number().optional()
+}).passthrough();
+
+export const ContractUpdateSchema = z.object({
+  title: z.string().optional(),
+  value: z.coerce.number().optional(),
+  type: z.string().optional(),
+  status: z.string().optional(),
+  proposalId: z.string().optional().nullable(),
+  clientId: z.string().optional(),
+}).passthrough();
+
+export const ProjectUpdateSchema = z.object({
+  title: z.string().optional(),
+  status: z.string().optional(),
+}).passthrough();
+
+const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
+  Project: {
+    "DRAFT": ["ACTIVE", "ON_HOLD", "COMPLETED", "CANCELLED", "DRAFT"],
+    "ACTIVE": ["COMPLETED", "ON_HOLD", "CANCELLED", "ACTIVE"],
+    "ON_HOLD": ["ACTIVE", "COMPLETED", "CANCELLED", "ON_HOLD"],
+    "COMPLETED": ["ACTIVE", "COMPLETED"]
+  },
+  Rfq: {
+    "Pending Review": ["Accepted", "Declined", "Assigned", "On Sourcing", "Proposal Preparation", "Pending Review"],
+    "Assigned": ["Accepted", "Declined", "On Sourcing", "Proposal Preparation", "Internal Approval Pending", "Assigned"],
+    "Accepted": ["On Sourcing", "Proposal Preparation", "Assigned", "Internal Approval Pending", "Declined", "Accepted"],
+    "Declined": ["Pending Review", "Accepted", "Assigned", "Declined"],
+    "On Sourcing": ["Proposal Preparation", "Internal Approval Pending", "Ready for Submission", "Submitted", "Proposal Submitted", "On Sourcing", "Accepted", "Assigned", "Declined"],
+    "Proposal Preparation": ["Internal Approval Pending", "Ready for Submission", "Submitted", "Proposal Submitted", "Revision Stage", "Closed Won", "Closed Lost", "Proposal Preparation", "On Sourcing", "Accepted"],
+    "Internal Approval Pending": ["Ready for Submission", "Submitted", "Proposal Submitted", "Revision Stage", "Proposal Preparation", "On Sourcing", "Accepted", "Declined", "Closed Won", "Closed Lost", "Internal Approval Pending"],
+    "Ready for Submission": ["Submitted", "Proposal Submitted", "Revision Stage", "Internal Approval Pending", "Proposal Preparation", "Closed Won", "Closed Lost", "Ready for Submission"],
+    "Submitted": ["Revision Stage", "Proposal Preparation", "Closed Won", "Closed Lost", "Submitted", "Proposal Submitted"],
+    "Proposal Submitted": ["Revision Stage", "Proposal Preparation", "Closed Won", "Closed Lost", "Submitted", "Proposal Submitted"],
+    "Revision Stage": ["Internal Approval Pending", "Ready for Submission", "Submitted", "Proposal Submitted", "Proposal Preparation", "On Sourcing", "Closed Won", "Closed Lost", "Revision Stage"],
+    "Closed Won": ["Closed Won"],
+    "Closed Lost": ["Pending Review", "Proposal Preparation", "Revision Stage", "Closed Lost"]
+  },
+  Proposal: {
+    "DRAFT": ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "COSTING", "UNDER_REVIEW", "DRAFT"],
+    "COSTING": ["UNDER_REVIEW", "PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "DRAFT", "COSTING"],
+    "UNDER_REVIEW": ["APPROVED", "REJECTED", "PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "COSTING", "DRAFT", "UNDER_REVIEW"],
+    "INTERNAL_APPROVAL_PENDING": ["APPROVED", "REJECTED", "READY_FOR_SUBMISSION", "PENDING_APPROVAL", "UNDER_REVIEW", "COSTING", "REVISION", "REVISION_STAGE", "DRAFT", "INTERNAL_APPROVAL_PENDING"],
+    "REVISION_STAGE": ["DRAFT", "PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "UNDER_REVIEW", "COSTING", "REVISION_STAGE"],
+    "PENDING_APPROVAL": ["APPROVED", "REJECTED", "READY_FOR_SUBMISSION", "UNDER_REVIEW", "COSTING", "REVISION", "REVISION_STAGE", "INTERNAL_APPROVAL_PENDING", "DRAFT", "PENDING_APPROVAL"],
+    "APPROVED": ["READY_FOR_SUBMISSION", "REVISION", "REVISION_STAGE", "SUBMITTED", "APPROVED"],
+    "REJECTED": ["DRAFT", "REVISION_STAGE", "REVISION", "REJECTED"],
+    "READY_FOR_SUBMISSION": ["SUBMITTED", "REVISION", "REVISION_STAGE", "DRAFT", "READY_FOR_SUBMISSION"],
+    "SUBMITTED": ["WON", "LOST", "REVISION", "REVISION_STAGE", "SUBMITTED"],
+    "REVISION": ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "UNDER_REVIEW", "COSTING", "REVISION_STAGE", "DRAFT", "REVISION"],
+    "WON": ["WON"],
+    "LOST": ["DRAFT", "REVISION", "REVISION_STAGE", "LOST"]
+  },
+
+  InvoiceRequest: {
+    "PENDING": ["APPROVED", "REJECTED", "PENDING"],
+    "APPROVED": ["INVOICED", "REJECTED", "PENDING", "APPROVED"],
+    "REJECTED": ["PENDING", "APPROVED", "REJECTED"],
+    "INVOICED": ["INVOICED"]
+  },
+  PayrollBatch: {
+    "DRAFT": ["APPROVED", "REJECTED", "DRAFT"],
+    "APPROVED": ["PAID", "DRAFT", "APPROVED"],
+    "REJECTED": ["DRAFT", "REJECTED"],
+    "PAID": ["PAID"]
+  },
+  PurchaseOrder: {
+    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "ORDERED", "ISSUED", "CANCELLED", "DRAFT"],
+    "PENDING_APPROVAL": ["APPROVED", "REJECTED", "DRAFT", "ORDERED", "ISSUED", "CANCELLED", "PENDING_APPROVAL"],
+    "APPROVED": ["ORDERED", "ISSUED", "REJECTED", "DRAFT", "PENDING_APPROVAL", "PARTIALLY_RECEIVED", "GRN_PENDING", "FULLY_RECEIVED", "DELIVERED", "CANCELLED", "APPROVED"],
+    "ISSUED": ["APPROVED", "REJECTED", "ORDERED", "DELIVERED", "PARTIALLY_RECEIVED", "GRN_PENDING", "FULLY_RECEIVED", "CANCELLED", "ISSUED"],
+    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "CANCELLED", "REJECTED"],
+    "ORDERED": ["APPROVED", "REJECTED", "ISSUED", "GRN_PENDING", "FULLY_RECEIVED", "DELIVERED", "PARTIALLY_RECEIVED", "CANCELLED", "ORDERED"],
+    "PARTIALLY_RECEIVED": ["FULLY_RECEIVED", "DELIVERED", "CANCELLED", "PARTIALLY_RECEIVED"],
+    "GRN_PENDING": ["FULLY_RECEIVED", "DELIVERED", "PARTIALLY_RECEIVED", "CANCELLED", "GRN_PENDING"],
+    "FULLY_RECEIVED": ["DELIVERED", "CANCELLED", "FULLY_RECEIVED"],
+    "DELIVERED": ["FULLY_RECEIVED", "CANCELLED", "DELIVERED"],
+    "CANCELLED": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "CANCELLED"]
+  },
+  Contract: {
+    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "DRAFT"],
+    "PENDING_APPROVAL": ["APPROVED", "ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL"],
+    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "ACTIVE", "REJECTED"],
+    "APPROVED": ["ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL", "APPROVED"],
+    "ACTIVE": ["ACTIVE", "CLOSED", "CANCELLED", "COMPLETED"]
+  },
+  EquipmentMaintenance: {
+    "SCHEDULED": ["IN_PROGRESS", "WAITING_PARTS", "COMPLETED", "CANCELLED", "SCHEDULED"],
+    "IN_PROGRESS": ["WAITING_PARTS", "COMPLETED", "CANCELLED", "IN_PROGRESS"],
+    "WAITING_PARTS": ["IN_PROGRESS", "COMPLETED", "CANCELLED", "WAITING_PARTS"],
+    "COMPLETED": ["COMPLETED"],
+    "CANCELLED": ["CANCELLED"]
+  }
+};
+
+export function checkTransition(entity: string, currentStatus: string, nextStatus: string): boolean {
+  if (currentStatus === nextStatus) return true;
+  const allowed = VALID_TRANSITIONS[entity]?.[currentStatus];
+  return allowed ? allowed.includes(nextStatus) : true;
+}

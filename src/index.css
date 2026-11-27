@@ -1,0 +1,20 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  
+  --color-brand-bg: #F3F6FA;
+  --color-brand-card: #FFFFFF;
+  --color-brand-sidebar: #E6EBF2;
+  --color-brand-border: #D6DEE9;
+  --color-brand-text-primary: #1F2A44;
+  --color-brand-text-secondary: #71809A;
+  --color-brand-purple: #6B3FD4;
+  --color-brand-blue: #2F6BFF;
+}
+
+.font-arabic {
+  font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+}

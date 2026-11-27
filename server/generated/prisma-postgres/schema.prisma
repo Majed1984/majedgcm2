@@ -1,0 +1,1481 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../server/generated/.prisma-postgres-staging-2700-1795747315968-b38f259d"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model Client {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  name           String
+  type           String   @default("CLIENT") // CLIENT, SUBCONTRACTOR, VENDOR
+  email          String?
+  phone          String?
+  vatNumber      String?
+  crNumber       String?
+  street         String?
+  buildingNumber String?
+  city           String?
+  postalZone     String?
+  country        String?  @default("SA")
+  status         String   @default("ACTIVE") // ACTIVE, ARCHIVED
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  contacts             Contact[]
+  rfqs                 Rfq[]
+  proposals            Proposal[]
+  contracts            Contract[]
+  invoices             FinanceInvoice[]
+  transactions         TransactionHeader[]
+  ManpowerRequirement  ManpowerRequirement[]
+  WorkerAssignment     WorkerAssignment[]
+  invoice_records      InvoiceReadyRecord[]
+  equipmentAssignments EquipmentAssignment[]
+  Project              Project[]
+}
+
+model Contact {
+  id        String   @id @default(uuid())
+  clientId  String
+  name      String
+  role      String?
+  email     String?
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+}
+
+model Rfq {
+  id                    String    @id @default(uuid())
+  code                  String    @unique
+  clientId              String
+  type                  String    @default("INBOUND") // INBOUND (From Client), OUTBOUND (To Client)
+  title                 String
+  description           String?
+  requestedScope        String?
+  priority              String    @default("Medium")
+  submissionDeadline    DateTime?
+  status                String    @default("Pending Review")
+  declineReason         String?
+  declinedBy            String?
+  declinedAt            DateTime?
+  assignedTeamId        String?
+  assignedUserIds       String?
+  assignmentNotes       String?
+  assignedBy            String?
+  assignedAt            DateTime?
+  sourcingDeadline      DateTime?
+  aiAnalysis            String?
+  revisionCount         Int       @default(0)
+  followUpFrequencyDays Int       @default(7)
+  adminApproved         Boolean   @default(false)
+  teamLeadApproved      Boolean   @default(false)
+  notes                 String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  client    Client       @relation(fields: [clientId], references: [id])
+  proposals Proposal[]
+  messages  RfqMessage[]
+}
+
+model Proposal {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  rfqId        String
+  clientId     String
+  title        String
+  value        Float
+  status       String   @default("DRAFT")
+  // DRAFT, PENDING_APPROVAL, APPROVED, REJECTED, READY_FOR_SUBMISSION, SUBMITTED, REVISION, WON, LOST
+  rejectReason String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  rfq       Rfq                @relation(fields: [rfqId], references: [id])
+  client    Client             @relation(fields: [clientId], references: [id])
+  contract  Contract?
+  versions  ProposalVersion[]
+  approvals ProposalApproval[]
+  followUps ProposalFollowUp[]
+}
+
+model Contract {
+  id         String   @id @default(uuid())
+  code       String   @unique
+  proposalId String?  @unique
+  clientId   String
+  title      String
+  value      Float
+  type       String   @default("Project") // Manpower, Fleet, Project, Supply Material
+  status     String   @default("DRAFT")
+  // DRAFT, PENDING_APPROVAL, APPROVED, ACTIVE, REJECTED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  proposal            Proposal?             @relation(fields: [proposalId], references: [id])
+  client              Client                @relation(fields: [clientId], references: [id])
+  projects            Project[]
+  ManpowerRequirement ManpowerRequirement[]
+  WorkerAssignment    WorkerAssignment[]
+  InvoiceReadyRecord  InvoiceReadyRecord[]
+  scopeRoutes         ContractScopeRoute[]
+}
+
+model Project {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  contractId     String?
+  clientId       String?
+  poReference    String?
+  projectManager String?
+  site           String?
+  location       String?
+  title          String
+  description    String?
+  priority       String   @default("NORMAL")
+  startDate      String?
+  targetEndDate  String?
+  status         String   @default("DRAFT")
+  progress       Float    @default(0)
+  estimatedCost  Float    @default(0)
+  actualCost     Float    @default(0)
+  contractValue  Float    @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  contract                 Contract?                 @relation(fields: [contractId], references: [id])
+  client                   Client?                   @relation(fields: [clientId], references: [id])
+  milestones               Milestone[]
+  invoiceRequests          InvoiceRequest[]
+  ManpowerRequirement      ManpowerRequirement[]
+  WorkerAssignment         WorkerAssignment[]
+  InvoiceReadyRecord       InvoiceReadyRecord[]
+  equipmentAssignments     EquipmentAssignment[]
+  scopes                   ProjectScope[]
+  costs                    ProjectCost[]
+  amendments               ProjectAmendment[]
+  documents                ProjectDocument[]
+  audits                   ProjectAudit[]
+  siteMaterialRequisitions SiteMaterialRequisition[]
+}
+
+model Milestone {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  projectId        String
+  name             String
+  description      String?
+  estimatedValue   Float    @default(0)
+  estimatedCost    Float    @default(0)
+  actualCost       Float    @default(0)
+  weight           Float    @default(0)
+  billingMethod    String   @default("MILESTONE_BASED")
+  plannedStartDate String?
+  plannedEndDate   String?
+  actualStartDate  String?
+  actualEndDate    String?
+  progress         Float    @default(0)
+  approvedProgress Float    @default(0)
+  status           String   @default("NOT_STARTED") // NOT_STARTED, IN_PROGRESS, COMPLETED, APPROVED, ON_HOLD, REJECTED
+  approvalStatus   String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  invoiceStatus    String   @default("UNINVOICED") // UNINVOICED, PARTIALLY_INVOICED, INVOICED
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stages  Stage[]
+}
+
+model Stage {
+  id                   String  @id @default(uuid())
+  code                 String  @unique
+  milestoneId          String
+  name                 String
+  description          String?
+  estimatedValue       Float   @default(0)
+  actualCost           Float   @default(0)
+  progress             Float   @default(0)
+  weight               Float   @default(0)
+  approvedProgress     Float   @default(0)
+  status               String  @default("NOT_STARTED")
+  billingEligibility   Boolean @default(false)
+  approvalRequirement  Boolean @default(true)
+  plannedStartDate     String?
+  plannedEndDate       String?
+  actualStartDate      String?
+  actualEndDate        String?
+  invoiceRequestStatus String  @default("UNINVOICED")
+
+  estMaterials      Float @default(0)
+  estManpower       Float @default(0)
+  estEquipment      Float @default(0)
+  estSubcontractor  Float @default(0)
+  estTransportation Float @default(0)
+  estOverhead       Float @default(0)
+  estOtherCosts     Float @default(0)
+
+  actMaterials      Float @default(0)
+  actManpower       Float @default(0)
+  actEquipment      Float @default(0)
+  actSubcontractor  Float @default(0)
+  actTransportation Float @default(0)
+  actOverhead       Float @default(0)
+  actOtherCosts     Float @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  milestone                Milestone                 @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  costs                    ProjectCost[]
+  costLineItems            StageCostLineItem[]
+  siteMaterialRequisitions SiteMaterialRequisition[]
+}
+
+model StageCostLineItem {
+  id        String   @id @default(uuid())
+  stageId   String
+  category  String
+  isActual  Boolean  @default(false)
+  itemName  String
+  unit      String?
+  quantity  Float
+  unitPrice Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  stage Stage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+}
+
+model InvoiceRequest {
+  id              String  @id @default(uuid())
+  code            String  @unique
+  projectId       String
+  amount          Float
+  status          String  @default("PENDING") // PENDING, APPROVED, REJECTED, INVOICED
+  milestoneId     String?
+  stageId         String?
+  requestType     String  @default("MANUAL") // MILESTONE, STAGE, PROGRESS, QUANTITY, MANUAL
+  description     String?
+  progressPercent Float?
+  quantity        Float?
+
+  cumulativeWorkVal Float @default(0)
+  previousWorkVal   Float @default(0)
+  currentWorkVal    Float @default(0)
+  retentionRate     Float @default(10.0)
+  retentionDeducted Float @default(0)
+  advanceDeducted   Float @default(0)
+  netPayable        Float @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id])
+  invoices FinanceInvoice[]
+}
+
+model FinanceInvoice {
+  id                       String    @id @default(uuid())
+  code                     String    @unique
+  clientId                 String
+  requestId                String?
+  invoiceReadyRecordId     String?
+  amount                   Float
+  vatAmount                Float?
+  grossAmount              Float?
+  status                   String    @default("DRAFT") // DRAFT, UNPAID, PARTIAL, PAID, OVERDUE, CANCELLED
+  isIssued                 Boolean   @default(false)
+  issuanceStatus           String    @default("DRAFT") // DRAFT, CLAIMED, SUBMITTED_ACCEPTED, ISSUED, REJECTED, FAILED_RETRYABLE
+  issuanceClaimToken       String?
+  issuanceClaimedAt        DateTime?
+  cancelReason             String?
+  zatcaUuid                String?
+  zatcaInvoiceHash         String?
+  zatcaPreviousInvoiceHash String?
+  zatcaQrCode              String?
+  zatcaClearanceStatus     String? // null = not submitted, "PENDING", "CLEARED", "REPORTED", "REJECTED"
+  zatcaSubmittedAt         DateTime?
+  zatcaXmlUrl              String?
+  zatcaSignedXml           String?
+  zatcaSubmissionPayload   String?
+  zatcaGatewayResponse     String?
+  zatcaComplianceStatus    String?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  client   Client               @relation(fields: [clientId], references: [id])
+  request  InvoiceRequest?      @relation(fields: [requestId], references: [id])
+  payments Payment[]
+  lines    FinanceInvoiceLine[]
+}
+
+model FinanceInvoiceLine {
+  id                  String   @id @default(uuid())
+  invoiceId           String
+  lineNumber          Int      @default(1)
+  name                String
+  description         String?
+  quantity            Float    @default(1)
+  unitCode            String   @default("PCE")
+  unitPrice           Float
+  vatRate             Float    @default(0.15)
+  discountAmount      Float    @default(0)
+  lineExtensionAmount Float
+  taxAmount           Float
+  roundingAmount      Float
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  invoice FinanceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model Payment {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  invoiceId   String
+  amount      Float
+  paymentDate DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  invoice FinanceInvoice @relation(fields: [invoiceId], references: [id])
+}
+
+model PaymentIdempotencyRecord {
+  id                 String   @id @default(uuid())
+  invoiceId          String
+  idempotencyKey     String
+  requestFingerprint String
+  status             String   @default("COMPLETED") // IN_PROGRESS, COMPLETED
+  paymentId          String?  @unique
+  responseStatus     Int      @default(200)
+  responsePayload    String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([invoiceId, idempotencyKey])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @default(now()) @updatedAt
+  updatedBy String?
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  userId    String?
+  role      String?
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  action    String
+  entity    String
+  entityId  String
+  details   String?
+  createdAt DateTime @default(now())
+}
+
+model Equipment {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  type      String
+  dailyRate Float
+  status    String   @default("AVAILABLE")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  usages       EquipmentUsage[]
+  assignments  EquipmentAssignment[]
+  maintenances EquipmentMaintenance[]
+}
+
+model EquipmentMaintenance {
+  id              String    @id @default(uuid())
+  code            String    @unique
+  equipmentId     String
+  serviceType     String    @default("PREVENTATIVE") // PREVENTATIVE, BREAKDOWN, INSPECTION_SAFETY, OIL_SERVICE, TIRE_TRACK, HYDRAULIC, GENERAL_OVERHAUL
+  priority        String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  status          String    @default("SCHEDULED") // SCHEDULED, IN_PROGRESS, WAITING_PARTS, COMPLETED, CANCELLED
+  title           String
+  description     String?
+  scheduledDate   DateTime
+  completedDate   DateTime?
+  meterHours      Float?
+  technicianName  String?
+  workshopVendor  String?
+  partsCost       Float     @default(0)
+  laborCost       Float     @default(0)
+  totalCost       Float     @default(0)
+  sparePartsUsed  String?
+  notes           String?
+  vendorInvoiceNo String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+}
+
+model EquipmentUsage {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  equipmentId  String
+  projectId    String?
+  date         DateTime
+  hoursUsed    Float
+  cost         Float
+  status       String   @default("DRAFT") // DRAFT, INVOICE_READY, INVOICED
+  operatorName String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+}
+
+model PurchaseOrder {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  projectId     String?
+  requisitionId String?
+  supplierName  String
+  status        String   @default("DRAFT") // DRAFT, APPROVED, REJECTED, ORDERED, GRN_PENDING, FULLY_RECEIVED, CANCELLED
+  totalAmount   Float
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  requisition SiteMaterialRequisition? @relation(fields: [requisitionId], references: [id])
+  items       PoItem[]
+  grns        Grn[]
+  vendorBills VendorBill[]
+}
+
+model PoItem {
+  id                String  @id @default(uuid())
+  poId              String
+  requisitionItemId String?
+  description       String
+  quantity          Float
+  unitPrice         Float
+  receivedQuantity  Float   @default(0)
+
+  po              PurchaseOrder                @relation(fields: [poId], references: [id])
+  requisitionItem SiteMaterialRequisitionItem? @relation(fields: [requisitionItemId], references: [id])
+  billItems       VendorBillItem[]
+}
+
+model Grn {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  poId         String
+  receivedDate DateTime @default(now())
+  receivedBy   String
+  createdAt    DateTime @default(now())
+
+  po PurchaseOrder @relation(fields: [poId], references: [id])
+}
+
+model SiteMaterialRequisition {
+  id           String    @id @default(uuid())
+  code         String    @unique
+  projectId    String
+  stageId      String?
+  status       String    @default("DRAFT") // DRAFT, PENDING_APPROVAL, APPROVED, PO_CREATED, REJECTED
+  requestedBy  String
+  requiredDate DateTime?
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  project        Project                       @relation(fields: [projectId], references: [id])
+  stage          Stage?                        @relation(fields: [stageId], references: [id])
+  items          SiteMaterialRequisitionItem[]
+  purchaseOrders PurchaseOrder[]
+}
+
+model SiteMaterialRequisitionItem {
+  id            String  @id @default(uuid())
+  requisitionId String
+  materialId    String?
+  description   String
+  quantity      Float
+  unit          String  @default("PCS")
+  estimatedCost Float   @default(0)
+
+  requisition SiteMaterialRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  material    Material?               @relation(fields: [materialId], references: [id])
+  poItems     PoItem[]
+}
+
+model VendorBill {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  vendorBillNo   String
+  supplierName   String
+  poId           String
+  projectId      String?
+  subtotal       Float    @default(0)
+  vatAmount      Float    @default(0)
+  totalAmount    Float    @default(0)
+  status         String   @default("PENDING_MATCH") // PENDING_MATCH, APPROVED, DISCREPANCY, PAID
+  matchingStatus String   @default("UNMATCHED") // UNMATCHED, MATCHED, TOLERANCE_EXCEEDED
+  matchNotes     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  po        PurchaseOrder    @relation(fields: [poId], references: [id])
+  billItems VendorBillItem[]
+}
+
+model VendorBillItem {
+  id             String @id @default(uuid())
+  billId         String
+  poItemId       String
+  quantityBilled Float
+  unitPrice      Float
+  totalExVat     Float
+
+  bill   VendorBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  poItem PoItem     @relation(fields: [poItemId], references: [id])
+}
+
+model Document {
+  id             String    @id @default(uuid())
+  code           String    @unique
+  name           String
+  fileType       String?
+  fileSize       Int?
+  url            String    @default("https://example.com/mock-file.pdf")
+  entityType     String // maps to source_module
+  entityId       String // maps to source_record_id
+  uploadMetadata String? // upload metadata json string
+  expiry         DateTime? // link expiry date
+  signedUrl      String? // signed URL placeholder
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model NumberingSequence {
+  id         String   @id @default(uuid())
+  recordType String   @unique
+  prefix     String
+  year       Int
+  sequence   Int      @default(1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model PayrollBatch {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  status      String   @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, PAID
+  totalAmount Float
+  createdBy   String   @default("SYSTEM")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  payslips            Payslip[]
+  sources             PayrollBatchSource[]
+  payrollReadyRecords PayrollReadyRecord[]
+}
+
+model PayrollBatchSource {
+  id                 String   @id @default(uuid())
+  payrollBatchId     String
+  groupTimesheetId   String   @unique
+  totalRegularHours  Float    @default(0)
+  totalOvertimeHours Float    @default(0)
+  workerCount        Int      @default(0)
+  consumedBy         String   @default("SYSTEM")
+  consumedAt         DateTime @default(now())
+
+  payrollBatch   PayrollBatch   @relation(fields: [payrollBatchId], references: [id], onDelete: Cascade)
+  groupTimesheet GroupTimesheet @relation(fields: [groupTimesheetId], references: [id], onDelete: Restrict)
+
+  @@index([payrollBatchId])
+}
+
+model Payslip {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  batchId        String
+  workerId       String
+  regularHours   Float
+  overtimeHours  Float
+  basicSalary    Float
+  overtimeSalary Float
+  allowances     Float    @default(0)
+  deductions     Float    @default(0)
+  netSalary      Float
+  status         String   @default("PENDING") // PENDING, PAID
+  paymentMethod  String? // WPS, CASH
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  batch  PayrollBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  worker Worker       @relation(fields: [workerId], references: [id])
+}
+
+model Material {
+  id                   String                        @id @default(uuid())
+  code                 String                        @unique
+  name                 String
+  description          String?
+  quantity             Float                         @default(0)
+  minStock             Float                         @default(10)
+  unitCost             Float
+  unit                 String                        @default("PCS")
+  status               String                        @default("ACTIVE")
+  createdAt            DateTime                      @default(now())
+  updatedAt            DateTime                      @updatedAt
+  movements            MaterialMovement[]
+  siteRequisitionItems SiteMaterialRequisitionItem[]
+}
+
+model MaterialMovement {
+  id         String   @id @default(uuid())
+  code       String   @unique
+  materialId String
+  type       String // RECEIVE, ISSUE
+  quantity   Float
+  reference  String? // e.g. PO code or Project code
+  notes      String?
+  createdBy  String   @default("SYSTEM")
+  createdAt  DateTime @default(now())
+
+  material Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+}
+
+model RfqMessage {
+  id           String   @id @default(uuid())
+  rfqId        String
+  senderId     String
+  senderRole   String
+  message      String
+  attachmentId String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  rfq          Rfq      @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+}
+
+model ProposalVersion {
+  id             String   @id @default(uuid())
+  proposalId     String
+  versionNumber  String
+  revisionNumber Int
+  fileDocumentId String
+  uploadedBy     String
+  isLocked       Boolean  @default(false)
+  status         String   @default("ACTIVE")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  proposal       Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+}
+
+model ProposalApproval {
+  id             String    @id @default(uuid())
+  proposalId     String
+  approvalRole   String
+  approvedBy     String?
+  approvalStatus String    @default("Pending")
+  comments       String?
+  approvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  proposal       Proposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+}
+
+model ProposalFollowUp {
+  id              String    @id @default(uuid())
+  code            String    @unique
+  proposalId      String
+  assignedUserId  String?
+  followUpDueDate DateTime
+  followUpStatus  String    @default("Pending")
+  followUpNotes   String?
+  completedBy     String?
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  proposal        Proposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+}
+
+model TransactionHeader {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  rfqId           String?
+  proposalId      String?
+  clientId        String
+  projectId       String?
+  transactionType String
+  revisionCount   Int      @default(0)
+  dateCreated     DateTime @default(now())
+  subject         String
+  status          String   @default("Draft")
+  currency        String   @default("SR")
+  createdBy       String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  parties          TransactionParty[]
+  lineItems        TransactionLineItem[]
+  financialSummary TransactionFinancialSummary?
+  terms            TransactionTerms?
+  responsibilities TransactionClientResponsibility[]
+  versions         TransactionVersion[]
+
+  client Client @relation(fields: [clientId], references: [id])
+}
+
+model TransactionParty {
+  id            String            @id @default(uuid())
+  transactionId String
+  partyType     String
+  name          String
+  contactName   String?
+  email         String?
+  phone         String?
+  crNumber      String?
+  vatNumber     String?
+  address       String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  transaction   TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+}
+
+model TransactionLineItem {
+  id                       String            @id @default(uuid())
+  transactionId            String
+  itemNumber               Int
+  description              String
+  quantity                 Float
+  unit                     String
+  costPricePerUnitExVat    Float
+  sellingPricePerUnitExVat Float
+  totalCostExVat           Float
+  totalSellingExVat        Float
+  netProfitExVat           Float
+  markupPercentage         Float
+  grossMarginPercentage    Float
+  vatRatePercentage        Float
+  vatAmount                Float
+  totalIncVat              Float
+  createdAt                DateTime          @default(now())
+  updatedAt                DateTime          @updatedAt
+  transaction              TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+}
+
+model TransactionFinancialSummary {
+  id                     String            @id @default(uuid())
+  transactionId          String            @unique
+  currency               String
+  vatRatePercentage      Float
+  totalCostExVat         Float
+  totalRevenueExVat      Float
+  netProfitExVat         Float
+  markupPercentage       Float
+  grossMarginPercentage  Float
+  clientVatAmount        Float
+  clientGrandTotalIncVat Float
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  transaction            TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+}
+
+model TransactionTerms {
+  id                          String            @id @default(uuid())
+  transactionId               String            @unique
+  quoteValidityDays           Int
+  paymentTerms                String
+  deliveryWindowMinDays       Int
+  deliveryWindowMaxDays       Int
+  subVendorDeliveryType       String
+  clientFacingDeliveryMinDays Int
+  clientFacingDeliveryMaxDays Int
+  cancellationPolicy          String?
+  notes                       String?
+  createdAt                   DateTime          @default(now())
+  updatedAt                   DateTime          @updatedAt
+  transaction                 TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+}
+
+model TransactionClientResponsibility {
+  id                 String            @id @default(uuid())
+  transactionId      String
+  responsibilityText String
+  isRequired         Boolean           @default(true)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  transaction        TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+}
+
+model TransactionVersion {
+  id             String            @id @default(uuid())
+  transactionId  String
+  versionCode    String
+  revisionNumber Int
+  documentId     String?
+  status         String
+  isLocked       Boolean           @default(false)
+  archivedAt     DateTime?
+  createdBy      String
+  createdAt      DateTime          @default(now())
+  transaction    TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+}
+
+// --- MANPOWER MODULE (REORGANIZED) ---
+
+model Worker {
+  id                       String    @id @default(uuid())
+  code                     String    @unique
+  first_name               String
+  last_name                String
+  full_name                String
+  nationality              String?
+  passport_number          String?
+  passport_expiry          DateTime?
+  iqama_number             String?
+  iqama_expiry             DateTime?
+  date_of_birth            DateTime?
+  gender                   String?
+  blood_group              String?
+  trade                    String?
+  job_title                String?
+  skill_level              String?
+  email                    String?
+  phone                    String?
+  emergency_contact_name   String?
+  emergency_contact_phone  String?
+  status                   String    @default("ACTIVE")
+  payroll_eligibility      Boolean   @default(true)
+  billing_eligibility      Boolean   @default(true)
+  base_salary              Decimal?  @default(0)
+  hourly_rate              Decimal?  @default(0)
+  overtime_rate            Decimal?  @default(0)
+  housing_allowance        Decimal?  @default(0)
+  transportation_allowance Decimal?  @default(0)
+  other_allowances         Decimal?  @default(0)
+  bank_name                String?
+  iban                     String?
+  accommodation_location   String?
+  transport_route          String?
+  notes                    String?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  assignments                  WorkerAssignment[]
+  mobilization_records         MobilizationRecord[]
+  deployment_group_memberships DeploymentGroupWorker[]
+  attendances                  Attendance[]
+  group_timesheet_workers      GroupTimesheetWorker[]
+  payroll_records              PayrollReadyRecord[]
+  Payslip                      Payslip[]
+  InvoiceReadyRecord           InvoiceReadyRecord[]
+}
+
+model ManpowerRequirement {
+  id                     String    @id @default(uuid())
+  code                   String    @unique
+  client_id              String
+  client                 Client    @relation(fields: [client_id], references: [id])
+  contract_id            String
+  contract               Contract  @relation(fields: [contract_id], references: [id])
+  contract_scope_id      String?
+  project_id             String?
+  project                Project?  @relation(fields: [project_id], references: [id])
+  site_location          String?
+  request_title          String
+  request_description    String?
+  request_date           DateTime
+  required_start_date    DateTime
+  expected_end_date      DateTime?
+  shift_type             String?
+  standard_hours_per_day Float?
+  standard_days_per_week Int?
+  billing_type           String?
+  priority               String    @default("MEDIUM")
+  status                 String    @default("DRAFT")
+  requested_by           String
+  submitted_by           String?
+  submitted_at           DateTime?
+  approved_by            String?
+  approved_at            DateTime?
+  rejected_by            String?
+  rejected_at            DateTime?
+  rejection_reason       String?
+  cancelled_by           String?
+  cancelled_at           DateTime?
+  cancellation_reason    String?
+  notes                  String?
+  created_at             DateTime  @default(now())
+  updated_at             DateTime  @updatedAt
+  archived_at            DateTime?
+
+  lines                    ManpowerRequirementLine[]
+  deployment_groups        DeploymentGroup[]
+  assignments              WorkerAssignment[]
+  attendances              Attendance[]
+  group_timesheets         GroupTimesheet[]
+  payroll_records          PayrollReadyRecord[]
+  invoice_records          InvoiceReadyRecord[]
+  mobilization_records     MobilizationRecord[]
+  deployment_group_workers DeploymentGroupWorker[]
+}
+
+model ManpowerRequirementLine {
+  id                       String              @id @default(uuid())
+  code                     String              @unique
+  manpower_requirement_id  String
+  manpower_requirement     ManpowerRequirement @relation(fields: [manpower_requirement_id], references: [id])
+  trade                    String
+  job_title                String?
+  skill_category           String?
+  certificate_requirement  String?
+  required_quantity        Int
+  reserved_quantity        Int                 @default(0)
+  assigned_quantity        Int                 @default(0)
+  mobilized_quantity       Int                 @default(0)
+  active_quantity          Int                 @default(0)
+  released_quantity        Int                 @default(0)
+  remaining_quantity       Int                 @default(0)
+  fulfilment_percentage    Float               @default(0)
+  mobilization_percentage  Float               @default(0)
+  client_regular_rate      Decimal?
+  client_overtime_rate     Decimal?
+  default_worker_cost_rate Decimal?
+  start_date               DateTime
+  end_date                 DateTime?
+  notes                    String?
+  created_at               DateTime            @default(now())
+  updated_at               DateTime            @updatedAt
+
+  deployment_group_workers DeploymentGroupWorker[]
+  worker_assignments       WorkerAssignment[]
+  payroll_records          PayrollReadyRecord[]
+}
+
+model DeploymentGroup {
+  id                         String              @id @default(uuid())
+  code                       String              @unique
+  manpower_requirement_id    String
+  manpower_requirement       ManpowerRequirement @relation(fields: [manpower_requirement_id], references: [id])
+  name                       String
+  client_id                  String
+  contract_id                String
+  contract_scope_id          String?
+  project_id                 String?
+  site_location              String?
+  supervisor_id              String?
+  coordinator_id             String?
+  shift_type                 String?
+  standard_hours_per_day     Float?
+  standard_days_per_week     Int?
+  start_date                 DateTime
+  planned_end_date           DateTime?
+  actual_end_date            DateTime?
+  billing_aggregation_method String?
+  status                     String              @default("DRAFT")
+  created_by                 String
+  activated_by               String?
+  activated_at               DateTime?
+  completed_by               String?
+  completed_at               DateTime?
+  notes                      String?
+  created_at                 DateTime            @default(now())
+  updated_at                 DateTime            @updatedAt
+
+  workers              DeploymentGroupWorker[]
+  worker_assignments   WorkerAssignment[]
+  mobilization_records MobilizationRecord[]
+  attendances          Attendance[]
+  group_timesheets     GroupTimesheet[]
+  payroll_records      PayrollReadyRecord[]
+  invoice_records      InvoiceReadyRecord[]
+}
+
+model DeploymentGroupWorker {
+  id                           String                  @id @default(uuid())
+  code                         String                  @unique
+  manpower_requirement_id      String
+  manpower_requirement         ManpowerRequirement     @relation(fields: [manpower_requirement_id], references: [id])
+  manpower_requirement_line_id String
+  manpower_requirement_line    ManpowerRequirementLine @relation(fields: [manpower_requirement_line_id], references: [id])
+  deployment_group_id          String
+  deployment_group             DeploymentGroup         @relation(fields: [deployment_group_id], references: [id])
+  worker_id                    String
+  worker                       Worker                  @relation(fields: [worker_id], references: [id])
+  worker_assignment_id         String?
+  worker_assignment            WorkerAssignment?       @relation(fields: [worker_assignment_id], references: [id])
+  trade                        String
+  job_title                    String?
+  client_regular_rate          Decimal?
+  client_overtime_rate         Decimal?
+  worker_regular_cost_rate     Decimal?
+  worker_overtime_cost_rate    Decimal?
+  start_date                   DateTime
+  end_date                     DateTime?
+  status                       String                  @default("ACTIVE")
+  replacement_for_worker_id    String?
+  replaced_by_worker_id        String?
+  added_by                     String
+  added_at                     DateTime                @default(now())
+  released_by                  String?
+  released_at                  DateTime?
+  release_reason               String?
+
+  group_timesheet_workers GroupTimesheetWorker[]
+}
+
+model WorkerAssignment {
+  id                           String                   @id @default(uuid())
+  code                         String                   @unique
+  manpower_requirement_id      String?
+  manpower_requirement         ManpowerRequirement?     @relation(fields: [manpower_requirement_id], references: [id])
+  manpower_requirement_line_id String?
+  manpower_requirement_line    ManpowerRequirementLine? @relation(fields: [manpower_requirement_line_id], references: [id])
+  deployment_group_id          String?
+  deployment_group             DeploymentGroup?         @relation(fields: [deployment_group_id], references: [id])
+  worker_id                    String
+  worker                       Worker                   @relation(fields: [worker_id], references: [id])
+  client_id                    String?
+  contract_id                  String?
+  project_id                   String?
+  status                       String                   @default("PENDING")
+  start_date                   DateTime
+  end_date                     DateTime?
+  notes                        String?
+  createdAt                    DateTime                 @default(now())
+  updatedAt                    DateTime                 @updatedAt
+
+  deployment_group_workers DeploymentGroupWorker[]
+  mobilization_records     MobilizationRecord[]
+  attendances              Attendance[]
+  payroll_records          PayrollReadyRecord[]
+  Client                   Client?                 @relation(fields: [clientId], references: [id])
+  clientId                 String?
+  Contract                 Contract?               @relation(fields: [contractId], references: [id])
+  contractId               String?
+  Project                  Project?                @relation(fields: [projectId], references: [id])
+  projectId                String?
+}
+
+model MobilizationRecord {
+  id                        String              @id @default(uuid())
+  code                      String              @unique
+  manpower_requirement_id   String
+  manpower_requirement      ManpowerRequirement @relation(fields: [manpower_requirement_id], references: [id])
+  deployment_group_id       String
+  deployment_group          DeploymentGroup     @relation(fields: [deployment_group_id], references: [id])
+  worker_assignment_id      String
+  worker_assignment         WorkerAssignment    @relation(fields: [worker_assignment_id], references: [id])
+  worker_id                 String
+  worker                    Worker              @relation(fields: [worker_id], references: [id])
+  transport_status          String              @default("PENDING")
+  accommodation_status      String?
+  site_access_status        String              @default("PENDING")
+  gate_pass_status          String?
+  safety_induction_status   String              @default("PENDING")
+  medical_clearance_status  String              @default("PENDING")
+  ppe_issue_status          String?
+  planned_mobilization_date DateTime
+  actual_mobilization_date  DateTime?
+  status                    String              @default("PENDING")
+  completed_by              String?
+  completed_at              DateTime?
+  notes                     String?
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+}
+
+model Attendance {
+  id                      String              @id @default(uuid())
+  code                    String              @unique
+  manpower_requirement_id String
+  manpower_requirement    ManpowerRequirement @relation(fields: [manpower_requirement_id], references: [id])
+  deployment_group_id     String
+  deployment_group        DeploymentGroup     @relation(fields: [deployment_group_id], references: [id])
+  worker_assignment_id    String
+  worker_assignment       WorkerAssignment    @relation(fields: [worker_assignment_id], references: [id])
+  worker_id               String
+  worker                  Worker              @relation(fields: [worker_id], references: [id])
+  work_date               DateTime
+  shift                   String?
+  attendance_status       String              @default("PRESENT")
+  check_in_time           DateTime?
+  check_out_time          DateTime?
+  regular_hours           Float               @default(0)
+  overtime_hours          Float               @default(0)
+  holiday_hours           Float               @default(0)
+  night_shift_hours       Float               @default(0)
+  absence_type            String?
+  site_location           String?
+  supervisor_notes        String?
+  created_by              String
+  created_at              DateTime            @default(now())
+  updated_at              DateTime            @updatedAt
+}
+
+model GroupTimesheet {
+  id                            String              @id @default(uuid())
+  code                          String              @unique
+  manpower_requirement_id       String
+  manpower_requirement          ManpowerRequirement @relation(fields: [manpower_requirement_id], references: [id])
+  deployment_group_id           String?
+  deployment_group              DeploymentGroup?    @relation(fields: [deployment_group_id], references: [id])
+  client_id                     String
+  contract_id                   String
+  project_id                    String?
+  period_type                   String              @default("MONTHLY")
+  period_start                  DateTime
+  period_end                    DateTime
+  worker_count                  Int                 @default(0)
+  total_regular_hours           Float               @default(0)
+  total_overtime_hours          Float               @default(0)
+  total_holiday_hours           Float               @default(0)
+  total_absence_hours           Float               @default(0)
+  total_leave_hours             Float               @default(0)
+  total_approved_regular_hours  Float               @default(0)
+  total_approved_overtime_hours Float               @default(0)
+  status                        String              @default("DRAFT")
+  client_signed_document_id     String?
+  submitted_by                  String?
+  submitted_at                  DateTime?
+  reviewed_by                   String?
+  reviewed_at                   DateTime?
+  approved_by                   String?
+  approved_at                   DateTime?
+  rejection_reason              String?
+  send_back_comment             String?
+  created_at                    DateTime            @default(now())
+  updated_at                    DateTime            @updatedAt
+
+  workers              GroupTimesheetWorker[]
+  payroll_records      PayrollReadyRecord[]
+  invoice_records      InvoiceReadyRecord[]
+  payroll_batch_source PayrollBatchSource?
+}
+
+model GroupTimesheetWorker {
+  id                         String                 @id @default(uuid())
+  group_timesheet_id         String
+  group_timesheet            GroupTimesheet         @relation(fields: [group_timesheet_id], references: [id])
+  deployment_group_worker_id String?
+  deployment_group_worker    DeploymentGroupWorker? @relation(fields: [deployment_group_worker_id], references: [id])
+  worker_id                  String
+  worker                     Worker                 @relation(fields: [worker_id], references: [id])
+  regular_hours              Float                  @default(0)
+  overtime_hours             Float                  @default(0)
+  holiday_hours              Float                  @default(0)
+  absence_hours              Float                  @default(0)
+  leave_hours                Float                  @default(0)
+  approved_regular_hours     Float                  @default(0)
+  approved_overtime_hours    Float                  @default(0)
+  notes                      String?
+  created_at                 DateTime               @default(now())
+  updated_at                 DateTime               @updatedAt
+
+  payroll_records PayrollReadyRecord[]
+}
+
+model PayrollReadyRecord {
+  manpower_requirement_id      String?
+  manpower_requirement         ManpowerRequirement?     @relation(fields: [manpower_requirement_id], references: [id])
+  manpower_requirement_line_id String?
+  manpower_requirement_line    ManpowerRequirementLine? @relation(fields: [manpower_requirement_line_id], references: [id])
+  deployment_group_id          String?
+  deployment_group             DeploymentGroup?         @relation(fields: [deployment_group_id], references: [id])
+
+  group_timesheet_id        String?
+  group_timesheet           GroupTimesheet?       @relation(fields: [group_timesheet_id], references: [id])
+  group_timesheet_worker_id String?
+  group_timesheet_worker    GroupTimesheetWorker? @relation(fields: [group_timesheet_worker_id], references: [id])
+  hourly_rate               Float?                @default(0)
+
+  id   String @id @default(uuid())
+  code String @unique
+
+  payroll_period String? // e.g. "2026-07"
+  worker_id      String
+  worker         Worker   @relation(fields: [worker_id], references: [id])
+  payroll_amount Float?   @default(0)
+  source_module  String   @default("MANPOWER")
+  source_type    String   @default("TIMESHEET")
+  source_key     String?  @unique
+  status         String   @default("PENDING") // PENDING, READY, PROCESSED
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Fields needed by manpower creation and sorting
+  period_start       DateTime?
+  period_end         DateTime?
+  assignment_id      String?
+  normal_hours       Float?    @default(0)
+  overtime_hours     Float?    @default(0)
+  hourly_cost_rate   Float?    @default(0)
+  overtime_cost_rate Float?    @default(0)
+  total_cost         Float?    @default(0)
+  processing_status  String?   @default("PENDING")
+
+  // Old fields for other modules integration
+  pay_period_start        String?
+  pay_period_end          String?
+  approved_regular_hours  Float?            @default(0)
+  approved_overtime_hours Float?            @default(0)
+  regular_cost_amount     Float?            @default(0)
+  overtime_cost_amount    Float?            @default(0)
+  allowances_amount       Float?            @default(0)
+  deductions_amount       Float?            @default(0)
+  gross_pay_amount        Float?            @default(0)
+  WorkerAssignment        WorkerAssignment? @relation(fields: [workerAssignmentId], references: [id])
+  workerAssignmentId      String?
+  payroll_batch_id        String?
+  payroll_batch           PayrollBatch?     @relation(fields: [payroll_batch_id], references: [id], onDelete: SetNull)
+
+  @@index([payroll_batch_id])
+}
+
+model InvoiceReadyRecord {
+  manpower_requirement_id String?
+  manpower_requirement    ManpowerRequirement? @relation(fields: [manpower_requirement_id], references: [id])
+  deployment_group_id     String?
+  deployment_group        DeploymentGroup?     @relation(fields: [deployment_group_id], references: [id])
+
+  group_timesheet_id String?
+  group_timesheet    GroupTimesheet? @relation(fields: [group_timesheet_id], references: [id])
+
+  id   String @id @default(uuid())
+  code String @unique
+
+  client_id      String?
+  client         Client?  @relation(fields: [client_id], references: [id])
+  contract_id    String?
+  billing_amount Float?   @default(0)
+  source_module  String   @default("MANPOWER")
+  source_type    String   @default("TIMESHEET")
+  source_key     String?  @unique
+  status         String   @default("PENDING") // PENDING, PROCESSED, INVOICED, BYPASSED
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Fields needed by manpower creation and sorting
+  worker_id             String?
+  worker                Worker?   @relation(fields: [worker_id], references: [id])
+  assignment_id         String?
+  period_start          DateTime?
+  period_end            DateTime?
+  total_billable_hours  Float?    @default(0)
+  billing_rate          Float?    @default(0)
+  total_billable_amount Float?    @default(0)
+  project_id            String?
+  total_billing         Float?    @default(0)
+
+  // Old fields for camelCase and other modules integration
+  clientId     String?
+  contractId   String?
+  projectId    String?
+  milestoneId  String?
+  stageId      String?
+  description  String?   @default("")
+  amount       Float?    @default(0)
+  vatAmount    Float?    @default(0)
+  totalAmount  Float?    @default(0)
+  createdBy    String?   @default("SYSTEM")
+  sourceModule String?   @default("manpower")
+  sourceType   String?   @default("timesheet")
+  Contract     Contract? @relation(fields: [contractId], references: [id])
+  Project      Project?  @relation(fields: [projectId], references: [id])
+}
+
+model EquipmentAssignment {
+  id             String    @id @default(uuid())
+  code           String    @unique
+  equipmentId    String
+  assignmentType String // "PROJECT" or "RENTAL"
+  projectId      String?
+  clientId       String?
+  startDate      DateTime
+  endDate        DateTime?
+  dailyRate      Float
+  status         String    @default("ACTIVE") // ACTIVE, RETURNED, PENDING
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+  project   Project?  @relation(fields: [projectId], references: [id])
+  client    Client?   @relation(fields: [clientId], references: [id])
+}
+
+model ContractScopeRoute {
+  id             String   @id @default(uuid())
+  contractId     String
+  category       String
+  allocatedValue Float
+  department     String
+  notes          String?
+  createdBy      String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+}
+
+model ProjectScope {
+  id            String   @id @default(uuid())
+  projectId     String
+  title         String
+  description   String?
+  quantity      Float    @default(1)
+  unit          String?
+  contractValue Float    @default(0)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model ProjectCost {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  projectId     String
+  stageId       String?
+  category      String   @default("Other")
+  description   String
+  quantity      Float    @default(1)
+  unit          String?
+  unitCost      Float    @default(0)
+  estimatedCost Float    @default(0)
+  actualCost    Float    @default(0)
+  supplier      String?
+  reference     String?
+  sourceModule  String   @default("MANUAL")
+  sourceKey     String?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   Stage?  @relation(fields: [stageId], references: [id])
+}
+
+model ProjectAmendment {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  projectId     String
+  type          String // Scope Change, Value Increase, Date Extension, etc.
+  description   String
+  valueChange   Float    @default(0)
+  status        String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  approvedBy    String?
+  effectiveDate String?
+  reason        String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model ProjectDocument {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  projectId String
+  category  String
+  title     String
+  fileUrl   String
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model ProjectAudit {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  projectId   String
+  action      String
+  description String
+  performedBy String
+  createdAt   DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model Account {
+  id        String             @id @default(uuid())
+  code      String             @unique // e.g. "1010", "1200", "2010", "4010"
+  name      String
+  nameAr    String
+  type      String // ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE
+  category  String // CURRENT_ASSETS, NON_CURRENT, REVENUE, COGS, OPEX
+  currency  String             @default("SAR")
+  balance   Float              @default(0)
+  isActive  Boolean            @default(true)
+  createdAt DateTime           @default(now())
+  lines     JournalEntryLine[]
+}
+
+model JournalEntry {
+  id            String             @id @default(uuid())
+  code          String             @unique // e.g. "JV-2026-000001"
+  entryDate     DateTime           @default(now())
+  description   String
+  referenceType String // INVOICE, PAYMENT, PAYROLL, GRN, FLEET
+  referenceId   String?
+  status        String             @default("POSTED") // DRAFT, POSTED, REVERSED
+  totalDebit    Float
+  totalCredit   Float
+  lines         JournalEntryLine[]
+  createdAt     DateTime           @default(now())
+
+  @@unique([referenceType, referenceId])
+}
+
+model JournalEntryLine {
+  id             String       @id @default(uuid())
+  journalEntryId String
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  accountId      String
+  account        Account      @relation(fields: [accountId], references: [id])
+  debit          Float        @default(0)
+  credit         Float        @default(0)
+  description    String?
+}
+
+model ConsumedDownloadToken {
+  id         String   @id @default(uuid())
+  jti        String   @unique
+  scope      String
+  userId     String?
+  expiresAt  DateTime
+  consumedAt DateTime @default(now())
+
+  @@index([expiresAt])
+}

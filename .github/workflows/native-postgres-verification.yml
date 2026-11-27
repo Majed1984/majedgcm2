@@ -1,0 +1,254 @@
+name: Native PostgreSQL & Production Container Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_browser_checks:
+        description: "Run full Vitest + headless Chromium browser verification"
+        required: false
+        default: "true"
+        type: string
+      historical_m7_artifact_name:
+        description: "Optional workflow artifact name containing authentic Revision 8 M7 SQL (migration.sql)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  # Job 1: Independent static, build, manifest, and Vitest verification.
+  # Always runs independently of Docker/native PostgreSQL status or missing Gate 2 historical input.
+  independent-static-and-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify M1-M10 migration checksum manifest
+        run: npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
+
+      - name: TypeScript check, production build & dependency audit
+        run: |
+          npm run lint
+          npm run build
+          npm audit --omit=dev
+
+      - name: Run full Vitest suite (including Chromium browser checks & 17-role RBAC matrix)
+        if: ${{ inputs.run_browser_checks != 'false' }}
+        run: |
+          mkdir -p verification-artifacts
+          env -u RUST_LOG npm test 2>&1 | tee verification-artifacts/vitest-full.log
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("verification-artifacts/independent-check-results.json", JSON.stringify({
+              timestamp: new Date().toISOString(),
+              manifest: "PASS",
+              lintAndBuild: "PASS",
+              auditOmitDev: "PASS",
+              vitestSuite: "PASS",
+              browserChecks: "PASS"
+            }, null, 2) + "\n");
+          '
+
+      - name: Record unexecuted browser checks explicitly when skipped
+        if: ${{ inputs.run_browser_checks == 'false' }}
+        run: |
+          mkdir -p verification-artifacts
+          env -u RUST_LOG npx vitest run --no-file-parallelism server/native-pg-harness.test.ts server/schema-provider.test.ts 2>&1 | tee verification-artifacts/vitest-harness.log
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("verification-artifacts/independent-check-results.json", JSON.stringify({
+              timestamp: new Date().toISOString(),
+              manifest: "PASS",
+              lintAndBuild: "PASS",
+              auditOmitDev: "PASS",
+              vitestHarnessChecks: "PASS",
+              browserChecks: "UNVERIFIED",
+              browserChecksDetail: "Skipped because workflow input run_browser_checks=false"
+            }, null, 2) + "\n");
+          '
+
+      - name: Upload independent check logs and structured results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: independent-verification-artifacts-${{ github.run_id }}
+          path: verification-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Job 2: Native PostgreSQL + Dockerfile.prod Gate 1 verification.
+  # Runs independently without requiring historical M7 SQL; failures are never concealed.
+  native-postgres-gate1:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Execute native PostgreSQL + Dockerfile.prod verification harness (Gate 1 only)
+        env:
+          ARTIFACTS_DIR: ${{ github.workspace }}/verification-artifacts
+        run: |
+          chmod +x scripts/verify-native-postgres.sh
+          ./scripts/verify-native-postgres.sh --gate1-only
+
+      - name: Upload Gate 1 verification logs and gate-results.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-postgres-gate1-artifacts-${{ github.run_id }}
+          path: verification-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Job 3: Authentic Historical Revision 8 M7 Upgrade Rehearsal (Gate 2).
+  # Uses bundled tests/fixtures/historical/revision-8-m7.sql when present,
+  # or secrets.HISTORICAL_M7_SQL_B64, or inputs.historical_m7_artifact_name.
+  # Validates SHA-256 against prisma/migrations-checksum-manifest.json before any DB connection.
+  native-postgres-gate2-historical:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Prepare authentic Revision 8 M7 SQL (Gate 2) from bundled fixture, secret, or artifact
+        id: historical_m7
+        env:
+          HISTORICAL_M7_SQL_B64: ${{ secrets.HISTORICAL_M7_SQL_B64 }}
+          ARTIFACT_NAME: ${{ inputs.historical_m7_artifact_name }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/historical-m7" "${GITHUB_WORKSPACE}/verification-artifacts"
+          if [ -f "tests/fixtures/historical/revision-8-m7.sql" ]; then
+            echo "path=tests/fixtures/historical/revision-8-m7.sql" >> "${GITHUB_OUTPUT}"
+            echo "available=bundled" >> "${GITHUB_OUTPUT}"
+            echo "Detected bundled historical M7 fixture at tests/fixtures/historical/revision-8-m7.sql (SHA-256 verification enforced before DB connection)."
+          elif [ -n "${HISTORICAL_M7_SQL_B64}" ]; then
+            printf '%s' "${HISTORICAL_M7_SQL_B64}" | base64 -d > "${RUNNER_TEMP}/historical-m7/migration.sql"
+            echo "path=${RUNNER_TEMP}/historical-m7/migration.sql" >> "${GITHUB_OUTPUT}"
+            echo "available=secret" >> "${GITHUB_OUTPUT}"
+            echo "Loaded historical M7 SQL from repository secret HISTORICAL_M7_SQL_B64 (SHA-256 verification enforced before DB connection)."
+          elif [ -n "${ARTIFACT_NAME}" ]; then
+            echo "path=${RUNNER_TEMP}/historical-m7/migration.sql" >> "${GITHUB_OUTPUT}"
+            echo "available=artifact" >> "${GITHUB_OUTPUT}"
+            echo "Will download historical M7 artifact '${ARTIFACT_NAME}'."
+          else
+            echo "path=" >> "${GITHUB_OUTPUT}"
+            echo "available=false" >> "${GITHUB_OUTPUT}"
+            echo "No authentic Revision 8 M7 SQL found in tests/fixtures/historical/revision-8-m7.sql, secrets.HISTORICAL_M7_SQL_B64, or artifact input; Gate 2 remains BLOCKED."
+          fi
+
+      - name: Download optional historical M7 artifact (Gate 2)
+        if: ${{ steps.historical_m7.outputs.available == 'artifact' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.historical_m7_artifact_name }}
+          path: ${{ runner.temp }}/historical-m7
+
+      - name: Install locked dependencies (when historical M7 input is present)
+        if: ${{ steps.historical_m7.outputs.available != 'false' }}
+        run: npm ci
+
+      - name: Validate historical M7 SHA-256 before launching containers or database
+        if: ${{ steps.historical_m7.outputs.available != 'false' }}
+        env:
+          HISTORICAL_M7_SQL_PATH: ${{ steps.historical_m7.outputs.path }}
+        run: npx tsx scripts/verify-native-postgres-helpers.ts verify-historical-m7 "${HISTORICAL_M7_SQL_PATH}"
+
+      - name: Execute full native PostgreSQL Gate 1 + Gate 2 historical upgrade rehearsal
+        if: ${{ steps.historical_m7.outputs.available != 'false' }}
+        env:
+          ARTIFACTS_DIR: ${{ github.workspace }}/verification-artifacts
+          HISTORICAL_M7_SQL_PATH: ${{ steps.historical_m7.outputs.path }}
+        run: |
+          chmod +x scripts/verify-native-postgres.sh
+          ./scripts/verify-native-postgres.sh --full
+
+      - name: Record Gate 2 BLOCKED status when authentic historical M7 SQL is absent
+        if: ${{ steps.historical_m7.outputs.available == 'false' }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const payload = {
+              timestamp: new Date().toISOString(),
+              mode: "gate2-check",
+              evidenceType: "native-docker-postgres",
+              gate2_authentic_historical_m7_upgrade: {
+                status: "BLOCKED",
+                detail: "Authentic Revision 8 M7 SQL (SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637) was not present at tests/fixtures/historical/revision-8-m7.sql and was not supplied via secrets.HISTORICAL_M7_SQL_B64 or inputs.historical_m7_artifact_name. Gate 2 was NOT executed and is NOT PASS."
+              },
+              gate3_financial_controller_policy_approval: {
+                status: "OPEN",
+                detail: "Financial Controller sign-off required in ACCOUNTING_POLICY_DECISION_RECORD.md (SAR 100 vs SAR 350)."
+              }
+            };
+            fs.writeFileSync("verification-artifacts/gate-results.json", JSON.stringify(payload, null, 2) + "\n", "utf8");
+          '
+          echo "Gate 2 status: BLOCKED (authentic Revision 8 M7 SQL not supplied; never treated as PASS)." >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload Gate 2 logs and gate-results.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-postgres-gate2-artifacts-${{ github.run_id }}
+          path: verification-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Job 4: Consolidated status summary — never conceals failures and never reports unexecuted Gate 2 as PASS.
+  verification-summary:
+    needs:
+      - independent-static-and-tests
+      - native-postgres-gate1
+      - native-postgres-gate2-historical
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Publish explicit gate summary & enforce non-concealment of failures
+        env:
+          INDEP_RESULT: ${{ needs.independent-static-and-tests.result }}
+          GATE1_RESULT: ${{ needs.native-postgres-gate1.result }}
+          GATE2_RESULT: ${{ needs.native-postgres-gate2-historical.result }}
+          RUN_BROWSER_CHECKS: ${{ inputs.run_browser_checks }}
+        run: |
+          {
+            echo "## Native PostgreSQL & Container Verification Summary"
+            echo ""
+            echo "| Check / Gate | Workflow Job Result | Notes |"
+            echo "|---|---|---|"
+            echo "| Independent Manifest / Lint / Build / Tests | \`${INDEP_RESULT}\` | Browser checks = \`$( [ "${RUN_BROWSER_CHECKS}" = "false" ] && echo "UNVERIFIED (skipped by input)" || echo "included" )\` |"
+            echo "| Gate 1 (Native PostgreSQL + Dockerfile.prod) | \`${GATE1_RESULT}\` | Executed independently via \`--gate1-only\` |"
+            echo "| Gate 2 (Authentic Revision 8 M7 Historical Upgrade) | \`${GATE2_RESULT}\` | Uses \`tests/fixtures/historical/revision-8-m7.sql\`, secret, or artifact; check uploaded \`gate-results.json\` (\`BLOCKED\` when absent, never PASS unless executed) |"
+            echo "| Gate 3 (Financial Controller Policy Approval) | \`OPEN\` | External sign-off required in \`ACCOUNTING_POLICY_DECISION_RECORD.md\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [ "${INDEP_RESULT}" != "success" ] || [ "${GATE1_RESULT}" != "success" ] || [ "${GATE2_RESULT}" = "failure" ]; then
+            echo "ERROR: One or more verification jobs failed (independent=${INDEP_RESULT}, gate1=${GATE1_RESULT}, gate2=${GATE2_RESULT})." >&2
+            exit 1
+          fi

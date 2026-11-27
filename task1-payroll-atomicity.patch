@@ -1,0 +1,1610 @@
+diff --git a/server/services/accounting-automation.service.ts b/server/services/accounting-automation.service.ts
+--- a/server/services/accounting-automation.service.ts
++++ b/server/services/accounting-automation.service.ts
+@@ -1,4 +1,6 @@
++import crypto from "crypto";
+ import { prisma, logAudit, roundHalala, getSystemSettings } from "../utils";
++import type { AuditUserActor } from "../../src/lib/erp-engines";
+ 
+ export interface GrnPostingParams {
+   grnId: string;
+@@ -16,6 +18,17 @@
+   requireExistingAccounts?: boolean;
+ }
+ 
++export interface PayrollDisbursementPostingParams {
++  batch: {
++    id: string;
++    code: string;
++    name: string;
++    totalAmount: number;
++  };
++  performedBy?: AuditUserActor;
++  txClient: any;
++}
++
+ export class AccountingAutomationService {
+   /**
+    * Ensures the baseline SOCPA Chart of Accounts exists
+@@ -144,11 +157,14 @@
+     const db = txClient || prisma;
+     const year = new Date().getFullYear();
+     const count = await db.journalEntry.count();
+-    const randSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+     let code = `${prefix}-${year}-${String(count + 1).padStart(6, "0")}`;
+-    const exists = await db.journalEntry.findUnique({ where: { code } });
+-    if (exists) {
+-      code = `${prefix}-${year}-${String(count + 1).padStart(6, "0")}-${randSuffix}`;
++    let exists = await db.journalEntry.findUnique({ where: { code } });
++    let attempt = 0;
++    while (exists && attempt < 10) {
++      const randSuffix = crypto.randomBytes(3).toString("hex").toUpperCase();
++      code = `${prefix}-${year}-${String(count + 1 + attempt).padStart(6, "0")}-${randSuffix}`;
++      exists = await db.journalEntry.findUnique({ where: { code } });
++      attempt++;
+     }
+     return code;
+   }
+@@ -456,6 +472,186 @@
+       db
+     );
+ 
++    return journalEntry;
++  }
++
++  /**
++   * Automatic SOCPA / IFRS General Ledger double-entry posting for Payroll Batch disbursement:
++   * - Debit 5010 Direct Operating & Labor Costs (or 2020 Accrued Salaries / active EXPENSE fallback)
++   * - Credit 1010 Cash and Bank Balances (or active ASSET fallback)
++   * - Updates stored Account.balance using existing normal-balance rules
++   *   (ASSET/EXPENSE: debit - credit; LIABILITY/EQUITY/REVENUE: credit - debit)
++   * - Writes JournalEntry AuditLog inside the SAME caller transaction (`txClient`).
++   *
++   * Must always participate in the caller's interactive transaction so batch/payslip/GL/audit
++   * mutations commit or roll back atomically.
++   */
++  public static async postPayrollDisbursed(params: PayrollDisbursementPostingParams) {
++    const { batch, performedBy = "SYSTEM", txClient } = params;
++    if (!txClient) {
++      throw new Error("txClient is required for atomic payroll General Ledger posting.");
++    }
++    const db = txClient;
++
++    const postAmount = roundHalala(batch.totalAmount);
++    if (postAmount < 0) {
++      const err: any = new Error(
++        `Cannot post GL journal for Payroll Batch ${batch.code}: total amount cannot be negative.`
++      );
++      err.httpStatus = 400;
++      err.code = "INVALID_PAYROLL_AMOUNT";
++      throw err;
++    }
++    if (postAmount === 0) {
++      return null;
++    }
++
++    // Durable uniqueness check inside transaction against (referenceType='PAYROLL_BATCH', referenceId=batch.id)
++    const existingEntry = await db.journalEntry.findUnique({
++      where: {
++        referenceType_referenceId: {
++          referenceType: "PAYROLL_BATCH",
++          referenceId: batch.id,
++        },
++      },
++      include: { lines: { include: { account: true } } },
++    });
++    if (existingEntry) {
++      const err: any = new Error(
++        `Payroll batch ${batch.code} already has a posted General Ledger journal (${existingEntry.code}).`
++      );
++      err.httpStatus = 409;
++      err.code = "PAYROLL_BATCH_ALREADY_PAID";
++      throw err;
++    }
++
++    // Resolve required active debit (Labor Expense / Accrued Salaries) and credit (Cash/Bank) accounts
++    let debitAccount = await db.account.findUnique({ where: { code: "5010" } });
++    if (debitAccount) {
++      if (!debitAccount.isActive) {
++        const err: any = new Error(
++          "GL_ACCOUNT_INACTIVE: SOCPA account 5010 (Direct Operating & Labor Costs) is inactive. Payroll disbursement rolled back."
++        );
++        err.httpStatus = 500;
++        err.code = "GL_ACCOUNT_MISSING";
++        throw err;
++      }
++    } else {
++      debitAccount = await db.account.findUnique({ where: { code: "2020" } });
++      if (debitAccount) {
++        if (!debitAccount.isActive) {
++          const err: any = new Error(
++            "GL_ACCOUNT_INACTIVE: SOCPA account 2020 (Accrued Salaries) is inactive. Payroll disbursement rolled back."
++          );
++          err.httpStatus = 500;
++          err.code = "GL_ACCOUNT_MISSING";
++          throw err;
++        }
++      } else {
++        debitAccount = await db.account.findFirst({
++          where: { type: "EXPENSE", isActive: true },
++          orderBy: { code: "asc" },
++        });
++      }
++    }
++
++    let creditAccount = await db.account.findUnique({ where: { code: "1010" } });
++    if (creditAccount) {
++      if (!creditAccount.isActive) {
++        const err: any = new Error(
++          "GL_ACCOUNT_INACTIVE: SOCPA account 1010 (Cash and Bank Balances) is inactive. Payroll disbursement rolled back."
++        );
++        err.httpStatus = 500;
++        err.code = "GL_ACCOUNT_MISSING";
++        throw err;
++      }
++    } else {
++      creditAccount = await db.account.findFirst({
++        where: { type: "ASSET", isActive: true },
++        orderBy: { code: "asc" },
++      });
++    }
++
++    if (!debitAccount || !creditAccount) {
++      const err: any = new Error(
++        "GL_ACCOUNT_MISSING: Required active SOCPA General Ledger accounts (5010/2020 Labor Expense and 1010 Cash/Bank) are missing or inactive. Payroll disbursement rolled back."
++      );
++      err.httpStatus = 500;
++      err.code = "GL_ACCOUNT_MISSING";
++      throw err;
++    }
++
++    if (debitAccount.id === creditAccount.id) {
++      const err: any = new Error(
++        "GL_ACCOUNT_INVALID: Payroll debit and credit accounts must be distinct. Payroll disbursement rolled back."
++      );
++      err.httpStatus = 500;
++      err.code = "GL_ACCOUNT_MISSING";
++      throw err;
++    }
++
++    const totalDebit = postAmount;
++    const totalCredit = postAmount;
++    if (Math.abs(totalDebit - totalCredit) >= 0.001) {
++      throw new Error(`Unbalanced Payroll journal entry: Debit ${totalDebit} !== Credit ${totalCredit}`);
++    }
++
++    const jvCode = await this.generateJvCode("JV-PAY", db);
++
++    const journalEntry = await db.journalEntry.create({
++      data: {
++        code: jvCode,
++        entryDate: new Date(),
++        description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
++        referenceType: "PAYROLL_BATCH",
++        referenceId: batch.id,
++        status: "POSTED",
++        totalDebit,
++        totalCredit,
++        lines: {
++          create: [
++            {
++              accountId: debitAccount.id,
++              debit: postAmount,
++              credit: 0,
++              description: `Debit ${debitAccount.code} (${debitAccount.name}) for Payroll Batch ${batch.code}`,
++            },
++            {
++              accountId: creditAccount.id,
++              debit: 0,
++              credit: postAmount,
++              description: `Credit ${creditAccount.code} (${creditAccount.name}) for Payroll Batch ${batch.code}`,
++            },
++          ],
++        },
++      },
++      include: { lines: { include: { account: true } } },
++    });
++
++    const applyAccountDelta = async (account: { id: string; type: string }, debit: number, credit: number) => {
++      const isDebitNormal = account.type === "ASSET" || account.type === "EXPENSE";
++      const delta = roundHalala(isDebitNormal ? debit - credit : credit - debit);
++      if (delta === 0) return;
++      await db.account.update({
++        where: { id: account.id },
++        data: {
++          balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) },
++        },
++      });
++    };
++
++    await applyAccountDelta(debitAccount, postAmount, 0);
++    await applyAccountDelta(creditAccount, 0, postAmount);
++
++    await logAudit(
++      "CREATE",
++      "JournalEntry",
++      journalEntry.id,
++      `Posted automated GL journal ${journalEntry.code} for Payroll Batch ${batch.code}: SAR ${postAmount.toFixed(2)} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
++      performedBy,
++      db
++    );
++
+     return journalEntry;
+   }
+ }
+diff --git a/server/routes/payroll.ts b/server/routes/payroll.ts
+--- a/server/routes/payroll.ts
++++ b/server/routes/payroll.ts
+@@ -4,9 +4,10 @@
+ import fs from "fs";
+ import bcrypt from "bcryptjs";
+ import jwt from "jsonwebtoken";
+-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
++import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala } from "../utils";
+ import { generatePdfFromHtml } from "../lib/pdfGenerator";
+ import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
++import { AccountingAutomationService } from "../services/accounting-automation.service";
+ 
+ const router = express.Router();
+ 
+@@ -320,7 +321,8 @@
+   const PRIVILEGED_PAYROLL_STATUSES = new Set(["APPROVED", "PAID", "REJECTED"]);
+ 
+   router.put("/batches/:id", async (req, res) => {
+-    const role = (req as any).user?.role as string;
++    const actor = (req as any).user;
++    const role = actor?.role as string;
+     const canEdit = hasPermission(role, "payroll", "edit");
+     const canApprove = hasPermission(role, "payroll", "approve");
+     if (!canEdit && !canApprove) {
+@@ -345,6 +347,15 @@
+         ? rawName.trim()
+         : undefined;
+ 
++    const rawPaymentMethod = req.body?.paymentMethod;
++    if (rawPaymentMethod !== undefined && rawPaymentMethod !== null && typeof rawPaymentMethod !== "string") {
++      return res.status(400).json({ error: "Invalid paymentMethod value." });
++    }
++    const normalizedPaymentMethod =
++      typeof rawPaymentMethod === "string" && rawPaymentMethod.trim() !== ""
++        ? rawPaymentMethod.trim()
++        : "WPS";
++
+     // Pre-DB fail-closed authorization checks before any mutation or state transition:
+     // 1. Approval, rejection, and payment disbursement transitions strictly require payroll.approve.
+     if (requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus) && !canApprove) {
+@@ -360,130 +371,218 @@
+       });
+     }
+ 
++    const batchId = req.params.id;
++    const isPostgres =
++      (process.env.DATABASE_URL || "").toLowerCase().startsWith("postgres://") ||
++      (process.env.DATABASE_URL || "").toLowerCase().startsWith("postgresql://");
++
+     try {
+-      const batch = await prisma.payrollBatch.findUnique({
+-        where: { id: req.params.id },
+-        include: { payslips: true }
+-      });
+-      if (!batch) return res.status(404).json({ error: "Payroll batch not found." });
++      const txResult = await withSerializableTransaction(async (tx) => {
++        // On PostgreSQL, acquire a row-level exclusive lock before inspecting batch state
++        // so concurrent approval/disbursement requests serialize at the database level.
++        if (isPostgres) {
++          await tx.$executeRaw`SELECT "id" FROM "PayrollBatch" WHERE "id" = ${batchId} FOR UPDATE`;
++        }
+ 
+-      const isPrivilegedTarget = Boolean(
+-        requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus)
+-      );
+-      const isApprovedOrPaidBatch = batch.status === "APPROVED" || batch.status === "PAID";
+-      const isPrivilegedReversal =
+-        isApprovedOrPaidBatch && requestedStatus !== undefined && requestedStatus !== batch.status;
+-
+-      // Modifying or reverting an already APPROVED/PAID batch requires payroll.approve.
+-      if ((isPrivilegedTarget || isApprovedOrPaidBatch) && !canApprove) {
+-        return res.status(403).json({
+-          error: "Access denied: payroll approval permission is required for approval, disbursement, or post-approval changes."
++        const batch = await tx.payrollBatch.findUnique({
++          where: { id: batchId },
++          include: { payslips: true }
+         });
+-      }
++        if (!batch) {
++          const err: any = new Error("Payroll batch not found.");
++          err.httpStatus = 404;
++          err.code = "PAYROLL_BATCH_NOT_FOUND";
++          throw err;
++        }
+ 
+-      // Ordinary edits (non-privileged status updates or draft metadata edits) require payroll.edit.
+-      const isOrdinaryEdit = !isPrivilegedTarget && !isPrivilegedReversal;
+-      if (isOrdinaryEdit && !canEdit) {
+-        return res.status(403).json({
+-          error: "Access denied: payroll edit permission is required to edit a draft payroll batch."
+-        });
+-      }
++        const isPrivilegedTarget = Boolean(
++          requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus)
++        );
++        const isApprovedOrPaidBatch = batch.status === "APPROVED" || batch.status === "PAID";
++        const isPrivilegedReversal =
++          isApprovedOrPaidBatch && requestedStatus !== undefined && requestedStatus !== batch.status;
++
++        // Modifying or reverting an already APPROVED/PAID batch requires payroll.approve.
++        if ((isPrivilegedTarget || isApprovedOrPaidBatch) && !canApprove) {
++          const err: any = new Error(
++            "Access denied: payroll approval permission is required for approval, disbursement, or post-approval changes."
++          );
++          err.httpStatus = 403;
++          err.code = "FORBIDDEN";
++          throw err;
++        }
+ 
+-      if (requestedStatus && !checkTransition("PayrollBatch", batch.status, requestedStatus)) {
+-        return res.status(400).json({ error: "Invalid status transition" });
+-      }
++        // Ordinary edits (non-privileged status updates or draft metadata edits) require payroll.edit.
++        const isOrdinaryEdit = !isPrivilegedTarget && !isPrivilegedReversal;
++        if (isOrdinaryEdit && !canEdit) {
++          const err: any = new Error(
++            "Access denied: payroll edit permission is required to edit a draft payroll batch."
++          );
++          err.httpStatus = 403;
++          err.code = "FORBIDDEN";
++          throw err;
++        }
+ 
+-      const updateData: { status?: string; name?: string } = {};
+-      if (requestedStatus) updateData.status = requestedStatus;
+-      if (requestedName) updateData.name = requestedName;
+-
+-      const updatedBatch =
+-        Object.keys(updateData).length > 0
+-          ? await prisma.payrollBatch.update({
+-              where: { id: req.params.id },
+-              data: updateData
+-            })
+-          : batch;
+-
+-      if (requestedStatus === "APPROVED" || requestedStatus === "PAID") {
+-        await prisma.payslip.updateMany({
+-          where: { batchId: batch.id },
+-          data: { 
+-            status: requestedStatus === "PAID" ? "PAID" : "PENDING", 
+-            paymentMethod: req.body.paymentMethod || "WPS" 
+-          }
+-        });
+-      }
++        // Reject duplicate or concurrent disbursement attempts cleanly with zero mutations.
++        if (requestedStatus === "PAID" && batch.status === "PAID") {
++          const err: any = new Error("Payroll batch has already been paid and disbursed.");
++          err.httpStatus = 409;
++          err.code = "PAYROLL_BATCH_ALREADY_PAID";
++          err.payload = {
++            error: "Payroll batch has already been paid and disbursed.",
++            code: "PAYROLL_BATCH_ALREADY_PAID",
++            batchId: batch.id,
++            batchCode: batch.code,
++            status: batch.status,
++          };
++          throw err;
++        }
+ 
+-      // Automated SOCPA / IFRS General Ledger Double-Entry Posting for Paid Payroll Batch:
+-      // Debit 5010 Direct Operating & Labor Costs (or 2020 Accrued Salaries)
+-      // Credit 1010 Cash and Bank Balances
+-      if (requestedStatus === "PAID" && batch.status !== "PAID" && batch.totalAmount > 0) {
+-        try {
+-          let expenseAccount = await prisma.account.findUnique({ where: { code: "5010" } });
+-          if (!expenseAccount) {
+-            expenseAccount = await prisma.account.findUnique({ where: { code: "2020" } });
+-          }
+-          if (!expenseAccount) {
+-            expenseAccount = await prisma.account.findFirst({ where: { type: "EXPENSE" } });
+-          }
++        if (requestedStatus && !checkTransition("PayrollBatch", batch.status, requestedStatus)) {
++          const err: any = new Error("Invalid status transition");
++          err.httpStatus = 400;
++          err.code = "INVALID_STATUS_TRANSITION";
++          throw err;
++        }
+ 
+-          let cashAccount = await prisma.account.findUnique({ where: { code: "1010" } });
+-          if (!cashAccount) {
+-            cashAccount = await prisma.account.findFirst({ where: { type: "ASSET" } });
+-          }
++        const isDisbursement = requestedStatus === "PAID" && batch.status === "APPROVED";
++        if (isDisbursement && roundHalala(batch.totalAmount) < 0) {
++          const err: any = new Error("Cannot disburse a payroll batch with a negative total amount.");
++          err.httpStatus = 400;
++          err.code = "INVALID_PAYROLL_AMOUNT";
++          throw err;
++        }
+ 
+-          if (expenseAccount && cashAccount) {
+-            const jvCode = `JV-PAY-${batch.code}-${Date.now().toString().slice(-4)}`;
+-            const postAmount = Number(batch.totalAmount.toFixed(2));
+-            await prisma.journalEntry.create({
+-              data: {
+-                code: jvCode,
+-                entryDate: new Date(),
+-                description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
+-                referenceType: "PAYROLL_BATCH",
+-                referenceId: batch.id,
+-                status: "POSTED",
+-                totalDebit: postAmount,
+-                totalCredit: postAmount,
+-                lines: {
+-                  create: [
+-                    {
+-                      accountId: expenseAccount.id,
+-                      debit: postAmount,
+-                      credit: 0,
+-                      description: `Debit Labor Operating Expense for Payroll Batch ${batch.code}`
+-                    },
+-                    {
+-                      accountId: cashAccount.id,
+-                      debit: 0,
+-                      credit: postAmount,
+-                      description: `Credit Cash and Bank Balances for Payroll Batch ${batch.code}`
+-                    }
+-                  ]
+-                }
+-              }
+-            });
++        const updateData: { status?: string; name?: string } = {};
++        if (requestedStatus) updateData.status = requestedStatus;
++        if (requestedName) updateData.name = requestedName;
++
++        if (Object.keys(updateData).length > 0) {
++          // Conditional status compare-and-swap inside the transaction prevents race conditions
++          // across both SQLite and PostgreSQL.
++          const claim = await tx.payrollBatch.updateMany({
++            where: {
++              id: batch.id,
++              status: batch.status,
++            },
++            data: updateData,
++          });
++
++          if (claim.count !== 1) {
++            const current = await tx.payrollBatch.findUnique({ where: { id: batch.id } });
++            if (requestedStatus === "PAID" && current?.status === "PAID") {
++              const err: any = new Error("Payroll batch has already been paid and disbursed.");
++              err.httpStatus = 409;
++              err.code = "PAYROLL_BATCH_ALREADY_PAID";
++              err.payload = {
++                error: "Payroll batch has already been paid and disbursed.",
++                code: "PAYROLL_BATCH_ALREADY_PAID",
++                batchId: current.id,
++                batchCode: current.code,
++                status: current.status,
++              };
++              throw err;
++            }
++            const err: any = new Error("Payroll batch was concurrently modified. Please retry.");
++            err.httpStatus = 409;
++            err.code = "PAYROLL_BATCH_CONCURRENT_MODIFICATION";
++            throw err;
+           }
+-        } catch (glErr) {
+-          console.warn(`[GL WARNING] General ledger posting failed for payroll batch ${batch.code}:`, glErr);
+         }
++
++        if (requestedStatus === "APPROVED" || isDisbursement) {
++          await tx.payslip.updateMany({
++            where: { batchId: batch.id },
++            data: {
++              status: isDisbursement ? "PAID" : "PENDING",
++              paymentMethod: normalizedPaymentMethod,
++            },
++          });
++        }
++
++        // Automated SOCPA / IFRS General Ledger Double-Entry Posting for Paid Payroll Batch.
++        // Participates strictly in the same transaction (`tx`); any failure rolls back the entire payment.
++        let journalEntry: any = null;
++        if (isDisbursement && roundHalala(batch.totalAmount) > 0) {
++          journalEntry = await AccountingAutomationService.postPayrollDisbursed({
++            batch: {
++              id: batch.id,
++              code: batch.code,
++              name: requestedName || batch.name,
++              totalAmount: batch.totalAmount,
++            },
++            performedBy: actor || role,
++            txClient: tx,
++          });
++        }
++
++        const updatedBatch =
++          Object.keys(updateData).length > 0
++            ? await tx.payrollBatch.findUnique({ where: { id: batch.id } })
++            : batch;
++
++        const auditDetails = isDisbursement
++          ? `Disbursed payroll batch ${batch.code} (status: PAID, method: ${normalizedPaymentMethod}${journalEntry ? `, GL Journal: ${journalEntry.code}, amount: SAR ${roundHalala(batch.totalAmount).toFixed(2)}` : ""})`
++          : requestedStatus
++            ? `Updated payroll batch ${batch.code} status to ${requestedStatus}`
++            : `Updated payroll batch ${batch.code}`;
++
++        await logAudit(
++          "UPDATE",
++          "PayrollBatch",
++          batch.id,
++          auditDetails,
++          actor || role,
++          tx
++        );
++
++        return {
++          updatedBatch: updatedBatch || batch,
++          journalEntry,
++        };
++      });
++
++      return res.json({
++        ...txResult.updatedBatch,
++        ...(txResult.journalEntry
++          ? {
++              journalEntryId: txResult.journalEntry.id,
++              journalEntryCode: txResult.journalEntry.code,
++            }
++          : {}),
++      });
++    } catch (e: any) {
++      if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
++        return res.status(e.httpStatus).json(
++          e.payload || {
++            error: e.message || "Request rejected.",
++            ...(e.code ? { code: e.code } : {}),
++          }
++        );
+       }
+ 
+-      await logAudit(
+-        "UPDATE",
+-        "PayrollBatch",
+-        batch.id,
+-        requestedStatus
+-          ? `Updated payroll batch ${batch.code} status to ${requestedStatus}`
+-          : `Updated payroll batch ${batch.code}`,
+-        role
+-      );
++      if (isUniqueConstraintViolation(e)) {
++        const msg = String(e?.message || "");
++        const targets = Array.isArray(e?.meta?.target) ? e.meta.target.map(String) : [];
++        const isPayrollJournalConflict =
++          targets.includes("referenceType") ||
++          targets.includes("referenceId") ||
++          msg.includes("JournalEntry_referenceType_referenceId_key") ||
++          msg.includes("referenceType");
++        if (isPayrollJournalConflict) {
++          return res.status(409).json({
++            error: "Payroll batch has already been paid and disbursed.",
++            code: "PAYROLL_BATCH_ALREADY_PAID",
++            batchId: req.params.id,
++          });
++        }
++      }
+ 
+-      res.json(updatedBatch);
+-    } catch (e) {
+       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+-      res.status(500).json({ error: "Failed to update payroll batch." });
++      return res.status(500).json({
++        error: "Failed to update payroll batch.",
++        ...(e?.code ? { code: e.code } : {}),
++      });
+     }
+   });
+ 
+diff --git a/server/utils.ts b/server/utils.ts
+--- a/server/utils.ts
++++ b/server/utils.ts
+@@ -438,17 +438,22 @@
+         err?.code === "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" ||
+         err?.code === "OVERPAYMENT_REJECTED" ||
+         err?.code === "INVOICE_ALREADY_ISSUED" ||
+-        err?.code === "INVOICE_ISSUANCE_IN_PROGRESS"
++        err?.code === "INVOICE_ISSUANCE_IN_PROGRESS" ||
++        err?.code === "PAYROLL_BATCH_ALREADY_PAID" ||
++        err?.code === "PAYROLL_BATCH_CONCURRENT_MODIFICATION"
+       ) {
+         throw err;
+       }
+       const msg = String(err?.message || "");
+       const code = String(err?.code || "");
++      const metaCode = String(err?.meta?.code || err?.cause?.code || "");
+       const isTransientConcurrencyError =
+         code === "P2034" ||
+         code === "P2028" ||
+         code === "40001" ||
+         code === "40P01" ||
++        metaCode === "40001" ||
++        metaCode === "40P01" ||
+         msg.includes("database is locked") ||
+         msg.includes("SQLITE_BUSY") ||
+         msg.includes("Unable to start a transaction") ||
+@@ -906,6 +911,7 @@
+   PayrollBatch: {
+     "DRAFT": ["APPROVED", "REJECTED", "DRAFT"],
+     "APPROVED": ["PAID", "DRAFT", "APPROVED"],
++    "REJECTED": ["DRAFT", "REJECTED"],
+     "PAID": ["PAID"]
+   },
+   PurchaseOrder: {
+diff --git a/server/init-env.ts b/server/init-env.ts
+--- a/server/init-env.ts
++++ b/server/init-env.ts
+@@ -759,7 +759,7 @@
+         reason: "inspection_unavailable",
+         missingTables: [...requiredTables],
+         existingTables: [],
+-        detail: snapshotResult.detail,
++        detail: "detail" in snapshotResult ? snapshotResult.detail : "Unable to obtain a consistent SQLite snapshot.",
+       };
+     }
+ 
+diff --git a/server/lib/test-payroll-worker.ts b/server/lib/test-payroll-worker.ts
+new file mode 100644
+--- /dev/null
++++ b/server/lib/test-payroll-worker.ts
+@@ -0,0 +1,55 @@
++import express from "express";
++import { authenticateToken } from "../utils";
++import payrollRouter from "../routes/payroll";
++import { prisma } from "../db";
++
++const instanceId = process.env.WORKER_INSTANCE_ID || `payroll-pid-${process.pid}`;
++const app = express();
++app.use(express.json());
++
++app.use("/api", (req, res, next) => authenticateToken(req, res, next));
++app.use("/api/payroll", payrollRouter);
++
++app.use((err: any, _req: any, res: any, _next: any) => {
++  process.stderr.write(`[${instanceId}] Express route error: ${err?.stack || err?.message || String(err)}\n`);
++  if (!res.headersSent) {
++    res.status(500).json({ error: err?.message || "Internal worker error" });
++  }
++});
++
++let server: ReturnType<typeof app.listen> | null = null;
++
++async function startWorker() {
++  try {
++    await prisma.$queryRawUnsafe("SELECT 1");
++    server = app.listen(0, "127.0.0.1", () => {
++      const addr = server!.address() as any;
++      process.stdout.write(`READY:${addr.port}:${process.pid}\n`);
++    });
++  } catch (err: any) {
++    process.stderr.write(
++      `[${instanceId}] Prisma startup failure: ${err?.stack || err?.message || String(err)}\n`
++    );
++    process.exit(1);
++  }
++}
++
++startWorker();
++
++const shutdown = async () => {
++  if (server) {
++    server.close(async () => {
++      try {
++        await prisma.$disconnect();
++      } catch {
++        // ignore
++      }
++      process.exit(0);
++    });
++  } else {
++    process.exit(0);
++  }
++};
++
++process.on("SIGTERM", shutdown);
++process.on("SIGINT", shutdown);
+diff --git a/server/payroll-payment-atomicity.test.ts b/server/payroll-payment-atomicity.test.ts
+new file mode 100644
+--- /dev/null
++++ b/server/payroll-payment-atomicity.test.ts
+@@ -0,0 +1,895 @@
++import "./test-env-setup";
++import { describe, it, expect, beforeAll, afterAll } from "vitest";
++import fs from "fs";
++import os from "os";
++import path from "path";
++import childProcess, { spawn, ChildProcess } from "child_process";
++import { createRequire } from "module";
++import jwt from "jsonwebtoken";
++import { PrismaClient } from "@prisma/client";
++import {
++  createDisposablePostgresServer,
++  runPrismaMigrateDeploy,
++  DisposablePostgresServer,
++} from "./lib/pglite-tcp-server";
++import { ensurePlatformNativePostgresClient } from "../scripts/generate-postgres-client";
++
++const TEST_JWT_SECRET = "task1-payroll-atomicity-test-jwt-secret-key-2026-32bytes";
++
++interface SpawnedPayrollWorker {
++  proc: ChildProcess;
++  baseUrl: string;
++  pid: number;
++  getLogs: () => string;
++  stop: () => Promise<void>;
++}
++
++function signAuthHeader(user: { id: string; email: string; name: string; role: string }) {
++  const token = jwt.sign(
++    { id: user.id, email: user.email, name: user.name, role: user.role },
++    TEST_JWT_SECRET,
++    { expiresIn: "1h" }
++  );
++  return `Bearer ${token}`;
++}
++
++function createDisposableSqliteDb(prefix: string): {
++  dir: string;
++  dbPath: string;
++  dbUrl: string;
++  cleanup: () => void;
++} {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
++  try {
++    const dbPath = path.join(dir, "payroll-test.db");
++    const tempSchemaPath = path.join(dir, "schema.prisma");
++    const baseSchema = fs.readFileSync(path.join(process.cwd(), "prisma", "schema.prisma"), "utf8");
++    const rewritten = baseSchema.replace(/url\s*=\s*("[^"]*"|env\([^)]*\))/, `url = "file:${dbPath}"`);
++    fs.writeFileSync(tempSchemaPath, rewritten, "utf8");
++
++    const localPrismaBin = path.join(
++      process.cwd(),
++      "node_modules",
++      ".bin",
++      process.platform === "win32" ? "prisma.cmd" : "prisma"
++    );
++    const useDirectBin = fs.existsSync(localPrismaBin);
++    childProcess.execFileSync(
++      useDirectBin ? localPrismaBin : "npx",
++      useDirectBin
++        ? ["db", "push", "--skip-generate", "--accept-data-loss", "--schema", tempSchemaPath]
++        : ["prisma", "db", "push", "--skip-generate", "--accept-data-loss", "--schema", tempSchemaPath],
++      {
++        cwd: process.cwd(),
++        env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
++        stdio: "pipe",
++      }
++    );
++
++    return {
++      dir,
++      dbPath,
++      dbUrl: `file:${dbPath}`,
++      cleanup: () => {
++        try {
++          fs.rmSync(dir, { recursive: true, force: true });
++        } catch {
++          // ignore
++        }
++      },
++    };
++  } catch (err) {
++    try {
++      fs.rmSync(dir, { recursive: true, force: true });
++    } catch {
++      // ignore
++    }
++    throw err;
++  }
++}
++
++function spawnPayrollWorker(databaseUrl: string, instanceName: string): Promise<SpawnedPayrollWorker> {
++  return new Promise((resolve, reject) => {
++    const workerScript = path.join(process.cwd(), "server", "lib", "test-payroll-worker.ts");
++    const localTsxBin = path.join(
++      process.cwd(),
++      "node_modules",
++      ".bin",
++      process.platform === "win32" ? "tsx.cmd" : "tsx"
++    );
++    const cmd = fs.existsSync(localTsxBin) ? localTsxBin : "npx";
++    const args = fs.existsSync(localTsxBin) ? [workerScript] : ["tsx", workerScript];
++
++    const proc = spawn(cmd, args, {
++      cwd: process.cwd(),
++      env: {
++        ...process.env,
++        DATABASE_URL: databaseUrl,
++        JWT_SECRET: TEST_JWT_SECRET,
++        CRON_SECRET: "task1-payroll-atomicity-cron-secret-2026-32bytes",
++        WORKER_INSTANCE_ID: instanceName,
++      },
++      stdio: ["ignore", "pipe", "pipe"],
++    });
++
++    let stdoutBuf = "";
++    let stderrBuf = "";
++    let resolved = false;
++
++    const getLogs = () => `[${instanceName} pid=${proc.pid}]\nSTDOUT:\n${stdoutBuf}\nSTDERR:\n${stderrBuf}`;
++
++    const timeout = setTimeout(() => {
++      if (!resolved) {
++        proc.kill("SIGKILL");
++        reject(new Error(`Worker ${instanceName} startup timed out.\n${getLogs()}`));
++      }
++    }, 20000);
++
++    proc.stderr.on("data", (chunk) => {
++      stderrBuf += chunk.toString();
++    });
++
++    proc.stdout.on("data", (chunk) => {
++      stdoutBuf += chunk.toString();
++      const match = stdoutBuf.match(/READY:(\d+):(\d+)/);
++      if (match && !resolved) {
++        resolved = true;
++        clearTimeout(timeout);
++        resolve({
++          proc,
++          baseUrl: `http://127.0.0.1:${Number(match[1])}/api/payroll`,
++          pid: Number(match[2]),
++          getLogs,
++          stop: () =>
++            new Promise<void>((resStop) => {
++              if (proc.killed || proc.exitCode !== null) return resStop();
++              proc.once("exit", () => resStop());
++              proc.kill("SIGTERM");
++              setTimeout(() => {
++                if (proc.exitCode === null) proc.kill("SIGKILL");
++                resStop();
++              }, 2500).unref();
++            }),
++        });
++      }
++    });
++
++    proc.once("exit", (code, signal) => {
++      if (!resolved) {
++        clearTimeout(timeout);
++        reject(new Error(`Worker ${instanceName} exited early (code=${code}, signal=${signal}).\n${getLogs()}`));
++      }
++    });
++
++    proc.once("error", (err) => {
++      if (!resolved) {
++        clearTimeout(timeout);
++        reject(new Error(`Worker ${instanceName} error: ${err.message}\n${getLogs()}`));
++      }
++    });
++  });
++}
++
++async function snapshotBatchState(db: any, batchId: string) {
++  const [batch, payslips, journals, accounts, batchAudits, journalAudits] = await Promise.all([
++    db.payrollBatch.findUnique({ where: { id: batchId } }),
++    db.payslip.findMany({ where: { batchId }, orderBy: { code: "asc" } }),
++    db.journalEntry.findMany({
++      where: { referenceType: "PAYROLL_BATCH", referenceId: batchId },
++      include: { lines: { include: { account: true }, orderBy: { id: "asc" } } },
++      orderBy: { createdAt: "asc" },
++    }),
++    db.account.findMany({
++      where: { code: { in: ["5010", "1010", "2020"] } },
++      select: { code: true, balance: true, isActive: true, type: true },
++      orderBy: { code: "asc" },
++    }),
++    db.auditLog.findMany({
++      where: { entity: "PayrollBatch", entityId: batchId },
++      orderBy: { createdAt: "asc" },
++    }),
++    db.auditLog.findMany({
++      where: { entity: "JournalEntry" },
++      orderBy: { createdAt: "asc" },
++    }),
++  ]);
++  const journalIds = new Set(journals.map((j: any) => j.id));
++  const relatedJournalAudits = journalAudits.filter((a: any) => journalIds.has(a.entityId));
++  return {
++    batch,
++    payslips,
++    journals,
++    accounts,
++    batchAudits,
++    relatedJournalAudits,
++    totalJournalAuditCount: journalAudits.length,
++  };
++}
++
++interface BackendAdapter {
++  label: string;
++  setup: () => Promise<{
++    db: any;
++    workerA: SpawnedPayrollWorker;
++    workerB: SpawnedPayrollWorker;
++    installJournalInsertFailureTrigger: () => Promise<void>;
++    removeJournalInsertFailureTrigger: () => Promise<void>;
++    installAccountUpdateFailureTrigger: () => Promise<void>;
++    removeAccountUpdateFailureTrigger: () => Promise<void>;
++    installAuditInsertFailureTrigger: () => Promise<void>;
++    removeAuditInsertFailureTrigger: () => Promise<void>;
++    teardown: () => Promise<void>;
++  }>;
++}
++
++function registerPayrollAtomicitySuite(adapter: BackendAdapter) {
++  describe(`Task 1 Payroll Payment & Ledger Atomicity [${adapter.label}]`, () => {
++    let ctx: Awaited<ReturnType<BackendAdapter["setup"]>>;
++    let financeUser: any;
++    let adminUser: any;
++    let hrUser: any;
++    let viewerUser: any;
++    let worker1: any;
++    let worker2: any;
++    let batchCounter = 0;
++
++    async function seedBatch(status: string, totalAmount: number, label: string) {
++      batchCounter += 1;
++      const tag = `${batchCounter}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
++      const halfA = Math.round((totalAmount * 0.6) * 100) / 100;
++      const halfB = Math.round((totalAmount - halfA) * 100) / 100;
++      return ctx.db.payrollBatch.create({
++        data: {
++          code: `PAY-ATOM-${tag}`,
++          name: `${label} ${tag}`,
++          status,
++          totalAmount,
++          createdBy: "HR / Payroll",
++          payslips: {
++            create: [
++              {
++                code: `SLP-ATOM-${tag}-1`,
++                workerId: worker1.id,
++                regularHours: 160,
++                overtimeHours: 10,
++                basicSalary: halfA,
++                overtimeSalary: 0,
++                allowances: 0,
++                deductions: 0,
++                netSalary: halfA,
++                status: status === "PAID" ? "PAID" : "PENDING",
++              },
++              {
++                code: `SLP-ATOM-${tag}-2`,
++                workerId: worker2.id,
++                regularHours: 160,
++                overtimeHours: 5,
++                basicSalary: halfB,
++                overtimeSalary: 0,
++                allowances: 0,
++                deductions: 0,
++                netSalary: halfB,
++                status: status === "PAID" ? "PAID" : "PENDING",
++              },
++            ],
++          },
++        },
++        include: { payslips: true },
++      });
++    }
++
++    beforeAll(async () => {
++      ctx = await adapter.setup();
++
++      await ctx.db.account.createMany({
++        data: [
++          {
++            code: "5010",
++            name: "Direct Operating & Labor Costs (COGS)",
++            nameAr: "تكاليف التشغيل المباشرة والعمالة",
++            type: "EXPENSE",
++            category: "COGS",
++            currency: "SAR",
++            balance: 1000.0,
++            isActive: true,
++          },
++          {
++            code: "1010",
++            name: "Cash and Bank Balances",
++            nameAr: "النقد والأرصدة البنكية",
++            type: "ASSET",
++            category: "CURRENT_ASSETS",
++            currency: "SAR",
++            balance: 250000.0,
++            isActive: true,
++          },
++        ],
++      });
++
++      [financeUser, adminUser, hrUser, viewerUser] = await Promise.all([
++        ctx.db.user.create({
++          data: {
++            email: "finance.atomicity@gcm.sa",
++            name: "Adel Al-Qarni",
++            passwordHash: "hashed-test-only",
++            role: "Finance Manager",
++            isActive: true,
++          },
++        }),
++        ctx.db.user.create({
++          data: {
++            email: "admin.atomicity@gcm.sa",
++            name: "System Administrator",
++            passwordHash: "hashed-test-only",
++            role: "Admin",
++            isActive: true,
++          },
++        }),
++        ctx.db.user.create({
++          data: {
++            email: "hr.atomicity@gcm.sa",
++            name: "Nadia Al-Bishi",
++            passwordHash: "hashed-test-only",
++            role: "HR / Payroll",
++            isActive: true,
++          },
++        }),
++        ctx.db.user.create({
++          data: {
++            email: "viewer.atomicity@gcm.sa",
++            name: "External Auditor",
++            passwordHash: "hashed-test-only",
++            role: "Viewer",
++            isActive: true,
++          },
++        }),
++      ]);
++
++      [worker1, worker2] = await Promise.all([
++        ctx.db.worker.create({
++          data: {
++            code: "WRK-ATOM-001",
++            first_name: "Khalid",
++            last_name: "Al-Otaibi",
++            full_name: "Khalid Al-Otaibi",
++            status: "ACTIVE",
++          },
++        }),
++        ctx.db.worker.create({
++          data: {
++            code: "WRK-ATOM-002",
++            first_name: "Omar",
++            last_name: "Al-Harbi",
++            full_name: "Omar Al-Harbi",
++            status: "ACTIVE",
++          },
++        }),
++      ]);
++    }, 60000);
++
++    afterAll(async () => {
++      if (ctx) {
++        await ctx.teardown();
++      }
++    }, 30000);
++
++    it("A. Authorized successful payment atomically updates batch, payslips, balanced GL journal/lines, account balances, and actor-attributed audits", async () => {
++      const batch = await seedBatch("APPROVED", 6750.5, "Scenario A Success");
++      const before = await snapshotBatchState(ctx.db, batch.id);
++      const before5010 = before.accounts.find((a: any) => a.code === "5010")!.balance;
++      const before1010 = before.accounts.find((a: any) => a.code === "1010")!.balance;
++
++      const res = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++        method: "PUT",
++        headers: {
++          "Content-Type": "application/json",
++          Authorization: signAuthHeader(financeUser),
++        },
++        body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++      });
++
++      expect(res.status).toBe(200);
++      const body = await res.json();
++      expect(body.status).toBe("PAID");
++      expect(body.journalEntryId).toBeTruthy();
++      expect(body.journalEntryCode).toMatch(/^JV-PAY-/);
++
++      const after = await snapshotBatchState(ctx.db, batch.id);
++      expect(after.batch.status).toBe("PAID");
++      expect(after.payslips).toHaveLength(2);
++      expect(after.payslips.every((p: any) => p.status === "PAID" && p.paymentMethod === "WPS")).toBe(true);
++
++      // Journal header & balanced lines
++      expect(after.journals).toHaveLength(1);
++      const jv = after.journals[0];
++      expect(jv.status).toBe("POSTED");
++      expect(jv.referenceType).toBe("PAYROLL_BATCH");
++      expect(jv.referenceId).toBe(batch.id);
++      expect(jv.totalDebit).toBe(6750.5);
++      expect(jv.totalCredit).toBe(6750.5);
++      expect(jv.lines).toHaveLength(2);
++
++      const debitLine = jv.lines.find((l: any) => l.account.code === "5010");
++      const creditLine = jv.lines.find((l: any) => l.account.code === "1010");
++      expect(debitLine?.debit).toBe(6750.5);
++      expect(debitLine?.credit).toBe(0);
++      expect(creditLine?.debit).toBe(0);
++      expect(creditLine?.credit).toBe(6750.5);
++
++      // Account balances updated per normal-balance rules (5010 EXPENSE +amount, 1010 ASSET -amount)
++      const after5010 = after.accounts.find((a: any) => a.code === "5010")!.balance;
++      const after1010 = after.accounts.find((a: any) => a.code === "1010")!.balance;
++      expect(after5010).toBeCloseTo(before5010 + 6750.5, 2);
++      expect(after1010).toBeCloseTo(before1010 - 6750.5, 2);
++
++      // Audit logs for both PayrollBatch and JournalEntry contain authenticated actor identity
++      expect(after.batchAudits).toHaveLength(1);
++      expect(after.batchAudits[0].details).toContain(financeUser.name);
++      expect(after.batchAudits[0].details).toContain(financeUser.email);
++      expect(after.batchAudits[0].details).toContain(financeUser.id);
++      expect(after.batchAudits[0].details).toContain("Finance Manager");
++
++      expect(after.relatedJournalAudits).toHaveLength(1);
++      expect(after.relatedJournalAudits[0].details).toContain(financeUser.name);
++      expect(after.relatedJournalAudits[0].details).toContain(financeUser.email);
++      expect(after.relatedJournalAudits[0].details).toContain(financeUser.id);
++    });
++
++    it("B. Journal creation failure (DB trigger abort AND inactive GL account) fails non-200 and rolls back batch, payslips, journals, balances, and audits completely", async () => {
++      const batch = await seedBatch("APPROVED", 4200.0, "Scenario B Journal Failure");
++      const before = await snapshotBatchState(ctx.db, batch.id);
++
++      // B1: Real database trigger aborts INSERT into JournalEntry
++      await ctx.installJournalInsertFailureTrigger();
++      try {
++        const failRes = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++          method: "PUT",
++          headers: {
++            "Content-Type": "application/json",
++            Authorization: signAuthHeader(financeUser),
++          },
++          body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++        });
++
++        expect(failRes.status).toBe(500);
++        const failBody = await failRes.json();
++        expect(failBody.error).toBeTruthy();
++
++        const afterTriggerFail = await snapshotBatchState(ctx.db, batch.id);
++        expect(afterTriggerFail.batch.status).toBe("APPROVED");
++        expect(afterTriggerFail.batch.updatedAt.getTime()).toBe(before.batch.updatedAt.getTime());
++        expect(afterTriggerFail.payslips.map((p: any) => ({ status: p.status, pm: p.paymentMethod }))).toEqual(
++          before.payslips.map((p: any) => ({ status: p.status, pm: p.paymentMethod }))
++        );
++        expect(afterTriggerFail.journals).toHaveLength(0);
++        expect(afterTriggerFail.accounts).toEqual(before.accounts);
++        expect(afterTriggerFail.batchAudits).toHaveLength(0);
++        expect(afterTriggerFail.totalJournalAuditCount).toBe(before.totalJournalAuditCount);
++      } finally {
++        await ctx.removeJournalInsertFailureTrigger();
++      }
++
++      // B2: Inactive required GL account (1010) also fails closed and rolls back completely
++      await ctx.db.account.update({ where: { code: "1010" }, data: { isActive: false } });
++      try {
++        const inactiveRes = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++          method: "PUT",
++          headers: {
++            "Content-Type": "application/json",
++            Authorization: signAuthHeader(financeUser),
++          },
++          body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++        });
++
++        expect(inactiveRes.status).toBe(500);
++        const inactiveBody = await inactiveRes.json();
++        expect(inactiveBody.code).toBe("GL_ACCOUNT_MISSING");
++
++        const afterInactive = await snapshotBatchState(ctx.db, batch.id);
++        expect(afterInactive.batch.status).toBe("APPROVED");
++        expect(afterInactive.payslips.every((p: any) => p.status === "PENDING")).toBe(true);
++        expect(afterInactive.journals).toHaveLength(0);
++        expect(afterInactive.batchAudits).toHaveLength(0);
++        expect(afterInactive.totalJournalAuditCount).toBe(before.totalJournalAuditCount);
++      } finally {
++        await ctx.db.account.update({ where: { code: "1010" }, data: { isActive: true } });
++      }
++
++      // Verify batch remains clean and can be validly disbursed once DB/GL health is restored
++      const recoverRes = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++        method: "PUT",
++        headers: {
++          "Content-Type": "application/json",
++          Authorization: signAuthHeader(financeUser),
++        },
++        body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++      });
++      expect(recoverRes.status).toBe(200);
++      const afterRecover = await snapshotBatchState(ctx.db, batch.id);
++      expect(afterRecover.batch.status).toBe("PAID");
++      expect(afterRecover.journals).toHaveLength(1);
++      expect(afterRecover.batchAudits).toHaveLength(1);
++    });
++
++    it("C. Failure during intermediate mutations (Account balance update AND AuditLog insert) rolls back all prior batch, payslip, journal, line, and balance writes", async () => {
++      const batch = await seedBatch("APPROVED", 3150.25, "Scenario C Intermediate Failure");
++      const before = await snapshotBatchState(ctx.db, batch.id);
++
++      // C1: Abort on Account balance UPDATE (after batch, payslips, journal header & lines were written inside tx)
++      await ctx.installAccountUpdateFailureTrigger();
++      try {
++        const resAccFail = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++          method: "PUT",
++          headers: {
++            "Content-Type": "application/json",
++            Authorization: signAuthHeader(financeUser),
++          },
++          body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++        });
++
++        expect(resAccFail.status).toBe(500);
++        const afterAccFail = await snapshotBatchState(ctx.db, batch.id);
++        expect(afterAccFail.batch.status).toBe("APPROVED");
++        expect(afterAccFail.payslips.every((p: any) => p.status === "PENDING" && p.paymentMethod === null)).toBe(true);
++        expect(afterAccFail.journals).toHaveLength(0);
++        expect(afterAccFail.accounts).toEqual(before.accounts);
++        expect(afterAccFail.batchAudits).toHaveLength(0);
++        expect(afterAccFail.totalJournalAuditCount).toBe(before.totalJournalAuditCount);
++      } finally {
++        await ctx.removeAccountUpdateFailureTrigger();
++      }
++
++      // C2: Abort on AuditLog INSERT (after batch, payslips, journal, lines, AND account balances were written inside tx)
++      await ctx.installAuditInsertFailureTrigger();
++      try {
++        const resAuditFail = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++          method: "PUT",
++          headers: {
++            "Content-Type": "application/json",
++            Authorization: signAuthHeader(financeUser),
++          },
++          body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++        });
++
++        expect(resAuditFail.status).toBe(500);
++        const afterAuditFail = await snapshotBatchState(ctx.db, batch.id);
++        expect(afterAuditFail.batch.status).toBe("APPROVED");
++        expect(afterAuditFail.payslips.every((p: any) => p.status === "PENDING" && p.paymentMethod === null)).toBe(true);
++        expect(afterAuditFail.journals).toHaveLength(0);
++        expect(afterAuditFail.accounts).toEqual(before.accounts);
++        expect(afterAuditFail.batchAudits).toHaveLength(0);
++        expect(afterAuditFail.totalJournalAuditCount).toBe(before.totalJournalAuditCount);
++      } finally {
++        await ctx.removeAuditInsertFailureTrigger();
++      }
++    });
++
++    it("D. Unauthorized requests (HR / Payroll and Viewer) return 403 without any database mutation", async () => {
++      const batch = await seedBatch("APPROVED", 2800.0, "Scenario D Unauthorized");
++      const before = await snapshotBatchState(ctx.db, batch.id);
++
++      for (const unauthorizedUser of [hrUser, viewerUser]) {
++        const res = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++          method: "PUT",
++          headers: {
++            "Content-Type": "application/json",
++            Authorization: signAuthHeader(unauthorizedUser),
++          },
++          body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++        });
++        expect(res.status).toBe(403);
++      }
++
++      const after = await snapshotBatchState(ctx.db, batch.id);
++      expect(after.batch).toEqual(before.batch);
++      expect(after.payslips).toEqual(before.payslips);
++      expect(after.journals).toEqual(before.journals);
++      expect(after.accounts).toEqual(before.accounts);
++      expect(after.batchAudits).toEqual(before.batchAudits);
++      expect(after.totalJournalAuditCount).toBe(before.totalJournalAuditCount);
++    });
++
++    it("E. Invalid transitions (DRAFT->PAID, REJECTED->PAID, PAID->DRAFT, PAID->APPROVED, PAID->REJECTED) return 400 without mutation", async () => {
++      const draftBatch = await seedBatch("DRAFT", 1900.0, "Scenario E Draft");
++      const rejectedBatch = await seedBatch("REJECTED", 1900.0, "Scenario E Rejected");
++      const paidBatch = await seedBatch("APPROVED", 1900.0, "Scenario E Paid");
++
++      // Legitimately pay paidBatch first
++      const payRes = await fetch(`${ctx.workerA.baseUrl}/batches/${paidBatch.id}`, {
++        method: "PUT",
++        headers: {
++          "Content-Type": "application/json",
++          Authorization: signAuthHeader(financeUser),
++        },
++        body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++      });
++      expect(payRes.status).toBe(200);
++
++      const beforeDraft = await snapshotBatchState(ctx.db, draftBatch.id);
++      const beforeRejected = await snapshotBatchState(ctx.db, rejectedBatch.id);
++      const beforePaid = await snapshotBatchState(ctx.db, paidBatch.id);
++
++      // DRAFT -> PAID -> 400
++      const rDraftPaid = await fetch(`${ctx.workerA.baseUrl}/batches/${draftBatch.id}`, {
++        method: "PUT",
++        headers: { "Content-Type": "application/json", Authorization: signAuthHeader(financeUser) },
++        body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++      });
++      expect(rDraftPaid.status).toBe(400);
++
++      // REJECTED -> PAID -> 400
++      const rRejPaid = await fetch(`${ctx.workerA.baseUrl}/batches/${rejectedBatch.id}`, {
++        method: "PUT",
++        headers: { "Content-Type": "application/json", Authorization: signAuthHeader(financeUser) },
++        body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++      });
++      expect(rRejPaid.status).toBe(400);
++
++      // PAID -> DRAFT / APPROVED / REJECTED -> 400
++      for (const badTarget of ["DRAFT", "APPROVED", "REJECTED"]) {
++        const rPaidBack = await fetch(`${ctx.workerA.baseUrl}/batches/${paidBatch.id}`, {
++          method: "PUT",
++          headers: { "Content-Type": "application/json", Authorization: signAuthHeader(adminUser) },
++          body: JSON.stringify({ status: badTarget }),
++        });
++        expect(rPaidBack.status).toBe(400);
++      }
++
++      expect(await snapshotBatchState(ctx.db, draftBatch.id)).toEqual(beforeDraft);
++      expect(await snapshotBatchState(ctx.db, rejectedBatch.id)).toEqual(beforeRejected);
++      expect(await snapshotBatchState(ctx.db, paidBatch.id)).toEqual(beforePaid);
++    });
++
++    it("F. Repeated payment on an already-PAID batch returns 409 PAYROLL_BATCH_ALREADY_PAID with zero duplicate journals, lines, balance changes, payslip changes, or audit logs", async () => {
++      const batch = await seedBatch("APPROVED", 5125.75, "Scenario F Repeat");
++
++      const firstRes = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++        method: "PUT",
++        headers: {
++          "Content-Type": "application/json",
++          Authorization: signAuthHeader(financeUser),
++        },
++        body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
++      });
++      expect(firstRes.status).toBe(200);
++
++      const afterFirst = await snapshotBatchState(ctx.db, batch.id);
++      expect(afterFirst.journals).toHaveLength(1);
++      expect(afterFirst.batchAudits).toHaveLength(1);
++      expect(afterFirst.relatedJournalAudits).toHaveLength(1);
++
++      // Repeat payment attempt with different paymentMethod ("CASH") by Finance Manager and Admin
++      for (const caller of [financeUser, adminUser]) {
++        const repeatRes = await fetch(`${ctx.workerA.baseUrl}/batches/${batch.id}`, {
++          method: "PUT",
++          headers: {
++            "Content-Type": "application/json",
++            Authorization: signAuthHeader(caller),
++          },
++          body: JSON.stringify({ status: "PAID", paymentMethod: "CASH" }),
++        });
++        expect(repeatRes.status).toBe(409);
++        const repeatBody = await repeatRes.json();
++        expect(repeatBody.code).toBe("PAYROLL_BATCH_ALREADY_PAID");
++        expect(repeatBody.batchId).toBe(batch.id);
++        expect(repeatBody.status).toBe("PAID");
++      }
++
++      const afterRepeats = await snapshotBatchState(ctx.db, batch.id);
++      expect(afterRepeats).toEqual(afterFirst);
++      expect(afterRepeats.payslips.every((p: any) => p.paymentMethod === "WPS")).toBe(true);
++    });
++
++    it("G. Concurrent payment requests across two independent HTTP server processes produce exactly one 200 disbursement and zero duplicate GL/balance/audit effects", async () => {
++      const batch = await seedBatch("APPROVED", 8400.0, "Scenario G Concurrency");
++      const before = await snapshotBatchState(ctx.db, batch.id);
++      const before5010 = before.accounts.find((a: any) => a.code === "5010")!.balance;
++      const before1010 = before.accounts.find((a: any) => a.code === "1010")!.balance;
++
++      // Fire 6 simultaneous authenticated PUT requests split across workerA and workerB
++      const requests = [
++        { url: `${ctx.workerA.baseUrl}/batches/${batch.id}`, user: financeUser, method: "WPS" },
++        { url: `${ctx.workerB.baseUrl}/batches/${batch.id}`, user: adminUser, method: "CASH" },
++        { url: `${ctx.workerA.baseUrl}/batches/${batch.id}`, user: adminUser, method: "WPS" },
++        { url: `${ctx.workerB.baseUrl}/batches/${batch.id}`, user: financeUser, method: "WPS" },
++        { url: `${ctx.workerA.baseUrl}/batches/${batch.id}`, user: financeUser, method: "CASH" },
++        { url: `${ctx.workerB.baseUrl}/batches/${batch.id}`, user: adminUser, method: "WPS" },
++      ];
++
++      const responses = await Promise.all(
++        requests.map(async (r) => {
++          const res = await fetch(r.url, {
++            method: "PUT",
++            headers: {
++              "Content-Type": "application/json",
++              Authorization: signAuthHeader(r.user),
++            },
++            body: JSON.stringify({ status: "PAID", paymentMethod: r.method }),
++          });
++          const body = await res.json();
++          return { status: res.status, body };
++        })
++      );
++
++      const successes = responses.filter((r) => r.status === 200);
++      const conflicts = responses.filter((r) => r.status === 409);
++      const serverErrors = responses.filter((r) => r.status >= 500);
++
++      expect(serverErrors).toHaveLength(0);
++      expect(successes).toHaveLength(1);
++      expect(conflicts).toHaveLength(requests.length - 1);
++      for (const c of conflicts) {
++        expect(c.body.code).toBe("PAYROLL_BATCH_ALREADY_PAID");
++      }
++
++      const after = await snapshotBatchState(ctx.db, batch.id);
++      expect(after.batch.status).toBe("PAID");
++      expect(after.payslips.every((p: any) => p.status === "PAID")).toBe(true);
++      expect(after.journals).toHaveLength(1);
++      expect(after.journals[0].lines).toHaveLength(2);
++      expect(after.journals[0].totalDebit).toBe(8400.0);
++      expect(after.journals[0].totalCredit).toBe(8400.0);
++
++      // Account balances moved by EXACTLY 1x batch.totalAmount
++      const after5010 = after.accounts.find((a: any) => a.code === "5010")!.balance;
++      const after1010 = after.accounts.find((a: any) => a.code === "1010")!.balance;
++      expect(after5010).toBeCloseTo(before5010 + 8400.0, 2);
++      expect(after1010).toBeCloseTo(before1010 - 8400.0, 2);
++
++      // Exactly one PayrollBatch payment audit event and one JournalEntry audit event
++      expect(after.batchAudits).toHaveLength(1);
++      expect(after.relatedJournalAudits).toHaveLength(1);
++    });
++  });
++}
++
++// ============================================================================
++// Suite 1: Disposable SQLite Database
++// ============================================================================
++registerPayrollAtomicitySuite({
++  label: "Disposable SQLite",
++  setup: async () => {
++    const sqlite = createDisposableSqliteDb("gcm-payroll-atomicity-sqlite");
++    const db = new PrismaClient({
++      datasources: { db: { url: `${sqlite.dbUrl}?connection_limit=1` } },
++    });
++    await db.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
++    await db.$queryRawUnsafe("PRAGMA busy_timeout = 15000;");
++
++    const [workerA, workerB] = await Promise.all([
++      spawnPayrollWorker(sqlite.dbUrl, "sqlite-worker-A"),
++      spawnPayrollWorker(sqlite.dbUrl, "sqlite-worker-B"),
++    ]);
++
++    return {
++      db,
++      workerA,
++      workerB,
++      installJournalInsertFailureTrigger: async () => {
++        await db.$executeRawUnsafe(
++          `CREATE TRIGGER IF NOT EXISTS test_fail_jv_insert BEFORE INSERT ON "JournalEntry" BEGIN SELECT RAISE(ABORT, 'INJECTED_JOURNAL_INSERT_FAILURE'); END;`
++        );
++      },
++      removeJournalInsertFailureTrigger: async () => {
++        await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS test_fail_jv_insert;`);
++      },
++      installAccountUpdateFailureTrigger: async () => {
++        await db.$executeRawUnsafe(
++          `CREATE TRIGGER IF NOT EXISTS test_fail_account_update BEFORE UPDATE ON "Account" BEGIN SELECT RAISE(ABORT, 'INJECTED_ACCOUNT_BALANCE_FAILURE'); END;`
++        );
++      },
++      removeAccountUpdateFailureTrigger: async () => {
++        await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS test_fail_account_update;`);
++      },
++      installAuditInsertFailureTrigger: async () => {
++        await db.$executeRawUnsafe(
++          `CREATE TRIGGER IF NOT EXISTS test_fail_audit_insert BEFORE INSERT ON "AuditLog" BEGIN SELECT RAISE(ABORT, 'INJECTED_AUDIT_INSERT_FAILURE'); END;`
++        );
++      },
++      removeAuditInsertFailureTrigger: async () => {
++        await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS test_fail_audit_insert;`);
++      },
++      teardown: async () => {
++        await Promise.all([workerA.stop(), workerB.stop()]);
++        await db.$disconnect().catch(() => {});
++        sqlite.cleanup();
++      },
++    };
++  },
++});
++
++// ============================================================================
++// Suite 2: Disposable Embedded PostgreSQL (PGlite) with M1-M10 Migrations
++// ============================================================================
++registerPayrollAtomicitySuite({
++  label: "Disposable Embedded PostgreSQL (PGlite M1-M10)",
++  setup: async () => {
++    const pgServer: DisposablePostgresServer = await createDisposablePostgresServer();
++    await runPrismaMigrateDeploy(pgServer.databaseUrl);
++
++    const pgClientReady = ensurePlatformNativePostgresClient(process.cwd());
++    if (!pgClientReady) {
++      throw new Error("Generated PostgreSQL Prisma client is unavailable.");
++    }
++    const req = createRequire(path.resolve(process.cwd(), "package.json"));
++    const { PrismaClient: PgPrismaClient } = req(
++      path.resolve(process.cwd(), "server", "generated", "prisma-postgres")
++    );
++    const db = new PgPrismaClient({
++      datasources: { db: { url: pgServer.databaseUrl } },
++    });
++
++    const [workerA, workerB] = await Promise.all([
++      spawnPayrollWorker(pgServer.databaseUrl, "pglite-worker-A"),
++      spawnPayrollWorker(pgServer.databaseUrl, "pglite-worker-B"),
++    ]);
++
++    return {
++      db,
++      workerA,
++      workerB,
++      installJournalInsertFailureTrigger: async () => {
++        await pgServer.pg.exec(`
++          CREATE OR REPLACE FUNCTION test_fail_jv_insert_fn() RETURNS trigger AS $$
++          BEGIN
++            RAISE EXCEPTION 'INJECTED_PG_JOURNAL_INSERT_FAILURE';
++          END;
++          $$ LANGUAGE plpgsql;
++          DROP TRIGGER IF EXISTS test_fail_jv_insert ON "JournalEntry";
++          CREATE TRIGGER test_fail_jv_insert
++            BEFORE INSERT ON "JournalEntry"
++            FOR EACH ROW EXECUTE FUNCTION test_fail_jv_insert_fn();
++        `);
++      },
++      removeJournalInsertFailureTrigger: async () => {
++        await pgServer.pg.exec(`
++          DROP TRIGGER IF EXISTS test_fail_jv_insert ON "JournalEntry";
++          DROP FUNCTION IF EXISTS test_fail_jv_insert_fn();
++        `);
++      },
++      installAccountUpdateFailureTrigger: async () => {
++        await pgServer.pg.exec(`
++          CREATE OR REPLACE FUNCTION test_fail_account_update_fn() RETURNS trigger AS $$
++          BEGIN
++            RAISE EXCEPTION 'INJECTED_PG_ACCOUNT_BALANCE_FAILURE';
++          END;
++          $$ LANGUAGE plpgsql;
++          DROP TRIGGER IF EXISTS test_fail_account_update ON "Account";
++          CREATE TRIGGER test_fail_account_update
++            BEFORE UPDATE ON "Account"
++            FOR EACH ROW EXECUTE FUNCTION test_fail_account_update_fn();
++        `);
++      },
++      removeAccountUpdateFailureTrigger: async () => {
++        await pgServer.pg.exec(`
++          DROP TRIGGER IF EXISTS test_fail_account_update ON "Account";
++          DROP FUNCTION IF EXISTS test_fail_account_update_fn();
++        `);
++      },
++      installAuditInsertFailureTrigger: async () => {
++        await pgServer.pg.exec(`
++          CREATE OR REPLACE FUNCTION test_fail_audit_insert_fn() RETURNS trigger AS $$
++          BEGIN
++            RAISE EXCEPTION 'INJECTED_PG_AUDIT_INSERT_FAILURE';
++          END;
++          $$ LANGUAGE plpgsql;
++          DROP TRIGGER IF EXISTS test_fail_audit_insert ON "AuditLog";
++          CREATE TRIGGER test_fail_audit_insert
++            BEFORE INSERT ON "AuditLog"
++            FOR EACH ROW EXECUTE FUNCTION test_fail_audit_insert_fn();
++        `);
++      },
++      removeAuditInsertFailureTrigger: async () => {
++        await pgServer.pg.exec(`
++          DROP TRIGGER IF EXISTS test_fail_audit_insert ON "AuditLog";
++          DROP FUNCTION IF EXISTS test_fail_audit_insert_fn();
++        `);
++      },
++      teardown: async () => {
++        await Promise.all([workerA.stop(), workerB.stop()]);
++        await db.$disconnect().catch(() => {});
++        await pgServer.close();
++      },
++    };
++  },
++});

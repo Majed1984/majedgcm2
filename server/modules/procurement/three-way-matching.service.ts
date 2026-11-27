@@ -1,0 +1,658 @@
+/**
+ * SOCPA Three-Way Matching Engine
+ * 
+ * Verifies that incoming supplier/vendor bills match both:
+ * 1. The authorized Purchase Order (PO): authorized line items, contracted unit prices (0% price tolerance).
+ * 2. The Goods Receipt Note (GRN): physically verified and accepted quantities delivered to site/warehouse.
+ * 
+ * Flags discrepancies:
+ * - PRICE_MISMATCH: Invoiced unit price exceeds authorized PO unit price (SOCPA strict 0% price tolerance).
+ * - QTY_EXCEEDED: Invoiced quantity exceeds accepted GRN delivered quantity.
+ * - UNACCEPTED_GOODS: Invoiced line item has 0 accepted delivery recorded on any GRN.
+ */
+
+import { prisma, roundHalala, getSystemSettings, withSerializableTransaction, logAudit } from "../../utils";
+import { AccountingAutomationService } from "../../services/accounting-automation.service";
+
+export interface PoItemMatchInput {
+  id: string;
+  description?: string;
+  quantity: number;
+  unitPrice: number;
+  receivedQuantity?: number;
+}
+
+export interface GrnItemMatchInput {
+  poItemId: string;
+  receivedQuantity: number;
+}
+
+export interface BillItemMatchInput {
+  id?: string;
+  poItemId: string;
+  quantityBilled: number;
+  unitPrice: number;
+  totalExVat?: number;
+  description?: string;
+}
+
+export type DiscrepancyType = "PRICE_MISMATCH" | "QTY_EXCEEDED" | "UNACCEPTED_GOODS";
+
+export interface MatchDiscrepancy {
+  poItemId: string;
+  itemId?: string;
+  description: string;
+  discrepancyType: DiscrepancyType;
+  type?: DiscrepancyType;
+  expectedPrice?: number;
+  expected?: number;
+  actualPrice?: number;
+  actual?: number;
+  diffPercent?: number;
+  priceVariancePercent?: number;
+  expectedQty?: number;
+  actualQty?: number;
+  qtyVariancePercent?: number;
+  message: string;
+}
+
+export interface ThreeWayMatchResult {
+  isMatched: boolean;
+  status: "APPROVED" | "DISCREPANCY";
+  matchingStatus: "MATCHED" | "TOLERANCE_EXCEEDED";
+  discrepancies: MatchDiscrepancy[];
+  summary: {
+    totalPoAmount: number;
+    totalBilledAmount: number;
+    variance: number;
+    totalReceivedQty: number;
+    totalBilledQty: number;
+  };
+}
+
+export class ThreeWayMatchingService {
+  /**
+   * SOCPA strict price tolerance: 0.00% (any price increase is rejected).
+   * Vendor discounts are permitted (price decrease is not a discrepancy).
+   */
+  public static readonly PRICE_TOLERANCE_PCT = 0;
+  private static readonly PRICE_EPSILON = 0.001;
+  private static readonly QTY_TOLERANCE = 0.001;
+
+  /**
+   * Evaluates 3-way matching between PO Items, GRN Receipts, and Vendor Bill Items.
+   */
+  public static evaluateMatch(params: {
+    poItems: PoItemMatchInput[];
+    grnItems?: GrnItemMatchInput[];
+    billItems: BillItemMatchInput[];
+    historicalBilledItems?: { poItemId: string; quantityBilled: number }[];
+  }): ThreeWayMatchResult {
+    const { poItems, grnItems = [], billItems, historicalBilledItems = [] } = params;
+
+    const discrepancies: MatchDiscrepancy[] = [];
+
+    // Map poItems by ID
+    const poMap = new Map<string, PoItemMatchInput>();
+    for (const item of poItems) {
+      poMap.set(item.id, item);
+    }
+
+    // Standard decimal rounding helper for bulk materials (e.g. cubic meters, metric tons)
+    const roundQty = (val: number, decimals: number = 4) => {
+      const factor = Math.pow(10, decimals);
+      return Math.round((Number(val) + Number.EPSILON) * factor) / factor;
+    };
+
+    // Aggregate accepted quantities from GRN items if provided, or default to poItem.receivedQuantity
+    const acceptedQtyMap = new Map<string, number>();
+    for (const poItem of poItems) {
+      acceptedQtyMap.set(poItem.id, roundQty(Number(poItem.receivedQuantity || 0)));
+    }
+    for (const grn of grnItems) {
+      const current = acceptedQtyMap.get(grn.poItemId) || 0;
+      acceptedQtyMap.set(grn.poItemId, roundQty(current + Number(grn.receivedQuantity || 0)));
+    }
+
+    // Aggregate historical approved billed quantities by poItemId
+    const historicalBilledMap = new Map<string, number>();
+    for (const h of historicalBilledItems) {
+      const current = historicalBilledMap.get(h.poItemId) || 0;
+      historicalBilledMap.set(h.poItemId, roundQty(current + Number(h.quantityBilled || 0)));
+    }
+
+    // Aggregate duplicate bill lines by poItemId
+    const aggregatedBillMap = new Map<string, {
+      totalQty: number;
+      maxPrice: number;
+      minPrice: number;
+      totalLineAmount: number;
+      descriptions: string[];
+      rawItems: BillItemMatchInput[];
+    }>();
+
+    let totalBilledAmount = 0;
+    let totalBilledQty = 0;
+
+    for (const billItem of billItems) {
+      const poItem = poMap.get(billItem.poItemId);
+      const itemDesc = billItem.description || poItem?.description || `PO Item ${billItem.poItemId}`;
+      const rawQty = Number(billItem.quantityBilled);
+      const rawPrice = Number(billItem.unitPrice);
+
+      // 1. Numerical Sanity Check: Reject NaN, Infinity, zero or negative quantities and negative prices
+      if (typeof billItem.quantityBilled !== "number" || isNaN(rawQty) || !Number.isFinite(rawQty) || rawQty <= 0) {
+        discrepancies.push({
+          poItemId: billItem.poItemId,
+          itemId: billItem.poItemId,
+          description: itemDesc,
+          discrepancyType: "QTY_EXCEEDED",
+          type: "QTY_EXCEEDED",
+          expectedQty: 0,
+          expected: 0,
+          actualQty: rawQty,
+          actual: rawQty,
+          priceVariancePercent: 0,
+          qtyVariancePercent: 100,
+          message: `Invalid billed quantity: ${billItem.quantityBilled}. Quantity must be a valid positive number greater than zero.`
+        });
+      }
+
+      if (typeof billItem.unitPrice !== "number" || isNaN(rawPrice) || !Number.isFinite(rawPrice) || rawPrice < 0) {
+        discrepancies.push({
+          poItemId: billItem.poItemId,
+          itemId: billItem.poItemId,
+          description: itemDesc,
+          discrepancyType: "PRICE_MISMATCH",
+          type: "PRICE_MISMATCH",
+          expectedPrice: 0,
+          expected: 0,
+          actualPrice: rawPrice,
+          actual: rawPrice,
+          priceVariancePercent: 100,
+          qtyVariancePercent: 0,
+          message: `Invalid unit price: ${billItem.unitPrice}. Price must be a valid non-negative number.`
+        });
+      }
+
+      const billedQty = roundQty(isNaN(rawQty) || rawQty <= 0 ? 0 : rawQty);
+      const billedPrice = isNaN(rawPrice) || rawPrice < 0 ? 0 : rawPrice;
+      const lineTotal = billItem.totalExVat !== undefined 
+        ? Number(billItem.totalExVat) 
+        : roundQty(billedQty * billedPrice, 2);
+
+      totalBilledAmount += lineTotal;
+      totalBilledQty += billedQty;
+
+      if (!poItem) {
+        discrepancies.push({
+          poItemId: billItem.poItemId,
+          itemId: billItem.poItemId,
+          description: itemDesc,
+          discrepancyType: "UNACCEPTED_GOODS",
+          type: "UNACCEPTED_GOODS",
+          actualPrice: billedPrice,
+          actual: billedPrice,
+          actualQty: billedQty,
+          priceVariancePercent: 100,
+          qtyVariancePercent: 100,
+          message: `Line item references non-existent or unlinked PO item ID: ${billItem.poItemId}`
+        });
+        continue;
+      }
+
+      // Aggregate into map
+      const agg = aggregatedBillMap.get(billItem.poItemId) || {
+        totalQty: 0,
+        maxPrice: billedPrice,
+        minPrice: billedPrice,
+        totalLineAmount: 0,
+        descriptions: [],
+        rawItems: []
+      };
+      agg.totalQty = roundQty(agg.totalQty + billedQty);
+      agg.maxPrice = Math.max(agg.maxPrice, billedPrice);
+      agg.minPrice = Math.min(agg.minPrice, billedPrice);
+      agg.totalLineAmount += lineTotal;
+      if (billItem.description && !agg.descriptions.includes(billItem.description)) {
+        agg.descriptions.push(billItem.description);
+      }
+      agg.rawItems.push(billItem);
+      aggregatedBillMap.set(billItem.poItemId, agg);
+    }
+
+    // Now evaluate each aggregated PO item
+    for (const [poItemId, agg] of aggregatedBillMap.entries()) {
+      const poItem = poMap.get(poItemId);
+      if (!poItem) continue;
+
+      const itemDesc = agg.descriptions[0] || poItem.description || `PO Item ${poItemId}`;
+      const authorizedPrice = Number(poItem.unitPrice || 0);
+      const acceptedQty = roundQty(acceptedQtyMap.get(poItemId) || 0);
+      const historicalBilled = roundQty(historicalBilledMap.get(poItemId) || 0);
+      const remainingAllowedQty = Math.max(0, roundQty(acceptedQty - historicalBilled));
+      const currentBilledQty = agg.totalQty;
+
+      // 2. Zero Division Guard & SOCPA 0% Price Tolerance Check (Against max billed unit price)
+      if (authorizedPrice === 0) {
+        if (agg.maxPrice > 0) {
+          discrepancies.push({
+            poItemId,
+            itemId: poItemId,
+            description: itemDesc,
+            discrepancyType: "PRICE_MISMATCH",
+            type: "PRICE_MISMATCH",
+            expectedPrice: 0,
+            expected: 0,
+            actualPrice: agg.maxPrice,
+            actual: agg.maxPrice,
+            diffPercent: 100,
+            priceVariancePercent: 100,
+            qtyVariancePercent: 0,
+            message: `Price mismatch: Authorized PO unit price is SAR 0.00, but billed unit price is SAR ${agg.maxPrice.toFixed(2)}.`
+          });
+        }
+      } else {
+        const priceIncreasePct = ((agg.maxPrice - authorizedPrice) / authorizedPrice) * 100;
+        if (priceIncreasePct > this.PRICE_TOLERANCE_PCT) {
+          discrepancies.push({
+            poItemId,
+            itemId: poItemId,
+            description: itemDesc,
+            discrepancyType: "PRICE_MISMATCH",
+            type: "PRICE_MISMATCH",
+            expectedPrice: authorizedPrice,
+            expected: authorizedPrice,
+            actualPrice: agg.maxPrice,
+            actual: agg.maxPrice,
+            diffPercent: Number(priceIncreasePct.toFixed(2)),
+            priceVariancePercent: Number(priceIncreasePct.toFixed(2)),
+            qtyVariancePercent: 0,
+            message: `Price mismatch: Invoiced unit price SAR ${agg.maxPrice.toFixed(2)} exceeds authorized PO price SAR ${authorizedPrice.toFixed(2)} (${priceIncreasePct.toFixed(2)}% variance; SOCPA 0% tolerance violated).`
+          });
+        }
+      }
+
+      // 3. Goods Acceptance Check (GRN delivery verification)
+      if (acceptedQty <= 0) {
+        discrepancies.push({
+          poItemId,
+          itemId: poItemId,
+          description: itemDesc,
+          discrepancyType: "UNACCEPTED_GOODS",
+          type: "UNACCEPTED_GOODS",
+          expectedQty: 0,
+          expected: 0,
+          actualQty: currentBilledQty,
+          actual: currentBilledQty,
+          priceVariancePercent: 0,
+          qtyVariancePercent: 100,
+          message: `Unaccepted goods: No physical delivery or accepted GRN recorded for "${itemDesc}".`
+        });
+      } else if (currentBilledQty > remainingAllowedQty + this.QTY_TOLERANCE) {
+        // 4. Cumulative Quantity Check against accepted GRN minus historical approved bills
+        const qtyVariancePercent = remainingAllowedQty > 0 
+          ? ((currentBilledQty - remainingAllowedQty) / remainingAllowedQty) * 100
+          : 100;
+
+        const histNote = historicalBilled > 0 
+          ? ` (${historicalBilled} already approved on previous bills; remaining deliverable: ${remainingAllowedQty})`
+          : ``;
+
+        discrepancies.push({
+          poItemId,
+          itemId: poItemId,
+          description: itemDesc,
+          discrepancyType: "QTY_EXCEEDED",
+          type: "QTY_EXCEEDED",
+          expectedQty: remainingAllowedQty,
+          expected: remainingAllowedQty,
+          actualQty: currentBilledQty,
+          actual: currentBilledQty,
+          diffPercent: Number(qtyVariancePercent.toFixed(2)),
+          priceVariancePercent: 0,
+          qtyVariancePercent: Number(qtyVariancePercent.toFixed(2)),
+          message: `Quantity exceeded: Billed quantity ${currentBilledQty}${histNote} exceeds accepted GRN delivered quantity ${acceptedQty}.`
+        });
+      }
+    }
+
+    const totalPoAmount = poItems.reduce((sum, item) => sum + (Number(item.quantity) * Number(item.unitPrice)), 0);
+    const totalReceivedQty = Array.from(acceptedQtyMap.values()).reduce((sum, qty) => sum + qty, 0);
+    const variance = Number((totalBilledAmount - totalPoAmount).toFixed(2));
+
+    const isMatched = discrepancies.length === 0;
+
+    return {
+      isMatched,
+      status: isMatched ? "APPROVED" : "DISCREPANCY",
+      matchingStatus: isMatched ? "MATCHED" : "TOLERANCE_EXCEEDED",
+      discrepancies,
+      summary: {
+        totalPoAmount: Number(totalPoAmount.toFixed(2)),
+        totalBilledAmount: Number(totalBilledAmount.toFixed(2)),
+        variance,
+        totalReceivedQty,
+        totalBilledQty
+      }
+    };
+  }
+
+  /**
+   * Unified transactional vendor bill receipt-matching, persistence, and SOCPA GL posting service.
+   * Used by both POST /api/procurement/vendor-bills and POST /api/procurement/pos/:id/vendor-invoices/approve.
+   * Guarantees:
+   * - Serializable row locking on the parent PurchaseOrder
+   * - Replay detection on (poId, vendorBillNo) -> 409 DUPLICATE_VENDOR_BILL
+   * - Duplicate line aggregation and cumulative check against historical APPROVED VendorBills
+   * - Atomic GL posting (Dr 5010/2020, Dr 1050 VAT Input, Cr 2010 AP) and Account.balance updates when APPROVED
+   * - Full transaction rollback if GL posting fails
+   */
+  public static async processAndPostVendorBill(params: {
+    poId: string;
+    vendorBillNo: string;
+    supplierName?: string;
+    billItems?: Array<{
+      poItemId?: string;
+      description?: string;
+      quantityBilled?: number;
+      quantity?: number;
+      unitPrice: number;
+    }>;
+    user?: any;
+    role: string;
+    requireStrictApproval?: boolean;
+    simulateGlFailure?: boolean;
+  }): Promise<{
+    vendorBill: any;
+    matchResult: ThreeWayMatchResult;
+    journalEntry: any;
+  }> {
+    const {
+      poId,
+      vendorBillNo,
+      supplierName,
+      billItems: rawInputItems,
+      user,
+      role,
+      requireStrictApproval = false,
+      simulateGlFailure = false,
+    } = params;
+
+    const cleanBillNo = String(vendorBillNo || "").trim();
+    if (!cleanBillNo) {
+      const err: any = new Error("vendorBillNo / invoiceNumber is required");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const settings = await getSystemSettings();
+    const vatRate = Number(settings.vatRate ?? 0.15);
+    const year = new Date().getFullYear();
+
+    return await withSerializableTransaction(async (tx) => {
+      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "PurchaseOrder" WHERE "id" = ${poId} FOR UPDATE`;
+      }
+
+      const lockPo = await tx.purchaseOrder.updateMany({
+        where: { id: poId },
+        data: { updatedAt: new Date() },
+      });
+      if (lockPo.count === 0) {
+        const err: any = new Error("Purchase Order not found");
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const po = await tx.purchaseOrder.findUnique({
+        where: { id: poId },
+        include: { items: true, grns: true },
+      });
+      if (!po) {
+        const err: any = new Error("Purchase Order not found");
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (!po.items || po.items.length === 0) {
+        const err: any = new Error("Purchase Order has no line items to match against.");
+        err.statusCode = 400;
+        err.code = "NO_PO_ITEMS";
+        throw err;
+      }
+
+      // Check for duplicate bill replay inside serialized transaction
+      const duplicateInTx = await tx.vendorBill.findFirst({
+        where: { poId: po.id, vendorBillNo: cleanBillNo },
+      });
+      if (duplicateInTx) {
+        const dupErr: any = new Error(
+          `Vendor bill '${cleanBillNo}' has already been processed for Purchase Order ${po.code || po.id}`
+        );
+        dupErr.statusCode = 409;
+        dupErr.code = "DUPLICATE_VENDOR_BILL";
+        dupErr.existingBillId = duplicateInTx.id;
+        throw dupErr;
+      }
+
+      // Normalize bill items (support both billItems[{poItemId, quantityBilled, unitPrice}] and items[{poItemId, quantity, unitPrice}])
+      const normalizedInput: BillItemMatchInput[] =
+        rawInputItems && rawInputItems.length > 0
+          ? rawInputItems.map((it) => {
+              const matchedPoItem =
+                po.items.find(
+                  (pi: any) =>
+                    (it.poItemId && pi.id === it.poItemId) ||
+                    (it.description &&
+                      pi.description &&
+                      pi.description.toLowerCase().trim() === it.description.toLowerCase().trim())
+                ) || (rawInputItems.length === 1 && po.items.length === 1 ? po.items[0] : null);
+
+              const qtyVal = it.quantityBilled !== undefined ? Number(it.quantityBilled) : Number(it.quantity);
+              const priceVal = Number(it.unitPrice);
+              return {
+                poItemId: it.poItemId || matchedPoItem?.id || "UNKNOWN_PO_ITEM",
+                quantityBilled: qtyVal,
+                unitPrice: priceVal,
+                description: it.description || matchedPoItem?.description,
+              };
+            })
+          : po.items.map((pi: any) => ({
+              poItemId: pi.id,
+              quantityBilled: Number(pi.quantity),
+              unitPrice: Number(pi.unitPrice),
+              description: pi.description,
+            }));
+
+      for (const it of normalizedInput) {
+        const q = Number(it.quantityBilled);
+        const p = Number(it.unitPrice);
+        if (isNaN(q) || isNaN(p) || q <= 0 || p < 0) {
+          const invalidErr: any = new Error(
+            "Invalid bill item: quantityBilled must be positive (>0) and unitPrice non-negative (>=0)"
+          );
+          invalidErr.statusCode = 400;
+          invalidErr.code = "INVALID_BILL_ITEM";
+          throw invalidErr;
+        }
+      }
+
+      // Fetch historical approved bills on this PO
+      const priorApprovedBills = await tx.vendorBill.findMany({
+        where: { poId: po.id, status: "APPROVED" },
+        include: { billItems: true },
+      });
+      const historicalBilledItems: { poItemId: string; quantityBilled: number }[] = [];
+      for (const pb of priorApprovedBills) {
+        for (const bit of pb.billItems) {
+          historicalBilledItems.push({
+            poItemId: bit.poItemId,
+            quantityBilled: Number(bit.quantityBilled),
+          });
+        }
+      }
+
+      const evalResult = ThreeWayMatchingService.evaluateMatch({
+        poItems: po.items,
+        billItems: normalizedInput,
+        historicalBilledItems,
+      });
+
+      if (requireStrictApproval && !evalResult.isMatched) {
+        const matchErr: any = new Error(
+          `3-Way Matching failed: ${evalResult.discrepancies.map((d) => d.message).join("; ")}`
+        );
+        matchErr.statusCode = 400;
+        matchErr.code = "MATCHING_TOLERANCE_EXCEEDED";
+        matchErr.discrepancies = evalResult.discrepancies;
+        throw matchErr;
+      }
+
+      const subtotal = roundHalala(
+        normalizedInput.reduce(
+          (sum: number, it: BillItemMatchInput) => sum + Number(it.quantityBilled) * Number(it.unitPrice),
+          0
+        )
+      );
+      const vatAmount = roundHalala(subtotal * vatRate);
+      const totalAmount = roundHalala(subtotal + vatAmount);
+
+      const count = await tx.vendorBill.count();
+      const code = `VB-${year}-${String(count + 1).padStart(6, "0")}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+
+      const createdBill = await tx.vendorBill.create({
+        data: {
+          code,
+          vendorBillNo: cleanBillNo,
+          supplierName: supplierName || po.supplierName,
+          poId: po.id,
+          projectId: po.projectId || null,
+          subtotal,
+          vatAmount,
+          totalAmount,
+          status: evalResult.status,
+          matchingStatus: evalResult.matchingStatus,
+          matchNotes: evalResult.isMatched
+            ? "SOCPA 3-Way Matching Verified: 0% price tolerance and GRN delivered quantities satisfied."
+            : `Discrepancies found (${evalResult.discrepancies.length}): ${evalResult.discrepancies.map((d: any) => d.message).join("; ")}`,
+          billItems: {
+            create: normalizedInput
+              .filter((it) => po.items.some((pi: any) => pi.id === it.poItemId))
+              .map((it) => ({
+                poItemId: it.poItemId,
+                quantityBilled: Number(it.quantityBilled),
+                unitPrice: Number(it.unitPrice),
+                totalExVat: roundHalala(Number(it.quantityBilled) * Number(it.unitPrice)),
+              })),
+          },
+        },
+        include: { billItems: true, po: true },
+      });
+
+      let journalEntry: any = null;
+
+      if (evalResult.isMatched && evalResult.status === "APPROVED") {
+        if (simulateGlFailure) {
+          const simErr: any = new Error("SIMULATED_GL_POSTING_FAILURE: General Ledger posting failed inside transaction.");
+          simErr.statusCode = 500;
+          simErr.code = "GL_POSTING_FAILED";
+          throw simErr;
+        }
+
+        const expenseAcc = await tx.account.findUnique({ where: { code: "5010" } });
+        const vatInputAcc = await tx.account.findUnique({ where: { code: "1050" } });
+        const apAcc = await tx.account.findUnique({ where: { code: "2010" } });
+
+        if (!expenseAcc || !apAcc || !expenseAcc.isActive || !apAcc.isActive) {
+          const glErr: any = new Error(
+            "GL_ACCOUNT_MISSING: Required SOCPA General Ledger accounts (5010 Project Cost/Expense, 2010 Trade Accounts Payable) are missing or inactive. Vendor bill approval rolled back."
+          );
+          glErr.statusCode = 500;
+          glErr.code = "GL_ACCOUNT_MISSING";
+          throw glErr;
+        }
+
+        const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
+        const debitExpenseAmt = useVatInput ? subtotal : totalAmount;
+        const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
+
+        const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
+          {
+            accountId: expenseAcc.id,
+            debit: debitExpenseAmt,
+            credit: 0,
+            description: `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
+          },
+        ];
+
+        if (useVatInput && vatInputAcc) {
+          jvLines.push({
+            accountId: vatInputAcc.id,
+            debit: vatAmount,
+            credit: 0,
+            description: `Debit VAT Input Recoverable (1050) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+          });
+        }
+
+        jvLines.push({
+          accountId: apAcc.id,
+          debit: 0,
+          credit: totalAmount,
+          description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+        });
+
+        journalEntry = await tx.journalEntry.create({
+          data: {
+            code: jvCode,
+            entryDate: new Date(),
+            description: `3-Way Matched Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
+            referenceType: "VENDOR_BILL",
+            referenceId: createdBill.id,
+            status: "POSTED",
+            totalDebit: totalAmount,
+            totalCredit: totalAmount,
+            lines: {
+              create: jvLines,
+            },
+          },
+          include: { lines: true },
+        });
+
+        await tx.account.update({
+          where: { id: expenseAcc.id },
+          data: { balance: { increment: debitExpenseAmt } },
+        });
+        if (useVatInput && vatInputAcc) {
+          await tx.account.update({
+            where: { id: vatInputAcc.id },
+            data: { balance: { increment: vatAmount } },
+          });
+        }
+        await tx.account.update({
+          where: { id: apAcc.id },
+          data: { balance: { increment: totalAmount } },
+        });
+      }
+
+      await logAudit(
+        evalResult.isMatched ? "APPROVE" : "CREATE",
+        "VendorBill",
+        createdBill.id,
+        `Processed Vendor Bill ${createdBill.code} (Invoice: ${cleanBillNo}) for PO ${po.code}. Status: ${createdBill.status}, Matching: ${createdBill.matchingStatus}.`,
+        user || role,
+        tx
+      );
+
+      return { vendorBill: createdBill, matchResult: evalResult, journalEntry };
+    });
+  }
+
+  /**
+   * Helper instance wrapper
+   */
+  public match(poItems: PoItemMatchInput[], grnItems: GrnItemMatchInput[], billItems: BillItemMatchInput[]): ThreeWayMatchResult {
+    return ThreeWayMatchingService.evaluateMatch({ poItems, grnItems, billItems });
+  }
+}

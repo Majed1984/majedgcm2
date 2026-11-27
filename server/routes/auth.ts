@@ -1,0 +1,459 @@
+import express from "express";
+import rateLimit from "express-rate-limit";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, JWT_SECRET, sendNotification, ai, Type, createScopedDownloadToken, normalizeRole } from "../utils";
+import { isEphemeralPreviewMode } from "../init-env";
+import {
+  AdminProvisioningError,
+  claimInitialAdminAtomically,
+  getBrowserBootstrapPolicy,
+  isInitialAdminProvisioned,
+  validateAdminEmail,
+  validateAdminName,
+  validatePasswordComplexity,
+  verifyBootstrapSetupCredential,
+} from "../lib/admin-provisioning";
+import {
+  findUsersByNormalizedEmail,
+  normalizeEmail,
+  resolveLoginUserIdentity,
+  validateCanonicalEmail,
+} from "../lib/email-identity";
+
+const router = express.Router();
+
+const DEFAULT_SEED_USERS = [
+  { email: "director@gcm.com", name: "Tariq Al-Mansoor", role: "MD / Executive Director", password: "Password123!" },
+  { email: "admin@gcm.com", name: "System Administrator", role: "Admin", password: "Password123!" },
+  { email: "sales.manager@gcm.com", name: "Faisal Al-Otaibi", role: "Sales Manager", password: "Password123!" },
+  { email: "salesperson@gcm.com", name: "Omar Farooq", role: "Salesperson", password: "Password123!" },
+  { email: "teamlead@gcm.com", name: "Zaid Al-Harbi", role: "Team Lead", password: "Password123!" },
+  { email: "pm@gcm.com", name: "Eng. Khalid Al-Ghamdi", role: "Project Manager", password: "Password123!" },
+  { email: "supervisor@gcm.com", name: "Hassan Al-Zahrani", role: "Supervisor", password: "Password123!" },
+  { email: "manpower@gcm.com", name: "Saad Al-Qarni", role: "Manpower Manager", password: "Password123!" },
+  { email: "hr@gcm.com", name: "Noura Al-Shehri", role: "HR / Payroll", password: "Password123!" },
+  { email: "fleet@gcm.com", name: "Majed Al-Dossary", role: "Fleet Manager", password: "Password123!" },
+  { email: "procurement@gcm.com", name: "Yousef Al-Mutairi", role: "Procurement Manager", password: "Password123!" },
+  { email: "finance@gcm.com", name: "Ibrahim Al-Najjar", role: "Finance Manager", password: "Password123!" },
+  { email: "collector@gcm.com", name: "Bandar Al-Sulaiman", role: "Collector", password: "Password123!" },
+  { email: "doccontroller@gcm.com", name: "Reem Al-Enazi", role: "Document Controller", password: "Password123!" },
+  { email: "reports@gcm.com", name: "Mona Al-Khatib", role: "Reports User", password: "Password123!" },
+  { email: "sysadmin@gcm.com", name: "Abdullah Al-Rasheed", role: "System Admin", password: "Password123!" },
+  { email: "viewer@gcm.com", name: "Auditor / Guest Viewer", role: "Viewer", password: "Password123!" },
+  { email: "pm.yanbu@gcm.com", name: "Eng. Tariq Mansoor", role: "Project Manager", password: "Password123!" },
+  { email: "fleet.yanbu@gcm.com", name: "Sultan Al-Ghamdi", role: "Fleet Manager", password: "Password123!" },
+  { email: "procurement.yanbu@gcm.com", name: "Fahad Al-Harbi", role: "Procurement Manager", password: "Password123!" },
+  { email: "warehouse.yanbu@gcm.com", name: "Walid Al-Johani", role: "Supervisor", password: "Password123!" },
+  { email: "manpower.yanbu@gcm.com", name: "Khalid Al-Zahrani", role: "Manpower Manager", password: "Password123!" },
+  { email: "finance.yanbu@gcm.com", name: "Adel Al-Qarni", role: "Finance Manager", password: "Password123!" },
+  { email: "hr.yanbu@gcm.com", name: "Nadia Al-Bishi", role: "HR / Payroll", password: "Password123!" },
+  { email: "viewer.yanbu@gcm.com", name: "Statutory Auditor", role: "Viewer", password: "Password123!" },
+];
+
+export async function ensureDefaultUsers() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "SECURITY_VIOLATION: Demo user seeding (ensureDefaultUsers) is strictly prohibited in production. Use scripts/init-production-admin.ts for one-time administrator provisioning."
+    );
+  }
+
+  const defaultPasswordHash = await bcrypt.hash("Password123!", 10);
+  for (const u of DEFAULT_SEED_USERS) {
+    const canonicalEmail = normalizeEmail(u.email);
+    const matches = await findUsersByNormalizedEmail(prisma, canonicalEmail);
+    if (matches.length === 0) {
+      await prisma.user.create({
+        data: { email: canonicalEmail, name: u.name, role: u.role, passwordHash: defaultPasswordHash, isActive: true }
+      });
+    } else if (matches.length === 1 && !matches[0].isActive) {
+      await prisma.user.update({
+        where: { id: matches[0].id },
+        data: { isActive: true, passwordHash: defaultPasswordHash }
+      });
+    }
+  }
+}
+
+
+export const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes sliding window
+  max: 5, // Maximum 5 failed attempts per IP
+  skipSuccessfulRequests: true, // Only failed login attempts count against quota
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: {
+    xForwardedForHeader: false,
+    trustProxy: false,
+    forwardedHeader: false,
+  },
+  handler: async (req, res, _next, options) => {
+    const retryAfterSeconds = Math.ceil(options.windowMs / 1000);
+    const retryAfterMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const email =
+      typeof req.body?.email === "string" && req.body.email.trim()
+        ? req.body.email.trim().slice(0, 120)
+        : "unknown";
+
+    try {
+      const code = `AUD-BRUTE-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+      await prisma.auditLog.create({
+        data: {
+          code,
+          action: "AUTH_RATE_LIMIT_EXCEEDED",
+          entity: "UserAuth",
+          entityId: email,
+          details: `Brute force protection triggered: 5 failed login attempts exceeded from IP ${ip} targeting account ${email}. Temporarily locked for ${retryAfterMinutes} minutes.`
+        }
+      });
+    } catch (auditErr) {
+      console.warn("Could not log rate limit audit event:", auditErr);
+    }
+
+    res.status(429).json({
+      error: `Too many login attempts. Please try again in ${retryAfterMinutes} minutes.`,
+      code: "AUTH_RATE_LIMITED"
+    });
+  }
+});
+
+export const bootstrapLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes sliding window
+  max: 10, // Maximum 10 bootstrap attempts per IP per window
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: {
+    xForwardedForHeader: false,
+    trustProxy: false,
+    forwardedHeader: false,
+  },
+  handler: (_req, res, _next, options) => {
+    const retryAfterMinutes = Math.max(1, Math.ceil(options.windowMs / 60000));
+    res.status(429).json({
+      error: `Too many initial administrator setup attempts. Please try again in ${retryAfterMinutes} minutes.`,
+      code: "BOOTSTRAP_RATE_LIMITED",
+    });
+  },
+});
+
+router.get("/setup-status", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const status = await isInitialAdminProvisioned(prisma);
+    const policy = getBrowserBootstrapPolicy();
+    const previewMode = isEphemeralPreviewMode();
+    const needsInitialAdmin = !status.provisioned;
+    const browserBootstrapEnabled = needsInitialAdmin && policy.enabled;
+
+    return res.json({
+      needsInitialAdmin,
+      browserBootstrapEnabled,
+      requiresSetupCredential: true,
+      previewMode,
+      previewNotice: previewMode
+        ? {
+            storage: "ephemeral-sqlite",
+            sessions: "instance-local",
+            zatca: "simulation-only",
+          }
+        : null,
+    });
+  } catch {
+    return res.status(503).json({ error: "Service temporarily unavailable", code: "SERVICE_UNAVAILABLE" });
+  }
+});
+
+router.post("/bootstrap-admin", bootstrapLimiter, async (req, res) => {
+  try {
+    // 1. Never accept setup credentials in URL query parameters
+    if (
+      req.query &&
+      (req.query.setupToken !== undefined ||
+        req.query.setup_token !== undefined ||
+        req.query.token !== undefined)
+    ) {
+      return res.status(400).json({
+        error: "Setup credentials must not be passed in URL query parameters. Supply setupToken in the request body or X-Setup-Token header.",
+        code: "SETUP_CREDENTIAL_IN_QUERY_FORBIDDEN",
+      });
+    }
+
+    // 2. Browser bootstrap is disabled by default unless explicitly enabled with a strong operator token
+    const policy = getBrowserBootstrapPolicy();
+    if (!policy.enabled) {
+      return res.status(403).json({
+        error:
+          "Browser-based initial administrator setup is disabled on this deployment. Provision the initial administrator via CLI (`npm run init-admin`) or explicitly configure INITIAL_ADMIN_BOOTSTRAP_ENABLED=true with a strong INITIAL_ADMIN_SETUP_TOKEN.",
+        code: "BOOTSTRAP_DISABLED",
+      });
+    }
+
+    // 3. Verify operator-configured setup credential in constant time BEFORE password hashing or DB mutation
+    const headerToken = req.headers["x-setup-token"];
+    const providedCredential =
+      typeof req.body?.setupToken === "string"
+        ? req.body.setupToken
+        : typeof headerToken === "string"
+          ? headerToken
+          : "";
+
+    if (!verifyBootstrapSetupCredential(providedCredential)) {
+      return res.status(403).json({
+        error: "Invalid or missing administrator setup credential.",
+        code: "INVALID_SETUP_CREDENTIAL",
+      });
+    }
+
+    // 4. Reject if already provisioned (existing users or durable singleton claim)
+    const status = await isInitialAdminProvisioned(prisma);
+    if (status.provisioned) {
+      return res.status(409).json({
+        error: "Initial administrator has already been provisioned.",
+        code: "ADMIN_ALREADY_PROVISIONED",
+      });
+    }
+
+    // 5. Validate name, email, and production-grade password complexity before DB writes
+    const nameCheck = validateAdminName(req.body?.name);
+    const emailCheck = validateAdminEmail(req.body?.email);
+    const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+    const passwordCheck = validatePasswordComplexity(rawPassword);
+
+    const validationErrors: string[] = [];
+    if (!nameCheck.valid && nameCheck.error) validationErrors.push(nameCheck.error);
+    if (!emailCheck.valid && emailCheck.error) validationErrors.push(emailCheck.error);
+    if (!passwordCheck.valid) validationErrors.push(...passwordCheck.errors);
+
+    if (validationErrors.length > 0) {
+      return res.status(400).json({
+        error: validationErrors[0],
+        errors: validationErrors,
+        code: "INVALID_BOOTSTRAP_INPUT",
+      });
+    }
+
+    // 6. Atomically acquire singleton claim, create System Admin user, and record AuditLog
+    const { user: createdUser } = await claimInitialAdminAtomically({
+      dbClient: prisma,
+      name: nameCheck.name,
+      email: emailCheck.email,
+      password: rawPassword,
+      role: "System Admin",
+      method: "BROWSER_BOOTSTRAP",
+    });
+
+    const token = jwt.sign(
+      { id: createdUser.id, email: createdUser.email, role: createdUser.role, name: createdUser.name },
+      JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    return res.status(201).json({ token, user: createdUser });
+  } catch (err: any) {
+    if (err instanceof AdminProvisioningError) {
+      return res.status(err.httpStatus).json({
+        error: err.message,
+        code: err.code,
+        ...(err.details ? { errors: err.details } : {}),
+      });
+    }
+    console.error("Bootstrap admin failed:", err instanceof Error ? err.message : "Unexpected error");
+    return res.status(500).json({ error: "Failed to provision initial administrator.", code: "BOOTSTRAP_FAILED" });
+  }
+});
+
+router.post("/login", loginLimiter, async (req, res) => {
+    try {
+      const emailCheck = validateCanonicalEmail(req.body?.email);
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      if (!emailCheck.valid || !password) {
+        return res.status(400).json({
+          error: "Valid email and password are required.",
+          code: "INVALID_LOGIN_INPUT",
+        });
+      }
+
+      const normalizedEmail = emailCheck.normalizedEmail;
+      const resolution = await resolveLoginUserIdentity(prisma, normalizedEmail);
+
+      if (resolution.status === "AMBIGUOUS") {
+        const conflictingUserIds = resolution.candidates.map((c) => c.id);
+        console.warn(
+          "[AUTH_IDENTITY_CONFLICT]",
+          JSON.stringify({
+            normalizedEmail,
+            conflictingCount: resolution.candidates.length,
+            conflictingUserIds,
+            actionRequired: "Inspect via GET /api/admin/users/email-conflicts or `npm run check-email-conflicts` and resolve deliberately.",
+          })
+        );
+        try {
+          await prisma.auditLog.create({
+            data: {
+              code: `AUD-CONFLICT-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+              action: "LOGIN_IDENTITY_CONFLICT",
+              entity: "User",
+              entityId: normalizedEmail,
+              details: JSON.stringify({
+                normalizedEmail,
+                reason: "AMBIGUOUS_EMAIL_IDENTITY",
+                conflictingCount: resolution.candidates.length,
+                conflictingUserIds,
+                ip: req.ip,
+              }),
+            },
+          });
+        } catch (auditErr) {
+          console.warn("Could not log identity conflict audit event:", auditErr);
+        }
+        // Return controlled non-disclosing auth failure so external callers cannot enumerate duplicates
+        return res.status(401).json({ error: "Invalid credentials" });
+      }
+
+      const user = resolution.status === "RESOLVED" ? resolution.user : null;
+      if (!user || !user.isActive) {
+        try {
+          await prisma.auditLog.create({
+            data: {
+              code: `AUD-FAIL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+              action: "LOGIN_FAILED",
+              entity: "User",
+              entityId: user ? user.id : normalizedEmail || "unknown",
+              details: JSON.stringify({
+                email: normalizedEmail,
+                reason: !user ? "USER_NOT_FOUND" : "USER_INACTIVE",
+                ip: req.ip,
+              }),
+            },
+          });
+        } catch (auditErr) {
+          console.warn("Could not log failed login audit event:", auditErr);
+        }
+        return res.status(401).json({ error: "Invalid credentials" });
+      }
+
+      const isMatch = await bcrypt.compare(password, user.passwordHash);
+      if (!isMatch) {
+        try {
+          await prisma.auditLog.create({
+            data: {
+              code: `AUD-FAIL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+              action: "LOGIN_FAILED",
+              entity: "User",
+              entityId: user.id,
+              details: JSON.stringify({
+                email: normalizedEmail,
+                reason: "BAD_PASSWORD",
+                ip: req.ip,
+              }),
+            },
+          });
+        } catch (auditErr) {
+          console.warn("Could not log failed login audit event:", auditErr);
+        }
+        return res.status(401).json({ error: "Invalid credentials" });
+      }
+
+      const token = jwt.sign(
+        { id: user.id, email: user.email, role: user.role, name: user.name },
+        JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      res.json({
+        token,
+        user: { id: user.id, email: user.email, role: user.role, name: user.name }
+      });
+    } catch (e: any) {
+      console.error(e);
+      res.status(500).json({ error: "Login failed" });
+    }
+  });
+
+router.get("/me", async (req, res) => {
+  try {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (!token) return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
+
+    jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
+      if (err) {
+        return res.status(401).json({
+          error: "Unauthorized",
+          message: err.name === "TokenExpiredError" ? "Session expired. Please log in again." : "Invalid token",
+          code: err.name === "TokenExpiredError" ? "TOKEN_EXPIRED" : "INVALID_TOKEN"
+        });
+      }
+
+      try {
+        const user = await prisma.user.findUnique({
+          where: { id: decoded.id },
+          select: { id: true, email: true, role: true, name: true, isActive: true }
+        });
+        if (!user || !user.isActive) {
+          return res.status(401).json({ error: "User inactive or not found", code: "USER_INACTIVE" });
+        }
+        res.json({ user });
+      } catch (dbErr: any) {
+        console.error("Database query error in /me:", dbErr);
+        return res.status(503).json({ error: "Service temporarily unavailable", code: "SERVICE_UNAVAILABLE" });
+      }
+    });
+  } catch (e: any) {
+    res.status(503).json({ error: "Service temporarily unavailable", code: "SERVICE_UNAVAILABLE" });
+  }
+});
+
+router.post("/download-token", async (req, res) => {
+  try {
+    const authHeader = req.headers["authorization"];
+    const token = authHeader && authHeader.split(" ")[1];
+    if (!token) {
+      return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
+    }
+
+    const { resourcePath } = req.body || {};
+    if (!resourcePath || typeof resourcePath !== "string" || !resourcePath.startsWith("/")) {
+      return res.status(400).json({ error: "Valid resourcePath starting with '/' is required" });
+    }
+
+    jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
+      if (err || !decoded || decoded.purpose === "download") {
+        return res.status(401).json({ error: "Unauthorized", code: "INVALID_TOKEN" });
+      }
+      const user = await prisma.user.findUnique({
+        where: { id: String(decoded.id) },
+        select: { id: true, email: true, role: true, name: true, isActive: true }
+      });
+      if (!user || !user.isActive) {
+        return res.status(401).json({ error: "User inactive or not found", code: "USER_INACTIVE" });
+      }
+
+      const normalizedRole = normalizeRole(user.role);
+      if (!normalizedRole) {
+        return res.status(403).json({
+          error: "Access denied",
+          message: "Authenticated user has an unrecognized or invalid role assignment.",
+          code: "INVALID_USER_ROLE"
+        });
+      }
+      const downloadToken = createScopedDownloadToken(
+        { id: user.id, email: user.email, name: user.name, role: normalizedRole },
+        resourcePath,
+        60
+      );
+
+      return res.json({
+        downloadToken,
+        resourcePath: resourcePath.split("?")[0],
+        expiresIn: 60,
+        url: `${resourcePath.split("?")[0]}?downloadToken=${encodeURIComponent(downloadToken)}`
+      });
+    });
+  } catch (e: any) {
+    return res.status(500).json({ error: "Failed to issue scoped download token" });
+  }
+});
+
+export default router;

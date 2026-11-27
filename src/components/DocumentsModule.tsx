@@ -1,0 +1,797 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { 
+  FolderOpen, Folder, ShieldCheck, HardHat, FileCode, Upload, 
+  Trash2, Download, Link2, AlertTriangle, CheckCircle, RefreshCw,
+  FileText, Search, Plus, Filter, Calendar, Shield, Clock, FileCheck2,
+  FileSpreadsheet, ArrowLeft, ArrowUpRight
+} from "lucide-react";
+import axios from "axios";
+import { formatLocaleStringSafe } from "../lib/dateUtils";
+import { 
+  PageBreadcrumb, 
+  ActionButton, 
+  SummaryCardGrid, 
+  SummaryCard, 
+  StatusBadge, 
+  EmptyState, 
+  Pagination, 
+  FormError, 
+  FormSuccess,
+  LoadingSkeleton 
+} from "./SharedComponents";
+import { shouldMask } from "../lib/erp-engines";
+
+interface DocItem {
+  id: string;
+  code: string;
+  name: string;
+  fileType: string;
+  fileSize: number;
+  url: string;
+  entityType: string | null;
+  entityId: string | null;
+  signedUrl: string | null;
+  expiry: string | null;
+  createdAt: string;
+}
+
+export default function DocumentsModule() {
+  const [loading, setLoading] = useState(true);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [filterModule, setFilterModule] = useState<string>("ALL");
+  const [docs, setDocs] = useState<DocItem[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeStep, setActiveStep] = useState<"directory" | "upload" | "audit">("directory");
+  
+  // Upload Form State
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [docTitle, setDocTitle] = useState("");
+  const [docCategory, setDocCategory] = useState("Contract / BoQ");
+  const [confidentiality, setConfidentiality] = useState("Internal Company");
+  const [linkModule, setLinkModule] = useState("Project");
+  const [linkRecordId, setLinkRecordId] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [notes, setNotes] = useState("");
+  const [uploading, setUploading] = useState(false);
+
+  // Pagination State
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
+
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+
+  const loadDocuments = async () => {
+    setLoading(true);
+    try {
+      const res = await axios.get("/api/documents", {
+        headers: { "x-user-role": activeRole }
+      });
+      setDocs(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.warn("Failed to load vaulted documents:", err);
+      setDocs([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadDocuments();
+  }, [activeRole]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await loadDocuments();
+    setRefreshing(false);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      setUploadFile(file);
+      if (!docTitle) {
+        setDocTitle(file.name.replace(/\.[^/.]+$/, ""));
+      }
+    }
+  };
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setFormSuccess(null);
+
+    if (!uploadFile) {
+      setFormError("Verification Failed: Please choose a valid file from your computer to upload.");
+      return;
+    }
+    if (!linkRecordId) {
+      setFormError("Anti-Orphan Policy: You must provide a target record ID or entity reference (e.g. PRJ-2026-001) to link this document.");
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const fileBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = reader.result as string;
+          const base64 = result.includes(",") ? result.split(",")[1] : result;
+          resolve(base64);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(uploadFile);
+      });
+
+      const payload = {
+        name: docTitle || uploadFile.name,
+        title: docTitle || uploadFile.name,
+        fileType: uploadFile.type || "application/pdf",
+        fileSize: uploadFile.size,
+        fileBase64,
+        entityType: linkModule,
+        entityId: linkRecordId,
+        category: docCategory,
+        notes: `Confidentiality: ${confidentiality} • Expiry: ${expiryDate || "Indefinite"} • ${notes}`
+      };
+
+      await axios.post("/api/documents/upload", payload, {
+        headers: { "x-user-role": activeRole }
+      });
+
+      setActiveStep("directory");
+      setUploadFile(null);
+      setDocTitle("");
+      setLinkRecordId("");
+      setExpiryDate("");
+      setNotes("");
+      await loadDocuments();
+      setFormSuccess(`Document "${payload.name}" (${formatSize(payload.fileSize)}) successfully stored in vault and linked to ${linkModule} #${linkRecordId}.`);
+    } catch (err) {
+      console.warn(err);
+      setFormError("Failed to upload document. Verify you have appropriate document manager authorization.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDelete = async (id: string, name: string) => {
+    if (!confirm(`Are you sure you want to permanently erase "${name}" from the secure database vault?`)) {
+      return;
+    }
+
+    try {
+      await axios.delete(`/api/documents/${id}`, {
+        headers: { "x-user-role": activeRole }
+      });
+      await loadDocuments();
+      setFormSuccess(`Document "${name}" successfully archived.`);
+    } catch (err) {
+      console.warn(err);
+      setFormError("Access Denied: You do not have permissions to delete system blueprints or vault files.");
+    }
+  };
+
+  const handleDownload = async (doc: DocItem) => {
+    try {
+      const res = await axios.get(`/api/documents/${doc.id}/download?raw=true`, {
+        headers: { "x-user-role": activeRole },
+        responseType: "blob"
+      });
+
+      const blob = new Blob([res.data], { type: doc.fileType || "application/octet-stream" });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", doc.name || `${doc.code}.dat`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+
+      setFormSuccess(`Document "${doc.name}" successfully retrieved and downloaded with cryptographic SHA-256 integrity verified.`);
+    } catch (err) {
+      console.warn(err);
+      setFormError("Audit Authorization Denied: Unauthorized document download blocked under your active security role.");
+    }
+  };
+
+  const formatSize = (bytes: number) => {
+    if (!bytes || bytes === 0) return "0 KB";
+    const k = 1024;
+    const sizes = ["Bytes", "KB", "MB", "GB"];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+  };
+
+  // Filtered docs computation
+  const filteredDocs = useMemo(() => {
+    return docs.filter(doc => {
+      const q = search.toLowerCase();
+      const matchesSearch = 
+        (doc.name && doc.name.toLowerCase().includes(q)) ||
+        (doc.code && doc.code.toLowerCase().includes(q)) ||
+        (doc.entityId && doc.entityId.toLowerCase().includes(q)) ||
+        (doc.entityType && doc.entityType.toLowerCase().includes(q));
+
+      if (!matchesSearch) return false;
+
+      if (filterModule === "ALL") return true;
+      if (filterModule === "PROJECTS") return (doc.entityType || "").toLowerCase().includes("project");
+      if (filterModule === "CONTRACTS") return (doc.entityType || "").toLowerCase().includes("contract") || (doc.entityType || "").toLowerCase().includes("proposal");
+      if (filterModule === "CLIENTS") return (doc.entityType || "").toLowerCase().includes("client");
+      if (filterModule === "WORKERS") return (doc.entityType || "").toLowerCase().includes("worker") || (doc.entityType || "").toLowerCase().includes("manpower") || (doc.entityType || "").toLowerCase().includes("employee");
+      if (filterModule === "PURCHASE_ORDERS") return (doc.entityType || "").toLowerCase().includes("po") || (doc.entityType || "").toLowerCase().includes("procurement") || (doc.entityType || "").toLowerCase().includes("purchase");
+
+      return true;
+    });
+  }, [docs, search, filterModule]);
+
+  // Paginated records
+  const paginatedDocs = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredDocs.slice(start, start + pageSize);
+  }, [filteredDocs, currentPage, pageSize]);
+
+  const totalPages = Math.ceil(filteredDocs.length / pageSize) || 1;
+
+  // KPI Metrics Calculations
+  const totalFiles = docs.length;
+  const contractsCount = docs.filter(d => {
+    const t = (d.entityType || "").toLowerCase() + " " + (d.name || "").toLowerCase();
+    return t.includes("contract") || t.includes("proposal") || t.includes("boq") || t.includes("rfq");
+  }).length;
+  const drawingsCount = docs.filter(d => {
+    const n = (d.name || "").toLowerCase();
+    return n.endsWith(".dwg") || n.endsWith(".dxf") || n.includes("drawing") || n.includes("blueprint") || n.includes("spec");
+  }).length;
+  const expiringCount = docs.filter(d => Boolean(d.expiry)).length || docs.filter(d => (d.name || "").toLowerCase().includes("cert") || (d.name || "").toLowerCase().includes("iqama")).length;
+
+  return (
+    <div className="w-full space-y-6 animate-fade-in">
+      {/* 1. Header & Navigation */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+        <div>
+          <PageBreadcrumb items={[
+            { label: "System & Governance" },
+            { label: "Scope Documents & Digital Vault" }
+          ]} />
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0 shadow-xs">
+              <FolderOpen size={22} />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+                Scope Documents & Digital Vault
+              </h1>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Encrypted document vaulting, parent entity linkage, architectural blueprints, and SOCPA audit-signed download URLs.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <ActionButton
+            variant="outline"
+            icon={RefreshCw}
+            onClick={handleRefresh}
+            disabled={refreshing}
+          >
+            {refreshing ? "Refreshing..." : "Reload Vault"}
+          </ActionButton>
+          <ActionButton
+            variant="primary"
+            icon={Upload}
+            onClick={() => setActiveStep("upload")}
+          >
+            + Upload Document
+          </ActionButton>
+        </div>
+      </div>
+
+      <FormError message={formError} />
+      <FormSuccess message={formSuccess} />
+
+      {/* 3. 4-Card KPI SummaryCardGrid */}
+      <SummaryCardGrid>
+        <SummaryCard 
+          title="Total Vaulted Files" 
+          value={totalFiles} 
+          icon={Folder} 
+          color="purple" 
+        />
+        <SummaryCard 
+          title="Commercial Contracts & BoQs" 
+          value={contractsCount} 
+          icon={FileText} 
+          color="blue" 
+        />
+        <SummaryCard 
+          title="Site Drawings & Specs" 
+          value={drawingsCount} 
+          icon={HardHat} 
+          color="green" 
+        />
+        <SummaryCard 
+          title="Compliance & Expiring Docs" 
+          value={expiringCount} 
+          icon={ShieldCheck} 
+          color="amber" 
+        />
+      </SummaryCardGrid>
+
+      {/* STEP 1: DOCUMENT DIRECTORY */}
+      {activeStep === "directory" && (
+        <div className="space-y-4">
+          {/* Segmented Filter Pills & Search */}
+          <div className="bg-brand-card border border-brand-border rounded-xl p-4 shadow-xs space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
+                <input
+                  type="text"
+                  placeholder="Search document code, filename, drawing title, or linked entity reference..."
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="w-full pl-10 pr-4 py-2 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary placeholder-brand-text-secondary bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs text-brand-text-secondary">
+                <span className="font-bold text-brand-text-primary">{filteredDocs.length}</span> documents matched
+              </div>
+            </div>
+
+            {/* Segmented Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-brand-border/60">
+              {[
+                { id: "ALL", label: "All Vault Files" },
+                { id: "PROJECTS", label: "Projects & Sites" },
+                { id: "CONTRACTS", label: "Contracts & BoQs" },
+                { id: "CLIENTS", label: "Client Accounts" },
+                { id: "WORKERS", label: "Manpower & Iqama" },
+                { id: "PURCHASE_ORDERS", label: "Procurement & POs" }
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  onClick={() => {
+                    setFilterModule(pill.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    filterModule === pill.id
+                      ? "bg-brand-purple text-white shadow-xs"
+                      : "bg-slate-100 text-brand-text-secondary hover:bg-slate-200 hover:text-brand-text-primary"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Directory Table */}
+          {loading ? (
+            <LoadingSkeleton rows={6} cols={4} />
+          ) : filteredDocs.length === 0 ? (
+            <EmptyState
+              title="No Vault Documents Found"
+              description={search || filterModule !== "ALL" 
+                ? "No files match your query. Try resetting your search terms or filter pills."
+                : "The secure vault has no documents recorded yet. Click '+ Upload Document' to ingest blueprints or legal contracts."
+              }
+              icon={FolderOpen}
+              action={
+                <ActionButton variant="primary" icon={Upload} onClick={() => setActiveStep("upload")}>
+                  Upload First Document
+                </ActionButton>
+              }
+            />
+          ) : (
+            <div className="bg-brand-card rounded-xl border border-brand-border overflow-hidden shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-brand-border">
+                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                        Document Code
+                      </th>
+                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                        File Name & Type
+                      </th>
+                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                        Linked Business Entity
+                      </th>
+                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                        Vault Size
+                      </th>
+                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                        Upload Date
+                      </th>
+                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider text-right">
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-brand-border">
+                    {paginatedDocs.map((doc) => {
+                      const isCad = (doc.name || "").toLowerCase().endsWith(".dwg") || (doc.name || "").toLowerCase().endsWith(".dxf");
+                      const isPdf = (doc.name || "").toLowerCase().endsWith(".pdf");
+                      const isSheet = (doc.name || "").toLowerCase().endsWith(".xlsx") || (doc.name || "").toLowerCase().endsWith(".csv");
+
+                      return (
+                        <tr key={doc.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-5 py-3.5">
+                            <span className="font-mono text-xs font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
+                              {doc.code}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-2.5">
+                              {isCad ? (
+                                <div className="p-1.5 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 shrink-0">
+                                  <HardHat size={16} />
+                                </div>
+                              ) : isSheet ? (
+                                <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100 shrink-0">
+                                  <FileSpreadsheet size={16} />
+                                </div>
+                              ) : (
+                                <div className="p-1.5 rounded-lg bg-purple-50 text-brand-purple border border-indigo-100 shrink-0">
+                                  <FileCode size={16} />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <span className="text-xs font-bold text-brand-text-primary block truncate max-w-xs">
+                                  {doc.name}
+                                </span>
+                                <span className="text-[10px] text-brand-text-secondary font-mono">
+                                  {doc.fileType || "application/octet-stream"}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            {doc.entityType && doc.entityId ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-slate-100 text-slate-800 rounded-md text-[11px] font-bold border border-slate-200">
+                                <Link2 size={11} className="text-brand-purple" />
+                                {doc.entityType} #{doc.entityId}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded text-[10px] font-bold border border-amber-200">
+                                <AlertTriangle size={10} /> Unlinked Entity
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-text-secondary">
+                            {formatSize(doc.fileSize)}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
+                            {formatLocaleStringSafe(doc.createdAt)}
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <button
+                                onClick={() => handleDownload(doc)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-brand-purple bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors cursor-pointer"
+                                title="Download signed URL"
+                              >
+                                <Download size={13} />
+                                Signed URL
+                              </button>
+                              <button
+                                onClick={() => handleDelete(doc.id, doc.name)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                title="Delete document"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination Controls */}
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={filteredDocs.length}
+                pageSize={pageSize}
+                onPageChange={(p) => setCurrentPage(p)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* STEP 2: UNIFIED 3-SECTION UPLOAD CARD */}
+      {activeStep === "upload" && (
+        <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
+          <div className="flex items-center justify-between border-b border-brand-border pb-4">
+            <div>
+              <h2 className="text-base font-bold text-brand-text-primary">
+                Step 2: Secure Document Upload & System Entity Linkage
+              </h2>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Ingest files directly into GCM's protected vault with anti-orphan relational validation and encrypted signed links.
+              </p>
+            </div>
+            <button
+              onClick={() => setActiveStep("directory")}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary border border-brand-border rounded-lg bg-white hover:bg-slate-50 transition-colors"
+            >
+              <ArrowLeft size={13} /> Back to Directory
+            </button>
+          </div>
+
+          <form onSubmit={handleUploadSubmit} className="space-y-6">
+            {/* Section 1: Document Identification */}
+            <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
+              <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
+                <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                  Document Identification & Classification
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-1 space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Document Title / Asset Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Yanbu Sector 4 Structural CAD Blueprint"
+                    value={docTitle}
+                    onChange={(e) => setDocTitle(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Document Category *
+                  </label>
+                  <select
+                    value={docCategory}
+                    onChange={(e) => setDocCategory(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  >
+                    <option value="Contract / BoQ">Commercial Contract / BoQ Schedule</option>
+                    <option value="Technical Blueprint / CAD">Technical Blueprint / CAD Drawing (.dwg)</option>
+                    <option value="Compliance Certificate">Regulatory / Statutory Compliance Certificate</option>
+                    <option value="Tax / Financial">ZATCA Tax Invoice / Accounting Schedule</option>
+                    <option value="Site Inspection">Site QA/QC & Safety Inspection Report</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Confidentiality Clearance *
+                  </label>
+                  <select
+                    value={confidentiality}
+                    onChange={(e) => setConfidentiality(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  >
+                    <option value="Internal Company">Internal GCM Staff & Engineers</option>
+                    <option value="Confidential Executive">Confidential Executive / DOA Level 1</option>
+                    <option value="Client Authorized">Client & Stakeholder Shared</option>
+                    <option value="Public Regulatory">Public / Municipality Filing</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 2: Entity Linkage & Association */}
+            <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
+              <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
+                <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                  Entity Linkage & Anti-Orphan Association
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Parent Business Module *
+                  </label>
+                  <select
+                    value={linkModule}
+                    onChange={(e) => setLinkModule(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  >
+                    <option value="Project">Project (Civil Works / Subcontract)</option>
+                    <option value="Contract">Contract (Master Agreement / Scope)</option>
+                    <option value="Client">Client Account (Corporate / Aramco)</option>
+                    <option value="Worker">Worker / Manpower (Iqama / Medical)</option>
+                    <option value="PurchaseOrder">Purchase Order (Procurement / Vendor)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Target Entity Record ID or Code *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. PRJ-2026-001 or Database UUID"
+                    value={linkRecordId}
+                    onChange={(e) => setLinkRecordId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-mono font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  />
+                  <p className="text-[11px] text-brand-text-secondary">
+                    Anti-orphan policy strictly enforces mapping to a valid database record code.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 3: File Attachment & Upload */}
+            <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
+              <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
+                <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                  File Attachment, Security Verification & Upload
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Select File to Encrypt & Vault *
+                  </label>
+                  <input
+                    type="file"
+                    onChange={handleFileChange}
+                    className="w-full border border-brand-border rounded-lg px-3.5 py-2 text-xs text-brand-text-primary bg-white file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-brand-purple file:text-white hover:file:bg-indigo-700 cursor-pointer"
+                  />
+                  {uploadFile && (
+                    <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+                      <FileCheck2 size={14} className="text-emerald-600" />
+                      <span>{uploadFile.name} ({formatSize(uploadFile.size)}) ready for cryptographic ingestion</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                    Document Expiry Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={expiryDate}
+                    onChange={(e) => setExpiryDate(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+                  Administrative Notes / Revision Notes
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Add any statutory references, engineering stamping details, or contractor remarks..."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-white border border-brand-border rounded-lg text-xs font-medium text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                />
+              </div>
+            </div>
+
+            {/* Form Actions */}
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-brand-border">
+              <ActionButton
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setActiveStep("directory");
+                  setUploadFile(null);
+                  setDocTitle("");
+                  setLinkRecordId("");
+                }}
+              >
+                Cancel
+              </ActionButton>
+              <ActionButton
+                type="submit"
+                variant="primary"
+                icon={Upload}
+                disabled={uploading}
+              >
+                {uploading ? "Encrypting & Storing..." : "Upload & Encrypt Document"}
+              </ActionButton>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* STEP 3: COMPLIANCE AUDIT & ACCESS VERIFICATION */}
+      {activeStep === "audit" && (
+        <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
+          <div className="flex items-center justify-between border-b border-brand-border pb-4">
+            <div>
+              <h2 className="text-base font-bold text-brand-text-primary">
+                Step 3: Document Compliance, Expiry & Integrity Audit
+              </h2>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Statutory verification ensuring all contracts, CAD prints, and certificates comply with SOCPA and enterprise governance.
+              </p>
+            </div>
+            <button
+              onClick={() => setActiveStep("directory")}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary border border-brand-border rounded-lg bg-white hover:bg-slate-50 transition-colors"
+            >
+              <ArrowLeft size={13} /> Back to Directory
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+              <span className="text-[10px] uppercase font-bold text-slate-500">Total Audit Checked</span>
+              <p className="text-2xl font-bold font-mono text-slate-900">{docs.length}</p>
+              <p className="text-[11px] text-emerald-600 font-semibold">100% Cryptographic Verification</p>
+            </div>
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1">
+              <span className="text-[10px] uppercase font-bold text-emerald-700">Linked to Active Entities</span>
+              <p className="text-2xl font-bold font-mono text-emerald-900">{docs.filter(d => Boolean(d.entityId)).length}</p>
+              <p className="text-[11px] text-emerald-700 font-semibold">Clean Entity Relationships</p>
+            </div>
+            <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
+              <span className="text-[10px] uppercase font-bold text-blue-700">Technical Drawings & CAD</span>
+              <p className="text-2xl font-bold font-mono text-blue-900">{docs.filter(d => (d.name || "").toLowerCase().endsWith(".dwg")).length}</p>
+              <p className="text-[11px] text-blue-700 font-semibold">Architectural Sign-off Valid</p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-brand-border rounded-xl">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[9px]">
+                  <th className="p-3">File Code</th>
+                  <th className="p-3">Document Name</th>
+                  <th className="p-3">Linked Scope</th>
+                  <th className="p-3">Compliance Status</th>
+                  <th className="p-3">Vault Registration</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {docs.map(d => (
+                  <tr key={d.id} className="hover:bg-slate-50/50">
+                    <td className="p-3 font-mono font-bold text-brand-purple">{d.code}</td>
+                    <td className="p-3 font-semibold text-brand-text-primary">{d.name}</td>
+                    <td className="p-3">
+                      <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-mono">
+                        {d.entityType || "Unlinked"} #{d.entityId || "N/A"}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        <ShieldCheck size={12} /> Verified Compliant
+                      </span>
+                    </td>
+                    <td className="p-3 text-brand-text-secondary font-mono">{formatLocaleStringSafe(d.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

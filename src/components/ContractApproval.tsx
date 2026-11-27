@@ -1,0 +1,331 @@
+import React, { useState, useEffect } from "react";
+import { useParams, useNavigate, Link } from "react-router-dom";
+import { 
+  Briefcase, 
+  ArrowLeft, 
+  ShieldCheck, 
+  XCircle, 
+  AlertTriangle, 
+  Building2, 
+  DollarSign, 
+  FileText, 
+  Clock, 
+  CheckCircle2
+} from "lucide-react";
+import axios from "axios";
+import { 
+  PageBreadcrumb, 
+  WorkflowStepper, 
+  StatusBadge, 
+  getContractWorkflowSteps 
+} from "./SharedComponents";
+import { shouldMask } from "../lib/erp-engines";
+
+const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+
+export default function ContractApproval({ role: propRole }: { role?: string } = {}) {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const role = propRole || getRole();
+  const isMasked = shouldMask(role, "finance_totals");
+
+  const [contract, setContract] = useState<any>(null);
+  const [creatorRole, setCreatorRole] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  const fetchDossier = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await axios.get(`/api/contracts/${id}`);
+      setContract(res.data);
+
+      try {
+        const auditRes = await axios.get(`/api/contracts/${id}/approval-history`);
+        if (auditRes.data && auditRes.data.creatorRole) {
+          setCreatorRole(auditRes.data.creatorRole);
+        }
+      } catch (e) {
+        // Fallback: creator role from contract metadata or default
+      }
+    } catch (err: any) {
+      console.error(err);
+      setError("Failed to authenticate contract dossier or approval record.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (id) {
+      fetchDossier();
+    }
+  }, [id]);
+
+  const handleAction = async (action: "APPROVED" | "REJECTED" | "ACTIVE") => {
+    setError(null);
+    const isHighPrivilege = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+    if ((action === "APPROVED" || action === "ACTIVE") && creatorRole && creatorRole === role && !isHighPrivilege) {
+      setError("Compliance Rule Blocked: Requesters are strictly forbidden from approving their own contracts (Segregation of Duties).");
+      return;
+    }
+    if (action === "REJECTED" && !rejectReason.trim()) {
+      setError("Rejection Justification Required: Please specify a reason before returning this contract draft.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await axios.put(`/api/contracts/${id}`, {
+        status: action,
+        ...(action === "REJECTED" && { title: `${contract.title} (Rejected: ${rejectReason})` })
+      });
+      navigate(`/contracts/${id}`);
+    } catch (err: any) {
+      console.warn(err);
+      setError(err.response?.data?.error || "Failed to submit contract approval decision.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="w-full py-16 flex flex-col items-center justify-center space-y-3">
+        <div className="w-8 h-8 border-3 border-brand-purple border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-semibold text-slate-500">Decrypting legal review record...</p>
+      </div>
+    );
+  }
+
+  if (error && !contract) {
+    return (
+      <div className="w-full space-y-6">
+        <PageBreadcrumb
+          items={[
+            { label: "Commercial & Contracts" },
+            { label: "Contracts & Scope", href: "/contracts" },
+            { label: "Approval Gate" }
+          ]}
+        />
+        <div className="p-8 text-center bg-rose-50 border border-rose-200 rounded-2xl max-w-lg mx-auto space-y-3">
+          <AlertTriangle className="mx-auto text-rose-600" size={32} />
+          <h3 className="font-bold text-slate-900 text-sm">Security Verification Failed</h3>
+          <p className="text-xs text-rose-700">{error || "Contract record could not be authenticated."}</p>
+          <div className="pt-2">
+            <Link
+              to="/contracts"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors"
+            >
+              <ArrowLeft size={14} /> Back to Contracts
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isHighPrivilege = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+  const isRequester = Boolean(creatorRole && creatorRole === role && !isHighPrivilege);
+
+  const getBadgeVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
+    switch ((status || "").toUpperCase()) {
+      case "ACTIVE":
+        return "success";
+      case "APPROVED":
+        return "purple";
+      case "PENDING_APPROVAL":
+        return "warning";
+      case "REJECTED":
+        return "error";
+      case "DRAFT":
+      default:
+        return "neutral";
+    }
+  };
+
+  return (
+    <div className="w-full space-y-6 animate-fade-in">
+      {/* Breadcrumb Navigation */}
+      <PageBreadcrumb
+        items={[
+          { label: "Commercial & Contracts" },
+          { label: "Contracts & Scope", href: "/contracts" },
+          { label: contract.code, href: `/contracts/${id}` },
+          { label: "Legal & Executive Approval" }
+        ]}
+      />
+
+      {/* Persistent Workflow Stepper */}
+      <WorkflowStepper
+        steps={getContractWorkflowSteps(contract.id, contract.status, "approval")}
+        title="Contract Execution Lifecycle / دورة حياة العقد التنفيذي"
+      />
+
+      {/* Main Review Card */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 bg-amber-50 border border-amber-100 rounded-2xl flex items-center justify-center text-amber-600 shrink-0">
+              <ShieldCheck size={24} />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Legal & Executive Approval Gate
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Formally authorize or return commercial contract draft: <strong className="font-mono text-slate-700">{contract.code}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono font-bold text-slate-400 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200/60">
+              ROLE: {role}
+            </span>
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex items-start gap-2.5">
+            <AlertTriangle className="text-rose-600 shrink-0 mt-0.5" size={16} />
+            <div>{error}</div>
+          </div>
+        )}
+
+        {/* Security SOD Warning */}
+        {isRequester && (
+          <div className="p-4 bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold rounded-xl flex items-start gap-2.5">
+            <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={16} />
+            <div>
+              <span className="font-bold block">Segregation of Duties Compliance Rule</span>
+              You initiated this contract draft as <strong>{creatorRole}</strong>. Corporate compliance mandates that an independent authorized executive review and approve this document.
+            </div>
+          </div>
+        )}
+
+        {/* Contract Ledger Details */}
+        <div className="p-5 bg-slate-50 rounded-xl border border-slate-100 text-xs space-y-3 font-semibold">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div>
+              <span className="text-slate-400 block mb-1">Contract Code</span>
+              <span className="text-brand-purple font-mono font-bold text-sm bg-purple-50 px-2 py-0.5 rounded border border-purple-100">
+                {contract.code}
+              </span>
+            </div>
+
+            <div>
+              <span className="text-slate-400 block mb-1">Corporate Client</span>
+              <span className="text-slate-900 font-bold block truncate">
+                {contract.client?.name || "Corporate Client"}
+              </span>
+            </div>
+
+            <div>
+              <span className="text-slate-400 block text-xs mb-1">Contract Classification</span>
+              <span className="text-slate-800 font-bold block">{contract.type || "Project"}</span>
+            </div>
+
+            <div>
+              <span className="text-slate-400 block mb-1">Current Lifecycle Status</span>
+              <StatusBadge
+                variant={getBadgeVariant(contract.status)}
+                status={(contract.status || "DRAFT").replace(/_/g, " ")}
+              />
+            </div>
+
+            <div className="sm:col-span-2 border-t border-slate-200/60 pt-3">
+              <span className="text-slate-400 block mb-1">Contract Title</span>
+              <span className="text-slate-900 font-bold text-sm">{contract.title}</span>
+            </div>
+
+            <div className="border-t border-slate-200/60 pt-3">
+              <span className="text-slate-400 block mb-1">Committed Value (SAR)</span>
+              <span className="text-slate-900 font-mono font-bold text-base text-brand-purple">
+                {isMasked ? "[RESTRICTED]" : `SAR ${(parseFloat(contract.value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+            </div>
+
+            <div className="border-t border-slate-200/60 pt-3">
+              <span className="text-slate-400 block mb-1">Contract Drafter</span>
+              <span className="text-brand-purple font-bold">{creatorRole || "Commercial Admin"}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Action Gate Section */}
+        {contract.status === "ACTIVE" ? (
+          <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl space-y-1">
+            <span className="font-bold block">Contract Approved & Active</span>
+            <p className="text-emerald-700 font-normal">
+              This contract is currently <strong>ACTIVE</strong> and ready for operational scope partitioning.
+            </p>
+            <div className="pt-2">
+              <Link
+                to={`/contracts/${id}`}
+                className="text-emerald-800 hover:underline font-bold inline-flex items-center gap-1"
+              >
+                Return to Contract Dossier &rarr;
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-5 border-t border-slate-100 pt-5 text-xs">
+            {/* Rejection Justification */}
+            <div className="space-y-1.5">
+              <label className="block text-slate-700 font-bold uppercase tracking-wider text-[11px]">
+                Rejection Justification (Required if rejecting)
+              </label>
+              <textarea
+                placeholder="Specify precise legal, financial, or commercial reasons for rejection..."
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                rows={3}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-xs font-medium resize-none transition-all"
+              />
+            </div>
+
+            {/* Actions Panel */}
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleAction("REJECTED")}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 text-xs shadow-xs"
+              >
+                <XCircle size={15} />
+                <span>Reject & Return Draft</span>
+              </button>
+
+              {contract.status !== "APPROVED" && (
+                <button
+                  type="button"
+                  disabled={saving || isRequester}
+                  onClick={() => handleAction("APPROVED")}
+                  className="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
+                  title={isRequester ? "Self-approval blocked by SOD compliance" : "Formally approve and seal"}
+                >
+                  <ShieldCheck size={16} />
+                  <span>Approve & Authorize Contract</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={saving || isRequester}
+                onClick={() => handleAction("ACTIVE")}
+                className="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
+              >
+                <CheckCircle2 size={16} />
+                <span>Approve & Activate Contract</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

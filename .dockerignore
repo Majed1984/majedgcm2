@@ -1,0 +1,38 @@
+# Version Control & IDE
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Dependencies & Build Artefacts
+node_modules
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+dist
+build
+coverage
+
+# Database & Local Backups
+prisma/dev.db
+prisma/dev.db-journal
+prisma/dev.db*
+backups
+backups/
+backups/*
+
+# Local Environment & Secrets
+.env*
+certs/
+
+# Scratch & Temporary Scripts / Dumps
+*.txt
+test*.cjs
+patch*.cjs
+*.tmp
+*.log
+*.zip
+.DS_Store
+.aistudio
+skills

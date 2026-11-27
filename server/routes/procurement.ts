@@ -1,0 +1,649 @@
+import express from "express";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { generatePdfFromHtml } from "../lib/pdfGenerator";
+import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { ThreeWayMatchingService } from "../modules/procurement/three-way-matching.service";
+
+const router = express.Router();
+
+  router.get("/pos/:id/pdf", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view") || shouldMask(role, "procurement_costs")) {
+      return res.status(403).json({ error: "Access denied. Procurement cost clearance required to export purchase order PDF." });
+    }
+    try {
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: req.params.id },
+        include: { items: true, grns: true }
+      });
+      if (!po) return res.status(404).json({ error: "Purchase Order not found" });
+
+      const html = generatePurchaseOrderHtml({ po });
+      const pdfBuffer = await generatePdfFromHtml(html);
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="GCM_PO_${po.code}.pdf"`);
+      return res.send(pdfBuffer);
+    } catch (e: any) {
+      console.error("Failed to generate purchase order PDF:", e);
+      return res.status(500).json({ error: "Failed to generate purchase order PDF", details: e.message });
+    }
+  });
+
+  router.get("/pos", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied: Role cannot view purchase orders." });
+    }
+    const items = await prisma.purchaseOrder.findMany({
+      include: { items: true },
+      orderBy: { createdAt: "desc" }
+    });
+    const projectIds = items.map(p => p.projectId).filter(Boolean) as string[];
+    const projects = projectIds.length > 0 
+      ? await prisma.project.findMany({ where: { id: { in: projectIds } } })
+      : [];
+    const projectMap = new Map(projects.map(p => [p.id, p]));
+    const enriched = items.map(p => ({
+      ...p,
+      project: p.projectId ? projectMap.get(p.projectId) || null : null
+    }));
+    res.json(maskEntity(enriched, role));
+  });
+
+
+  // --- Suppliers / Vendors Management Endpoints ---
+  router.get("/suppliers", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const suppliers = await prisma.client.findMany({
+        where: { type: "VENDOR" },
+        orderBy: { createdAt: "desc" }
+      });
+      res.json(maskEntity(suppliers, role));
+    } catch (e: any) {
+      res.status(500).json({ error: "Failed to list suppliers", details: e.message });
+    }
+  });
+
+  router.post("/suppliers", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "create")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const { name, code, email, phone, vatNumber, taxNumber, crNumber } = req.body;
+      const supplierCode = code || `VEN-${Date.now().toString().slice(-4)}`;
+      const supplier = await prisma.client.create({
+        data: {
+          name,
+          code: supplierCode,
+          type: "VENDOR",
+          email: email || null,
+          phone: phone || null,
+          vatNumber: vatNumber || taxNumber || null,
+          crNumber: crNumber || null,
+          status: "ACTIVE"
+        }
+      });
+
+      await logAudit("CREATE", "Supplier", supplier.id, `Created supplier ${supplier.name} (${supplier.code})`, role);
+      res.status(201).json(supplier);
+    } catch (e: any) {
+      res.status(500).json({ error: "Failed to create supplier", details: e.message });
+    }
+  });
+
+  router.post("/pos", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "create")) {
+      return res.status(403).json({ error: "Access denied: Role cannot issue purchase orders." });
+    }
+    try {
+      const year = new Date().getFullYear();
+      const count = await prisma.purchaseOrder.count();
+      const generatedCode = `PO-${year}-${String(count + 1).padStart(6, '0')}`;
+      const code = req.body.code || generatedCode;
+      
+      const supplierName = req.body.supplierName || req.body.supplier || "General Vendor";
+      const { projectId, items, requisitionId } = req.body;
+      const totalAmount = req.body.totalAmount !== undefined 
+        ? parseFloat(req.body.totalAmount)
+        : (items || []).reduce((sum: number, it: any) => sum + (parseFloat(it.quantity) * parseFloat(it.unitPrice)), 0);
+
+      const po = await prisma.purchaseOrder.create({
+        data: {
+          code,
+          projectId: projectId || null,
+          requisitionId: requisitionId || null,
+          supplierName,
+          totalAmount,
+          status: "DRAFT"
+        }
+      });
+
+      if (items && Array.isArray(items)) {
+        for (const it of items) {
+          await prisma.poItem.create({
+            data: {
+              poId: po.id,
+              description: it.description,
+              quantity: parseFloat(it.quantity),
+              unitPrice: parseFloat(it.unitPrice),
+              receivedQuantity: 0
+            }
+          });
+        }
+      }
+
+      // If linked to SMR, update SMR status to PO_CREATED
+      if (requisitionId) {
+        try {
+          await prisma.siteMaterialRequisition.update({
+            where: { id: requisitionId },
+            data: { status: "PO_CREATED" }
+          });
+        } catch (smrErr) {
+          console.warn("[Procurement] Could not update linked SMR status:", smrErr);
+        }
+      }
+
+      await logAudit(
+        "CREATE",
+        "PurchaseOrder",
+        po.id,
+        `Issued Purchase Order ${po.code} to ${po.supplierName} for SR ${po.totalAmount.toLocaleString()}`,
+        role
+      );
+
+      res.status(201).json(maskEntity(po, role));
+    } catch (e: any) {
+      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      res.status(500).json({ error: "Failed to issue purchase order", details: e.message });
+    }
+  });
+
+
+  router.get("/pos/:id", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied: Role cannot view purchase order details." });
+    }
+    const item = await prisma.purchaseOrder.findUnique({
+      where: { id: req.params.id },
+      include: { items: true, grns: true }
+    });
+    if (!item) return res.status(404).json({ error: "Purchase Order not found" });
+    let project = item.projectId ? await prisma.project.findUnique({ where: { id: item.projectId } }) : null;
+    if (project) {
+      (project as any).name = (project as any).title || (project as any).name;
+    }
+    res.json(maskEntity({ ...item, project }, role));
+  });
+
+
+  router.put("/pos/:id", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve") && !hasPermission(role, "procurement", "create")) {
+      return res.status(403).json({ error: "Access denied: Role cannot update purchase orders." });
+    }
+    
+    const validation = PurchaseOrderUpdateSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({ error: "Invalid fields", details: validation.error.issues });
+    }
+
+    try {
+      const current = await prisma.purchaseOrder.findUnique({ where: { id: req.params.id } });
+      if (!current) return res.status(404).json({ error: "Not found" });
+      
+      if (validation.data.status && !checkTransition("PurchaseOrder", current.status, validation.data.status)) {
+        return res.status(400).json({ error: "Invalid status transition" });
+      }
+
+      const po = await prisma.purchaseOrder.update({
+        where: { id: req.params.id },
+        data: validation.data
+      });
+      await logAudit(
+        "UPDATE",
+        "PurchaseOrder",
+        po.id,
+        `Updated Purchase Order ${po.code} status to ${po.status}`,
+        role
+      );
+      res.json(maskEntity(po, role));
+    } catch (e) {
+      if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
+      res.status(500).json({ error: "Failed to update Purchase Order" });
+    }
+  });
+
+  // --- GRN (Goods Receipt Note) Endpoint ---
+
+  router.post("/pos/:id/grn", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit")) {
+      return res.status(403).json({ error: "Access denied: Role cannot record goods receipts." });
+    }
+    try {
+      const poId = req.params.id;
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: poId },
+        include: { items: true }
+      });
+      if (!po) return res.status(404).json({ error: "Purchase Order not found" });
+
+      const year = new Date().getFullYear();
+      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const generatedCode = `GRN-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+      const code = req.body.code || generatedCode;
+      
+      const { receivedBy, itemReceipts, items, receivedQty, deliveryNote, notes } = req.body;
+      
+      const grn = await prisma.grn.create({
+        data: {
+          code,
+          poId,
+          receivedBy: receivedBy || (req as any).user?.name || "Storekeeper",
+          receivedDate: new Date()
+        }
+      });
+
+      let currentGrnValue = 0;
+
+      // Handle direct receivedQty shorthand (single or primary line item)
+      let receipts = items;
+      if (!receipts && !itemReceipts && receivedQty !== undefined && po.items.length > 0) {
+        receipts = [{ itemId: po.items[0].id, receivedQuantity: receivedQty }];
+      }
+
+      if (Array.isArray(receipts)) {
+        for (const it of receipts) {
+          const targetId = it.itemId || it.id || (po.items[0] && po.items[0].id);
+          const recQty = parseFloat(it.receivedQuantity || 0);
+          if (targetId && recQty > 0) {
+            const item = po.items.find((pi: any) => pi.id === targetId);
+            if (item) {
+              const newRecQty = item.receivedQuantity + recQty;
+              currentGrnValue += recQty * Number(item.unitPrice || 0);
+              await prisma.poItem.update({
+                where: { id: targetId },
+                data: { receivedQuantity: newRecQty }
+              });
+
+              try {
+                let mat = await prisma.material.findFirst({
+                  where: {
+                    OR: [
+                      { name: item.description },
+                      { name: { contains: "Type V" } },
+                      { code: { contains: item.description } }
+                    ]
+                  }
+                });
+
+                if (!mat) {
+                  // Create stock material if not yet existing
+                  const matCount = await prisma.material.count();
+                  mat = await prisma.material.create({
+                    data: {
+                      code: `MAT-${year}-${String(matCount + 1).padStart(4, "0")}`,
+                      name: item.description,
+                      description: `${item.description} - Auto Intake`,
+                      quantity: 0,
+                      minStock: 50,
+                      unitCost: Number(item.unitPrice || 0),
+                      unit: "BAGS",
+                      status: "ACTIVE"
+                    }
+                  });
+                }
+
+                await prisma.material.update({
+                  where: { id: mat.id },
+                  data: { quantity: { increment: recQty } }
+                });
+
+                await prisma.materialMovement.create({
+                  data: {
+                    code: `MM-GRN-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+                    materialId: mat.id,
+                    type: "RECEIVE",
+                    quantity: recQty,
+                    reference: grn.code,
+                    notes: `Goods receipt note from PO ${po.code}${deliveryNote ? ` (DN: ${deliveryNote})` : ""}`,
+                    createdBy: receivedBy || role || "Storekeeper"
+                  }
+                });
+              } catch (matErr) {
+                console.warn("[Material] Auto-intake failed for GRN item:", matErr);
+              }
+            }
+          }
+        }
+      } else if (itemReceipts && typeof itemReceipts === "object") {
+        for (const [itemId, qty] of Object.entries(itemReceipts)) {
+          const item = po.items.find((it: any) => it.id === itemId);
+          const recQty = parseFloat(qty as string) || 0;
+          if (item && recQty > 0) {
+            const newRecQty = item.receivedQuantity + recQty;
+            currentGrnValue += recQty * Number(item.unitPrice || 0);
+            await prisma.poItem.update({
+              where: { id: itemId },
+              data: { receivedQuantity: newRecQty }
+            });
+
+            try {
+              let mat = await prisma.material.findFirst({
+                where: {
+                  OR: [
+                    { name: { contains: item.description } },
+                    { code: { contains: item.description } }
+                  ]
+                }
+              });
+
+              if (!mat) {
+                const matCount = await prisma.material.count();
+                mat = await prisma.material.create({
+                  data: {
+                    code: `MAT-${year}-${String(matCount + 1).padStart(4, "0")}`,
+                    name: item.description,
+                    description: `${item.description} - Auto Intake`,
+                    quantity: 0,
+                    minStock: 50,
+                    unitCost: Number(item.unitPrice || 0),
+                    unit: "BAGS",
+                    status: "ACTIVE"
+                  }
+                });
+              }
+
+              await prisma.material.update({
+                where: { id: mat.id },
+                data: { quantity: { increment: recQty } }
+              });
+
+              await prisma.materialMovement.create({
+                data: {
+                  code: `MM-GRN-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+                  materialId: mat.id,
+                  type: "RECEIVE",
+                  quantity: recQty,
+                  reference: grn.code,
+                  notes: `Goods receipt note from PO ${po.code}${deliveryNote ? ` (DN: ${deliveryNote})` : ""}`,
+                  createdBy: receivedBy || role || "Storekeeper"
+                }
+              });
+            } catch (matErr) {
+              console.warn("[Material] Auto-intake failed for GRN item:", matErr);
+            }
+          }
+        }
+      }
+
+      const updatedPo = await prisma.purchaseOrder.findUnique({
+        where: { id: poId },
+        include: { items: true }
+      });
+      
+      let allFullyReceived = true;
+      let zeroReceived = true;
+      if (updatedPo && updatedPo.items) {
+        for (const item of updatedPo.items) {
+          if (item.receivedQuantity < item.quantity) {
+            allFullyReceived = false;
+          }
+          if (item.receivedQuantity > 0) {
+            zeroReceived = false;
+          }
+        }
+      }
+
+      let nextStatus = "ORDERED";
+      if (allFullyReceived) nextStatus = "DELIVERED";
+      else if (!zeroReceived) nextStatus = "PARTIALLY_RECEIVED";
+
+      await prisma.purchaseOrder.update({
+        where: { id: poId },
+        data: { status: nextStatus }
+      });
+
+      await logAudit(
+        "CREATE",
+        "Grn",
+        grn.id,
+        `Logged Goods Receipt Note ${grn.code} for Purchase Order ${po.code}`,
+        role
+      );
+
+      // Automated SOCPA GL Journal Posting: Dr 1300 (Inventory), Cr 2020 (GRN Accrual / Unbilled AP)
+      let journalEntry = null;
+      try {
+        journalEntry = await AccountingAutomationService.postGrnAccepted({
+          grnId: grn.id,
+          performedByRole: role,
+          totalReceivedValue: currentGrnValue > 0 ? currentGrnValue : undefined,
+          debitAccountCode: "1300",
+          creditAccountCode: "2020",
+        });
+      } catch (glErr) {
+        console.warn("[AccountingAutomation] Failed to post GL for GRN:", glErr);
+      }
+
+      res.status(201).json(maskEntity({ ...grn, journalEntry, poStatus: nextStatus }, role));
+    } catch (e: any) {
+      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      res.status(500).json({ error: "Failed to log GRN and receive materials", details: e.message });
+    }
+  });
+
+  // --- 3-Way Matching & Vendor Invoice Approval Endpoints ---
+  // Routed through unified ThreeWayMatchingService.processAndPostVendorBill
+
+  // Verify 3-Way Match Check Endpoint (Dry-run)
+  router.post("/pos/:id/verify-3way-match", async (req, res) => {
+    try {
+      const role = (req as any).user?.role as string;
+      if (!hasPermission(role, "procurement", "view")) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: req.params.id },
+        include: { items: true, grns: true }
+      });
+      if (!po) return res.status(404).json({ error: "Purchase Order not found" });
+      if (!po.items || po.items.length === 0) {
+        return res.json({
+          passed: false,
+          code: "NO_PO_ITEMS",
+          error: "Purchase Order has no line items to match against."
+        });
+      }
+
+      const priorApprovedBills = await prisma.vendorBill.findMany({
+        where: { poId: po.id, status: "APPROVED" },
+        include: { billItems: true }
+      });
+      const historicalBilledItems: { poItemId: string; quantityBilled: number }[] = [];
+      for (const pb of priorApprovedBills) {
+        for (const bit of pb.billItems) {
+          historicalBilledItems.push({
+            poItemId: bit.poItemId,
+            quantityBilled: Number(bit.quantityBilled)
+          });
+        }
+      }
+
+      const rawItems = Array.isArray(req.body.items) && req.body.items.length > 0
+        ? req.body.items.map((it: any) => {
+            const matchedPoItem = po.items.find(
+              (pi: any) =>
+                (it.poItemId && pi.id === it.poItemId) ||
+                (it.description && pi.description?.toLowerCase().trim() === it.description.toLowerCase().trim())
+            ) || (req.body.items.length === 1 && po.items.length === 1 ? po.items[0] : null);
+            return {
+              poItemId: it.poItemId || matchedPoItem?.id || "UNKNOWN_PO_ITEM",
+              quantityBilled: it.quantityBilled !== undefined ? Number(it.quantityBilled) : Number(it.quantity),
+              unitPrice: Number(it.unitPrice),
+              description: it.description || matchedPoItem?.description,
+            };
+          })
+        : po.items.map((pi: any) => ({
+            poItemId: pi.id,
+            quantityBilled: Number(pi.quantity),
+            unitPrice: Number(pi.unitPrice),
+            description: pi.description,
+          }));
+
+      const evalResult = ThreeWayMatchingService.evaluateMatch({
+        poItems: po.items,
+        billItems: rawItems,
+        historicalBilledItems
+      });
+
+      if (!evalResult.isMatched) {
+        return res.json({
+          passed: false,
+          code: "MATCHING_TOLERANCE_EXCEEDED",
+          error: `3-Way Matching failed: ${evalResult.discrepancies.map(d => d.message).join("; ")}`,
+          discrepancies: evalResult.discrepancies
+        });
+      }
+
+      res.json({ passed: true, summary: evalResult.summary });
+    } catch (e: any) {
+      res.status(500).json({ error: "Failed to evaluate 3-way match", message: e.message });
+    }
+  });
+
+  // Approve Vendor Invoice via unified 3-Way Matching & GL Posting (by PO ID)
+  router.post(["/pos/:id/vendor-invoices/approve", "/pos/:id/approve-vendor-invoice"], async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve")) {
+        return res.status(403).json({ error: "Access denied: Role cannot approve vendor invoices." });
+      }
+
+      const invoiceNumber = req.body.invoiceNumber || req.body.vendorBillNo || `VINV-${Date.now().toString().slice(-6)}`;
+      const simulateGlFailure =
+        req.headers["x-simulate-gl-failure"] === "true" || req.body?.simulateGlFailure === true;
+
+      const { vendorBill, matchResult, journalEntry } =
+        await ThreeWayMatchingService.processAndPostVendorBill({
+          poId: req.params.id,
+          vendorBillNo: invoiceNumber,
+          supplierName: req.body.supplierName,
+          billItems: req.body.items || req.body.billItems,
+          user,
+          role,
+          requireStrictApproval: true,
+          simulateGlFailure,
+        });
+
+      res.json({
+        success: true,
+        matched: true,
+        poId: vendorBill.poId,
+        poCode: vendorBill.po?.code,
+        invoiceNumber,
+        vendorBill: maskEntity(vendorBill, role),
+        journalEntry: journalEntry ? maskEntity(journalEntry, role) : null,
+        matchResult,
+        message: "Vendor invoice verified and approved successfully under 3-way matching rules (0% price tolerance, 5% quantity tolerance)."
+      });
+    } catch (e: any) {
+      if (e.statusCode === 404) {
+        return res.status(404).json({ error: e.message });
+      }
+      if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
+        return res.status(409).json({
+          error: e.message,
+          code: "DUPLICATE_VENDOR_BILL",
+          existingBillId: e.existingBillId,
+        });
+      }
+      if (e.statusCode === 400 || e.code === "MATCHING_TOLERANCE_EXCEEDED" || e.code === "INVALID_BILL_ITEM" || e.code === "NO_PO_ITEMS") {
+        return res.status(400).json({
+          error: e.message,
+          code: e.code || "MATCHING_TOLERANCE_EXCEEDED",
+          discrepancies: e.discrepancies || [],
+        });
+      }
+      res.status(500).json({ error: "Failed to approve vendor invoice", message: e.message, code: e.code });
+    }
+  });
+
+  // Approve Vendor Invoice via unified 3-Way Matching & GL Posting (Root Endpoint)
+  router.post("/vendor-invoices/approve", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve")) {
+        return res.status(403).json({ error: "Access denied: Role cannot approve vendor invoices." });
+      }
+
+      const { poId, invoiceNumber, vendorBillNo, items, billItems, supplierName } = req.body;
+      if (!poId) {
+        return res.status(400).json({ error: "poId is required to perform 3-way matching." });
+      }
+
+      const invNum = invoiceNumber || vendorBillNo || `VINV-${Date.now().toString().slice(-6)}`;
+      const simulateGlFailure =
+        req.headers["x-simulate-gl-failure"] === "true" || req.body?.simulateGlFailure === true;
+
+      const { vendorBill, matchResult, journalEntry } =
+        await ThreeWayMatchingService.processAndPostVendorBill({
+          poId,
+          vendorBillNo: invNum,
+          supplierName,
+          billItems: items || billItems,
+          user,
+          role,
+          requireStrictApproval: true,
+          simulateGlFailure,
+        });
+
+      res.json({
+        success: true,
+        matched: true,
+        poId: vendorBill.poId,
+        poCode: vendorBill.po?.code,
+        invoiceNumber: invNum,
+        vendorBill: maskEntity(vendorBill, role),
+        journalEntry: journalEntry ? maskEntity(journalEntry, role) : null,
+        matchResult,
+        message: "Vendor invoice verified and approved successfully under 3-way matching rules (0% price tolerance, 5% quantity tolerance)."
+      });
+    } catch (e: any) {
+      if (e.statusCode === 404) {
+        return res.status(404).json({ error: e.message });
+      }
+      if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
+        return res.status(409).json({
+          error: e.message,
+          code: "DUPLICATE_VENDOR_BILL",
+          existingBillId: e.existingBillId,
+        });
+      }
+      if (e.statusCode === 400 || e.code === "MATCHING_TOLERANCE_EXCEEDED" || e.code === "INVALID_BILL_ITEM" || e.code === "NO_PO_ITEMS") {
+        return res.status(400).json({
+          error: e.message,
+          code: e.code || "MATCHING_TOLERANCE_EXCEEDED",
+          discrepancies: e.discrepancies || [],
+        });
+      }
+      res.status(500).json({ error: "Failed to approve vendor invoice", message: e.message, code: e.code });
+    }
+  });
+
+export default router;

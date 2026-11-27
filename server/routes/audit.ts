@@ -1,0 +1,130 @@
+import express from "express";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+
+const router = express.Router();
+
+const ENTITY_MODULE_MAP: Record<string, string> = {
+  Client: "crm",
+  Contact: "crm",
+  Rfq: "rfqs",
+  Proposal: "proposals",
+  Contract: "contracts",
+  Project: "projects",
+  Milestone: "projects",
+  Stage: "projects",
+  Amendment: "projects",
+  ProjectAmendment: "projects",
+  InvoiceRequest: "projects",
+  ProjectCost: "projects",
+  ProjectDocument: "projects",
+  Worker: "manpower",
+  Timesheet: "manpower",
+  GroupTimesheet: "manpower",
+  ManpowerRequirement: "manpower",
+  WorkerAssignment: "manpower",
+  Payslip: "payroll",
+  PayrollBatch: "payroll",
+  PayrollReadyRecord: "payroll",
+  WorkerAdvance: "payroll",
+  WorkerDeduction: "payroll",
+  Equipment: "fleet",
+  EquipmentUsage: "fleet",
+  EquipmentAssignment: "fleet",
+  PurchaseOrder: "procurement",
+  PoItem: "procurement",
+  Grn: "procurement",
+  VendorBill: "procurement",
+  VendorInvoice: "procurement",
+  SiteMaterialRequisition: "procurement",
+  Supplier: "procurement",
+  Material: "materials",
+  MaterialMovement: "materials",
+  FinanceInvoice: "finance",
+  Payment: "finance",
+  InvoiceReadyRecord: "finance",
+  JournalEntry: "finance",
+  Account: "finance",
+  Document: "documents",
+  Report: "reports",
+  User: "admin",
+  SystemSettings: "admin",
+};
+
+export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
+  const isAdmin = hasPermission(role, "admin", "view");
+  const maskFinance = shouldMask(role, "finance_totals");
+  const maskPayroll = shouldMask(role, "payroll_salaries");
+  const maskProcurement = shouldMask(role, "procurement_costs");
+
+  const redactMonetary = (text: string | null | undefined): string => {
+    if (!text) return "";
+    return text
+      .replace(/(?:SAR|SR|\$)\s*-?[\d,]+(?:\.\d+)?/gi, "Restricted")
+      .replace(/(?:Value|Amount|Cost|Salary|Net|Gross|VAT|Price|Total|Balance|Debit|Credit):\s*-?[\d,]+(?:\.\d+)?/gi, (m) => {
+        const label = m.split(":")[0];
+        return `${label}: Restricted`;
+      });
+  };
+
+  return logs
+    .filter((log) => {
+      if (isAdmin) return true;
+      const mod = ENTITY_MODULE_MAP[log.entity];
+      if (!mod) return false;
+      return hasPermission(role, mod, "view");
+    })
+    .map((log) => {
+      const mod = ENTITY_MODULE_MAP[log.entity] || "";
+      const needsRedaction =
+        (maskFinance && ["finance", "proposals", "contracts", "projects", "crm"].includes(mod)) ||
+        (maskPayroll && ["payroll", "manpower"].includes(mod)) ||
+        (maskProcurement && ["procurement", "materials", "fleet", "projects"].includes(mod));
+
+      if (!needsRedaction) return log;
+      return {
+        ...log,
+        details: redactMonetary(log.details),
+      };
+    });
+}
+
+router.get("/", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (
+    !hasPermission(role, "admin", "view") &&
+    !hasPermission(role, "manpower", "view") &&
+    !hasPermission(role, "projects", "view") &&
+    !hasPermission(role, "finance", "view") &&
+    !hasPermission(role, "payroll", "view") &&
+    !hasPermission(role, "procurement", "view") &&
+    !hasPermission(role, "crm", "view") &&
+    !hasPermission(role, "contracts", "view") &&
+    !hasPermission(role, "proposals", "view") &&
+    !hasPermission(role, "rfqs", "view") &&
+    !hasPermission(role, "reports", "view")
+  ) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  const { entity, entityId, search } = req.query;
+  const where: any = {};
+  if (entity) where.entity = String(entity);
+  if (entityId) where.entityId = String(entityId);
+  if (search) {
+    where.OR = [
+      { details: { contains: String(search) } },
+      { action: { contains: String(search) } },
+      { entity: { contains: String(search) } },
+      { code: { contains: String(search) } },
+    ];
+  }
+  const logs = await prisma.auditLog.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  res.json(sanitizeAuditLogsForRole(logs, role));
+});
+
+export default router;

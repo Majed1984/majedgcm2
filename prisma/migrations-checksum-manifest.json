@@ -1,0 +1,79 @@
+{
+  "manifestVersion": 1,
+  "description": "Authoritative SHA-256 checksum manifest for GCM Smart ERP3 PostgreSQL migrations M1-M10 and approved historical Revision 8 M7 reference.",
+  "migrations": [
+    {
+      "id": "M1",
+      "name": "20260811000000_init_postgres",
+      "sha256": "27e046cf03d98cb19f5063f270f619bbc1807508b4e5c5b770747f75150a8883"
+    },
+    {
+      "id": "M2",
+      "name": "20261021000000_add_stage_cost_line_item",
+      "sha256": "682e49d105d47cbf821eec50de94449b93599ded120dc66cbe2244ad066d0bc3"
+    },
+    {
+      "id": "M3",
+      "name": "20261101000000_smr_vendor_bill_ipc_backfill",
+      "sha256": "70a5751bf79f5c1cbb34f480ebf7702feb6bae52ec927645395327131f860f3f"
+    },
+    {
+      "id": "M4",
+      "name": "20261101010000_automated_data_repair_and_reconciliation",
+      "sha256": "e709b91cc7e739acf2eb9587f625397dd3c81146483caeae01c9ddb93a0ddc1f"
+    },
+    {
+      "id": "M5",
+      "name": "20261108000000_unify_ready_record_columns",
+      "sha256": "b20e70cc8c63ed2211b21b980ab8b95c8550691511494afdf1d380518d6fee2c"
+    },
+    {
+      "id": "M6",
+      "name": "20261109000000_durable_idempotency_issuance_settings",
+      "sha256": "4461135303f3574eca0d6cf274df068a099e6e1ff68fc78b08d1f03da764ef31"
+    },
+    {
+      "id": "M7",
+      "name": "20261110000000_schema_parity_and_accounting_reconciliation",
+      "sha256": "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
+    },
+    {
+      "id": "M8",
+      "name": "20261111000000_safe_journal_discrepancy_forward_fix",
+      "sha256": "4a5367f80162b95162f1e4d27cff8a5b40b898beddaed9b6b74a398da7c5c4c4"
+    },
+    {
+      "id": "M9",
+      "name": "20261112000000_consumed_download_token_forward_fix",
+      "sha256": "02b7678037e45e300d4dbc7cb2072679c588a2b4abe091e21d3c21c6f7e017d7"
+    },
+    {
+      "id": "M10",
+      "name": "20261113000000_enforce_consumed_download_token_uniqueness",
+      "sha256": "0bb16804e327a757926754f747b6ba253d4df34655d6a01e8c1c164097667d6c"
+    },
+    {
+      "id": "M11",
+      "name": "20261114000000_payroll_batch_source_provenance",
+      "sha256": "228590b699ec9f185264dda6df59f9177f2ed83ebafc931733f08cd0b7370afd"
+    }
+  ],
+  "historicalMigrationCompatibility": {
+    "migrationName": "20261110000000_schema_parity_and_accounting_reconciliation",
+    "authenticRevision8Sha256": "f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637",
+    "currentRepositorySha256": "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80",
+    "prerequisiteMigrations": [
+      "20260811000000_init_postgres",
+      "20261021000000_add_stage_cost_line_item",
+      "20261101000000_smr_vendor_bill_ipc_backfill",
+      "20261101010000_automated_data_repair_and_reconciliation",
+      "20261108000000_unify_ready_record_columns",
+      "20261109000000_durable_idempotency_issuance_settings"
+    ],
+    "requiredForwardMigrations": [
+      "20261111000000_safe_journal_discrepancy_forward_fix",
+      "20261112000000_consumed_download_token_forward_fix",
+      "20261113000000_enforce_consumed_download_token_uniqueness"
+    ]
+  }
+}

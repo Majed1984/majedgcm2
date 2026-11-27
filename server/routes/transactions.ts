@@ -1,0 +1,1261 @@
+import express from "express";
+import {
+  prisma,
+  hasPermission,
+  maskEntity,
+  generateCode,
+  logAudit,
+  roundHalala,
+  getSystemSettings,
+  sendNotification,
+  validateApprover
+} from "../utils";
+
+const router = express.Router();
+
+async function enrichTransactionsList(transactions: any[]) {
+  if (!transactions || transactions.length === 0) return [];
+
+  const rfqIds = Array.from(
+    new Set(transactions.map((t) => t.rfqId).filter((id): id is string => Boolean(id)))
+  );
+  const proposalIds = Array.from(
+    new Set(transactions.map((t) => t.proposalId).filter((id): id is string => Boolean(id)))
+  );
+
+  const [rfqs, proposals] = await Promise.all([
+    rfqIds.length > 0
+      ? prisma.rfq.findMany({
+          where: { id: { in: rfqIds } },
+          select: { id: true, code: true, title: true, status: true }
+        })
+      : Promise.resolve([]),
+    proposalIds.length > 0
+      ? prisma.proposal.findMany({
+          where: { id: { in: proposalIds } },
+          select: { id: true, code: true, title: true, status: true, value: true }
+        })
+      : Promise.resolve([])
+  ]);
+
+  const rfqMap = new Map(rfqs.map((r) => [r.id, r]));
+  const proposalMap = new Map(proposals.map((p) => [p.id, p]));
+
+  return transactions.map((tx) => {
+    const lineItems = Array.isArray(tx.lineItems) ? tx.lineItems : [];
+    const sumCost = roundHalala(
+      lineItems.reduce((acc: number, li: any) => acc + (Number(li.totalCostExVat) || 0), 0)
+    );
+    const sumSell = roundHalala(
+      lineItems.reduce((acc: number, li: any) => acc + (Number(li.totalSellingExVat) || 0), 0)
+    );
+    const sumVat = roundHalala(
+      lineItems.reduce((acc: number, li: any) => acc + (Number(li.vatAmount) || 0), 0)
+    );
+
+    const totalCostExVat = roundHalala(tx.financialSummary?.totalCostExVat ?? sumCost);
+    const totalSellingExVat = roundHalala(tx.financialSummary?.totalRevenueExVat ?? sumSell);
+    const totalVatAmount = roundHalala(
+      tx.financialSummary?.clientVatAmount ?? (sumVat > 0 ? sumVat : totalSellingExVat * 0.15)
+    );
+    const grandTotalInclVat = roundHalala(
+      tx.financialSummary?.clientGrandTotalIncVat ?? totalSellingExVat + totalVatAmount
+    );
+
+    return {
+      ...tx,
+      totalCostExVat,
+      totalSellingExVat,
+      totalVatAmount,
+      grandTotalInclVat,
+      rfq: tx.rfqId ? rfqMap.get(tx.rfqId) || null : null,
+      proposal: tx.proposalId ? proposalMap.get(tx.proposalId) || null : null
+    };
+  });
+}
+
+async function getEnrichedTransactionById(id: string) {
+  const transaction = await prisma.transactionHeader.findUnique({
+    where: { id },
+    include: {
+      parties: { orderBy: { createdAt: "asc" } },
+      lineItems: { orderBy: { itemNumber: "asc" } },
+      financialSummary: true,
+      terms: true,
+      responsibilities: { orderBy: { createdAt: "asc" } },
+      versions: { orderBy: { revisionNumber: "desc" } },
+      client: true
+    }
+  });
+  if (!transaction) return null;
+
+  const [enriched] = await enrichTransactionsList([transaction]);
+  return enriched;
+}
+
+export async function updateTransactionFinancialSummary(transactionId: string) {
+  const lineItems = await prisma.transactionLineItem.findMany({
+    where: { transactionId },
+    orderBy: { itemNumber: "asc" }
+  });
+
+  const transaction = await prisma.transactionHeader.findUnique({
+    where: { id: transactionId }
+  });
+
+  if (!transaction) return;
+
+  const totalCostExVat = roundHalala(
+    lineItems.reduce((sum, item) => sum + (Number(item.totalCostExVat) || 0), 0)
+  );
+  const totalRevenueExVat = roundHalala(
+    lineItems.reduce((sum, item) => sum + (Number(item.totalSellingExVat) || 0), 0)
+  );
+  const netProfitExVat = roundHalala(totalRevenueExVat - totalCostExVat);
+
+  const markupPercentage =
+    totalCostExVat > 0 ? roundHalala((netProfitExVat / totalCostExVat) * 100) : 0;
+  const grossMarginPercentage =
+    totalRevenueExVat > 0 ? roundHalala((netProfitExVat / totalRevenueExVat) * 100) : 0;
+
+  const clientVatAmount = roundHalala(
+    lineItems.reduce((sum, item) => sum + (Number(item.vatAmount) || 0), 0)
+  );
+  const clientGrandTotalIncVat = roundHalala(totalRevenueExVat + clientVatAmount);
+
+  const vatRatePercentage = lineItems.length > 0 ? lineItems[0].vatRatePercentage : 15;
+
+  await prisma.transactionFinancialSummary.upsert({
+    where: { transactionId },
+    update: {
+      totalCostExVat,
+      totalRevenueExVat,
+      netProfitExVat,
+      markupPercentage,
+      grossMarginPercentage,
+      clientVatAmount,
+      clientGrandTotalIncVat,
+      vatRatePercentage
+    },
+    create: {
+      transactionId,
+      currency: transaction.currency || "SAR",
+      vatRatePercentage,
+      totalCostExVat,
+      totalRevenueExVat,
+      netProfitExVat,
+      markupPercentage,
+      grossMarginPercentage,
+      clientVatAmount,
+      clientGrandTotalIncVat
+    }
+  });
+
+  if (transaction.proposalId) {
+    try {
+      await prisma.proposal.update({
+        where: { id: transaction.proposalId },
+        data: { value: totalRevenueExVat }
+      });
+    } catch (e) {
+      console.warn(`Failed to sync proposal value for ${transaction.proposalId}`, e);
+    }
+  }
+}
+
+router.get("/", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "transactions", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    const transactions = await prisma.transactionHeader.findMany({
+      include: {
+        client: true,
+        lineItems: { orderBy: { itemNumber: "asc" } },
+        financialSummary: true,
+        terms: true,
+        versions: { orderBy: { revisionNumber: "desc" } }
+      },
+      orderBy: { createdAt: "desc" }
+    });
+    const enriched = await enrichTransactionsList(transactions);
+    res.json(maskEntity(enriched, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to fetch transactions" });
+  }
+});
+
+router.get("/:id", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "transactions", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    const transaction = await getEnrichedTransactionById(req.params.id);
+    if (!transaction) return res.status(404).json({ error: "Not found" });
+    res.json(maskEntity(transaction, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to fetch transaction" });
+  }
+});
+
+router.post("/", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "create")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const {
+    clientId,
+    subject,
+    transactionType,
+    currency,
+    rfqId,
+    proposalId,
+    projectId,
+    quoteValidityDays,
+    paymentTerms,
+    deliveryWindowMinDays,
+    deliveryWindowMaxDays,
+    subVendorDeliveryType,
+    cancellationPolicy,
+    notes
+  } = req.body;
+
+  if (!clientId || !subject || !String(subject).trim()) {
+    return res.status(400).json({ error: "clientId and subject are required" });
+  }
+
+  try {
+    const year = new Date().getFullYear();
+    const count = await prisma.transactionHeader.count();
+    const randomSuffix = Math.floor(100 + Math.random() * 900);
+    let code = `TRN-${year}-${String(count + 1).padStart(4, "0")}`;
+    const existingCode = await prisma.transactionHeader.findUnique({ where: { code } });
+    if (existingCode) {
+      code = `TRN-${year}-${String(count + 1).padStart(4, "0")}-${randomSuffix}`;
+    }
+
+    const clientRecord = await prisma.client.findUnique({ where: { id: clientId } });
+    if (!clientRecord) {
+      return res.status(404).json({ error: "Client not found" });
+    }
+
+    const sysSettings = await getSystemSettings();
+    const createdByStr = user?.email || user?.name || role || "SYSTEM";
+
+    const newTransaction = await prisma.transactionHeader.create({
+      data: {
+        clientId,
+        rfqId: rfqId || null,
+        proposalId: proposalId || null,
+        projectId: projectId || null,
+        subject: String(subject).trim(),
+        transactionType: transactionType || "Proposal",
+        currency: currency || "SAR",
+        code,
+        status: "Draft",
+        revisionCount: 0,
+        createdBy: createdByStr,
+        financialSummary: {
+          create: {
+            currency: currency || "SAR",
+            vatRatePercentage: 15,
+            totalCostExVat: 0,
+            totalRevenueExVat: 0,
+            netProfitExVat: 0,
+            markupPercentage: 0,
+            grossMarginPercentage: 0,
+            clientVatAmount: 0,
+            clientGrandTotalIncVat: 0
+          }
+        },
+        terms: {
+          create: {
+            quoteValidityDays: Number(quoteValidityDays) || 30,
+            paymentTerms:
+              paymentTerms || "30% Advance Mobilization, 70% Progress IPC within 30 Days of Invoice",
+            deliveryWindowMinDays: Number(deliveryWindowMinDays) || 7,
+            deliveryWindowMaxDays: Number(deliveryWindowMaxDays) || 14,
+            subVendorDeliveryType: subVendorDeliveryType || "DIRECT_TO_SITE",
+            clientFacingDeliveryMinDays: Number(deliveryWindowMinDays) || 7,
+            clientFacingDeliveryMaxDays: Number(deliveryWindowMaxDays) || 14,
+            cancellationPolicy:
+              cancellationPolicy ||
+              "15% restocking & demobilization fee if cancelled after equipment/crew dispatch.",
+            notes:
+              notes ||
+              "All rates are exclusive of 15% ZATCA VAT unless explicitly stated. Subject to standard GCM terms."
+          }
+        },
+        parties: {
+          create: [
+            {
+              partyType: "CLIENT",
+              name: clientRecord.name,
+              contactName: (clientRecord as any).contactPerson || "Commercial Procurement Representative",
+              email: clientRecord.email || null,
+              phone: clientRecord.phone || null,
+              crNumber: clientRecord.crNumber || null,
+              vatNumber: clientRecord.vatNumber || null,
+              address: clientRecord.street
+                ? `${clientRecord.street}, ${clientRecord.city || "Riyadh"}`
+                : clientRecord.city || "Riyadh, Kingdom of Saudi Arabia"
+            },
+            {
+              partyType: "SELLER",
+              name: sysSettings.companyName || "Gulf Contracting & Manpower Co.",
+              contactName: user?.name || "Commercial Estimating Desk",
+              email: user?.email || "commercial@gcm.com.sa",
+              phone: "+966 11 400 0000",
+              crNumber: sysSettings.crNumber || "1010123456",
+              vatNumber: sysSettings.vatNumber || "300000000000003",
+              address: `${sysSettings.street || "King Fahd Road"}, ${sysSettings.city || "Riyadh"}`
+            }
+          ]
+        },
+        responsibilities: {
+          create: [
+            {
+              responsibilityText:
+                "Provide unrestricted site access, security gate passes, and work permits prior to mobilization.",
+              isRequired: true
+            },
+            {
+              responsibilityText:
+                "Provide level, compacted ground and crane outrigger pad bearing capacity at lifting zone.",
+              isRequired: true
+            }
+          ]
+        },
+        versions: {
+          create: [
+            {
+              versionCode: `${code}-REV0`,
+              revisionNumber: 0,
+              status: "Draft",
+              isLocked: false,
+              createdBy: createdByStr
+            }
+          ]
+        }
+      }
+    });
+
+    await logAudit(
+      "create",
+      "TransactionHeader",
+      newTransaction.id,
+      `Created Commercial Quotation ${code} (${newTransaction.subject})`,
+      user || role
+    );
+
+    const enriched = await getEnrichedTransactionById(newTransaction.id);
+    res.status(201).json(maskEntity(enriched || newTransaction, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to create transaction" });
+  }
+});
+
+router.put("/:id", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    const existing = await prisma.transactionHeader.findUnique({
+      where: { id: req.params.id }
+    });
+    if (!existing) return res.status(404).json({ error: "Quotation not found" });
+
+    const { subject, transactionType, clientId, rfqId, proposalId, projectId, currency } = req.body;
+    const updateData: any = {};
+    if (subject !== undefined) updateData.subject = String(subject).trim();
+    if (transactionType !== undefined) updateData.transactionType = String(transactionType);
+    if (clientId !== undefined) updateData.clientId = clientId;
+    if (rfqId !== undefined) updateData.rfqId = rfqId || null;
+    if (proposalId !== undefined) updateData.proposalId = proposalId || null;
+    if (projectId !== undefined) updateData.projectId = projectId || null;
+    if (currency !== undefined) updateData.currency = currency;
+
+    await prisma.transactionHeader.update({
+      where: { id: req.params.id },
+      data: updateData
+    });
+
+    if (proposalId) {
+      await updateTransactionFinancialSummary(req.params.id);
+    }
+
+    await logAudit(
+      "edit",
+      "TransactionHeader",
+      req.params.id,
+      `Updated quotation header for ${existing.code}`,
+      user || role
+    );
+
+    const enriched = await getEnrichedTransactionById(req.params.id);
+    res.json(maskEntity(enriched, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to update quotation header" });
+  }
+});
+
+router.post("/:id/line-items", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const {
+    description,
+    quantity,
+    unit,
+    costPricePerUnitExVat,
+    sellingPricePerUnitExVat,
+    vatRatePercentage,
+    itemNumber
+  } = req.body;
+  const transactionId = req.params.id;
+
+  if (!description || !String(description).trim()) {
+    return res.status(400).json({ error: "Line item description is required" });
+  }
+
+  try {
+    const txHeader = await prisma.transactionHeader.findUnique({
+      where: { id: transactionId },
+      include: { lineItems: true }
+    });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+
+    if (txHeader.status === "Approved" || txHeader.status === "Converted") {
+      return res.status(400).json({
+        error: `Quotation is locked in ${txHeader.status} status. Create a new revision to modify BoQ line items.`
+      });
+    }
+
+    const qty = Math.max(0.01, Number(quantity) || 1);
+    const costPrice = roundHalala(Math.max(0, Number(costPricePerUnitExVat) || 0));
+    const sellingPrice = roundHalala(Math.max(0, Number(sellingPricePerUnitExVat) || 0));
+    const vatRate = vatRatePercentage !== undefined ? Number(vatRatePercentage) : 15;
+
+    const totalCostExVat = roundHalala(qty * costPrice);
+    const totalSellingExVat = roundHalala(qty * sellingPrice);
+    const netProfitExVat = roundHalala(totalSellingExVat - totalCostExVat);
+    const markupPercentage =
+      totalCostExVat > 0 ? roundHalala((netProfitExVat / totalCostExVat) * 100) : 0;
+    const grossMarginPercentage =
+      totalSellingExVat > 0 ? roundHalala((netProfitExVat / totalSellingExVat) * 100) : 0;
+    const vatAmount = roundHalala(totalSellingExVat * (vatRate / 100));
+    const totalIncVat = roundHalala(totalSellingExVat + vatAmount);
+
+    const nextItemNum = Number(itemNumber) || (txHeader.lineItems?.length || 0) + 1;
+
+    const lineItem = await prisma.transactionLineItem.create({
+      data: {
+        transactionId,
+        itemNumber: nextItemNum,
+        description: String(description).trim(),
+        quantity: qty,
+        unit: unit || "PCS",
+        costPricePerUnitExVat: costPrice,
+        sellingPricePerUnitExVat: sellingPrice,
+        totalCostExVat,
+        totalSellingExVat,
+        netProfitExVat,
+        markupPercentage,
+        grossMarginPercentage,
+        vatRatePercentage: vatRate,
+        vatAmount,
+        totalIncVat
+      }
+    });
+
+    await updateTransactionFinancialSummary(transactionId);
+    await logAudit(
+      "add_line_item",
+      "TransactionHeader",
+      transactionId,
+      `Added BoQ line #${nextItemNum}: ${lineItem.description} (SAR ${totalSellingExVat})`,
+      user || role
+    );
+
+    res.status(201).json(maskEntity(lineItem, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to create line item" });
+  }
+});
+
+router.put("/:id/line-items/:lineItemId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const { id: transactionId, lineItemId } = req.params;
+  const {
+    description,
+    quantity,
+    unit,
+    costPricePerUnitExVat,
+    sellingPricePerUnitExVat,
+    vatRatePercentage,
+    itemNumber
+  } = req.body;
+
+  try {
+    const txHeader = await prisma.transactionHeader.findUnique({ where: { id: transactionId } });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+    if (txHeader.status === "Approved" || txHeader.status === "Converted") {
+      return res.status(400).json({
+        error: `Quotation is locked in ${txHeader.status} status. Create a new revision to edit BoQ line items.`
+      });
+    }
+
+    const existingItem = await prisma.transactionLineItem.findUnique({
+      where: { id: lineItemId }
+    });
+    if (!existingItem || existingItem.transactionId !== transactionId) {
+      return res.status(404).json({ error: "Line item not found" });
+    }
+
+    const qty =
+      quantity !== undefined ? Math.max(0.01, Number(quantity) || 1) : existingItem.quantity;
+    const costPrice =
+      costPricePerUnitExVat !== undefined
+        ? roundHalala(Math.max(0, Number(costPricePerUnitExVat) || 0))
+        : existingItem.costPricePerUnitExVat;
+    const sellingPrice =
+      sellingPricePerUnitExVat !== undefined
+        ? roundHalala(Math.max(0, Number(sellingPricePerUnitExVat) || 0))
+        : existingItem.sellingPricePerUnitExVat;
+    const vatRate =
+      vatRatePercentage !== undefined
+        ? Number(vatRatePercentage)
+        : existingItem.vatRatePercentage;
+
+    const totalCostExVat = roundHalala(qty * costPrice);
+    const totalSellingExVat = roundHalala(qty * sellingPrice);
+    const netProfitExVat = roundHalala(totalSellingExVat - totalCostExVat);
+    const markupPercentage =
+      totalCostExVat > 0 ? roundHalala((netProfitExVat / totalCostExVat) * 100) : 0;
+    const grossMarginPercentage =
+      totalSellingExVat > 0 ? roundHalala((netProfitExVat / totalSellingExVat) * 100) : 0;
+    const vatAmount = roundHalala(totalSellingExVat * (vatRate / 100));
+    const totalIncVat = roundHalala(totalSellingExVat + vatAmount);
+
+    const updated = await prisma.transactionLineItem.update({
+      where: { id: lineItemId },
+      data: {
+        itemNumber: itemNumber !== undefined ? Number(itemNumber) : existingItem.itemNumber,
+        description:
+          description !== undefined ? String(description).trim() : existingItem.description,
+        quantity: qty,
+        unit: unit !== undefined ? String(unit) : existingItem.unit,
+        costPricePerUnitExVat: costPrice,
+        sellingPricePerUnitExVat: sellingPrice,
+        totalCostExVat,
+        totalSellingExVat,
+        netProfitExVat,
+        markupPercentage,
+        grossMarginPercentage,
+        vatRatePercentage: vatRate,
+        vatAmount,
+        totalIncVat
+      }
+    });
+
+    await updateTransactionFinancialSummary(transactionId);
+    await logAudit(
+      "edit_line_item",
+      "TransactionHeader",
+      transactionId,
+      `Updated BoQ line item ${updated.description} (SAR ${totalSellingExVat})`,
+      user || role
+    );
+
+    res.json(maskEntity(updated, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to update line item" });
+  }
+});
+
+router.delete("/:id/line-items/:lineItemId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    const txHeader = await prisma.transactionHeader.findUnique({ where: { id: req.params.id } });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+    if (txHeader.status === "Approved" || txHeader.status === "Converted") {
+      return res.status(400).json({
+        error: `Quotation is locked in ${txHeader.status} status. Create a new revision to delete BoQ line items.`
+      });
+    }
+
+    await prisma.transactionLineItem.delete({
+      where: { id: req.params.lineItemId }
+    });
+    await updateTransactionFinancialSummary(req.params.id);
+    await logAudit(
+      "delete_line_item",
+      "TransactionHeader",
+      req.params.id,
+      `Removed BoQ line item ${req.params.lineItemId}`,
+      user || role
+    );
+    res.json({ success: true });
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to delete line item" });
+  }
+});
+
+router.put("/:id/terms", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const transactionId = req.params.id;
+  const {
+    quoteValidityDays,
+    paymentTerms,
+    deliveryWindowMinDays,
+    deliveryWindowMaxDays,
+    subVendorDeliveryType,
+    clientFacingDeliveryMinDays,
+    clientFacingDeliveryMaxDays,
+    cancellationPolicy,
+    notes
+  } = req.body;
+
+  try {
+    const txHeader = await prisma.transactionHeader.findUnique({ where: { id: transactionId } });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+
+    const minDays = Math.max(1, Number(deliveryWindowMinDays) || 7);
+    const maxDays = Math.max(minDays, Number(deliveryWindowMaxDays) || 14);
+    const clientMinDays = Math.max(1, Number(clientFacingDeliveryMinDays ?? minDays) || minDays);
+    const clientMaxDays = Math.max(
+      clientMinDays,
+      Number(clientFacingDeliveryMaxDays ?? maxDays) || maxDays
+    );
+
+    const terms = await prisma.transactionTerms.upsert({
+      where: { transactionId },
+      update: {
+        quoteValidityDays: Math.max(1, Number(quoteValidityDays) || 30),
+        paymentTerms:
+          paymentTerms || "30% Advance Mobilization, 70% Progress IPC within 30 Days of Invoice",
+        deliveryWindowMinDays: minDays,
+        deliveryWindowMaxDays: maxDays,
+        subVendorDeliveryType: subVendorDeliveryType || "DIRECT_TO_SITE",
+        clientFacingDeliveryMinDays: clientMinDays,
+        clientFacingDeliveryMaxDays: clientMaxDays,
+        cancellationPolicy: cancellationPolicy ?? null,
+        notes: notes ?? null
+      },
+      create: {
+        transactionId,
+        quoteValidityDays: Math.max(1, Number(quoteValidityDays) || 30),
+        paymentTerms:
+          paymentTerms || "30% Advance Mobilization, 70% Progress IPC within 30 Days of Invoice",
+        deliveryWindowMinDays: minDays,
+        deliveryWindowMaxDays: maxDays,
+        subVendorDeliveryType: subVendorDeliveryType || "DIRECT_TO_SITE",
+        clientFacingDeliveryMinDays: clientMinDays,
+        clientFacingDeliveryMaxDays: clientMaxDays,
+        cancellationPolicy: cancellationPolicy ?? null,
+        notes: notes ?? null
+      }
+    });
+
+    await logAudit(
+      "update_terms",
+      "TransactionHeader",
+      transactionId,
+      `Updated commercial terms & delivery windows for ${txHeader.code}`,
+      user || role
+    );
+
+    res.json(terms);
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to save commercial terms" });
+  }
+});
+
+router.post("/:id/responsibilities", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const { responsibilityText, isRequired } = req.body;
+  if (!responsibilityText || !String(responsibilityText).trim()) {
+    return res.status(400).json({ error: "Responsibility text is required" });
+  }
+
+  try {
+    const item = await prisma.transactionClientResponsibility.create({
+      data: {
+        transactionId: req.params.id,
+        responsibilityText: String(responsibilityText).trim(),
+        isRequired: isRequired !== undefined ? Boolean(isRequired) : true
+      }
+    });
+
+    await logAudit(
+      "add_responsibility",
+      "TransactionHeader",
+      req.params.id,
+      `Added client responsibility: ${item.responsibilityText}`,
+      user || role
+    );
+
+    res.status(201).json(item);
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to add client responsibility" });
+  }
+});
+
+router.put("/:id/responsibilities/:respId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    const existing = await prisma.transactionClientResponsibility.findUnique({
+      where: { id: req.params.respId }
+    });
+    if (!existing || existing.transactionId !== req.params.id) {
+      return res.status(404).json({ error: "Responsibility not found" });
+    }
+
+    const updated = await prisma.transactionClientResponsibility.update({
+      where: { id: req.params.respId },
+      data: {
+        responsibilityText:
+          req.body.responsibilityText !== undefined
+            ? String(req.body.responsibilityText).trim()
+            : existing.responsibilityText,
+        isRequired:
+          req.body.isRequired !== undefined ? Boolean(req.body.isRequired) : existing.isRequired
+      }
+    });
+
+    res.json(updated);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to update client responsibility" });
+  }
+});
+
+router.delete("/:id/responsibilities/:respId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    await prisma.transactionClientResponsibility.delete({
+      where: { id: req.params.respId }
+    });
+    await logAudit(
+      "delete_responsibility",
+      "TransactionHeader",
+      req.params.id,
+      `Removed client responsibility ${req.params.respId}`,
+      user || role
+    );
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to delete client responsibility" });
+  }
+});
+
+router.post("/:id/parties", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const { partyType, name, contactName, email, phone, crNumber, vatNumber, address } = req.body;
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: "Party name is required" });
+  }
+
+  try {
+    const party = await prisma.transactionParty.create({
+      data: {
+        transactionId: req.params.id,
+        partyType: partyType || "SUB_VENDOR",
+        name: String(name).trim(),
+        contactName: contactName || null,
+        email: email || null,
+        phone: phone || null,
+        crNumber: crNumber || null,
+        vatNumber: vatNumber || null,
+        address: address || null
+      }
+    });
+
+    await logAudit(
+      "add_party",
+      "TransactionHeader",
+      req.params.id,
+      `Added party ${party.name} (${party.partyType})`,
+      user || role
+    );
+
+    res.status(201).json(party);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to add transaction party" });
+  }
+});
+
+router.delete("/:id/parties/:partyId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "transactions", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  try {
+    await prisma.transactionParty.delete({
+      where: { id: req.params.partyId }
+    });
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to delete transaction party" });
+  }
+});
+
+router.post("/:id/workflow", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  const transactionId = req.params.id;
+  const { action, comments } = req.body;
+
+  try {
+    const txHeader = await prisma.transactionHeader.findUnique({
+      where: { id: transactionId },
+      include: {
+        lineItems: true,
+        financialSummary: true,
+        versions: { orderBy: { revisionNumber: "desc" } }
+      }
+    });
+
+    if (!txHeader) {
+      return res.status(404).json({ error: "Quotation not found" });
+    }
+
+    const actorStr = user?.email || user?.name || role || "SYSTEM";
+    const normalizedAction = String(action || "").toUpperCase();
+
+    if (normalizedAction === "SUBMIT") {
+      if (!hasPermission(role, "transactions", "edit")) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
+        return res.status(400).json({
+          error: "Cannot submit quotation for approval without at least one BoQ line item."
+        });
+      }
+
+      await updateTransactionFinancialSummary(transactionId);
+
+      const latestVer = txHeader.versions?.[0];
+      if (latestVer) {
+        await prisma.transactionVersion.update({
+          where: { id: latestVer.id },
+          data: { status: "Pending Approval", isLocked: true }
+        });
+      } else {
+        await prisma.transactionVersion.create({
+          data: {
+            transactionId,
+            versionCode: `${txHeader.code}-REV${txHeader.revisionCount}`,
+            revisionNumber: txHeader.revisionCount,
+            status: "Pending Approval",
+            isLocked: true,
+            createdBy: actorStr
+          }
+        });
+      }
+
+      await prisma.transactionHeader.update({
+        where: { id: transactionId },
+        data: { status: "Pending Approval" }
+      });
+
+      await logAudit(
+        "submit_for_approval",
+        "TransactionHeader",
+        transactionId,
+        `Submitted quotation ${txHeader.code} (Rev ${txHeader.revisionCount}) for commercial approval. ${comments ? `Notes: ${comments}` : ""}`,
+        user || role
+      );
+      await sendNotification(
+        "Sales Manager",
+        "Quotation Pending Approval",
+        `Commercial quote ${txHeader.code} (${txHeader.subject}) is awaiting approval.`
+      );
+    } else if (normalizedAction === "APPROVE") {
+      if (!hasPermission(role, "transactions", "approve")) {
+        return res.status(403).json({ error: "Access denied: approval authority required" });
+      }
+
+      const isExecutiveOverride =
+        role === "Admin" || role === "System Admin" || role === "MD / Executive Director";
+      if (!isExecutiveOverride && !validateApprover(txHeader.createdBy, user?.email || role)) {
+        return res.status(403).json({
+          error: "Separation of Duties violation: Creator cannot approve their own quotation."
+        });
+      }
+
+      await updateTransactionFinancialSummary(transactionId);
+
+      const latestVer = txHeader.versions?.[0];
+      if (latestVer) {
+        await prisma.transactionVersion.update({
+          where: { id: latestVer.id },
+          data: { status: "Approved", isLocked: true }
+        });
+      } else {
+        await prisma.transactionVersion.create({
+          data: {
+            transactionId,
+            versionCode: `${txHeader.code}-REV${txHeader.revisionCount}`,
+            revisionNumber: txHeader.revisionCount,
+            status: "Approved",
+            isLocked: true,
+            createdBy: actorStr
+          }
+        });
+      }
+
+      await prisma.transactionHeader.update({
+        where: { id: transactionId },
+        data: { status: "Approved" }
+      });
+
+      await logAudit(
+        "approve",
+        "TransactionHeader",
+        transactionId,
+        `Approved Commercial Quotation ${txHeader.code} (Rev ${txHeader.revisionCount}). ${comments ? `Comments: ${comments}` : ""}`,
+        user || role
+      );
+    } else if (normalizedAction === "REJECT") {
+      if (!hasPermission(role, "transactions", "approve")) {
+        return res.status(403).json({ error: "Access denied: approval authority required" });
+      }
+
+      const latestVer = txHeader.versions?.[0];
+      if (latestVer) {
+        await prisma.transactionVersion.update({
+          where: { id: latestVer.id },
+          data: { status: "Rejected", isLocked: false }
+        });
+      }
+
+      await prisma.transactionHeader.update({
+        where: { id: transactionId },
+        data: { status: "Rejected" }
+      });
+
+      await logAudit(
+        "reject",
+        "TransactionHeader",
+        transactionId,
+        `Rejected Commercial Quotation ${txHeader.code}. Reason: ${comments || "Cost/margin adjustment required"}`,
+        user || role
+      );
+    } else if (normalizedAction === "REVISE") {
+      if (!hasPermission(role, "transactions", "edit")) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const nextRev = (txHeader.revisionCount || 0) + 1;
+
+      await prisma.transactionVersion.updateMany({
+        where: { transactionId, archivedAt: null },
+        data: { isLocked: true, archivedAt: new Date() }
+      });
+
+      await prisma.transactionVersion.create({
+        data: {
+          transactionId,
+          versionCode: `${txHeader.code}-REV${nextRev}`,
+          revisionNumber: nextRev,
+          status: "Draft",
+          isLocked: false,
+          createdBy: actorStr
+        }
+      });
+
+      await prisma.transactionHeader.update({
+        where: { id: transactionId },
+        data: {
+          status: "Draft",
+          revisionCount: nextRev
+        }
+      });
+
+      await logAudit(
+        "revise",
+        "TransactionHeader",
+        transactionId,
+        `Opened Revision ${nextRev} (${txHeader.code}-REV${nextRev}) for commercial re-estimation. ${comments ? `Reason: ${comments}` : ""}`,
+        user || role
+      );
+    } else if (normalizedAction === "EXPIRE") {
+      if (!hasPermission(role, "transactions", "edit")) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      await prisma.transactionHeader.update({
+        where: { id: transactionId },
+        data: { status: "Expired" }
+      });
+
+      await logAudit(
+        "expire",
+        "TransactionHeader",
+        transactionId,
+        `Marked Commercial Quotation ${txHeader.code} as Expired`,
+        user || role
+      );
+    } else {
+      return res.status(400).json({ error: `Unsupported workflow action: ${action}` });
+    }
+
+    const updated = await getEnrichedTransactionById(transactionId);
+    res.json(maskEntity(updated, role));
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to execute quotation workflow transition" });
+  }
+});
+
+router.post("/:id/convert-to-proposal", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (
+    !hasPermission(role, "transactions", "edit") &&
+    !hasPermission(role, "proposals", "create")
+  ) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  const transactionId = req.params.id;
+  const { proposalId: targetProposalId, title: customTitle } = req.body || {};
+
+  try {
+    await updateTransactionFinancialSummary(transactionId);
+
+    const txHeader = await prisma.transactionHeader.findUnique({
+      where: { id: transactionId },
+      include: {
+        lineItems: true,
+        financialSummary: true
+      }
+    });
+
+    if (!txHeader) {
+      return res.status(404).json({ error: "Quotation not found" });
+    }
+
+    const totalRevenueExVat = roundHalala(
+      txHeader.financialSummary?.totalRevenueExVat ??
+        txHeader.lineItems.reduce((sum, li) => sum + (Number(li.totalSellingExVat) || 0), 0)
+    );
+
+    let proposal: any = null;
+
+    if (targetProposalId) {
+      const existingProposal = await prisma.proposal.findUnique({
+        where: { id: String(targetProposalId) }
+      });
+      if (!existingProposal) {
+        return res.status(404).json({ error: "Target Proposal not found" });
+      }
+
+      proposal = await prisma.proposal.update({
+        where: { id: existingProposal.id },
+        data: {
+          value: totalRevenueExVat,
+          rfqId: existingProposal.rfqId || txHeader.rfqId || null
+        }
+      });
+    } else if (txHeader.proposalId) {
+      const linkedProposal = await prisma.proposal.findUnique({
+        where: { id: txHeader.proposalId }
+      });
+      if (linkedProposal) {
+        proposal = await prisma.proposal.update({
+          where: { id: linkedProposal.id },
+          data: { value: totalRevenueExVat }
+        });
+      }
+    }
+
+    if (!proposal) {
+      let resolvedRfqId = txHeader.rfqId;
+      if (!resolvedRfqId) {
+        const existingClientRfq = await prisma.rfq.findFirst({
+          where: { clientId: txHeader.clientId },
+          orderBy: { createdAt: "desc" }
+        });
+        if (existingClientRfq) {
+          resolvedRfqId = existingClientRfq.id;
+        } else {
+          const rfqCode = await generateCode("Rfq", "rfqs");
+          const autoRfq = await prisma.rfq.create({
+            data: {
+              code: rfqCode,
+              clientId: txHeader.clientId,
+              title: txHeader.subject,
+              type: "Project",
+              status: "Proposal Preparation",
+              priority: "Medium"
+            }
+          });
+          resolvedRfqId = autoRfq.id;
+        }
+        await prisma.transactionHeader.update({
+          where: { id: transactionId },
+          data: { rfqId: resolvedRfqId }
+        });
+      }
+
+      const code = await generateCode("Proposal", "proposals");
+      proposal = await prisma.proposal.create({
+        data: {
+          code,
+          title: customTitle ? String(customTitle).trim() : txHeader.subject,
+          clientId: txHeader.clientId,
+          rfqId: resolvedRfqId,
+          value: totalRevenueExVat,
+          status: txHeader.status === "Approved" ? "PENDING_APPROVAL" : "DRAFT"
+        }
+      });
+
+      await prisma.proposalVersion.create({
+        data: {
+          proposalId: proposal.id,
+          versionNumber: `PROP-${proposal.code}-REV0`,
+          revisionNumber: 0,
+          fileDocumentId: `BOQ-${txHeader.code}-REV${txHeader.revisionCount}`,
+          uploadedBy: user?.email || role || "SYSTEM",
+          isLocked: false,
+          status: "ACTIVE"
+        }
+      });
+
+      await logAudit(
+        "create",
+        "Proposal",
+        proposal.id,
+        `Generated Proposal ${proposal.code} from Enterprise Quotation ${txHeader.code} (SAR ${totalRevenueExVat})`,
+        user || role
+      );
+    }
+
+    const nextStatus =
+      txHeader.status === "Approved" || txHeader.status === "Converted"
+        ? "Converted"
+        : txHeader.status;
+
+    await prisma.transactionHeader.update({
+      where: { id: transactionId },
+      data: {
+        proposalId: proposal.id,
+        status: nextStatus
+      }
+    });
+
+    if (txHeader.rfqId) {
+      try {
+        const rfq = await prisma.rfq.findUnique({ where: { id: txHeader.rfqId } });
+        if (rfq && (rfq.status === "Accepted" || rfq.status === "On Sourcing" || rfq.status === "Assigned")) {
+          await prisma.rfq.update({
+            where: { id: rfq.id },
+            data: { status: "Proposal Preparation" }
+          });
+        }
+      } catch (_e) {
+        // ignore non-critical RFQ status sync error
+      }
+    }
+
+    await logAudit(
+      "convert_to_proposal",
+      "TransactionHeader",
+      transactionId,
+      `Bound Quotation ${txHeader.code} to Proposal ${proposal.code} with value SAR ${totalRevenueExVat}`,
+      user || role
+    );
+
+    const enriched = await getEnrichedTransactionById(transactionId);
+    res.json({
+      transaction: maskEntity(enriched, role),
+      proposal: maskEntity(proposal, role)
+    });
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    res.status(500).json({ error: "Failed to convert or link quotation to proposal" });
+  }
+});
+
+export default router;
