@@ -1514,9 +1514,11 @@ model Account {
   category  String // CURRENT_ASSETS, NON_CURRENT, REVENUE, COGS, OPEX
   currency  String             @default("SAR")
   balance   Float              @default(0)
-  isActive  Boolean            @default(true)
-  createdAt DateTime           @default(now())
-  lines     JournalEntryLine[]
+  isActive     Boolean            @default(true)
+  createdAt    DateTime           @default(now())
+  lines        JournalEntryLine[]
+  bankAccounts BankAccount[]
+  budgets      GlBudget[]
 }
 
 model JournalEntry {
@@ -1978,5 +1980,238 @@ model EmployeeContract {
   updatedAt          DateTime  @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// WAVE 5: ADVANCED FINANCE, TREASURY, MULTI-CURRENCY, FISCAL GOVERNANCE & RETENTION
+// ============================================================================
+
+model BankAccount {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  bankName       String
+  accountName    String
+  accountNumber  String
+  iban           String?
+  currency       String   @default("SAR")
+  glAccountId    String?
+  openingBalance Float    @default(0)
+  currentBalance Float    @default(0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  glAccount       Account?             @relation(fields: [glAccountId], references: [id])
+  reconciliations BankReconciliation[]
+  pdcs            PostDatedCheque[]
+  codShipments    CodShipment[]
+}
+
+model BankReconciliation {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  bankAccountId    String
+  statementDate    DateTime
+  statementBalance Float
+  bookBalance      Float
+  difference       Float     @default(0)
+  status           String    @default("OPEN") // OPEN, RECONCILED
+  reconciledBy     String?
+  reconciledAt     DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  bankAccount BankAccount              @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  lines       BankReconciliationLine[]
+}
+
+model BankReconciliationLine {
+  id               String   @id @default(uuid())
+  reconciliationId String
+  transactionDate  DateTime
+  description      String
+  reference        String?
+  amount           Float // positive = deposit, negative = withdrawal
+  isMatched        Boolean  @default(false)
+  journalEntryId   String?
+  createdAt        DateTime @default(now())
+
+  reconciliation BankReconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Cascade)
+}
+
+model PostDatedCheque {
+  id             String    @id @default(uuid())
+  code           String    @unique
+  direction      String // RECEIVABLE, PAYABLE
+  chequeNumber   String
+  bankName       String
+  bankAccountId  String?
+  clientId       String?
+  partyName      String
+  amount         Float
+  issueDate      DateTime
+  maturityDate   DateTime
+  status         String    @default("RECEIVED") // RECEIVED, ISSUED, DEPOSITED, CLEARED, BOUNCED, CANCELLED
+  journalEntryId String?
+  clearedJvId    String?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id])
+}
+
+model CodShipment {
+  id                  String    @id @default(uuid())
+  code                String    @unique
+  salesOrderId        String?
+  deliveryNoteId      String?
+  invoiceId           String?
+  clientId            String?
+  customerName        String
+  courierName         String
+  trackingNumber      String?
+  codAmount           Float
+  collectedAmount     Float     @default(0)
+  courierFee          Float     @default(0)
+  netSettlementAmount Float     @default(0)
+  status              String    @default("PENDING_COLLECTION") // PENDING_COLLECTION, COLLECTED_BY_COURIER, SETTLED_TO_BANK, RETURNED
+  bankAccountId       String?
+  collectionJvId      String?
+  settlementJvId      String?
+  collectedAt         DateTime?
+  settledAt           DateTime?
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id])
+}
+
+model FinancialAdjustment {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  adjustmentType String // CUSTOMER_REFUND, VENDOR_ADJUSTMENT
+  clientId       String?
+  partyName      String
+  invoiceId      String?
+  vendorBillId   String?
+  bankAccountId  String?
+  amount         Float
+  reason         String
+  status         String   @default("POSTED") // POSTED, REVERSED
+  journalEntryId String?
+  createdBy      String   @default("SYSTEM")
+  createdAt      DateTime @default(now())
+}
+
+model CurrencyRate {
+  id            String   @id @default(uuid())
+  currencyCode  String   @unique // SAR, USD, EUR, GBP, AED
+  currencyName  String
+  rateToSar     Float // 1 unit of currencyCode = rateToSar SAR
+  effectiveDate DateTime @default(now())
+  source        String   @default("SAMA / Manual")
+  updatedAt     DateTime @updatedAt
+}
+
+model FxSettlement {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  direction      String // RECEIVABLE, PAYABLE
+  referenceType  String // INVOICE, VENDOR_BILL, TRANSFER
+  referenceId    String?
+  partyName      String
+  currencyCode   String
+  foreignAmount  Float
+  bookingRate    Float
+  settlementRate Float
+  bookedSar      Float
+  settledSar     Float
+  fxGainLossSar  Float // positive = FX Gain, negative = FX Loss
+  journalEntryId String?
+  createdBy      String   @default("SYSTEM")
+  createdAt      DateTime @default(now())
+}
+
+model FiscalYear {
+  id                    String    @id @default(uuid())
+  code                  String    @unique // e.g. FY-2026
+  name                  String
+  startDate             DateTime
+  endDate               DateTime
+  status                String    @default("OPEN") // OPEN, CLOSED
+  closingJournalEntryId String?
+  closedBy              String?
+  closedAt              DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  periods AccountingPeriod[]
+  budgets GlBudget[]
+}
+
+model AccountingPeriod {
+  id           String    @id @default(uuid())
+  fiscalYearId String
+  periodNumber Int
+  name         String // e.g. 2026-01
+  startDate    DateTime
+  endDate      DateTime
+  isLocked     Boolean   @default(false)
+  lockedBy     String?
+  lockedAt     DateTime?
+
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
+
+  @@unique([fiscalYearId, periodNumber])
+}
+
+model GlBudget {
+  id           String   @id @default(uuid())
+  fiscalYearId String
+  accountId    String
+  annualAmount Float
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
+  account    Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([fiscalYearId, accountId])
+}
+
+model TaxCode {
+  id            String   @id @default(uuid())
+  code          String   @unique // VAT-15, VAT-0, VAT-EX, VAT-OOS, WHT-5, WHT-15, ZAKAT-2.5
+  name          String
+  taxType       String // VAT, WHT, ZAKAT
+  rate          Float // e.g. 0.15, 0.05, 0.025
+  zatcaCategory String? // S, Z, E, O
+  glAccountCode String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model ContractBillingLedger {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  contractId     String
+  clientId       String?
+  entryType      String // ADVANCE_PAYMENT, IPC_PROGRESS, RETENTION_RELEASE
+  invoiceId      String?
+  amount         Float
+  vatAmount      Float    @default(0)
+  retentionPct   Float    @default(0)
+  retentionHeld  Float    @default(0)
+  progressPct    Float    @default(0)
+  status         String   @default("POSTED") // POSTED, RELEASED
+  journalEntryId String?
+  notes          String?
+  createdBy      String   @default("SYSTEM")
+  createdAt      DateTime @default(now())
 }
 

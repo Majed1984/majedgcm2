@@ -1900,6 +1900,8 @@ router.post("/journal-entries", async (req, res) => {
     const code = await AccountingAutomationService.generateJvCode("JV");
 
     const entry = await withSerializableTransaction(async (tx) => {
+      await AccountingAutomationService.assertAccountingPeriodOpen(parsedEntryDate, tx);
+
       const createdEntry = await tx.journalEntry.create({
         data: {
           code,
@@ -1954,6 +1956,9 @@ router.post("/journal-entries", async (req, res) => {
 
     res.status(201).json(maskEntity(entry, role));
   } catch (e: any) {
+    if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
+      return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     res.status(500).json({ error: "Failed to create Journal Entry", message: e.message });
   }
 });

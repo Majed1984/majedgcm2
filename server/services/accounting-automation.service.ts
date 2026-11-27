@@ -72,6 +72,20 @@ export class AccountingAutomationService {
         category: "CURRENT_ASSETS",
       },
       {
+        code: "1120",
+        name: "Post-Dated Cheques (PDC) Receivable",
+        nameAr: "شيكات مؤجلة تحت التحصيل",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
+        code: "1150",
+        name: "Cash on Delivery (COD) Clearing Receivable",
+        nameAr: "ذمم التحصيل عند الاستلام (COD)",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
         code: "1200",
         name: "Accounts Receivable (Trade Debtors)",
         nameAr: "العملاء والذمم المدينة التجارية",
@@ -82,6 +96,13 @@ export class AccountingAutomationService {
         code: "1250",
         name: "Employee Loans & Salary Advances Receivable",
         nameAr: "سلف وقروض الموظفين",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
+        code: "1260",
+        name: "Contract Retention Receivable",
+        nameAr: "محتجزات ضمان عقود لدى العملاء",
         type: "ASSET",
         category: "CURRENT_ASSETS",
       },
@@ -135,6 +156,20 @@ export class AccountingAutomationService {
         category: "NON_CURRENT_LIABILITIES",
       },
       {
+        code: "2120",
+        name: "Post-Dated Cheques (PDC) Payable",
+        nameAr: "شيكات مؤجلة الدفع للموردين",
+        type: "LIABILITY",
+        category: "CURRENT_LIABILITIES",
+      },
+      {
+        code: "2150",
+        name: "Customer Advances & Unearned Revenue",
+        nameAr: "دفعات مقدمة من العملاء وإيرادات غير مكتسبة",
+        type: "LIABILITY",
+        category: "CURRENT_LIABILITIES",
+      },
+      {
         code: "3010",
         name: "Retained Earnings & Capital",
         nameAr: "الأرباح المبقاة ورأس المال",
@@ -149,11 +184,32 @@ export class AccountingAutomationService {
         category: "REVENUE",
       },
       {
+        code: "4090",
+        name: "Foreign Exchange Gain",
+        nameAr: "أرباح فروق العملات الأجنبية",
+        type: "REVENUE",
+        category: "OTHER_INCOME",
+      },
+      {
         code: "5010",
         name: "Direct Operating & Mobilization Costs (COGS)",
         nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
         type: "EXPENSE",
         category: "COGS",
+      },
+      {
+        code: "6050",
+        name: "Bank, Courier & Treasury Charges",
+        nameAr: "رسوم ومصاريف البنوك والشحن والخزينة",
+        type: "EXPENSE",
+        category: "OPEX",
+      },
+      {
+        code: "6090",
+        name: "Foreign Exchange Loss",
+        nameAr: "خسائر فروق العملات الأجنبية",
+        type: "EXPENSE",
+        category: "OPEX",
       },
     ];
 
@@ -168,6 +224,46 @@ export class AccountingAutomationService {
           isActive: true,
         },
       });
+    }
+  }
+
+  /**
+   * Accounting Period Lock Guard (SOCPA / IFRS Governance):
+   * Rejects GL postings targeting any locked AccountingPeriod or CLOSED FiscalYear.
+   */
+  public static async assertAccountingPeriodOpen(entryDate: Date, txClient?: any) {
+    const db = txClient || prisma;
+    const lockedPeriod = await db.accountingPeriod.findFirst({
+      where: {
+        isLocked: true,
+        startDate: { lte: entryDate },
+        endDate: { gte: entryDate },
+      },
+      include: { fiscalYear: true },
+    });
+    if (lockedPeriod) {
+      const err: any = new Error(
+        `Accounting period ${lockedPeriod.name} (${lockedPeriod.fiscalYear?.code || "FY"}) is LOCKED. Journal postings dated ${entryDate.toISOString().slice(0, 10)} are forbidden.`
+      );
+      err.httpStatus = 423;
+      err.code = "ACCOUNTING_PERIOD_LOCKED";
+      throw err;
+    }
+
+    const closedFy = await db.fiscalYear.findFirst({
+      where: {
+        status: "CLOSED",
+        startDate: { lte: entryDate },
+        endDate: { gte: entryDate },
+      },
+    });
+    if (closedFy) {
+      const err: any = new Error(
+        `Fiscal year ${closedFy.code} is CLOSED. Postings dated ${entryDate.toISOString().slice(0, 10)} are forbidden.`
+      );
+      err.httpStatus = 423;
+      err.code = "FISCAL_YEAR_CLOSED";
+      throw err;
     }
   }
 

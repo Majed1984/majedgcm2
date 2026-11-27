@@ -98,6 +98,19 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.contractBillingLedger.deleteMany(),
+    prisma.taxCode.deleteMany(),
+    prisma.glBudget.deleteMany(),
+    prisma.accountingPeriod.deleteMany(),
+    prisma.fiscalYear.deleteMany(),
+    prisma.fxSettlement.deleteMany(),
+    prisma.currencyRate.deleteMany(),
+    prisma.financialAdjustment.deleteMany(),
+    prisma.codShipment.deleteMany(),
+    prisma.postDatedCheque.deleteMany(),
+    prisma.bankReconciliationLine.deleteMany(),
+    prisma.bankReconciliation.deleteMany(),
+    prisma.bankAccount.deleteMany(),
     prisma.employeeContract.deleteMany(),
     prisma.payrollAdjustment.deleteMany(),
     prisma.workerLoan.deleteMany(),
@@ -1624,8 +1637,12 @@ async function main() {
   console.log("\n[13/13] Seeding SOCPA / IFRS Chart of Accounts & Initial General Ledger Journal Entries...");
   const accountsData = [
     { code: "1010", name: "Cash and Bank Balances", nameAr: "النقد وما في حكمه لدى البنوك", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 1450000 },
+    { code: "1050", name: "VAT Input Tax Receivable (ZATCA)", nameAr: "ضريبة القيمة المضافة المدخلات المستردة", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 120000 },
+    { code: "1120", name: "Post-Dated Cheques (PDC) Receivable", nameAr: "شيكات مؤجلة تحت التحصيل", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 85000 },
+    { code: "1150", name: "Cash on Delivery (COD) Clearing Receivable", nameAr: "ذمم التحصيل عند الاستلام (COD)", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 4500 },
     { code: "1200", name: "Accounts Receivable (Trade Debtors)", nameAr: "العملاء والذمم المدينة التجارية", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 2850000 },
     { code: "1250", name: "Employee Loans & Salary Advances Receivable", nameAr: "سلف وقروض الموظفين", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 15000 },
+    { code: "1260", name: "Contract Retention Receivable", nameAr: "محتجزات ضمان عقود لدى العملاء", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 150000 },
     { code: "1300", name: "Materials & Spare Parts Inventory", nameAr: "مخزون المواد وقطع الغيار", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 920000 },
     { code: "1500", name: "Heavy Fleet, Machinery & Plant Equipment", nameAr: "أسطول المعدات والآليات الثقيلة", type: "ASSET", category: "NON_CURRENT", currency: "SAR", balance: 6500000 },
     { code: "2010", name: "Accounts Payable (Trade Vendors)", nameAr: "الموردون والذمم الدائنة التجارية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 1120000 },
@@ -1634,11 +1651,16 @@ async function main() {
     { code: "2060", name: "Accrued Salaries Payable (WPS)", nameAr: "رواتب وأجور مستحقة الدفع", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 0 },
     { code: "2070", name: "GOSI Social Insurance Contributions Payable", nameAr: "مستحقات المؤسسة العامة للتأمينات الاجتماعية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 42500 },
     { code: "2080", name: "End of Service Benefits (EOSB) Provision", nameAr: "مخصص مكافأة نهاية الخدمة", type: "LIABILITY", category: "NON_CURRENT_LIABILITIES", currency: "SAR", balance: 185000 },
+    { code: "2120", name: "Post-Dated Cheques (PDC) Payable", nameAr: "شيكات مؤجلة الدفع للموردين", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 0 },
+    { code: "2150", name: "Customer Advances & Unearned Revenue", nameAr: "دفعات مقدمة من العملاء وإيرادات غير مكتسبة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 200000 },
     { code: "3010", name: "Share Capital", nameAr: "رأس المال المدفوع", type: "EQUITY", category: "EQUITY", currency: "SAR", balance: 5000000 },
     { code: "3020", name: "Retained Earnings", nameAr: "الأرباح المبقاة والاحتياطيات", type: "EQUITY", category: "EQUITY", currency: "SAR", balance: 4588261 },
     { code: "4010", name: "Contract Contracting & Manpower Supply Revenue", nameAr: "إيرادات عقود المقاولات وتوريد القوى العاملة", type: "REVENUE", category: "REVENUE", currency: "SAR", balance: 2478261 },
+    { code: "4090", name: "Foreign Exchange Gain", nameAr: "أرباح فروق العملات الأجنبية", type: "REVENUE", category: "OTHER_INCOME", currency: "SAR", balance: 0 },
     { code: "5010", name: "Direct Operating & Mobilization Costs (COGS)", nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)", type: "EXPENSE", category: "COGS", currency: "SAR", balance: 1350000 },
     { code: "6010", name: "General & Administrative Expenses (OPEX)", nameAr: "المصروفات العمومية والإدارية (OPEX)", type: "EXPENSE", category: "OPEX", currency: "SAR", balance: 380000 },
+    { code: "6050", name: "Bank, Courier & Treasury Charges", nameAr: "رسوم ومصاريف البنوك والشحن والخزينة", type: "EXPENSE", category: "OPEX", currency: "SAR", balance: 12000 },
+    { code: "6090", name: "Foreign Exchange Loss", nameAr: "خسائر فروق العملات الأجنبية", type: "EXPENSE", category: "OPEX", currency: "SAR", balance: 0 },
   ];
 
   const createdAccountsMap = new Map<string, string>();
@@ -2112,6 +2134,141 @@ async function main() {
         amount: 500,
         reason: "Zero-Incident Aramco Safety Recognition Bonus",
         status: "PENDING",
+      },
+    });
+  }
+
+  // 17. WAVE 5: TREASURY BANKS, PDC, COD, MULTI-CURRENCY, FISCAL YEAR FY-2026, BUDGETS, TAX CODES & RETENTION
+  console.log("\n[17/17] Seeding Wave 5 Treasury Banks, PDCs, COD, Currencies, FY-2026 Periods, Budgets, Tax Codes & Contract Retention...");
+  const cashGlId = createdAccountsMap.get("1010") || null;
+  const revGlId = createdAccountsMap.get("4010") || null;
+  const cogsGlId = createdAccountsMap.get("5010") || null;
+  const opexGlId = createdAccountsMap.get("6010") || null;
+
+  const bankMain = await prisma.bankAccount.create({
+    data: {
+      code: "BNK-2026-0001",
+      bankName: "Al Rajhi Bank",
+      accountName: "GCM Main Operating Account (SAR)",
+      accountNumber: "218608010445521",
+      iban: "SA4480000218608010445521",
+      currency: "SAR",
+      glAccountId: cashGlId,
+      openingBalance: 950000,
+      currentBalance: 950000,
+    },
+  });
+  await prisma.bankAccount.create({
+    data: {
+      code: "BNK-2026-0002",
+      bankName: "Riyad Bank",
+      accountName: "GCM WPS Payroll & Treasury Account",
+      accountNumber: "105092837465100",
+      iban: "SA4420000105092837465100",
+      currency: "SAR",
+      glAccountId: cashGlId,
+      openingBalance: 500000,
+      currentBalance: 500000,
+    },
+  });
+
+  const sampleClients = await prisma.client.findMany({ take: 2, orderBy: { createdAt: "asc" } });
+  await prisma.postDatedCheque.create({
+    data: {
+      code: "PDC-2026-0001",
+      direction: "RECEIVABLE",
+      chequeNumber: "CHQ-889412",
+      bankName: "Saudi National Bank (SNB)",
+      bankAccountId: bankMain.id,
+      partyName: sampleClients[0]?.name || "Saudi Aramco Contractor",
+      amount: 85000,
+      issueDate: new Date(),
+      maturityDate: new Date(Date.now() + 30 * 86400000),
+      status: "RECEIVED",
+      notes: "Milestone 2 Security Post-Dated Cheque",
+    },
+  });
+
+  await prisma.codShipment.create({
+    data: {
+      code: "COD-2026-0001",
+      customerName: sampleClients[1]?.name || "Yanbu Industrial Trading",
+      courierName: "SMSA Express",
+      trackingNumber: "SMSA-774829104",
+      codAmount: 4500,
+      status: "PENDING_COLLECTION",
+      bankAccountId: bankMain.id,
+      notes: "Spare parts cash-on-delivery dispatch",
+    },
+  });
+
+  const fxSeed = [
+    { currencyCode: "SAR", currencyName: "Saudi Riyal (Base)", rateToSar: 1.0, source: "Base Functional Currency" },
+    { currencyCode: "USD", currencyName: "US Dollar", rateToSar: 3.75, source: "SAMA Official Peg" },
+    { currencyCode: "EUR", currencyName: "Euro", rateToSar: 4.08, source: "SAMA Daily Rate" },
+    { currencyCode: "AED", currencyName: "UAE Dirham", rateToSar: 1.021, source: "GCC Peg" },
+    { currencyCode: "GBP", currencyName: "British Pound", rateToSar: 4.76, source: "SAMA Daily Rate" },
+  ];
+  for (const fx of fxSeed) {
+    await prisma.currencyRate.create({ data: fx });
+  }
+
+  const fy2026 = await prisma.fiscalYear.create({
+    data: {
+      code: "FY-2026",
+      name: "Fiscal Year 2026",
+      startDate: new Date(Date.UTC(2026, 0, 1, 0, 0, 0)),
+      endDate: new Date(Date.UTC(2026, 11, 31, 23, 59, 59, 999)),
+      status: "OPEN",
+      periods: {
+        create: Array.from({ length: 12 }, (_, idx) => ({
+          periodNumber: idx + 1,
+          name: `2026-${String(idx + 1).padStart(2, "0")}`,
+          startDate: new Date(Date.UTC(2026, idx, 1, 0, 0, 0)),
+          endDate: new Date(Date.UTC(2026, idx + 1, 0, 23, 59, 59, 999)),
+          isLocked: false,
+        })),
+      },
+    },
+  });
+
+  if (revGlId) {
+    await prisma.glBudget.create({ data: { fiscalYearId: fy2026.id, accountId: revGlId, annualAmount: 8500000, notes: "FY-2026 Contracting Revenue Target" } });
+  }
+  if (cogsGlId) {
+    await prisma.glBudget.create({ data: { fiscalYearId: fy2026.id, accountId: cogsGlId, annualAmount: 4800000, notes: "FY-2026 Direct Mobilization & Labor Budget" } });
+  }
+  if (opexGlId) {
+    await prisma.glBudget.create({ data: { fiscalYearId: fy2026.id, accountId: opexGlId, annualAmount: 1200000, notes: "FY-2026 G&A Operating Budget" } });
+  }
+
+  const taxSeed = [
+    { code: "VAT-15", name: "Standard Rated VAT (15%)", taxType: "VAT", rate: 0.15, zatcaCategory: "S", glAccountCode: "2050" },
+    { code: "VAT-0", name: "Zero Rated Export / Supply (0%)", taxType: "VAT", rate: 0.0, zatcaCategory: "Z", glAccountCode: "2050" },
+    { code: "VAT-EX", name: "Exempt Financial / Residential (0%)", taxType: "VAT", rate: 0.0, zatcaCategory: "E", glAccountCode: "2050" },
+    { code: "VAT-OOS", name: "Out of Scope of Saudi VAT", taxType: "VAT", rate: 0.0, zatcaCategory: "O", glAccountCode: "2050" },
+    { code: "WHT-5", name: "Withholding Tax 5% (Technical / Rent / Dividends)", taxType: "WHT", rate: 0.05, glAccountCode: "2050" },
+    { code: "WHT-15", name: "Withholding Tax 15% (Royalties / HQ Services)", taxType: "WHT", rate: 0.15, glAccountCode: "2050" },
+    { code: "ZAKAT-2.5", name: "Saudi Zakat Statutory Rate (2.5%)", taxType: "ZAKAT", rate: 0.025, glAccountCode: "2050" },
+  ];
+  for (const tc of taxSeed) {
+    await prisma.taxCode.create({ data: tc });
+  }
+
+  if (contracts.length > 0) {
+    await prisma.contractBillingLedger.create({
+      data: {
+        code: "IPC-2026-0001",
+        contractId: contracts[0].id,
+        clientId: contracts[0].clientId,
+        entryType: "IPC_PROGRESS",
+        amount: 1500000,
+        vatAmount: 225000,
+        retentionPct: 10,
+        retentionHeld: 150000,
+        progressPct: 30,
+        status: "POSTED",
+        notes: "IPC #1 Progress Claim with 10% Performance Retention Holdback",
       },
     });
   }

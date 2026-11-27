@@ -57,6 +57,7 @@ const ProcurementModule = React.lazy(() => import("./components/ProcurementModul
 
 const PayrollModule = React.lazy(() => import("./components/PayrollModule"));
 const HrPortalModule = React.lazy(() => import("./components/HrPortalModule"));
+const TreasuryGovernanceModule = React.lazy(() => import("./components/TreasuryGovernanceModule"));
 const MaterialsModule = React.lazy(() => import("./components/MaterialsModule"));
 const SalesOrdersModule = React.lazy(() => import("./components/SalesOrdersModule"));
 const InventoryHubModule = React.lazy(() => import("./components/InventoryHubModule"));
@@ -170,6 +171,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.payroll", "Payroll & Comp"), path: "/payroll", icon: Banknote, module: "payroll" },
         { name: t("nav.hr_portal", "HR & Employee Portal"), path: "/hr-portal", icon: UserCheck, module: "dashboard" },
         { name: t("nav.finance_invoices", "Finance & Invoices"), path: "/finance", icon: DollarSign, module: "finance" },
+        { name: t("nav.treasury", "Treasury & Fiscal"), path: "/treasury", icon: Banknote, module: "finance" },
         { name: "Billing Requests", path: "/invoice-requests", icon: Receipt, module: "finance" },
         { name: t("nav.zatca", "ZATCA EGS Compliance"), path: "/admin/zatca", icon: ShieldCheck, module: "admin" },
       ]
@@ -811,6 +813,8 @@ export default function App() {
             <Route path="audit" element={<ProtectedRoute module="admin" role={role}><AuditLogs /></ProtectedRoute>} />
    
             {/* Finance & Invoices Module */}
+            <Route path="treasury" element={<ProtectedRoute module="finance" role={role}><TreasuryGovernanceModule /></ProtectedRoute>} />
+            <Route path="treasury/*" element={<ProtectedRoute module="finance" role={role}><TreasuryGovernanceModule /></ProtectedRoute>} />
             <Route path="invoice-requests" element={<ProtectedRoute module="finance" role={role}><InvoiceRequests /></ProtectedRoute>} />
             <Route path="finance" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard /></ProtectedRoute>} />
             <Route path="finance/invoice-ready" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard defaultTab="invoice_ready" /></ProtectedRoute>} />
