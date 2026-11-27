@@ -1081,8 +1081,20 @@ if (process.env.NODE_ENV !== "production" || explicitEphemeralPreview) {
         previewDbRecoveryState = recoverPreviewSqliteDatabase(previewDbPath);
       } else {
         const devDbPath = path.join(process.cwd(), "prisma", "dev.db");
-        if (!fs.existsSync(devDbPath) || fs.statSync(devDbPath).size === 0) {
+        const schemaPath = path.join(process.cwd(), "prisma", "schema.prisma");
+        const devDbMissingOrEmpty =
+          !fs.existsSync(devDbPath) || fs.statSync(devDbPath).size === 0;
+        const schemaNewerThanDevDb =
+          !devDbMissingOrEmpty &&
+          !process.env.VITEST &&
+          fs.existsSync(schemaPath) &&
+          fs.statSync(schemaPath).mtimeMs > fs.statSync(devDbPath).mtimeMs;
+        if (devDbMissingOrEmpty || schemaNewerThanDevDb) {
           runPrismaCli(["db", "push", "--skip-generate"]);
+          if (fs.existsSync(devDbPath)) {
+            const now = new Date();
+            fs.utimesSync(devDbPath, now, now);
+          }
         }
         if (
           cleanPath &&
