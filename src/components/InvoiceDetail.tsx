@@ -107,11 +107,11 @@ export default function InvoiceDetail() {
     fetchInvoice();
   }, [id, activeRole]);
 
-  // Generate ZATCA Phase 2 QR Code Data URL
+  // Generate ZATCA Phase 2 QR Code Data URL (only when persisted ZATCA TLV QR exists)
   useEffect(() => {
-    if (invoice) {
-      const qrData = invoice.zatcaQrCode || invoice.zatcaQr || `ZATCA|${invoice.code}|${invoice.amount}|300000000000003`;
-      QRCode.toDataURL(qrData, {
+    const persistedQr = invoice?.zatcaQrCode || invoice?.zatcaQr || "";
+    if (persistedQr) {
+      QRCode.toDataURL(persistedQr, {
         width: 140,
         margin: 1,
         color: {
@@ -121,6 +121,8 @@ export default function InvoiceDetail() {
       })
         .then(url => setQrCodeDataUrl(url))
         .catch(() => setQrCodeDataUrl(null));
+    } else {
+      setQrCodeDataUrl(null);
     }
   }, [invoice]);
 
@@ -152,16 +154,27 @@ export default function InvoiceDetail() {
     }
   };
 
+  const formatJournalSummary = (jv: any) => {
+    if (!jv?.code) return "";
+    const lineSummary = Array.isArray(jv.lines) && jv.lines.length > 0
+      ? jv.lines
+          .map((l: any) => `${l.debit > 0 ? "Dr" : "Cr"} ${l.account?.code || l.accountId} (${formatSAR(l.debit > 0 ? l.debit : l.credit)})`)
+          .join(" / ")
+      : "";
+    return ` Journal Voucher ${jv.code}${lineSummary ? `: ${lineSummary}` : ""} posted.`;
+  };
+
   const handleIssueInvoice = async () => {
     setActionLoading(true);
     setError(null);
     setSuccess(null);
     try {
       const role = getActiveRole();
-      await axios.post(`/api/finance/invoices/${id}/issue`, {}, {
+      const res = await axios.post(`/api/finance/invoices/${id}/issue`, {}, {
         headers: { "x-user-role": role }
       });
-      setSuccess("Invoice successfully issued, cleared by ZATCA Phase 2, and posted to General Ledger (Dr 1200 / Cr 4010 / Cr 2050).");
+      const modeLabel = res.data?.zatcaSimulationMode ? "ZATCA Sandbox Simulation" : "ZATCA Phase 2 Live Gateway";
+      setSuccess(`Invoice issued via ${modeLabel}.${formatJournalSummary(res.data?.journalEntry)}`);
       await fetchInvoice();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to issue invoice.");
@@ -176,10 +189,11 @@ export default function InvoiceDetail() {
     setSuccess(null);
     try {
       const role = getActiveRole();
-      await axios.post(`/api/finance/invoices/${id}/zatca-sign`, {}, {
+      const res = await axios.post(`/api/finance/invoices/${id}/zatca-sign`, {}, {
         headers: { "x-user-role": role }
       });
-      setSuccess("Successfully signed with ZATCA Phase 2! Tags 1-9 TLV QR code generated, UBL 2.1 Tax Invoice XML (388) attached, and double-entry GL journal posted.");
+      const modeLabel = res.data?.simulationMode ? "ZATCA Sandbox Simulation" : "ZATCA Phase 2 Live Gateway";
+      setSuccess(`Invoice signed via ${modeLabel} (${res.data?.clearanceStatus || "CLEARED"}).${formatJournalSummary(res.data?.journalEntry)}`);
       await fetchInvoice();
     } catch (err: any) {
       setError(err.response?.data?.error || err.response?.data?.details || "Failed to sign with ZATCA Phase 2.");
@@ -224,7 +238,7 @@ export default function InvoiceDetail() {
     setSuccess(null);
     try {
       const role = getActiveRole();
-      await axios.post(`/api/finance/invoices/${id}/payments`, {
+      const res = await axios.post(`/api/finance/invoices/${id}/payments`, {
         amount: parseFloat(String(paymentAmount)),
         paymentMethod,
         reference: paymentRef || "SAMA Bank Wire",
@@ -235,7 +249,7 @@ export default function InvoiceDetail() {
       setShowPaymentForm(false);
       setPaymentAmount("");
       setPaymentRef("");
-      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully. General Ledger entry posted under Dr 1010 / Cr 1200.`);
+      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully.${formatJournalSummary(res.data?.journalEntry)}`);
       await fetchInvoice();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to record payment collection.");
@@ -393,8 +407,8 @@ export default function InvoiceDetail() {
             </ActionButton>
           )}
 
-          {/* Cancel Invoice Trigger */}
-          {invoice.status !== "CANCELLED" && (
+          {/* Cancel Invoice Trigger (Draft / Unissued invoices only; issued invoices require Credit Note) */}
+          {!invoice.isIssued && invoice.status !== "CANCELLED" && (
             <ActionButton
               variant="outline"
               icon={Ban}
@@ -404,7 +418,7 @@ export default function InvoiceDetail() {
               }}
               className="text-rose-700 border-rose-200 hover:bg-rose-50"
             >
-              Cancel Invoice
+              Cancel Draft
             </ActionButton>
           )}
         </div>
@@ -689,21 +703,51 @@ export default function InvoiceDetail() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  <tr className="hover:bg-slate-50/70 transition-colors">
-                    <td className="p-3.5 font-bold text-slate-800">
-                      {invoice.request?.description || invoice.invoiceReadyRecord?.description || "Professional Contractual Execution Deliverables"}
-                    </td>
-                    <td className="p-3.5 font-mono text-slate-600">1.00 Lot</td>
-                    <td className="p-3.5 font-mono text-slate-800">
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(netAmount)}
-                    </td>
-                    <td className="p-3.5 font-mono text-slate-600">
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(vatAmount)}
-                    </td>
-                    <td className="p-3.5 font-mono font-extrabold text-sm text-emerald-800 text-right">
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalWithVat)}
-                    </td>
-                  </tr>
+                  {Array.isArray(invoice.lines) && invoice.lines.length > 0 ? (
+                    invoice.lines.map((ln: any, idx: number) => {
+                      const qty = Number(ln.quantity || 1);
+                      const unit = Number(ln.unitPrice || 0);
+                      const lineNet = Number(ln.lineExtensionAmount ?? (qty * unit));
+                      const lineVat = Number(ln.vatAmount ?? (lineNet * Number(ln.vatRate ?? 0.15)));
+                      const lineGross = Number(ln.grossAmount ?? (lineNet + lineVat));
+                      return (
+                        <tr key={ln.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="p-3.5 font-bold text-slate-800">
+                            {ln.name || ln.description || `Line ${idx + 1}`}
+                            {ln.description && ln.name && ln.description !== ln.name && (
+                              <div className="text-[11px] font-normal text-slate-500 mt-0.5">{ln.description}</div>
+                            )}
+                          </td>
+                          <td className="p-3.5 font-mono text-slate-600">{qty.toFixed(2)}</td>
+                          <td className="p-3.5 font-mono text-slate-800">
+                            {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(unit)}
+                          </td>
+                          <td className="p-3.5 font-mono text-slate-600">
+                            {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(lineVat)}
+                          </td>
+                          <td className="p-3.5 font-mono font-extrabold text-sm text-emerald-800 text-right">
+                            {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(lineGross)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr className="hover:bg-slate-50/70 transition-colors">
+                      <td className="p-3.5 font-bold text-slate-800">
+                        {invoice.request?.description || invoice.invoiceReadyRecord?.description || "Professional Contractual Execution Deliverables"}
+                      </td>
+                      <td className="p-3.5 font-mono text-slate-600">1.00 Lot</td>
+                      <td className="p-3.5 font-mono text-slate-800">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(netAmount)}
+                      </td>
+                      <td className="p-3.5 font-mono text-slate-600">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(vatAmount)}
+                      </td>
+                      <td className="p-3.5 font-mono font-extrabold text-sm text-emerald-800 text-right">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalWithVat)}
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -808,10 +852,10 @@ export default function InvoiceDetail() {
                 </div>
               )}
               <span className="text-[10px] font-mono font-bold text-slate-600 block">
-                ZATCA Cryptographic TLV Stamp
+                {qrCodeDataUrl ? "ZATCA Cryptographic TLV Stamp" : "Pending ZATCA Signing"}
               </span>
               <span className="text-[9px] text-slate-400 font-mono">
-                Tax Reg: 300000000000003
+                Seller VAT: {invoice.company?.vatNumber || "Not Configured"}
               </span>
             </div>
 
@@ -821,7 +865,7 @@ export default function InvoiceDetail() {
                 <span className="text-slate-500 block text-[9px] uppercase font-sans font-bold mb-1">
                   SHA-256 Invoice Hash (PIH Chain):
                 </span>
-                {invoice.zatcaInvoiceHash || "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"}
+                {invoice.zatcaInvoiceHash || "Not signed yet — issue invoice to compute cryptographic hash"}
               </div>
 
               {invoice.zatcaUuid && (
@@ -867,18 +911,49 @@ export default function InvoiceDetail() {
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100 font-mono">
                 <span className="text-slate-500 font-sans font-medium">CR Registration:</span>
-                <span className="font-bold text-slate-900">{invoice.client?.cr_number || invoice.client?.crNumber || "2050012345"}</span>
+                <span className="font-bold text-slate-900">{invoice.client?.crNumber || invoice.client?.cr_number || "Not Provided"}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100 font-mono">
                 <span className="text-slate-500 font-sans font-medium">VAT Identification:</span>
-                <span className="font-bold text-slate-900">{invoice.client?.vat_number || invoice.client?.vatNumber || "300000000000003"}</span>
+                <span className="font-bold text-slate-900">{invoice.client?.vatNumber || invoice.client?.vat_number || "Not Provided"}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-slate-500 font-medium">Worksite / City:</span>
-                <span className="font-bold text-slate-900">{invoice.client?.city || "Yanbu Industrial City"}</span>
+                <span className="font-bold text-slate-900">{invoice.client?.city || "—"}</span>
               </div>
             </div>
           </div>
+
+          {/* Actual Posted General Ledger Entries */}
+          {Array.isArray(invoice.journalEntries) && invoice.journalEntries.length > 0 && (
+            <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
+                <Receipt size={16} className="text-emerald-600" />
+                Posted General Ledger Vouchers ({invoice.journalEntries.length})
+              </h3>
+              <div className="space-y-2.5 text-xs">
+                {invoice.journalEntries.map((jv: any) => (
+                  <div key={jv.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between font-mono">
+                      <span className="font-bold text-brand-purple">{jv.code}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">{jv.status}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600">{jv.description}</div>
+                    <div className="space-y-0.5 pt-1 border-t border-slate-200/70 font-mono text-[10px]">
+                      {(jv.lines || []).map((l: any) => (
+                        <div key={l.id} className="flex justify-between text-slate-700">
+                          <span>{l.account?.code} {l.account?.name}</span>
+                          <span className="font-bold">
+                            {Number(l.debit) > 0 ? `Dr ${formatSAR(l.debit)}` : `Cr ${formatSAR(l.credit)}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Statutory SOCPA Audit Trail Timeline */}
           <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">

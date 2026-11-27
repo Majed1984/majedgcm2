@@ -1,6 +1,26 @@
 import crypto from "crypto";
+import fs from "fs";
 import axios from "axios";
 import { isEphemeralPreviewMode } from "../init-env";
+
+/** ZATCA Phase 2 specification genesis PIH: Base64(SHA-256("0")) */
+export const ZATCA_GENESIS_PIH =
+  "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjAzZTk4ZmEzMDc0NzgwMQ==";
+
+function readEnvOrFile(inlineValue?: string, filePath?: string): string | undefined {
+  if (inlineValue && inlineValue.trim()) {
+    return inlineValue.trim();
+  }
+  if (filePath && filePath.trim() && fs.existsSync(filePath.trim())) {
+    try {
+      const content = fs.readFileSync(filePath.trim(), "utf-8").trim();
+      if (content) return content;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
 import {
   ZatcaUblBuilderService,
   escapeXmlText,
@@ -58,11 +78,16 @@ export interface ZatcaInvoiceInput {
   clientCountry?: string;
   lineDescription?: string;
   lines?: UblInvoiceLineInput[];
+  icv?: number | string;
+  invoiceTypeCode?: "388" | "381" | "383";
+  invoiceSubtype?: "0100000" | "0200000";
   invoiceType?: "STANDARD" | "SIMPLIFIED"; // STANDARD = B2B (Clearance), SIMPLIFIED = B2C (Reporting)
   strictValidation?: boolean;
 }
 
 export interface ZatcaProvider {
+  isSimulationMode(): boolean;
+  getGatewayBaseUrl(): string;
   submitInvoiceForClearance(invoice: ZatcaInvoiceInput): Promise<ZatcaClearanceResult>;
   submitInvoiceForReporting(invoice: ZatcaInvoiceInput): Promise<ZatcaClearanceResult>;
 }
@@ -152,6 +177,8 @@ export function generateUbl21Xml(params: {
   vatAmount: string;
   totalWithVat: string;
   invoiceSubtype: string; // "0100000" for Standard B2B, "0200000" for Simplified B2C
+  invoiceTypeCode?: "388" | "381" | "383";
+  icv?: number | string;
   previousInvoiceHash?: string;
   qrCodeBase64?: string;
   signatureValue?: string;
@@ -164,8 +191,9 @@ export function generateUbl21Xml(params: {
     code: params.code,
     issueDate: params.issueDate,
     issueTime: params.issueTime,
-    invoiceTypeCode: "388",
+    invoiceTypeCode: params.invoiceTypeCode || "388",
     invoiceSubtype: params.invoiceSubtype,
+    icv: params.icv,
     previousInvoiceHash: params.previousInvoiceHash,
     qrCodeBase64: params.qrCodeBase64,
     signatureValue: params.signatureValue,
@@ -209,8 +237,11 @@ function signInvoiceDigest(hashBuffer: Buffer, isSimulation: boolean): {
   certSignature: Buffer;
   certificateBase64?: string;
 } {
-  const privKeyPem = process.env.ZATCA_PRIVATE_KEY;
-  const certInput = process.env.ZATCA_CERTIFICATE || process.env.ZATCA_CSID;
+  const privKeyPem = readEnvOrFile(process.env.ZATCA_PRIVATE_KEY, process.env.ZATCA_PRIVATE_KEY_PATH);
+  const certInput = readEnvOrFile(
+    process.env.ZATCA_CERTIFICATE || process.env.ZATCA_CSID,
+    process.env.ZATCA_CERTIFICATE_PATH || process.env.ZATCA_CSID_PATH
+  );
 
   if (privKeyPem && certInput) {
     try {
@@ -233,6 +264,8 @@ function signInvoiceDigest(hashBuffer: Buffer, isSimulation: boolean): {
         throw new Error(`ZATCA_CRYPTO_SIGN_ERROR: Failed to sign invoice with configured ZATCA_PRIVATE_KEY: ${(err as Error).message}`);
       }
     }
+  } else if (!isSimulation) {
+    throw new Error("ZATCA_CRYPTO_SIGN_ERROR: Live ZATCA signing requires ZATCA_PRIVATE_KEY (or ZATCA_PRIVATE_KEY_PATH) and ZATCA_CSID/ZATCA_CERTIFICATE.");
   }
 
   const ephemeral = generateEphemeralCryptoStamp(hashBuffer);
@@ -255,20 +288,25 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     return process.env.NODE_ENV !== "production";
   }
 
-  private getGatewayBaseUrl(): string {
+  public getGatewayBaseUrl(): string {
     if (isEphemeralPreviewMode()) {
       return "https://gw-fatoora.zatca.gov.sa/e-invoicing/simulation";
     }
-    const environment = (process.env.ZATCA_ENVIRONMENT || "sandbox").toLowerCase();
+    const environment = (process.env.ZATCA_ENVIRONMENT || process.env.ZATCA_ENV || "sandbox").toLowerCase();
     if (environment === "production") {
       return "https://gw-fatoora.zatca.gov.sa/e-invoicing/core";
     }
     return "https://gw-fatoora.zatca.gov.sa/e-invoicing/simulation";
   }
 
+  private getCredentials(): { csid: string; secret: string } {
+    const csid = readEnvOrFile(process.env.ZATCA_CSID, process.env.ZATCA_CSID_PATH) || "";
+    const secret = readEnvOrFile(process.env.ZATCA_SECRET, process.env.ZATCA_SECRET_PATH) || "";
+    return { csid, secret };
+  }
+
   private getAuthHeaders(): Record<string, string> {
-    const csid = process.env.ZATCA_CSID || "";
-    const secret = process.env.ZATCA_SECRET || "";
+    const { csid, secret } = this.getCredentials();
     const authString = Buffer.from(`${csid}:${secret}`).toString("base64");
     return {
       "Accept-Version": "V2",
@@ -433,7 +471,9 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       baseAmount: baseAmountStr,
       vatAmount: vatAmountStr,
       totalWithVat,
-      invoiceSubtype: "0100000",
+      invoiceSubtype: invoice.invoiceSubtype || "0100000",
+      invoiceTypeCode: invoice.invoiceTypeCode || "388",
+      icv: invoice.icv,
       previousInvoiceHash: previousHash,
       lines: effectiveLines,
       strictValidation: invoice.strictValidation,
@@ -477,7 +517,9 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       baseAmount: baseAmountStr,
       vatAmount: vatAmountStr,
       totalWithVat,
-      invoiceSubtype: "0100000",
+      invoiceSubtype: invoice.invoiceSubtype || "0100000",
+      invoiceTypeCode: invoice.invoiceTypeCode || "388",
+      icv: invoice.icv,
       previousInvoiceHash: previousHash,
       qrCodeBase64: qrCode,
       signatureValue: cryptoStamp.signatureBase64,
@@ -508,14 +550,15 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       };
     }
 
-    // Live HTTP Transmission to ZATCA Gateway
-    const gatewayUrl = `${this.getGatewayBaseUrl()}/invoices/clearance`;
+    // Live HTTP Transmission to ZATCA Gateway (V2 Clearance Single API)
+    const gatewayUrl = `${this.getGatewayBaseUrl()}/invoices/clearance/single`;
     const headers = {
       ...this.getAuthHeaders(),
       "Clearance-Status": "1",
     };
 
-    const hasCredentials = Boolean(process.env.ZATCA_CSID && process.env.ZATCA_SECRET);
+    const creds = this.getCredentials();
+    const hasCredentials = Boolean(creds.csid && creds.secret);
     if (!hasCredentials) {
       return {
         uuid,
@@ -733,10 +776,11 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       };
     }
 
-    const gatewayUrl = `${this.getGatewayBaseUrl()}/invoices/reporting`;
+    const gatewayUrl = `${this.getGatewayBaseUrl()}/invoices/reporting/single`;
     const headers = this.getAuthHeaders();
 
-    const hasCredentials = Boolean(process.env.ZATCA_CSID && process.env.ZATCA_SECRET);
+    const creds = this.getCredentials();
+    const hasCredentials = Boolean(creds.csid && creds.secret);
     if (!hasCredentials) {
       return {
         uuid,

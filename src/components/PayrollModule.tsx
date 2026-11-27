@@ -991,8 +991,9 @@ function BatchDetails({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      await axios.put(`/api/payroll/batches/${id}`, { status: "PAID", paymentMethod: method });
-      setSuccessMsg(`Fund release recorded successfully via ${method}. Automated General Ledger entry posted under Dr 5010 / Cr 1010.`);
+      const res = await axios.put(`/api/payroll/batches/${id}`, { status: "PAID", paymentMethod: method });
+      const jvCode = res.data?.journalEntryCode || res.data?.journalEntry?.code;
+      setSuccessMsg(`Fund release recorded successfully via ${method}.${jvCode ? ` Posted General Ledger Voucher ${jvCode}.` : ""}`);
       fetchBatch();
     } catch (err: any) {
       setErrorMsg(err.response?.data?.error || "Failed to record fund release.");
@@ -1398,7 +1399,11 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
         }
       });
       if (!response.ok) {
-        throw new Error("Server rejected SIF export request");
+        const errBody = await response.json().catch(() => ({}));
+        const details = Array.isArray(errBody.validationErrors) && errBody.validationErrors.length > 0
+          ? ` (${errBody.validationErrors.slice(0, 3).join("; ")})`
+          : "";
+        throw new Error((errBody.error || "Server rejected SIF export request") + details);
       }
       const text = await response.text();
       const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
@@ -1411,16 +1416,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: any) {
-      // Fallback to client-side blob if network endpoint fails
-      const blob = new Blob([fullSifContent], { type: "text/plain;charset=utf-8" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `GCM_WPS_BATCH_${batch.code}.sif`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      setExportError(err?.message || "Failed to export official WPS SIF file from server.");
     }
   };
 

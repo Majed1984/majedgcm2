@@ -568,7 +568,7 @@ export const ai = new GoogleGenAI({
       }
     }
     
-    // payroll salaries & worker compensation (including overtime_rate and nested payslip fields)
+    // payroll salaries & worker compensation (including overtime_rate, nested payslip fields, and banking/ID PII)
     if (shouldMask(role, "payroll_salaries")) {
       const payrollFields = [
         "hourly_rate", "overtime_rate", "salary", "paymentAmount", "base_salary",
@@ -576,7 +576,8 @@ export const ai = new GoogleGenAI({
         "hourlyRate", "overtimeRate", "baseSalary", "housingAllowance", "transportationAllowance", "otherAllowances",
         "basicSalary", "overtimeSalary", "allowances", "deductions", "netSalary",
         "worker_regular_cost_rate", "worker_overtime_cost_rate", "hourly_cost_rate", "overtime_cost_rate",
-        "calculated_cost_amount", "total_cost", "payroll_amount"
+        "calculated_cost_amount", "total_cost", "payroll_amount",
+        "iban", "bank_account", "passport_number"
       ];
       for (const f of payrollFields) {
         if (f in copy) {
@@ -681,8 +682,10 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
   currency: "SAR",
   defaultCurrency: "SAR",
   fiscalYearStart: "01-01",
-  zatcaEnvironment: process.env.ZATCA_ENV || "SANDBOX",
-  zatcaSimulationMode: process.env.ZATCA_SIMULATION_MODE !== "false",
+  zatcaEnvironment: (process.env.ZATCA_ENVIRONMENT || process.env.ZATCA_ENV || "sandbox").toUpperCase(),
+  zatcaSimulationMode: process.env.ZATCA_SIMULATION_MODE !== undefined
+    ? process.env.ZATCA_SIMULATION_MODE === "true"
+    : process.env.NODE_ENV !== "production",
   iqamaExpiryWarningDays: 60,
   contractExpiryWarningDays: 30,
   insuranceExpiryWarningDays: 30

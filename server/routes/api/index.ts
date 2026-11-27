@@ -1,10 +1,12 @@
 import express from "express";
 import crypto from "crypto";
+import QRCode from "qrcode";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit, roundHalala, getSystemSettings, withSerializableTransaction } from "../../utils";
 import { ThreeWayMatchingService } from "../../modules/procurement/three-way-matching.service";
 import { SiteRequisitionService } from "../../modules/procurement/site-requisition.service";
 import { ZatcaQrTlvService } from "../../modules/zatca/zatca-qr-tlv.service";
 import { ZatcaUblBuilderService, UblInvoiceLineInput } from "../../modules/zatca/zatca-ubl-builder.service";
+import { AccountingAutomationService } from "../../services/accounting-automation.service";
 import { executeDurableInvoiceIssuance } from "../finance";
 
 const apiRouter = express.Router();
@@ -317,6 +319,114 @@ apiRouter.get("/procurement/vendor-bills", async (req, res) => {
   }
 });
 
+// POST /api/procurement/vendor-bills/:id/pay: Settle an approved vendor bill & post AP GL payment
+apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied. Finance permission required to settle vendor bills." });
+  }
+
+  try {
+    const result = await withSerializableTransaction(async (tx) => {
+      const bill = await tx.vendorBill.findUnique({ where: { id: req.params.id } });
+      if (!bill) {
+        const err: any = new Error("Vendor bill not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (bill.status === "PAID") {
+        const err: any = new Error("Vendor bill is already settled (PAID).");
+        err.httpStatus = 409;
+        throw err;
+      }
+      if (bill.status !== "APPROVED") {
+        const err: any = new Error(`Only APPROVED vendor bills can be paid (current status: ${bill.status}).`);
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      const amount = roundHalala(bill.totalAmount);
+      if (amount <= 0) {
+        const err: any = new Error("Vendor bill total must be greater than zero.");
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      await AccountingAutomationService.ensureChartOfAccounts(tx);
+      const apAccount = await tx.account.findUnique({ where: { code: "2010" } });
+      const cashAccount = await tx.account.findUnique({ where: { code: "1010" } });
+      if (!apAccount || !cashAccount) {
+        const err: any = new Error("Required GL accounts (2010 AP / 1010 Cash & Bank) are missing.");
+        err.httpStatus = 500;
+        throw err;
+      }
+
+      const paymentRef = String(req.body?.reference || "").trim() || `WIRE-${bill.code}`;
+      const jvCode = `JV-AP-${bill.code}-${Date.now().toString().slice(-4)}`;
+
+      const journalEntry = await tx.journalEntry.create({
+        data: {
+          code: jvCode,
+          entryDate: req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date(),
+          description: `AP settlement for Vendor Bill ${bill.code} (${bill.supplierName}) — Ref: ${paymentRef}`,
+          referenceType: "VENDOR_BILL_PAYMENT",
+          referenceId: bill.id,
+          status: "POSTED",
+          totalDebit: amount,
+          totalCredit: amount,
+          lines: {
+            create: [
+              {
+                accountId: apAccount.id,
+                debit: amount,
+                credit: 0,
+                description: `Debit Accounts Payable (2010) for ${bill.code}`,
+              },
+              {
+                accountId: cashAccount.id,
+                debit: 0,
+                credit: amount,
+                description: `Credit Cash & Bank (1010) for ${bill.code} (${paymentRef})`,
+              },
+            ],
+          },
+        },
+        include: { lines: { include: { account: true } } },
+      });
+
+      await tx.account.update({
+        where: { id: apAccount.id },
+        data: { balance: { decrement: amount } },
+      });
+      await tx.account.update({
+        where: { id: cashAccount.id },
+        data: { balance: { decrement: amount } },
+      });
+
+      const updatedBill = await tx.vendorBill.update({
+        where: { id: bill.id },
+        data: { status: "PAID" },
+      });
+
+      await logAudit(
+        "UPDATE",
+        "VendorBill",
+        bill.id,
+        `Settled Vendor Bill ${bill.code} (${bill.supplierName}) for SAR ${amount.toFixed(2)}. Posted ${journalEntry.code} (Dr 2010 / Cr 1010).`,
+        user || role,
+        tx
+      );
+
+      return { bill: updatedBill, journalEntry };
+    });
+
+    res.json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to settle vendor bill" });
+  }
+});
+
 // ============================================================================
 // 4. POST /api/projects/:id/ipc: Calculate cumulative progress billings & generate InvoiceRequest
 // ============================================================================
@@ -472,20 +582,13 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
       return res.status(outcome.httpStatus).json(outcome.errorBody);
     }
 
-    const settings = await getSystemSettings();
-    const sellerVat = settings.vatRegistrationNumber || settings.vatNumber;
-    const inv = outcome.invoice;
-    const vatAmount = roundHalala(inv.vatAmount ?? roundHalala(inv.amount * Number(settings.vatRate ?? 0.15)));
-    const totalAmount = roundHalala(inv.grossAmount ?? roundHalala(inv.amount + vatAmount));
-
-    const qrResult = await ZatcaQrTlvService.generatePhase2Qr({
-      sellerName: settings.companyName,
-      vatNumber: sellerVat,
-      timestamp: inv.zatcaSubmittedAt ? new Date(inv.zatcaSubmittedAt).toISOString() : new Date().toISOString(),
-      invoiceTotal: totalAmount.toFixed(2),
-      vatTotal: vatAmount.toFixed(2),
-      invoiceHash: Buffer.from(outcome.invoiceHash || "", "base64").toString("hex"),
-    });
+    const persistedQr = outcome.qrCode || "";
+    let qrSvg = "";
+    let qrDataUrl = "";
+    if (persistedQr) {
+      qrSvg = await QRCode.toString(persistedQr, { type: "svg", margin: 1, width: 160 });
+      qrDataUrl = await QRCode.toDataURL(persistedQr, { margin: 1, width: 160 });
+    }
 
     return res.status(outcome.httpStatus).json({
       success: true,
@@ -497,9 +600,9 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
       uuid: outcome.uuid,
       invoiceHash: outcome.invoiceHash,
       previousInvoiceHash: outcome.previousInvoiceHash,
-      qrCode: outcome.qrCode,
-      qrSvg: qrResult.svg,
-      qrDataUrl: qrResult.dataUrl,
+      qrCode: persistedQr,
+      qrSvg,
+      qrDataUrl,
       ublXml: outcome.ublXml,
       journalEntry: maskEntity(outcome.journalEntry, role),
     });

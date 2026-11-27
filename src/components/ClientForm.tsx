@@ -84,14 +84,32 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
     setDuplicateWarning(null);
     setFormError(null);
 
+    const trimmedVat = formData.vatNumber.trim();
+    const trimmedCr = formData.crNumber.trim();
+    if (trimmedVat && !/^3\d{13}3$/.test(trimmedVat)) {
+      setFormError("Invalid Saudi VAT Number. Must be 15 digits starting and ending with '3' (e.g. 310123456700003).");
+      setSaving(false);
+      return;
+    }
+    if (trimmedCr && !/^\d{10}$/.test(trimmedCr)) {
+      setFormError("Invalid Commercial Registration (CR) Number. Saudi CR must be exactly 10 digits.");
+      setSaving(false);
+      return;
+    }
+
     try {
       const payload = {
         name: formData.name.trim(),
         type: formData.type,
         email: formData.email.trim(),
         phone: formData.phone.trim(),
-        vatNumber: formData.vatNumber.trim(),
-        crNumber: formData.crNumber.trim(),
+        vatNumber: trimmedVat,
+        crNumber: trimmedCr,
+        street: (formData as any).address?.trim() || (formData as any).street?.trim() || undefined,
+        city: (formData as any).city?.trim() || undefined,
+        country: (formData as any).country?.trim() || "SA",
+        postalZone: (formData as any).postalCode?.trim() || (formData as any).postalZone?.trim() || undefined,
+        buildingNumber: (formData as any).buildingNumber?.trim() || undefined,
         status: formData.status,
         ignoreDuplicates
       };

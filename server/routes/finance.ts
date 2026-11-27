@@ -412,16 +412,25 @@ export async function executeDurableInvoiceIssuance(params: {
   const vatAmount = computedVat;
   const grossAmount = roundHalala(baseAmount + vatAmount);
 
-  // Look up previous issued invoice's zatcaInvoiceHash to maintain cryptographic PIH chain
-  const previousInvoice = await prisma.financeInvoice.findFirst({
-    where: {
-      isIssued: true,
-      zatcaInvoiceHash: { not: null },
-      id: { not: inv.id },
-    },
-    orderBy: { updatedAt: "desc" },
-  });
+  // Look up previous issued invoice's zatcaInvoiceHash using submission order (not updatedAt, which payments mutate)
+  const [previousInvoice, issuedCount] = await Promise.all([
+    prisma.financeInvoice.findFirst({
+      where: {
+        isIssued: true,
+        zatcaInvoiceHash: { not: null },
+        id: { not: inv.id },
+      },
+      orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+    }),
+    prisma.financeInvoice.count({
+      where: {
+        isIssued: true,
+        id: { not: inv.id },
+      },
+    }),
+  ]);
   const previousInvoiceHash = previousInvoice?.zatcaInvoiceHash || null;
+  const icv = issuedCount + 1;
 
   const submissionUuid = inv.zatcaUuid || crypto.randomUUID();
 
@@ -432,6 +441,7 @@ export async function executeDurableInvoiceIssuance(params: {
       id: inv.id,
       code: inv.code,
       uuid: submissionUuid,
+      icv,
       clientId: inv.clientId,
       amount: baseAmount,
       vatAmount,
@@ -1007,6 +1017,7 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
       zatcaComplianceStatus: outcome.complianceStatus,
       zatcaWarnings: outcome.warnings || [],
       recoveredFromAcceptedSubmission: outcome.recoveredFromAcceptedSubmission || false,
+      journalEntry: outcome.journalEntry ? maskEntity(outcome.journalEntry, role) : null,
     };
 
     return res.status(outcome.httpStatus).json(responsePayload);
@@ -1136,12 +1147,37 @@ router.get("/invoices/:id", async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
 
+    const paymentIds = (item.payments || []).map((p) => p.id);
+    const journalEntries = await prisma.journalEntry.findMany({
+      where: {
+        OR: [
+          { referenceType: "INVOICE", referenceId: item.id },
+          ...(paymentIds.length > 0 ? [{ referenceType: "PAYMENT", referenceId: { in: paymentIds } }] : []),
+        ],
+      },
+      include: {
+        lines: { include: { account: true } },
+      },
+      orderBy: { entryDate: "desc" },
+    });
+
+    const companySettings = await getSystemSettings();
+
     res.json(
       maskEntity(
         {
           ...item,
           invoiceReadyRecord,
           timeline,
+          journalEntries,
+          company: {
+            name: companySettings.companyName,
+            nameAr: companySettings.companyNameAr,
+            vatNumber: companySettings.vatRegistrationNumber || companySettings.vatNumber,
+            crNumber: companySettings.crNumber,
+            address: companySettings.address,
+            city: companySettings.city,
+          },
         },
         role
       )
@@ -1372,7 +1408,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
       });
 
       const jvCode = `JV-PAY-${payment.code}-${Date.now().toString().slice(-4)}`;
-      await tx.journalEntry.create({
+      const paymentJournalEntry = await tx.journalEntry.create({
         data: {
           code: jvCode,
           entryDate: new Date(),
@@ -1398,6 +1434,9 @@ router.post("/invoices/:id/payments", async (req, res) => {
               },
             ],
           },
+        },
+        include: {
+          lines: { include: { account: true } },
         },
       });
 
@@ -1426,6 +1465,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
         grossTotal: grossAmount,
         grossAmount,
         remainingBalance: newRemainingBalance,
+        journalEntry: paymentJournalEntry,
       };
 
       if (idempotencyKey) {
@@ -1530,9 +1570,13 @@ router.post("/journal-entries", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { description, lines, referenceType, referenceId } = req.body;
+    const { description, lines, referenceType, referenceId, entryDate } = req.body;
     if (!description || !Array.isArray(lines) || lines.length < 2) {
       return res.status(400).json({ error: "Journal entry must have a description and at least two line items." });
+    }
+    const parsedEntryDate = entryDate ? new Date(entryDate) : new Date();
+    if (Number.isNaN(parsedEntryDate.getTime())) {
+      return res.status(400).json({ error: "Invalid entryDate provided." });
     }
 
     const roundH = (v: number) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
@@ -1600,6 +1644,7 @@ router.post("/journal-entries", async (req, res) => {
       const createdEntry = await tx.journalEntry.create({
         data: {
           code,
+          entryDate: parsedEntryDate,
           description,
           referenceType: sanitizedRefType,
           referenceId: referenceId || null,
@@ -1651,6 +1696,605 @@ router.post("/journal-entries", async (req, res) => {
     res.status(201).json(maskEntity(entry, role));
   } catch (e: any) {
     res.status(500).json({ error: "Failed to create Journal Entry", message: e.message });
+  }
+});
+
+// --- Chart of Accounts CRUD ---
+router.post("/accounts", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { code, name, nameAr, type, category, currency } = req.body;
+    const cleanCode = String(code || "").trim();
+    const cleanName = String(name || "").trim();
+    const cleanType = String(type || "").trim().toUpperCase();
+    const allowedTypes = ["ASSET", "LIABILITY", "EQUITY", "REVENUE", "EXPENSE"];
+    if (!cleanCode || !cleanName || !allowedTypes.includes(cleanType)) {
+      return res.status(400).json({
+        error: `Account code, name, and valid type (${allowedTypes.join(", ")}) are required.`,
+      });
+    }
+
+    const existing = await prisma.account.findUnique({ where: { code: cleanCode } });
+    if (existing) {
+      return res.status(409).json({ error: `Account code '${cleanCode}' already exists.` });
+    }
+
+    const account = await prisma.account.create({
+      data: {
+        code: cleanCode,
+        name: cleanName,
+        nameAr: nameAr && String(nameAr).trim() ? String(nameAr).trim() : cleanName,
+        type: cleanType,
+        category: String(category || cleanType).trim().toUpperCase(),
+        currency: String(currency || "SAR").trim().toUpperCase(),
+        balance: 0,
+        isActive: true,
+      },
+    });
+
+    await logAudit("CREATE", "Account", account.id, `Created GL Account ${account.code} - ${account.name} (${account.type})`, user || role);
+    res.status(201).json(maskEntity(account, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to create GL Account", message: e.message });
+  }
+});
+
+router.put("/accounts/:id", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const existing = await prisma.account.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ error: "GL Account not found" });
+    }
+
+    const { name, nameAr, category, isActive } = req.body;
+    const updated = await prisma.account.update({
+      where: { id: existing.id },
+      data: {
+        ...(name !== undefined ? { name: String(name).trim() } : {}),
+        ...(nameAr !== undefined && String(nameAr).trim() ? { nameAr: String(nameAr).trim() } : {}),
+        ...(category !== undefined ? { category: String(category).trim().toUpperCase() } : {}),
+        ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+      },
+    });
+
+    await logAudit("UPDATE", "Account", updated.id, `Updated GL Account ${updated.code} - ${updated.name} (active=${updated.isActive})`, user || role);
+    res.json(maskEntity(updated, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to update GL Account", message: e.message });
+  }
+});
+
+// --- Journal Entry Reversal (Contra JV) ---
+router.post("/journal-entries/:id/reverse", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const reason = String(req.body?.reason || "").trim();
+    if (!reason) {
+      return res.status(400).json({ error: "A reversal reason is required for audit compliance." });
+    }
+
+    const revCode = await AccountingAutomationService.generateJvCode("JV-REV");
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const original = await tx.journalEntry.findUnique({
+        where: { id: req.params.id },
+        include: { lines: { include: { account: true } } },
+      });
+      if (!original) {
+        const err: any = new Error("Journal Entry not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (original.status === "REVERSED") {
+        const err: any = new Error(`Journal Entry ${original.code} has already been reversed.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      const contraEntry = await tx.journalEntry.create({
+        data: {
+          code: revCode,
+          entryDate: new Date(),
+          description: `Reversal of ${original.code}: ${reason}`,
+          referenceType: "REVERSAL",
+          referenceId: original.id,
+          status: "POSTED",
+          totalDebit: original.totalCredit,
+          totalCredit: original.totalDebit,
+          lines: {
+            create: original.lines.map((ln) => ({
+              accountId: ln.accountId,
+              debit: roundHalala(ln.credit),
+              credit: roundHalala(ln.debit),
+              description: `Contra of ${original.code}: ${ln.description || ""}`.trim(),
+            })),
+          },
+        },
+        include: { lines: { include: { account: true } } },
+      });
+
+      await tx.journalEntry.update({
+        where: { id: original.id },
+        data: { status: "REVERSED" },
+      });
+
+      for (const ln of original.lines) {
+        const isDebitNormal = ["ASSET", "EXPENSE"].includes(String(ln.account.type || "").toUpperCase());
+        const contraDebit = roundHalala(ln.credit);
+        const contraCredit = roundHalala(ln.debit);
+        const delta = isDebitNormal ? roundHalala(contraDebit - contraCredit) : roundHalala(contraCredit - contraDebit);
+        if (Math.abs(delta) > 0.0001) {
+          await tx.account.update({
+            where: { id: ln.accountId },
+            data: { balance: { increment: delta } },
+          });
+        }
+      }
+
+      await logAudit(
+        "UPDATE",
+        "JournalEntry",
+        original.id,
+        `Reversed Journal Entry ${original.code} via contra voucher ${contraEntry.code}. Reason: ${reason}`,
+        user || role,
+        tx
+      );
+
+      return { originalId: original.id, originalCode: original.code, reversalEntry: contraEntry };
+    });
+
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reverse journal entry" });
+  }
+});
+
+// --- Official General Ledger Financial Statements (Trial Balance, P&L, Balance Sheet, Cash Flow, VAT/Zakat) ---
+
+function parseStatementDateRange(query: any): { startDate: Date | null; endDate: Date | null } {
+  const startDate = query.startDate ? new Date(String(query.startDate)) : null;
+  const endDate = query.endDate ? new Date(String(query.endDate)) : null;
+  if (endDate && !Number.isNaN(endDate.getTime())) {
+    endDate.setHours(23, 59, 59, 999);
+  }
+  return {
+    startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : null,
+    endDate: endDate && !Number.isNaN(endDate.getTime()) ? endDate : null,
+  };
+}
+
+router.get("/statements/trial-balance", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const entryDateFilter: any = {};
+    if (startDate) entryDateFilter.gte = startDate;
+    if (endDate) entryDateFilter.lte = endDate;
+
+    const accounts = await prisma.account.findMany({
+      include: {
+        lines: {
+          where: {
+            journalEntry: {
+              status: "POSTED",
+              ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
+            },
+          },
+        },
+      },
+      orderBy: { code: "asc" },
+    });
+
+    let totalDebits = 0;
+    let totalCredits = 0;
+    let totalDebitBalance = 0;
+    let totalCreditBalance = 0;
+
+    const rows = accounts.map((acc) => {
+      const periodDebit = roundHalala(acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
+      const periodCredit = roundHalala(acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      const net = roundHalala(periodDebit - periodCredit);
+      const debitBalance = net > 0 ? net : 0;
+      const creditBalance = net < 0 ? Math.abs(net) : 0;
+
+      totalDebits = roundHalala(totalDebits + periodDebit);
+      totalCredits = roundHalala(totalCredits + periodCredit);
+      totalDebitBalance = roundHalala(totalDebitBalance + debitBalance);
+      totalCreditBalance = roundHalala(totalCreditBalance + creditBalance);
+
+      return {
+        accountId: acc.id,
+        code: acc.code,
+        name: acc.name,
+        nameAr: acc.nameAr,
+        type: acc.type,
+        category: acc.category,
+        periodDebit,
+        periodCredit,
+        debitBalance,
+        creditBalance,
+      };
+    });
+
+    res.json(
+      maskEntity(
+        {
+          statement: "TRIAL_BALANCE",
+          currency: "SAR",
+          startDate: startDate?.toISOString() || null,
+          endDate: endDate?.toISOString() || null,
+          rows,
+          totals: {
+            periodDebit: totalDebits,
+            periodCredit: totalCredits,
+            debitBalance: totalDebitBalance,
+            creditBalance: totalCreditBalance,
+            isBalanced: Math.abs(totalDebitBalance - totalCreditBalance) < 0.01,
+          },
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to generate Trial Balance", message: e.message });
+  }
+});
+
+router.get("/statements/profit-loss", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const entryDateFilter: any = {};
+    if (startDate) entryDateFilter.gte = startDate;
+    if (endDate) entryDateFilter.lte = endDate;
+
+    const accounts = await prisma.account.findMany({
+      where: { type: { in: ["REVENUE", "EXPENSE"] } },
+      include: {
+        lines: {
+          where: {
+            journalEntry: {
+              status: "POSTED",
+              ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
+            },
+          },
+        },
+      },
+      orderBy: { code: "asc" },
+    });
+
+    const revenues: any[] = [];
+    const cogs: any[] = [];
+    const operatingExpenses: any[] = [];
+
+    for (const acc of accounts) {
+      const dr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
+      const cr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      const amount = acc.type === "REVENUE" ? roundHalala(cr - dr) : roundHalala(dr - cr);
+      const item = { accountId: acc.id, code: acc.code, name: acc.name, nameAr: acc.nameAr, category: acc.category, amount };
+      if (acc.type === "REVENUE") {
+        revenues.push(item);
+      } else if (String(acc.category || "").toUpperCase() === "COGS") {
+        cogs.push(item);
+      } else {
+        operatingExpenses.push(item);
+      }
+    }
+
+    const totalRevenue = roundHalala(revenues.reduce((s, r) => s + r.amount, 0));
+    const totalCogs = roundHalala(cogs.reduce((s, c) => s + c.amount, 0));
+    const grossProfit = roundHalala(totalRevenue - totalCogs);
+    const totalOperatingExpenses = roundHalala(operatingExpenses.reduce((s, e) => s + e.amount, 0));
+    const netIncome = roundHalala(grossProfit - totalOperatingExpenses);
+    const grossMarginPct = totalRevenue > 0 ? Number(((grossProfit / totalRevenue) * 100).toFixed(2)) : 0;
+    const netMarginPct = totalRevenue > 0 ? Number(((netIncome / totalRevenue) * 100).toFixed(2)) : 0;
+
+    res.json(
+      maskEntity(
+        {
+          statement: "PROFIT_AND_LOSS",
+          currency: "SAR",
+          startDate: startDate?.toISOString() || null,
+          endDate: endDate?.toISOString() || null,
+          revenues,
+          cogs,
+          operatingExpenses,
+          summary: {
+            totalRevenue,
+            totalCogs,
+            grossProfit,
+            totalOperatingExpenses,
+            netIncome,
+            grossMarginPct,
+            netMarginPct,
+          },
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to generate Profit & Loss Statement", message: e.message });
+  }
+});
+
+router.get("/statements/balance-sheet", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { endDate } = parseStatementDateRange(req.query);
+    const accounts = await prisma.account.findMany({
+      include: {
+        lines: {
+          where: {
+            journalEntry: {
+              status: "POSTED",
+              ...(endDate ? { entryDate: { lte: endDate } } : {}),
+            },
+          },
+        },
+      },
+      orderBy: { code: "asc" },
+    });
+
+    const assets: any[] = [];
+    const liabilities: any[] = [];
+    const equity: any[] = [];
+    let currentNetIncome = 0;
+
+    for (const acc of accounts) {
+      const dr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
+      const cr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      if (acc.type === "ASSET") {
+        assets.push({ accountId: acc.id, code: acc.code, name: acc.name, nameAr: acc.nameAr, category: acc.category, balance: roundHalala(dr - cr) });
+      } else if (acc.type === "LIABILITY") {
+        liabilities.push({ accountId: acc.id, code: acc.code, name: acc.name, nameAr: acc.nameAr, category: acc.category, balance: roundHalala(cr - dr) });
+      } else if (acc.type === "EQUITY") {
+        equity.push({ accountId: acc.id, code: acc.code, name: acc.name, nameAr: acc.nameAr, category: acc.category, balance: roundHalala(cr - dr) });
+      } else if (acc.type === "REVENUE") {
+        currentNetIncome = roundHalala(currentNetIncome + (cr - dr));
+      } else if (acc.type === "EXPENSE") {
+        currentNetIncome = roundHalala(currentNetIncome - (dr - cr));
+      }
+    }
+
+    const totalAssets = roundHalala(assets.reduce((s, a) => s + a.balance, 0));
+    const totalLiabilities = roundHalala(liabilities.reduce((s, l) => s + l.balance, 0));
+    const totalEquityBeforeEarnings = roundHalala(equity.reduce((s, e) => s + e.balance, 0));
+    const totalEquity = roundHalala(totalEquityBeforeEarnings + currentNetIncome);
+    const totalLiabilitiesAndEquity = roundHalala(totalLiabilities + totalEquity);
+
+    res.json(
+      maskEntity(
+        {
+          statement: "BALANCE_SHEET",
+          currency: "SAR",
+          asOfDate: (endDate || new Date()).toISOString(),
+          assets,
+          liabilities,
+          equity,
+          currentPeriodNetIncome: currentNetIncome,
+          summary: {
+            totalAssets,
+            totalLiabilities,
+            totalEquity,
+            totalLiabilitiesAndEquity,
+            isBalanced: Math.abs(totalAssets - totalLiabilitiesAndEquity) < 0.01,
+          },
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to generate Balance Sheet", message: e.message });
+  }
+});
+
+router.get("/statements/cash-flow", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const cashAccounts = await prisma.account.findMany({
+      where: {
+        type: "ASSET",
+        OR: [{ code: { startsWith: "101" } }, { name: { contains: "Cash" } }, { name: { contains: "Bank" } }],
+      },
+    });
+    const cashIds = cashAccounts.map((a) => a.id);
+
+    const entryDateFilter: any = {};
+    if (startDate) entryDateFilter.gte = startDate;
+    if (endDate) entryDateFilter.lte = endDate;
+
+    const lines = cashIds.length > 0
+      ? await prisma.journalEntryLine.findMany({
+          where: {
+            accountId: { in: cashIds },
+            journalEntry: {
+              status: "POSTED",
+              ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
+            },
+          },
+          include: { journalEntry: true, account: true },
+          orderBy: { journalEntry: { entryDate: "asc" } },
+        })
+      : [];
+
+    let operatingInflows = 0;
+    let operatingOutflows = 0;
+    let investingNet = 0;
+    let financingNet = 0;
+
+    for (const ln of lines) {
+      const refType = String(ln.journalEntry.referenceType || "MANUAL").toUpperCase();
+      const inflow = roundHalala(Number(ln.debit || 0));
+      const outflow = roundHalala(Number(ln.credit || 0));
+      if (["PAYMENT", "INVOICE", "PAYROLL_BATCH", "VENDOR_BILL_PAYMENT", "VENDOR_BILL"].includes(refType)) {
+        operatingInflows = roundHalala(operatingInflows + inflow);
+        operatingOutflows = roundHalala(operatingOutflows + outflow);
+      } else if (refType.includes("INVEST") || refType.includes("ASSET")) {
+        investingNet = roundHalala(investingNet + inflow - outflow);
+      } else if (refType.includes("FINANC") || refType.includes("LOAN") || refType.includes("EQUITY")) {
+        financingNet = roundHalala(financingNet + inflow - outflow);
+      } else {
+        operatingInflows = roundHalala(operatingInflows + inflow);
+        operatingOutflows = roundHalala(operatingOutflows + outflow);
+      }
+    }
+
+    const operatingNet = roundHalala(operatingInflows - operatingOutflows);
+    const netChangeInCash = roundHalala(operatingNet + investingNet + financingNet);
+    const closingCashBalance = roundHalala(cashAccounts.reduce((s, a) => s + Number(a.balance || 0), 0));
+
+    res.json(
+      maskEntity(
+        {
+          statement: "CASH_FLOW",
+          currency: "SAR",
+          startDate: startDate?.toISOString() || null,
+          endDate: endDate?.toISOString() || null,
+          operating: { inflows: operatingInflows, outflows: operatingOutflows, net: operatingNet },
+          investing: { net: investingNet },
+          financing: { net: financingNet },
+          summary: {
+            netChangeInCash,
+            closingCashBalance,
+            transactionCount: lines.length,
+          },
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to generate Cash Flow Statement", message: e.message });
+  }
+});
+
+router.get("/statements/vat-return", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const dateFilter: any = {};
+    if (startDate) dateFilter.gte = startDate;
+    if (endDate) dateFilter.lte = endDate;
+
+    const [issuedInvoices, approvedBills, accounts] = await Promise.all([
+      prisma.financeInvoice.findMany({
+        where: {
+          isIssued: true,
+          status: { not: "CANCELLED" },
+          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
+        },
+      }),
+      prisma.vendorBill.findMany({
+        where: {
+          status: { in: ["APPROVED", "PAID"] },
+          ...(Object.keys(dateFilter).length > 0 ? { billDate: dateFilter } : {}),
+        },
+      }),
+      prisma.account.findMany({
+        include: {
+          lines: { where: { journalEntry: { status: "POSTED" } } },
+        },
+      }),
+    ]);
+
+    const standardRatedSales = roundHalala(issuedInvoices.reduce((s, inv) => s + Number(inv.amount || 0), 0));
+    const outputVat = roundHalala(
+      issuedInvoices.reduce((s, inv) => s + Number(inv.vatAmount ?? roundHalala(Number(inv.amount || 0) * 0.15)), 0)
+    );
+
+    const standardRatedPurchases = roundHalala(approvedBills.reduce((s, b) => s + Number(b.subtotal || 0), 0));
+    const inputVatFromBills = roundHalala(approvedBills.reduce((s, b) => s + Number(b.vatAmount || 0), 0));
+
+    // Also inspect GL account 1050 (VAT Input) in case manual VAT adjustments were posted
+    const vatInputAcc = accounts.find((a) => a.code === "1050");
+    const glInputVat = vatInputAcc
+      ? roundHalala(vatInputAcc.lines.reduce((s, l) => s + (Number(l.debit || 0) - Number(l.credit || 0)), 0))
+      : 0;
+    const inputVat = Math.max(inputVatFromBills, glInputVat);
+    const netVatPayable = roundHalala(outputVat - inputVat);
+
+    // Saudi Zakat Provision Estimate (2.5% of positive Zakatable base: Equity + Net Profit)
+    let equityBase = 0;
+    let netProfitBase = 0;
+    for (const acc of accounts) {
+      const dr = acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
+      const cr = acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
+      if (acc.type === "EQUITY") equityBase += (cr - dr);
+      if (acc.type === "REVENUE") netProfitBase += (cr - dr);
+      if (acc.type === "EXPENSE") netProfitBase -= (dr - cr);
+    }
+    const zakatableBase = roundHalala(Math.max(0, equityBase + netProfitBase));
+    const estimatedZakatProvision = roundHalala(zakatableBase * 0.025);
+
+    res.json(
+      maskEntity(
+        {
+          statement: "ZATCA_VAT_RETURN",
+          currency: "SAR",
+          startDate: startDate?.toISOString() || null,
+          endDate: endDate?.toISOString() || null,
+          vat: {
+            issuedInvoiceCount: issuedInvoices.length,
+            approvedVendorBillCount: approvedBills.length,
+            standardRatedSales,
+            outputVat,
+            standardRatedPurchases,
+            inputVat,
+            netVatPayable,
+            position: netVatPayable >= 0 ? "PAYABLE_TO_ZATCA" : "REFUNDABLE_CREDIT",
+          },
+          zakat: {
+            rate: 0.025,
+            zakatableBase,
+            estimatedProvision: estimatedZakatProvision,
+          },
+          wht: {
+            note: "Withholding Tax (5%–20%) applies to cross-border non-resident vendor services.",
+            applicableVendorsCount: 0,
+            totalWhtPayable: 0,
+          },
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to generate VAT Return & Zakat report", message: e.message });
   }
 });
 

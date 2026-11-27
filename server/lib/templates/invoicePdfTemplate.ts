@@ -16,10 +16,14 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
   
   const issueDateObj = new Date(invoice.createdAt || Date.now());
   const issueDate = issueDateObj.toLocaleDateString('en-GB', { year: 'numeric', month: '2-digit', day: '2-digit' });
-  const vatRate = 0.15;
+  const vatRate = Number(invoice.vatRate ?? 0.15);
   const subtotal = Number(invoice.amount || 0);
-  const vatAmount = Number((subtotal * vatRate).toFixed(2));
-  const total = Number((subtotal + vatAmount).toFixed(2));
+  const vatAmount = invoice.vatAmount !== undefined && invoice.vatAmount !== null
+    ? Number(invoice.vatAmount)
+    : Number((subtotal * vatRate).toFixed(2));
+  const total = invoice.grossAmount !== undefined && invoice.grossAmount !== null
+    ? Number(invoice.grossAmount)
+    : Number((subtotal + vatAmount).toFixed(2));
 
   const totalPaid = (invoice.payments || []).reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
   const balance = Number((total - totalPaid).toFixed(2));
@@ -38,18 +42,27 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
     ? `<div class="watermark">NOT ZATCA CLEARED - FOR INTERNAL USE ONLY<br><span style="font-size: 1.5rem">غير معتمد من هيئة الزكاة والضريبة والجمارك</span></div>` 
     : '';
 
-  const sellerName = escapeHtml("Gulf Contracting & Manpower Co. / شركة الخليج للمقاولات والقوى العاملة");
-  const sellerVat = escapeHtml(company.vatNumber || "310123456700003");
-  const sellerCr = escapeHtml(company.crNumber || "2050012345");
-  const sellerAddress = escapeHtml(company.address || "Yanbu Industrial City / مدينة ينبع الصناعية");
+  const sellerName = escapeHtml(company.name || "Company Not Configured");
+  const sellerVat = escapeHtml(company.vatNumber || "Not Configured");
+  const sellerCr = escapeHtml(company.crNumber || "Not Configured");
+  const sellerAddress = escapeHtml(company.address || "—");
 
-  const clientName = escapeHtml(invoice.client?.name || "Corporate Client / عميل معتمد");
-  const clientVat = escapeHtml(invoice.client?.vatNumber || "300000000000003");
-  const clientCr = escapeHtml(invoice.client?.crNumber || "1010000000");
-  const clientAddress = escapeHtml(invoice.client?.address || "Kingdom of Saudi Arabia / المملكة العربية السعودية");
+  const clientName = escapeHtml(invoice.client?.name || "Corporate Client");
+  const clientVat = escapeHtml(invoice.client?.vatNumber || "Not Provided");
+  const clientCr = escapeHtml(invoice.client?.crNumber || "Not Provided");
+  const clientAddress = escapeHtml(
+    [invoice.client?.street, invoice.client?.city, invoice.client?.country].filter(Boolean).join(", ") ||
+    invoice.client?.address ||
+    "Kingdom of Saudi Arabia"
+  );
 
   const invoiceUuid = escapeHtml(invoice.zatcaUuid || invoice.id || "N/A");
-  const prevInvoiceHash = escapeHtml(invoice.zatcaPreviousInvoiceHash || "NWZlY2ViNjZmZmM4NmRlOGMzODEyMDJmNTQ1NjM3ZmVhZDI3NDIxNmMwOTEzMzNmOWUxNWU2NDhkNmY5ZTk4Nw==");
+  const prevInvoiceHash = escapeHtml(invoice.zatcaPreviousInvoiceHash || "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjAzZTk4ZmEzMDc0NzgwMQ==");
+  const invoiceHashDisplay = invoice.zatcaInvoiceHash
+    ? `${escapeHtml(invoice.zatcaInvoiceHash).substring(0, 48)}...`
+    : "Pending ZATCA Cryptographic Signing";
+
+  const persistedLines: any[] = Array.isArray(invoice.lines) && invoice.lines.length > 0 ? invoice.lines : [];
 
   return `
     <!DOCTYPE html>
@@ -465,18 +478,39 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
               </tr>
             </thead>
             <tbody>
+              ${persistedLines.length > 0
+                ? persistedLines.map((ln, idx) => {
+                    const qty = Number(ln.quantity || 1);
+                    const unit = Number(ln.unitPrice || 0);
+                    const lineNet = Number(ln.lineExtensionAmount ?? (qty * unit));
+                    const lineVat = Number(ln.vatAmount ?? (lineNet * Number(ln.vatRate ?? vatRate)));
+                    const lineGross = Number(ln.grossAmount ?? (lineNet + lineVat));
+                    return `
+              <tr>
+                <td style="text-align: center">${ln.lineNumber || idx + 1}</td>
+                <td>
+                  <strong>${escapeHtml(ln.name || ln.description || "Billable Item")}</strong>
+                  ${ln.description && ln.name && ln.description !== ln.name ? `<br><span style="color: #64748b; font-size: 10.5px">${escapeHtml(ln.description)}</span>` : ""}
+                </td>
+                <td style="text-align: center" class="num">${qty.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td class="num">${unit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td class="num">${lineVat.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td class="num" style="font-weight: 700; color: #0f766e">${lineGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              </tr>`;
+                  }).join("")
+                : `
               <tr>
                 <td style="text-align: center">1</td>
                 <td>
                   <strong>${invoice.request ? 'Project Milestone Execution Services / خدمات تنفيذ مراحل المشروع' : 
                      (invoice.invoiceReadyRecordId ? 'Specialized Contracting & Manpower Services / خدمات مقاولات وتوريد قوى عاملة متخصصة' : 'Commercial Contracting & Manpower Services / خدمات مقاولات وتوريد قوى عاملة')}</strong>
-                  ${invoice.cancelReason ? `<br><span style="color: #dc2626; font-size: 10.5px">ملغاة: ${invoice.cancelReason}</span>` : ''}
+                  ${invoice.cancelReason ? `<br><span style="color: #dc2626; font-size: 10.5px">ملغاة: ${escapeHtml(invoice.cancelReason)}</span>` : ''}
                 </td>
                 <td style="text-align: center" class="num">1.00</td>
                 <td class="num">${subtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 <td class="num">${vatAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 <td class="num" style="font-weight: 700; color: #0f766e">${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-              </tr>
+              </tr>`}
             </tbody>
           </table>
         </div>
@@ -491,7 +525,7 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
             </div>
             <div class="crypto-row">
               <span class="crypto-label">Cryptographic Stamp / الختم التشفيري:</span>
-              <span class="crypto-val">${(invoice.zatcaInvoiceHash || '4b825dc642cb6eb9a060e54b3c577947cf307b4d').substring(0, 48)}...</span>
+              <span class="crypto-val">${invoiceHashDisplay}</span>
             </div>
             <div class="crypto-row">
               <span class="crypto-label">Previous Invoice Hash (PIH) / تجزئة الفاتورة السابقة:</span>

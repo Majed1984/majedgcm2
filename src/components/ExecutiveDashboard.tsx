@@ -23,6 +23,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
   const [charts, setCharts] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exportingReport, setExportingReport] = useState(false);
 
   const isFinanceMasked = shouldMask(role, "finance_totals");
 
@@ -119,6 +120,34 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
   const kpis = s.kpis || {};
   const pipeline = s.pipeline || {};
 
+  const handleExportExecutiveReport = async () => {
+    setExportingReport(true);
+    try {
+      const res = await axios.post("/api/reports/executive/export", { format: "pdf" });
+      if (res.data?.downloadUrl) {
+        const link = document.createElement("a");
+        link.href = res.data.downloadUrl;
+        link.download = res.data.filename || `executive_summary_${Date.now()}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+    } catch (err) {
+      console.error("Failed to export executive report:", err);
+    } finally {
+      setExportingReport(false);
+    }
+  };
+
+  const totalProposalsDecided = Number(kpis.closedWon || 0) + Number(kpis.closedLost || 0);
+  const winRatePct = totalProposalsDecided > 0 ? Math.round((Number(kpis.closedWon || 0) / totalProposalsDecided) * 100) : 0;
+  const netMarginPct = Number(kpis.totalIncomeYtd || 0) > 0
+    ? Number((((Number(kpis.totalIncomeYtd || 0) - Number(kpis.totalExpensesYtd || 0)) / Number(kpis.totalIncomeYtd || 1)) * 100).toFixed(1))
+    : 0;
+  const expenseRatioPct = Number(kpis.totalIncomeYtd || 0) > 0
+    ? Number(((Number(kpis.totalExpensesYtd || 0) / Number(kpis.totalIncomeYtd || 1)) * 100).toFixed(1))
+    : 0;
+
   
   const rfqPipelineData = charts?.rfqPipeline || [];
 
@@ -130,7 +159,17 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
 
   const financeOverviewData = charts?.financeOverview || [];
 
-  const KpiSparkline = ({ value, label, icon: Icon, trend, isPositive, chartType }: any) => (
+  const KpiSparkline = ({ value, label, icon: Icon, subtitle, badgeTone = "slate", chartType }: any) => {
+    const toneClass =
+      badgeTone === "emerald"
+        ? "text-emerald-700 bg-emerald-50 border-emerald-100"
+        : badgeTone === "rose"
+          ? "text-rose-700 bg-rose-50 border-rose-100"
+          : badgeTone === "amber"
+            ? "text-amber-700 bg-amber-50 border-amber-100"
+            : "text-slate-600 bg-slate-50 border-slate-200";
+    const pctNum = Math.min(100, Math.max(0, parseInt(String(value), 10) || 0));
+    return (
     <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col justify-between h-28 hover:shadow-md transition-shadow">
       <div className="flex justify-between items-start">
         <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
@@ -142,23 +181,14 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         <span className="text-2xl font-bold text-slate-800 tracking-tight">{value}</span>
       </div>
       <div className="flex items-center justify-between mt-auto pt-2">
-        <div className={clsx("flex items-center text-[10px] font-bold", isPositive ? "text-emerald-600" : "text-rose-600")}>
-          {isPositive ? "↑" : "↓"} {trend}%
+        <div className={clsx("inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded border", toneClass)}>
+          {subtitle || (isRtl ? "بيانات مباشرة" : "Live DB")}
         </div>
-        {chartType === "line" && (
-          <div className="w-16 h-4">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={[{v:0},{v:5},{v:2},{v:8},{v:trend}]}>
-                <Line type="monotone" dataKey="v" stroke={isPositive ? "#10b981" : "#e11d48"} strokeWidth={1.5} dot={false} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
         {chartType === "progress" && (
           <div className="w-6 h-6">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={[{value: parseInt(value)}, {value: 100 - parseInt(value)}]} dataKey="value" cx="50%" cy="50%" innerRadius={8} outerRadius={12} startAngle={90} endAngle={-270} stroke="none">
+                <Pie data={[{value: pctNum}, {value: 100 - pctNum}]} dataKey="value" cx="50%" cy="50%" innerRadius={8} outerRadius={12} startAngle={90} endAngle={-270} stroke="none">
                   <Cell fill="#4f46e5" />
                   <Cell fill="#e2e8f0" />
                 </Pie>
@@ -168,7 +198,8 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="w-full space-y-6 animate-fade-in p-2 md:p-4 font-sans">
@@ -202,9 +233,16 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             <Calendar size={14} className="text-brand-purple" />
             <span>{format(new Date(), 'MMM dd, yyyy')}</span>
           </div>
-          <button className="bg-brand-purple hover:bg-indigo-700 text-white px-4 py-2 rounded-xl flex items-center gap-2 text-xs font-bold transition-all shadow-sm cursor-pointer">
+          <button
+            type="button"
+            onClick={handleExportExecutiveReport}
+            disabled={exportingReport}
+            className="bg-brand-purple hover:bg-indigo-700 disabled:opacity-60 text-white px-4 py-2 rounded-xl flex items-center gap-2 text-xs font-bold transition-all shadow-sm cursor-pointer"
+          >
             <Download size={14} />
-            {isRtl ? "تصدير التقرير" : "Export Report"}
+            {exportingReport
+              ? (isRtl ? "جاري التصدير..." : "Exporting...")
+              : (isRtl ? "تصدير التقرير" : "Export Report")}
           </button>
         </div>
       </div>
@@ -212,24 +250,24 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
       <div className="space-y-6">
         {/* Row 1 KPIs */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
-          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} trend={9.1} isPositive={true} chartType="line" />
-          <KpiSparkline label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} trend={4.8} isPositive={true} chartType="line" />
-          <KpiSparkline label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} trend={14.3} isPositive={true} chartType="line" />
-          <KpiSparkline label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} trend={9.1} isPositive={true} chartType="line" />
-          <KpiSparkline label="Submitted Proposals" value={kpis.submittedProposals ?? 0} icon={FileCheck} trend={3.8} isPositive={true} chartType="line" />
-          <KpiSparkline label="Sourcing RFQs" value={kpis.sourcing ?? 0} icon={Search} trend={11.8} isPositive={true} chartType="line" />
-          <KpiSparkline label="Revision Stage" value={kpis.revisionStage ?? 0} icon={Edit3} trend={11.1} isPositive={false} chartType="line" />
+          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle="Live Pipeline" badgeTone="emerald" />
+          <KpiSparkline label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} subtitle="In Queue" badgeTone="amber" />
+          <KpiSparkline label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} subtitle="DOA Review" badgeTone="amber" />
+          <KpiSparkline label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} subtitle="Approved" badgeTone="emerald" />
+          <KpiSparkline label="Submitted Proposals" value={kpis.submittedProposals ?? 0} icon={FileCheck} subtitle="Client Review" badgeTone="slate" />
+          <KpiSparkline label="Sourcing RFQs" value={kpis.sourcing ?? 0} icon={Search} subtitle="Procurement" badgeTone="slate" />
+          <KpiSparkline label="Revision Stage" value={kpis.revisionStage ?? 0} icon={Edit3} subtitle="Revisions" badgeTone={Number(kpis.revisionStage || 0) > 0 ? "rose" : "slate"} />
         </div>
 
         {/* Row 2 KPIs */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
-          <KpiSparkline label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} trend={15.4} isPositive={true} chartType="line" />
-          <KpiSparkline label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} trend={10.0} isPositive={false} chartType="line" />
-          <KpiSparkline label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} trend={12.6} isPositive={true} chartType="line" />
-          <KpiSparkline label="Project Progress" value={(kpis.projectProgress ?? 0) + "%"} icon={Activity} trend={7.3} isPositive={true} chartType="progress" />
-          <KpiSparkline label="Fleet Utilization" value={(kpis.fleetUtilization ?? 0) + "%"} icon={Truck} trend={6.4} isPositive={true} chartType="progress" />
-          <KpiSparkline label="Manpower Hours This Week" value={(kpis.manpowerHoursThisWeek ?? 0).toLocaleString()} icon={Users} trend={8.7} isPositive={true} chartType="line" />
-          <KpiSparkline label="Accounts Receivable" value={renderCurrency(kpis.accountsReceivable)} icon={DollarSign} trend={3.2} isPositive={false} chartType="line" />
+          <KpiSparkline label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} subtitle={`${winRatePct}% Win Rate`} badgeTone="emerald" />
+          <KpiSparkline label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} subtitle={`${100 - winRatePct}% Loss`} badgeTone={Number(kpis.closedLost || 0) > 0 ? "rose" : "slate"} />
+          <KpiSparkline label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} subtitle="Open Pipeline" badgeTone="emerald" />
+          <KpiSparkline label="Project Progress" value={(kpis.projectProgress ?? 0) + "%"} icon={Activity} subtitle="Avg Completion" badgeTone="emerald" chartType="progress" />
+          <KpiSparkline label="Fleet Utilization" value={(kpis.fleetUtilization ?? 0) + "%"} icon={Truck} subtitle="Deployed Ratio" badgeTone="emerald" chartType="progress" />
+          <KpiSparkline label="Manpower Hours This Week" value={(kpis.manpowerHoursThisWeek ?? 0).toLocaleString()} icon={Users} subtitle="Approved Hrs" badgeTone="slate" />
+          <KpiSparkline label="Accounts Receivable" value={renderCurrency(kpis.accountsReceivable)} icon={DollarSign} subtitle="Open AR" badgeTone={Number(kpis.accountsReceivable || 0) > 0 ? "amber" : "emerald"} />
         </div>
 
         {/* Row 3 KPIs */}
@@ -258,10 +296,10 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                 );
               })()}
               <div className="flex items-center gap-1.5 mt-2 text-[11px] font-medium">
-                 <span className="flex items-center text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-100">
-                   <TrendingUp size={12} className="mr-1" /> 2.1%
+                 <span className="flex items-center text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-100">
+                   Live AP Ledger
                  </span>
-                 <span className="text-slate-400">vs last month</span>
+                 <span className="text-slate-400">approved vendor payables</span>
               </div>
             </div>
             <div className="w-12 h-12 bg-gradient-to-br from-amber-50 to-amber-100 text-amber-600 rounded-xl flex items-center justify-center shadow-inner relative z-10 border border-amber-200/50">
@@ -287,9 +325,9 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
               })()}
               <div className="flex items-center gap-1.5 mt-2 text-[11px] font-medium">
                  <span className="flex items-center text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-100">
-                   <TrendingUp size={12} className="mr-1" /> 18.6%
+                   <TrendingUp size={12} className="mr-1" /> {netMarginPct}% Net Margin
                  </span>
-                 <span className="text-slate-400">vs last year</span>
+                 <span className="text-slate-400">live YTD billing</span>
               </div>
             </div>
             <div className="w-12 h-12 bg-gradient-to-br from-emerald-50 to-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center shadow-inner relative z-10 border border-emerald-200/50">
@@ -315,9 +353,9 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
               })()}
               <div className="flex items-center gap-1.5 mt-2 text-[11px] font-medium">
                  <span className="flex items-center text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-md border border-rose-100">
-                   <TrendingUp size={12} className="mr-1" /> 9.3%
+                   {expenseRatioPct}% of Revenue
                  </span>
-                 <span className="text-slate-400">vs last year</span>
+                 <span className="text-slate-400">live YTD spend</span>
               </div>
             </div>
             <div className="w-12 h-12 bg-gradient-to-br from-rose-50 to-rose-100 text-rose-600 rounded-xl flex items-center justify-center shadow-inner relative z-10 border border-rose-200/50">
@@ -529,7 +567,12 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                     </linearGradient>
                   </defs>
                   <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dy={10} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dx={-10} tickFormatter={(value) => `${value}M`} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dx={-10} tickFormatter={(value) => {
+                    const n = Number(value || 0);
+                    if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+                    if (Math.abs(n) >= 1_000) return `${Math.round(n / 1_000)}K`;
+                    return `${n}`;
+                  }} />
                   <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
                   <Tooltip contentStyle={{ fontSize: '12px', borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
                   <Area type="monotone" dataKey="Income" stroke="#8b5cf6" strokeWidth={2} fillOpacity={1} fill="url(#colorIncome)" />

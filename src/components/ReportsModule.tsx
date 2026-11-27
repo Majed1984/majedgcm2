@@ -251,29 +251,29 @@ export default function ReportsModule() {
       <FormError message={formError} />
       <FormSuccess message={formSuccess} />
 
-      {/* 3. 4-Card KPI SummaryCardGrid */}
+      {/* 3. 4-Card KPI SummaryCardGrid (Live Computed Metrics) */}
       <SummaryCardGrid>
         <SummaryCard 
-          title="Generated Reports YTD" 
-          value={exportHistory.length > 0 ? exportHistory.length : 142} 
+          title="Recorded Audit Exports" 
+          value={exportHistory.length} 
           icon={FileText} 
           color="purple" 
         />
         <SummaryCard 
-          title="Financial & ZATCA Exports" 
-          value="48 Ledgers" 
+          title="Active Ledger Rows" 
+          value={`${rawRows.length} Records`} 
           icon={DollarSign} 
           color="green" 
         />
         <SummaryCard 
-          title="Logistics & Resource Audits" 
-          value="36 Audits" 
+          title="Filtered View Count" 
+          value={`${filteredRows.length} Matching`} 
           icon={Truck} 
           color="blue" 
         />
         <SummaryCard 
-          title="Statutory Compliance Checks" 
-          value="100% Passed" 
+          title="Active Domain Module" 
+          value={selectedDomain.toUpperCase()} 
           icon={ShieldCheck} 
           color="amber" 
         />

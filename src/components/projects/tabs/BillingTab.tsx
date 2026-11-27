@@ -508,7 +508,14 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
               </div>
               {zatcaModalData.journalEntry && (
                 <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-900 text-xs font-sans">
-                  <strong>Automated SOCPA GL Posted:</strong> Journal Entry <span className="font-mono font-bold">{zatcaModalData.journalEntry.code}</span> (Debit Accounts Receivable 1020, Credit Revenue 4010).
+                  <strong>Automated SOCPA GL Posted:</strong> Journal Entry <span className="font-mono font-bold">{zatcaModalData.journalEntry.code}</span>
+                  {Array.isArray(zatcaModalData.journalEntry.lines) && zatcaModalData.journalEntry.lines.length > 0 && (
+                    <span className="font-mono ml-1">
+                      ({zatcaModalData.journalEntry.lines
+                        .map((l: any) => `${Number(l.debit) > 0 ? "Dr" : "Cr"} ${l.account?.code || l.accountId}`)
+                        .join(" / ")})
+                    </span>
+                  )}.
                 </div>
               )}
             </div>

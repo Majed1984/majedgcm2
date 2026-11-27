@@ -594,7 +594,7 @@ export class ZatcaUblBuilderService {
    * Consolidated UBL 2.1 XML builder with full XML character escaping, halala rounding,
    * XAdES signature envelope, and strict registration/address/line-item validation.
    */
-  public static buildInvoiceXml(params: UblInvoiceBuilderParams & { invoiceSubtype?: string; lineDescription?: string }): UblInvoiceBuildResult {
+  public static buildInvoiceXml(params: UblInvoiceBuilderParams & { invoiceSubtype?: string; lineDescription?: string; icv?: number | string }): UblInvoiceBuildResult {
     const uuid = params.uuid || crypto.randomUUID();
     const code = params.code;
     const now = new Date();
@@ -608,7 +608,8 @@ export class ZatcaUblBuilderService {
     const issueTime = params.issueTime || now.toISOString().split("T")[1].slice(0, 8);
     const invoiceTypeCode = params.invoiceTypeCode || "388";
     const invoiceSubtype = params.invoiceSubtype || "0100000";
-    const pih = params.previousInvoiceHash || "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjhhZTU5ZjMzNWYwNzU0Zg==";
+    const icv = params.icv !== undefined && params.icv !== null ? String(params.icv) : "1";
+    const pih = params.previousInvoiceHash || "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjAzZTk4ZmEzMDc0NzgwMQ==";
     const qr = params.qrCodeBase64 || "";
 
     if (!params.seller?.name?.trim()) {
@@ -799,6 +800,10 @@ export class ZatcaUblBuilderService {
     <cbc:InvoiceTypeCode name="${escapeXmlText(invoiceSubtype)}">${escapeXmlText(invoiceTypeCode)}</cbc:InvoiceTypeCode>
     <cbc:DocumentCurrencyCode>SAR</cbc:DocumentCurrencyCode>
     <cbc:TaxCurrencyCode>SAR</cbc:TaxCurrencyCode>
+    <cac:AdditionalDocumentReference>
+        <cbc:ID>ICV</cbc:ID>
+        <cbc:UUID>${escapeXmlText(icv)}</cbc:UUID>
+    </cac:AdditionalDocumentReference>
     <cac:AdditionalDocumentReference>
         <cbc:ID>PIH</cbc:ID>
         <cac:Attachment>

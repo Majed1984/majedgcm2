@@ -5,7 +5,7 @@ import path from "path";
 import fs from "fs";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser, getSystemSettings } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
@@ -1180,13 +1180,16 @@ const router = express.Router();
       const fileDate = format(now, "yyyy-MM-dd");
       const fileTime = format(now, "HH:mm:ss");
 
-      const employerCr = "2050012345";
+      const settings = await getSystemSettings();
+      const employerCr = (settings.crNumber || "").trim();
+      if (!/^\d{10}$/.test(employerCr)) {
+        return res.status(422).json({
+          error: "Invalid or missing Employer Commercial Registration (CR) in System Settings. Saudi WPS SIF requires a valid 10-digit CR.",
+          code: "WPS_INVALID_EMPLOYER_CR",
+        });
+      }
       const bankCode = "RIBL";
-      const totalSalaries = Number(batch.totalAmount || 0).toFixed(2);
       const employeeCount = batch.payslips.length;
-
-      // Header Record (SCR): Employer CR, Bank, Creation Date, Creation Time, Total Net Amount, Employee Count, Currency
-      const headerRecord = `SCR|${employerCr}|${bankCode}|${fileDate}|${fileTime}|${totalSalaries}|${employeeCount}|SAR`;
 
       // Helper to detect Saudi bank routing codes from IBAN
       const detectBankCode = (iban?: string | null): string => {
@@ -1211,21 +1214,49 @@ const router = express.Router();
         return "RIBL";
       };
 
+      // Strict Saudi WPS bank validation (no fabricated dummy IBAN or Iqama values)
+      const validationErrors: string[] = [];
+      let reconciledTotal = 0;
+
       // Employee Records (SDR): Iqama/ID, Name, Bank Code, IBAN, Basic Salary, Housing, Other Earnings, Deductions
       const employeeRecords = batch.payslips.map(ps => {
         const worker = ps.worker;
-        const iqamaNumber = worker?.iqama_number || worker?.passport_number || "2000000001";
-        const empName = worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`.trim();
-        const empBankCode = detectBankCode(worker?.iban);
-        const iban = (worker?.iban && worker.iban.trim().length > 10) ? worker.iban.trim() : "SA0380000000608010167519";
-        
-        const basicSalary = Number(ps.basicSalary || 0).toFixed(2);
-        const housingAllowance = Number(worker?.housing_allowance || 0).toFixed(2);
-        const otherEarnings = Number((Number(ps.overtimeSalary || 0) + Number(ps.allowances || 0))).toFixed(2);
-        const deductions = Number(ps.deductions || 0).toFixed(2);
+        const empName = (worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`).trim();
+        const rawId = (worker?.iqama_number || "").trim();
+        const rawIban = (worker?.iban || "").toUpperCase().replace(/\s+/g, "");
 
-        return `SDR|${iqamaNumber}|${empName}|${empBankCode}|${iban}|${basicSalary}|${housingAllowance}|${otherEarnings}|${deductions}`;
+        if (!/^[12]\d{9}$/.test(rawId)) {
+          validationErrors.push(`${empName} (${worker?.code || ps.workerId}): invalid or missing 10-digit Saudi Iqama/National ID.`);
+        }
+        if (!/^SA\d{22}$/.test(rawIban)) {
+          validationErrors.push(`${empName} (${worker?.code || ps.workerId}): invalid or missing 24-character Saudi IBAN (must match SA + 22 digits).`);
+        }
+
+        const empBankCode = detectBankCode(rawIban);
+        const basicNum = roundHalala(Number(ps.basicSalary || 0));
+        const totalAllowancesNum = roundHalala(Number(ps.allowances || 0));
+        // Housing allowance is already included inside payslip.allowances during compilation; never double-count!
+        const housingNum = roundHalala(Math.min(Number(worker?.housing_allowance || 0), totalAllowancesNum));
+        const nonHousingAllowances = roundHalala(Math.max(0, totalAllowancesNum - housingNum));
+        const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances);
+        const deductionsNum = roundHalala(Number(ps.deductions || 0));
+        const rowNet = roundHalala(basicNum + housingNum + otherEarningsNum - deductionsNum);
+        reconciledTotal = roundHalala(reconciledTotal + rowNet);
+
+        return `SDR|${rawId}|${empName}|${empBankCode}|${rawIban}|${basicNum.toFixed(2)}|${housingNum.toFixed(2)}|${otherEarningsNum.toFixed(2)}|${deductionsNum.toFixed(2)}`;
       });
+
+      if (validationErrors.length > 0) {
+        return res.status(422).json({
+          error: "WPS SIF validation failed: one or more employees have missing or invalid Saudi IBAN / Iqama records.",
+          code: "WPS_SIF_VALIDATION_FAILED",
+          validationErrors,
+        });
+      }
+
+      const totalSalaries = reconciledTotal.toFixed(2);
+      // Header Record (SCR): Employer CR, Bank, Creation Date, Creation Time, Total Net Amount, Employee Count, Currency
+      const headerRecord = `SCR|${employerCr}|${bankCode}|${fileDate}|${fileTime}|${totalSalaries}|${employeeCount}|SAR`;
 
       const sifContent = [headerRecord, ...employeeRecords].join("\n");
 

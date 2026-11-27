@@ -3124,7 +3124,7 @@ const router = express.Router();
 
   router.get(["/outputs/payroll", "/outputs/payroll-ready"], async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "finance", "view") && !hasPermission(role, "manpower", "view")) {
+    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
@@ -3164,8 +3164,8 @@ const router = express.Router();
   router.post("/outputs/payroll/process", async (req, res) => {
 
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "finance", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
+    if (!hasPermission(role, "payroll", "edit")) {
+      return res.status(403).json({ error: "Access denied: Payroll edit permission required." });
     }
     try {
       const { record_ids } = req.body;

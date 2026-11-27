@@ -109,7 +109,7 @@ describe("Revision 5 End-to-End Workflow Hardening Regressions", () => {
       body: JSON.stringify({
         name: `Yanbu Steel Works ${suffix}`,
         type: "CLIENT",
-        vatNumber: `310${Date.now().toString().slice(-12)}`,
+        vatNumber: `310${Date.now().toString().slice(-11)}3`,
         street: "King Fahd Industrial Road",
         buildingNumber: "4421",
         city: "Yanbu",
@@ -344,5 +344,97 @@ describe("Revision 5 End-to-End Workflow Hardening Regressions", () => {
     expect(masked.netProfitExVat).toBe("Restricted");
     expect(masked.grossMarginPercentage).toBe("Restricted");
     expect(masked.clientGrandTotalIncVat).toBe("Restricted");
+  });
+
+  it("enforces KSA 15-digit VAT and 10-digit CR validation on Client creation", async () => {
+    const badVatRes = await fetch(`${baseUrl}/clients`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({ name: `Bad VAT Client ${suffix}`, vatNumber: "12345" }),
+    });
+    expect(badVatRes.status).toBe(400);
+    const badVatBody = await badVatRes.json();
+    expect(badVatBody.code).toBe("INVALID_VAT_NUMBER");
+
+    const badCrRes = await fetch(`${baseUrl}/clients`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({ name: `Bad CR Client ${suffix}`, crNumber: "123" }),
+    });
+    expect(badCrRes.status).toBe(400);
+    const badCrBody = await badCrRes.json();
+    expect(badCrBody.code).toBe("INVALID_CR_NUMBER");
+  });
+
+  it("supports Chart of Accounts CRUD, Journal Entry Reversal, and Official GL Financial Statements", async () => {
+    const uniqueCode = `59${Date.now().toString().slice(-2)}`;
+    const accRes = await fetch(`${baseUrl}/finance/accounts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: financeAuth },
+      body: JSON.stringify({
+        code: uniqueCode,
+        name: `Test Admin Expense ${suffix}`,
+        type: "EXPENSE",
+        category: "OPERATING_EXPENSE",
+      }),
+    });
+    expect(accRes.status).toBe(201);
+    const createdAcc = await accRes.json();
+    expect(createdAcc.code).toBe(uniqueCode);
+
+    const cashAcc = await prisma.account.findUnique({ where: { code: "1010" } });
+    expect(cashAcc).toBeTruthy();
+
+    const jvRes = await fetch(`${baseUrl}/finance/journal-entries`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: financeAuth },
+      body: JSON.stringify({
+        description: `Wave 1 Test Expense ${suffix}`,
+        entryDate: "2026-06-15",
+        lines: [
+          { accountId: createdAcc.id, debit: 500, credit: 0, description: "Debit test expense" },
+          { accountId: cashAcc!.id, debit: 0, credit: 500, description: "Credit cash" },
+        ],
+      }),
+    });
+    expect(jvRes.status).toBe(201);
+    const jv = await jvRes.json();
+    expect(new Date(jv.entryDate).toISOString().startsWith("2026-06-15")).toBe(true);
+
+    // Reverse the posted JV
+    const revRes = await fetch(`${baseUrl}/finance/journal-entries/${jv.id}/reverse`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: financeAuth },
+      body: JSON.stringify({ reason: "Testing contra reversal" }),
+    });
+    expect(revRes.status).toBe(201);
+    const revBody = await revRes.json();
+    expect(revBody.reversalEntry.totalDebit).toBe(500);
+
+    // Verify all 5 official financial statements respond 200 and balance
+    const [tbRes, plRes, bsRes, cfRes, vatRes] = await Promise.all([
+      fetch(`${baseUrl}/finance/statements/trial-balance`, { headers: { Authorization: financeAuth } }),
+      fetch(`${baseUrl}/finance/statements/profit-loss`, { headers: { Authorization: financeAuth } }),
+      fetch(`${baseUrl}/finance/statements/balance-sheet`, { headers: { Authorization: financeAuth } }),
+      fetch(`${baseUrl}/finance/statements/cash-flow`, { headers: { Authorization: financeAuth } }),
+      fetch(`${baseUrl}/finance/statements/vat-return`, { headers: { Authorization: financeAuth } }),
+    ]);
+    expect(tbRes.status).toBe(200);
+    expect(plRes.status).toBe(200);
+    expect(bsRes.status).toBe(200);
+    expect(cfRes.status).toBe(200);
+    expect(vatRes.status).toBe(200);
+
+    const tb = await tbRes.json();
+    expect(tb.totals.isBalanced).toBe(true);
+    const bs = await bsRes.json();
+    expect(bs.summary.isBalanced).toBe(true);
+    const vat = await vatRes.json();
+    expect(vat.zakat.rate).toBe(0.025);
+
+    // Clean up test account & JVs
+    await prisma.journalEntryLine.deleteMany({ where: { journalEntryId: { in: [jv.id, revBody.reversalEntry.id] } } });
+    await prisma.journalEntry.deleteMany({ where: { id: { in: [jv.id, revBody.reversalEntry.id] } } });
+    await prisma.account.delete({ where: { id: createdAcc.id } });
   });
 });

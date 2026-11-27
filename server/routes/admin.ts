@@ -1,5 +1,6 @@
 import express from "express";
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { z } from "zod";
 import fs from "fs";
 import path from "path";
@@ -268,51 +269,70 @@ router.get("/zatca-status", async (req, res) => {
     }
 
     const certsDir = path.join(process.cwd(), "certs", "zatca");
-    const csidPath = path.join(certsDir, "csid.pem");
+    const csidPath = process.env.ZATCA_CSID_PATH || path.join(certsDir, "csid.pem");
     const complianceCsidPath = path.join(certsDir, "compliance-csid.pem");
     const csrPath = path.join(certsDir, "zatca-csr.pem");
 
-    const hasCsid = fs.existsSync(csidPath);
+    const envCsid = (process.env.ZATCA_CERTIFICATE || process.env.ZATCA_CSID || "").trim();
+    const hasCsidFile = fs.existsSync(csidPath);
+    const hasCsid = hasCsidFile || Boolean(envCsid);
     const hasComplianceCsid = fs.existsSync(complianceCsidPath);
     const hasCsr = fs.existsSync(csrPath);
-    const simulationMode = process.env.ZATCA_SIMULATION_MODE !== "false";
+    const simulationMode = zatcaProvider.isSimulationMode();
+    const gatewayUrl = zatcaProvider.getGatewayBaseUrl();
 
-    // Baseline date calculations
-    let pcsidValidFrom = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    let pcsidValidTo = new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000);
-    let pcsidSerial = "8225FB996D7EA6F9";
-
-    if (hasCsid) {
+    // Parse genuine X.509 certificate metadata (no fabricated serials or synthetic 5-year dates)
+    const parseX509Info = (rawInput: string | null) => {
+      if (!rawInput) return null;
       try {
-        const stats = fs.statSync(csidPath);
-        pcsidValidFrom = stats.birthtime || stats.mtime;
-        pcsidValidTo = new Date(pcsidValidFrom.getTime() + 5 * 365 * 24 * 60 * 60 * 1000);
-        const certRaw = fs.readFileSync(csidPath, "utf-8");
-        const serialMatch = certRaw.match(/AgII([A-Fa-f0-9]+)/);
-        if (serialMatch && serialMatch[1]) {
-          pcsidSerial = serialMatch[1].toUpperCase();
+        const trimmed = rawInput.trim();
+        let pem = trimmed;
+        if (!trimmed.includes("BEGIN CERTIFICATE")) {
+          // ZATCA CSIDs are sometimes base64-encoded PEM or DER
+          const decoded = Buffer.from(trimmed, "base64").toString("utf-8");
+          if (decoded.includes("BEGIN CERTIFICATE")) {
+            pem = decoded;
+          } else {
+            const wrapped = trimmed.replace(/\s+/g, "").match(/.{1,64}/g)?.join("\n") || trimmed;
+            pem = `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----`;
+          }
         }
-      } catch (e) {
-        // use default calculated values
+        const x509 = new crypto.X509Certificate(pem);
+        const validFrom = new Date(x509.validFrom);
+        const validTo = new Date(x509.validTo);
+        const daysUntilExpiry = Math.ceil((validTo.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+        return {
+          serial: x509.serialNumber,
+          subject: x509.subject,
+          issuer: x509.issuer,
+          validFrom: validFrom.toISOString(),
+          validTo: validTo.toISOString(),
+          daysUntilExpiry,
+        };
+      } catch {
+        return null;
       }
-    }
+    };
 
-    let ccsidValidFrom = new Date(Date.now() - 48 * 60 * 60 * 1000);
-    let ccsidValidTo = new Date(ccsidValidFrom.getTime() + 365 * 24 * 60 * 60 * 1000);
-    let ccsidSerial = "4897591073";
-    if (hasComplianceCsid) {
-      try {
-        const stats = fs.statSync(complianceCsidPath);
-        ccsidValidFrom = stats.birthtime || stats.mtime;
-        ccsidValidTo = new Date(ccsidValidFrom.getTime() + 365 * 24 * 60 * 60 * 1000);
-      } catch (e) {
-        // use default calculated values
-      }
-    }
+    const rawPcsid = hasCsidFile ? fs.readFileSync(csidPath, "utf-8") : (envCsid || null);
+    const parsedPcsid = parseX509Info(rawPcsid);
+    const rawCcsid = hasComplianceCsid ? fs.readFileSync(complianceCsidPath, "utf-8") : null;
+    const parsedCcsid = parseX509Info(rawCcsid);
+
+    const pcsidExpiryAlert: "NOT_ONBOARDED" | "EXPIRED" | "CRITICAL_7D" | "WARNING_30D" | "HEALTHY" =
+      !hasCsid || !parsedPcsid
+        ? "NOT_ONBOARDED"
+        : parsedPcsid.daysUntilExpiry <= 0
+          ? "EXPIRED"
+          : parsedPcsid.daysUntilExpiry <= 7
+            ? "CRITICAL_7D"
+            : parsedPcsid.daysUntilExpiry <= 30
+              ? "WARNING_30D"
+              : "HEALTHY";
 
     const totalInvoices = await prisma.financeInvoice.count();
     const clearedInvoices = await prisma.financeInvoice.count({
-      where: { zatcaClearanceStatus: "CLEARED" },
+      where: { zatcaClearanceStatus: { in: ["CLEARED", "REPORTED"] } },
     });
     const pendingInvoices = await prisma.financeInvoice.count({
       where: {
@@ -320,10 +340,17 @@ router.get("/zatca-status", async (req, res) => {
           { zatcaClearanceStatus: "PENDING" },
           { zatcaClearanceStatus: null },
         ],
+        status: { not: "CANCELLED" },
       },
     });
     const rejectedInvoices = await prisma.financeInvoice.count({
       where: { zatcaClearanceStatus: "REJECTED" },
+    });
+    const rejectedInvoiceList = await prisma.financeInvoice.findMany({
+      where: { zatcaClearanceStatus: "REJECTED" },
+      include: { client: { select: { name: true, vatNumber: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 10,
     });
 
     const complianceRate = totalInvoices > 0
@@ -331,9 +358,9 @@ router.get("/zatca-status", async (req, res) => {
       : 100;
 
     const lastCleared = await prisma.financeInvoice.findFirst({
-      where: { zatcaClearanceStatus: "CLEARED" },
+      where: { zatcaClearanceStatus: { in: ["CLEARED", "REPORTED"] } },
       include: { client: true },
-      orderBy: { updatedAt: "desc" },
+      orderBy: [{ zatcaSubmittedAt: "desc" }, { updatedAt: "desc" }],
     });
 
     let decodedTlv = null;
@@ -365,46 +392,58 @@ router.get("/zatca-status", async (req, res) => {
     });
 
     const settings = await getSystemSettings();
+    const environment = (process.env.ZATCA_ENVIRONMENT || process.env.ZATCA_ENV || "sandbox").toLowerCase();
 
     res.json({
       egs: {
         solutionName: "GCM-ERP-YANBU-01",
         organizationName: settings.companyName,
-        organizationalUnit: "Headquarters - Yanbu Industrial City",
+        organizationalUnit: settings.city || "Headquarters",
         vatNumber: settings.vatRegistrationNumber,
         crNumber: settings.crNumber,
-        environment: process.env.ZATCA_ENVIRONMENT || "sandbox",
+        environment,
         simulationMode,
-        gatewayUrl: (process.env.ZATCA_ENVIRONMENT === "production")
-          ? "https://gw-fatoora.zatca.gov.sa/e-invoicing/core"
-          : "https://gw-fatoora.zatca.gov.sa/e-invoicing/simulation",
-        complianceGrade: simulationMode ? "SIMULATED_SANDBOX_MODE" : "PHASE_2_CERTIFIED",
+        gatewayUrl,
+        complianceGrade: simulationMode
+          ? "SIMULATED_SANDBOX_MODE"
+          : (hasCsid && parsedPcsid && parsedPcsid.daysUntilExpiry > 0 ? "PHASE_2_CERTIFIED" : "ONBOARDING_REQUIRED"),
         status: simulationMode
           ? "SIMULATION_MODE"
-          : (hasCsid ? "ACTIVE_PRODUCTION_COMPLIANT" : (hasComplianceCsid ? "COMPLIANCE_MODE" : "ONBOARDING_REQUIRED")),
+          : (hasCsid ? (pcsidExpiryAlert === "EXPIRED" ? "CSID_EXPIRED" : "ACTIVE_PRODUCTION_COMPLIANT") : (hasComplianceCsid ? "COMPLIANCE_MODE" : "ONBOARDING_REQUIRED")),
       },
       certificates: {
         productionCsid: {
           exists: hasCsid,
-          serial: pcsidSerial,
-          commonName: "GCM-ERP-YANBU-01",
-          issuer: "Saudi ZATCA Sub-CA for E-Invoicing",
-          validFrom: pcsidValidFrom.toISOString(),
-          validTo: pcsidValidTo.toISOString(),
-          expiresAt: pcsidValidTo.toISOString(),
-          status: hasCsid ? "ACTIVE" : "PENDING_ONBOARDING",
+          parsed: Boolean(parsedPcsid),
+          serial: parsedPcsid?.serial || null,
+          commonName: parsedPcsid?.subject || (hasCsid ? "Configured (non-X509 token)" : null),
+          issuer: parsedPcsid?.issuer || null,
+          validFrom: parsedPcsid?.validFrom || null,
+          validTo: parsedPcsid?.validTo || null,
+          expiresAt: parsedPcsid?.validTo || null,
+          daysUntilExpiry: parsedPcsid?.daysUntilExpiry ?? null,
+          expiryAlert: pcsidExpiryAlert,
+          status: !hasCsid
+            ? "PENDING_ONBOARDING"
+            : pcsidExpiryAlert === "EXPIRED"
+              ? "EXPIRED"
+              : (pcsidExpiryAlert === "CRITICAL_7D" || pcsidExpiryAlert === "WARNING_30D")
+                ? "RENEWAL_REQUIRED"
+                : "ACTIVE",
         },
         complianceCsid: {
           exists: hasComplianceCsid,
-          serial: ccsidSerial,
-          validFrom: ccsidValidFrom.toISOString(),
-          validTo: ccsidValidTo.toISOString(),
-          expiresAt: ccsidValidTo.toISOString(),
+          parsed: Boolean(parsedCcsid),
+          serial: parsedCcsid?.serial || null,
+          validFrom: parsedCcsid?.validFrom || null,
+          validTo: parsedCcsid?.validTo || null,
+          expiresAt: parsedCcsid?.validTo || null,
+          daysUntilExpiry: parsedCcsid?.daysUntilExpiry ?? null,
           status: hasComplianceCsid ? "ACTIVE" : "PENDING",
         },
         csr: {
           exists: hasCsr,
-          algorithm: "ECDSA P-256 (secp256k1 / prime256v1)",
+          algorithm: "ECDSA (secp256k1 / prime256v1)",
           digest: "SHA-256",
         },
       },
@@ -415,13 +454,33 @@ router.get("/zatca-status", async (req, res) => {
         rejectedInvoices,
         complianceRate,
       },
+      rejectedInvoiceList: rejectedInvoiceList.map((inv) => {
+        let errorMsg = "Rejected by ZATCA validation";
+        if (inv.zatcaGatewayResponse) {
+          try {
+            const parsed = JSON.parse(inv.zatcaGatewayResponse);
+            errorMsg = parsed?.rejectionReason || parsed?.errors?.[0] || parsed?.message || errorMsg;
+          } catch {
+            errorMsg = inv.zatcaGatewayResponse.slice(0, 200);
+          }
+        }
+        return {
+          id: inv.id,
+          code: inv.code,
+          clientName: inv.client?.name || "—",
+          amount: inv.amount,
+          vatAmount: inv.vatAmount,
+          zatcaError: errorMsg,
+          updatedAt: inv.updatedAt,
+        };
+      }),
       lastClearedInvoice: lastCleared ? {
         id: lastCleared.id,
         code: lastCleared.code,
         amount: lastCleared.amount,
-        vatAmount: Number((lastCleared.amount * 0.15).toFixed(2)),
+        vatAmount: lastCleared.vatAmount ?? Number((lastCleared.amount * Number(settings.vatRate ?? 0.15)).toFixed(2)),
         clientName: lastCleared.client?.name || "Corporate Client",
-        clientVatNumber: lastCleared.client?.vatNumber || "300098765400003",
+        clientVatNumber: lastCleared.client?.vatNumber || null,
         zatcaUuid: lastCleared.zatcaUuid,
         zatcaInvoiceHash: lastCleared.zatcaInvoiceHash,
         zatcaPreviousInvoiceHash: lastCleared.zatcaPreviousInvoiceHash,

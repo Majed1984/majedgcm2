@@ -244,9 +244,13 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
                 {group.label}
               </p>
               {group.items.map((item) => {
+                const allNavPaths = navGroups.flatMap(g => g.items.map(i => i.path));
+                const hasMoreSpecificSibling = allNavPaths.some(
+                  p => p !== item.path && p.startsWith(item.path + "/") && (location.pathname === p || location.pathname.startsWith(p + "/"))
+                );
                 const isActive = item.path.includes("?") 
                   ? currentFullUrl === item.path 
-                  : (location.pathname === item.path || (location.pathname.startsWith(item.path + "/") && !item.path.includes("?"))) ||
+                  : (!hasMoreSpecificSibling && (location.pathname === item.path || (location.pathname.startsWith(item.path + "/") && !item.path.includes("?")))) ||
                     (location.pathname === "/" && ((isExecutiveAllowed && item.path === "/dashboard/executive") || (!isExecutiveAllowed && item.path === "/dashboard/my")));
 
                 return (

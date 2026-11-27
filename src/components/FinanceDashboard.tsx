@@ -68,6 +68,47 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   const [expandedJvId, setExpandedJvId] = useState<string | null>(null);
   const [exportStartDate, setExportStartDate] = useState("");
   const [exportEndDate, setExportEndDate] = useState("");
+  const [activeStatement, setActiveStatement] = useState<"vat" | "tb" | "pl" | "bs" | "cf">("vat");
+  const [statementData, setStatementData] = useState<{
+    vat: any;
+    tb: any;
+    pl: any;
+    bs: any;
+    cf: any;
+  }>({ vat: null, tb: null, pl: null, bs: null, cf: null });
+  const [loadingStatements, setLoadingStatements] = useState(false);
+
+  const loadStatements = async () => {
+    setLoadingStatements(true);
+    try {
+      const qs = new URLSearchParams();
+      if (exportStartDate) qs.set("startDate", exportStartDate);
+      if (exportEndDate) qs.set("endDate", exportEndDate);
+      const q = qs.toString() ? `?${qs.toString()}` : "";
+      const [vatRes, tbRes, plRes, bsRes, cfRes] = await Promise.all([
+        axios.get(`/api/finance/statements/vat-return${q}`).catch(() => ({ data: null })),
+        axios.get(`/api/finance/statements/trial-balance${q}`).catch(() => ({ data: null })),
+        axios.get(`/api/finance/statements/profit-loss${q}`).catch(() => ({ data: null })),
+        axios.get(`/api/finance/statements/balance-sheet${q}`).catch(() => ({ data: null })),
+        axios.get(`/api/finance/statements/cash-flow${q}`).catch(() => ({ data: null })),
+      ]);
+      setStatementData({
+        vat: vatRes.data,
+        tb: tbRes.data,
+        pl: plRes.data,
+        bs: bsRes.data,
+        cf: cfRes.data,
+      });
+    } finally {
+      setLoadingStatements(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "reports") {
+      loadStatements();
+    }
+  }, [activeTab, exportStartDate, exportEndDate]);
 
   // Reset pagination to page 1 on filter or search changes
   useEffect(() => {
@@ -349,7 +390,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     if (exportEndDate) url += `endDate=${encodeURIComponent(exportEndDate)}&`;
     try {
       const tokenRes = await axios.post("/api/auth/download-token", {
-        scope: "/api/finance/export"
+        resourcePath: "/api/finance/export"
       });
       url += `token=${encodeURIComponent(tokenRes.data.downloadToken)}`;
     } catch (e) {
@@ -844,8 +885,8 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 ) : (
                   paginatedInvoices.map(inv => {
                     const net = Number(inv.amount || 0);
-                    const vat = net * 0.15;
-                    const gross = net * 1.15;
+                    const vat = inv.vatAmount !== undefined && inv.vatAmount !== null ? Number(inv.vatAmount) : net * 0.15;
+                    const gross = inv.grossAmount !== undefined && inv.grossAmount !== null ? Number(inv.grossAmount) : net + vat;
 
                     return (
                       <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
@@ -858,7 +899,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         <td className="p-3.5">
                           <div className="font-bold text-slate-900">{inv.client?.name || "Corporate Client"}</div>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            CR: {inv.client?.cr_number || "2050012345"} • VAT: {inv.client?.vat_number || "300000000000003"}
+                            CR: {inv.client?.crNumber || inv.client?.cr_number || "—"} • VAT: {inv.client?.vatNumber || inv.client?.vat_number || "—"}
                           </div>
                         </td>
 
@@ -1477,71 +1518,50 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       )}
 
       {/* ========================================================= */}
-      {/* TAB 6: TAX COMPLIANCE & AUDIT REPORTS */}
+      {/* TAB 6: FINANCIAL STATEMENTS, VAT RETURN & ZAKAT REPORTS */}
       {/* ========================================================= */}
       {activeTab === "reports" && (
         <div className="space-y-6">
-          {/* ZATCA VAT Return Calculator Card */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
-            <div className="border-b border-brand-border pb-3">
-              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
-                <ShieldCheck size={16} className="text-brand-purple" />
-                ZATCA 15% VAT Return Calculator & Statutory Tax Liability
-              </h3>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
-                Standard output VAT collected from sales invoices minus input VAT incurred on verified vendor purchases.
-              </p>
+          {/* Statement Switcher & Audit Date Filter */}
+          <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-brand-border pb-4">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <ShieldCheck size={16} className="text-brand-purple" />
+                  IFRS / SOCPA General Ledger Financial Statements &amp; ZATCA Tax Hub
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  Computed directly from posted General Ledger entries, issued customer invoices, and verified vendor bills.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { id: "vat", label: "VAT & Zakat" },
+                  { id: "tb", label: "Trial Balance" },
+                  { id: "pl", label: "Profit & Loss" },
+                  { id: "bs", label: "Balance Sheet" },
+                  { id: "cf", label: "Cash Flow" },
+                ] as const).map(st => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setActiveStatement(st.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      activeStatement === st.id
+                        ? "bg-brand-purple text-white shadow-xs"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Calculations */}
-            {(() => {
-              const outputVatSales = issuedInvoices.reduce((sum, inv) => sum + (Number(inv.amount || 0) * 0.15), 0);
-              const inputVatPurchases = pos
-                .filter(p => p.status !== "REJECTED" && p.status !== "CANCELLED" && p.status !== "CANCELED")
-                .reduce((sum, p) => sum + (Number(p.totalAmount || 0) * 0.15), 0);
-              const netVatPayable = outputVatSales - inputVatPurchases;
-
-              return (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-xl">
-                    <span className="text-[10px] font-bold text-purple-800 uppercase block">Output VAT (15% on Sales)</span>
-                    <span className="font-mono font-extrabold text-xl text-brand-purple block mt-1">
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(outputVatSales)}
-                    </span>
-                    <span className="text-[10px] text-purple-700 block mt-0.5">Collected from customer billings</span>
-                  </div>
-
-                  <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl">
-                    <span className="text-[10px] font-bold text-blue-800 uppercase block">Input VAT (15% on Purchases)</span>
-                    <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(inputVatPurchases)}
-                    </span>
-                    <span className="text-[10px] text-blue-700 block mt-0.5">Deductible supplier tax credits</span>
-                  </div>
-
-                  <div className={`p-4 rounded-xl border ${
-                    netVatPayable >= 0 
-                      ? "bg-emerald-50/70 border-emerald-200" 
-                      : "bg-amber-50/70 border-amber-200"
-                  }`}>
-                    <span className="text-[10px] font-bold text-slate-700 uppercase block">
-                      {netVatPayable >= 0 ? "Net VAT Payable to ZATCA" : "Net VAT Refundable Claim"}
-                    </span>
-                    <span className={`font-mono font-extrabold text-xl block mt-1 ${
-                      netVatPayable >= 0 ? "text-emerald-800" : "text-amber-800"
-                    }`}>
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Math.abs(netVatPayable))}
-                    </span>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">Quarterly ZATCA declaration cycle</span>
-                  </div>
-                </div>
-              );
-            })()}
-
             {/* Statutory Export Toolbar */}
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-bold text-slate-700">Audit Date Range:</span>
+                <span className="text-xs font-bold text-slate-700">Period Range:</span>
                 <input
                   type="date"
                   value={exportStartDate}
@@ -1558,22 +1578,175 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               </div>
 
               <div className="flex items-center gap-2">
-                <ActionButton
-                  variant="outline"
-                  icon={Printer}
-                  onClick={() => window.print()}
-                >
-                  Print Tax Ledger
+                <ActionButton variant="outline" icon={Printer} onClick={() => window.print()}>
+                  Print Statement
                 </ActionButton>
-                <ActionButton
-                  variant="primary"
-                  icon={Download}
-                  onClick={handleExportSocpa}
-                >
+                <ActionButton variant="primary" icon={Download} onClick={handleExportSocpa}>
                   Export SOCPA Audit CSV
                 </ActionButton>
               </div>
             </div>
+
+            {loadingStatements ? (
+              <div className="py-10 text-center text-xs text-slate-500">Computing live General Ledger statements...</div>
+            ) : (
+              <>
+                {/* 1. ZATCA VAT Return & Zakat */}
+                {activeStatement === "vat" && statementData.vat && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                      <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-xl">
+                        <span className="text-[10px] font-bold text-purple-800 uppercase block">Output VAT (Issued Invoices: {statementData.vat.vat?.issuedInvoiceCount ?? 0})</span>
+                        <span className="font-mono font-extrabold text-xl text-brand-purple block mt-1">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(statementData.vat.vat?.outputVat || 0)}
+                        </span>
+                        <span className="text-[10px] text-purple-700 block mt-0.5">Taxable Sales: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.vat?.standardRatedSales || 0)}</span>
+                      </div>
+
+                      <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl">
+                        <span className="text-[10px] font-bold text-blue-800 uppercase block">Input VAT (Approved Bills: {statementData.vat.vat?.approvedVendorBillCount ?? 0})</span>
+                        <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(statementData.vat.vat?.inputVat || 0)}
+                        </span>
+                        <span className="text-[10px] text-blue-700 block mt-0.5">Verified Purchases: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.vat?.standardRatedPurchases || 0)}</span>
+                      </div>
+
+                      <div className={`p-4 rounded-xl border ${(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "bg-emerald-50/70 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
+                        <span className="text-[10px] font-bold text-slate-700 uppercase block">
+                          {(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "Net VAT Payable to ZATCA" : "Net VAT Refundable Credit"}
+                        </span>
+                        <span className={`font-mono font-extrabold text-xl block mt-1 ${(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "text-emerald-800" : "text-amber-800"}`}>
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Math.abs(statementData.vat.vat?.netVatPayable || 0))}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5">Backed by GL 2050 &amp; 1050</span>
+                      </div>
+
+                      <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-xl">
+                        <span className="text-[10px] font-bold text-indigo-800 uppercase block">Estimated Zakat Provision (2.5%)</span>
+                        <span className="font-mono font-extrabold text-xl text-indigo-900 block mt-1">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(statementData.vat.zakat?.estimatedProvision || 0)}
+                        </span>
+                        <span className="text-[10px] text-indigo-700 block mt-0.5">Zakatable Base: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.zakat?.zakatableBase || 0)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 2. Trial Balance */}
+                {activeStatement === "tb" && statementData.tb && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-700">General Ledger Trial Balance</span>
+                      <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${statementData.tb.totals?.isBalanced ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"}`}>
+                        {statementData.tb.totals?.isBalanced ? "Balanced (Dr == Cr)" : "Out of Balance"}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-brand-border">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                          <tr>
+                            <th className="p-3">Code</th>
+                            <th className="p-3">Account</th>
+                            <th className="p-3">Type</th>
+                            <th className="p-3 text-right">Period Dr</th>
+                            <th className="p-3 text-right">Period Cr</th>
+                            <th className="p-3 text-right">Closing Dr</th>
+                            <th className="p-3 text-right">Closing Cr</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono">
+                          {(statementData.tb.rows || []).map((r: any) => (
+                            <tr key={r.accountId} className="hover:bg-slate-50">
+                              <td className="p-3 font-bold text-brand-purple">{r.code}</td>
+                              <td className="p-3 font-sans font-semibold text-slate-800">{r.name}</td>
+                              <td className="p-3 font-sans text-slate-500">{r.type}</td>
+                              <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(r.periodDebit)}</td>
+                              <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(r.periodCredit)}</td>
+                              <td className="p-3 text-right font-bold">{r.debitBalance > 0 ? (isCostMasked ? "[RESTRICTED]" : formatSAR(r.debitBalance)) : "—"}</td>
+                              <td className="p-3 text-right font-bold">{r.creditBalance > 0 ? (isCostMasked ? "[RESTRICTED]" : formatSAR(r.creditBalance)) : "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="bg-slate-100 font-mono font-extrabold border-t-2 border-slate-300">
+                          <tr>
+                            <td colSpan={3} className="p-3 font-sans uppercase">Totals</td>
+                            <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodDebit || 0)}</td>
+                            <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodCredit || 0)}</td>
+                            <td className="p-3 text-right text-emerald-800">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.debitBalance || 0)}</td>
+                            <td className="p-3 text-right text-emerald-800">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.creditBalance || 0)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Profit & Loss */}
+                {activeStatement === "pl" && statementData.pl && (
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase block">Total Revenue</span>
+                      <span className="font-mono font-extrabold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.totalRevenue || 0)}</span>
+                    </div>
+                    <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-amber-800 uppercase block">Direct Costs (COGS)</span>
+                      <span className="font-mono font-extrabold text-xl text-amber-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.totalCogs || 0)}</span>
+                    </div>
+                    <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-blue-800 uppercase block">Gross Profit ({statementData.pl.summary?.grossMarginPct ?? 0}%)</span>
+                      <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.grossProfit || 0)}</span>
+                    </div>
+                    <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-indigo-800 uppercase block">Net Income ({statementData.pl.summary?.netMarginPct ?? 0}%)</span>
+                      <span className="font-mono font-extrabold text-xl text-indigo-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.netIncome || 0)}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4. Balance Sheet */}
+                {activeStatement === "bs" && statementData.bs && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
+                        <span className="text-[10px] font-bold text-blue-800 uppercase block">Total Assets</span>
+                        <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalAssets || 0)}</span>
+                      </div>
+                      <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl">
+                        <span className="text-[10px] font-bold text-rose-800 uppercase block">Total Liabilities</span>
+                        <span className="font-mono font-extrabold text-xl text-rose-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalLiabilities || 0)}</span>
+                      </div>
+                      <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                        <span className="text-[10px] font-bold text-emerald-800 uppercase block">Total Equity (incl. Current Net Income)</span>
+                        <span className="font-mono font-extrabold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalEquity || 0)}</span>
+                        <span className="text-[10px] text-emerald-700 block mt-0.5">{statementData.bs.summary?.isBalanced ? "Accounting Equation Balanced (A = L + E)" : "Imbalance Detected"}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 5. Cash Flow */}
+                {activeStatement === "cf" && statementData.cf && (
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase block">Operating Cash Inflows</span>
+                      <span className="font-mono font-extrabold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.inflows || 0)}</span>
+                    </div>
+                    <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-rose-800 uppercase block">Operating Cash Outflows</span>
+                      <span className="font-mono font-extrabold text-xl text-rose-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.outflows || 0)}</span>
+                    </div>
+                    <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-blue-800 uppercase block">Net Operating Cash Flow</span>
+                      <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.net || 0)}</span>
+                    </div>
+                    <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-indigo-800 uppercase block">Closing Cash &amp; Bank (GL 1010)</span>
+                      <span className="font-mono font-extrabold text-xl text-indigo-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.summary?.closingCashBalance || 0)}</span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

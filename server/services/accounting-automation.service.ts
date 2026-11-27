@@ -44,6 +44,13 @@ export class AccountingAutomationService {
         category: "CURRENT_ASSETS",
       },
       {
+        code: "1050",
+        name: "VAT Input Tax Receivable (ZATCA)",
+        nameAr: "ضريبة القيمة المضافة المدخلات المستردة",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
         code: "1200",
         name: "Accounts Receivable (Trade Debtors)",
         nameAr: "العملاء والذمم المدينة التجارية",
@@ -77,6 +84,13 @@ export class AccountingAutomationService {
         nameAr: "ضريبة القيمة المضافة المستحقة لهيئة الزكاة",
         type: "LIABILITY",
         category: "CURRENT_LIABILITIES",
+      },
+      {
+        code: "3010",
+        name: "Retained Earnings & Capital",
+        nameAr: "الأرباح المبقاة ورأس المال",
+        type: "EQUITY",
+        category: "EQUITY",
       },
       {
         code: "4010",

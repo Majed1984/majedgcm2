@@ -44,9 +44,9 @@ export default function AdminModule() {
   const [numbering, setNumbering] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({
     companyName: "Gulf Contracting & Manpower Co. (AMOAGC)",
-    companyCr: "4030123456",
+    crNumber: "4030123456",
     vatRegistrationNumber: "310123456700003",
-    vatRate: 15,
+    vatRate: 0.15,
     defaultCurrency: "SAR",
     numberingAutoReset: true,
     auditRetentionDays: 365,
@@ -373,11 +373,14 @@ export default function AdminModule() {
 
   const handleSyncZatcaQueue = async () => {
     setSyncingQueue(true);
+    setFormError(null);
+    setFormSuccess(null);
     try {
-      await axios.post("/api/admin/zatca/simulate-clearance", {}, {
+      const res = await axios.post("/api/cron/zatca-queue-sync", {}, {
         headers: { "x-user-role": activeRole }
       });
-      setFormSuccess("ZATCA outbound telemetry queue synchronized with Fatoorah API gateway.");
+      const processed = res.data?.processed ?? res.data?.syncedCount ?? 0;
+      setFormSuccess(`ZATCA queue synchronization completed (${processed} pending invoice(s) processed).`);
       await loadZatcaData();
     } catch (err: any) {
       setFormError(err.response?.data?.error || "Failed to synchronize ZATCA queue.");
@@ -672,7 +675,7 @@ export default function AdminModule() {
           />
           <SummaryCard 
             title="Configured Security Roles" 
-            value="12 Roles" 
+            value={`${ROLES.length} Roles`} 
             icon={Key} 
             color="blue" 
           />
@@ -684,9 +687,17 @@ export default function AdminModule() {
           />
           <SummaryCard 
             title="ZATCA EGS Phase 2 Telemetry" 
-            value={zatcaData?.onboardingStatus === "ONBOARDED" ? "Connected / Cleared" : "Connected (Active)"} 
+            value={
+              zatcaData?.egs?.simulationMode
+                ? "Simulation Mode"
+                : zatcaData?.egs?.status === "ACTIVE_PRODUCTION_COMPLIANT"
+                  ? "Live Production Active"
+                  : zatcaData?.egs?.status === "CSID_EXPIRED"
+                    ? "CSID Expired"
+                    : "Onboarding Required"
+            } 
             icon={ShieldCheck} 
-            color="amber" 
+            color={zatcaData?.egs?.status === "ACTIVE_PRODUCTION_COMPLIANT" ? "green" : "amber"} 
           />
         </SummaryCardGrid>
       )}
@@ -1153,54 +1164,120 @@ export default function AdminModule() {
             </div>
           </div>
 
-          {/* Certificate Expiry Timers */}
+          {/* Certificate Expiry Timers (Honest X.509 Telemetry) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="bg-brand-card border border-brand-border rounded-xl p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand-purple">
                   Production CSID (Cryptographic Stamp Identifier)
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                  <CheckCircle2 size={11} /> Valid & Active
-                </span>
+                {zatcaData?.certificates?.productionCsid?.status === "ACTIVE" ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    <CheckCircle2 size={11} /> Active X.509 CSID
+                  </span>
+                ) : zatcaData?.certificates?.productionCsid?.status === "RENEWAL_REQUIRED" ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                    <AlertTriangle size={11} /> Renewal Due Soon
+                  </span>
+                ) : zatcaData?.certificates?.productionCsid?.status === "EXPIRED" ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                    <AlertCircle size={11} /> Expired
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                    <AlertTriangle size={11} /> Not Onboarded
+                  </span>
+                )}
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-bold font-mono text-brand-text-primary">
-                  {pcsidCountdown.days > 0 ? `${pcsidCountdown.days}d ` : ""}{pcsidCountdown.hours}h {pcsidCountdown.minutes}m {pcsidCountdown.seconds}s
-                </span>
-                <span className="text-xs text-brand-text-secondary font-semibold">remaining</span>
+                {zatcaData?.certificates?.productionCsid?.exists && zatcaData?.certificates?.productionCsid?.expiresAt ? (
+                  <>
+                    <span className="text-3xl font-bold font-mono text-brand-text-primary">
+                      {pcsidCountdown.days > 0 ? `${pcsidCountdown.days}d ` : ""}{pcsidCountdown.hours}h {pcsidCountdown.minutes}m {pcsidCountdown.seconds}s
+                    </span>
+                    <span className="text-xs text-brand-text-secondary font-semibold">remaining</span>
+                  </>
+                ) : (
+                  <span className="text-lg font-bold font-mono text-slate-600">
+                    No Production CSID Installed
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-brand-text-secondary">
-                Issued by ZATCA CA. Automatically renews 30 days prior to expiration.
+                {zatcaData?.certificates?.productionCsid?.serial
+                  ? `Serial: ${zatcaData.certificates.productionCsid.serial} • Gateway: ${zatcaData?.egs?.gatewayUrl || "—"}`
+                  : "Run ZATCA CSR generation and Fatoora OTP onboarding to install a live Production CSID."}
               </p>
             </div>
 
             <div className="bg-brand-card border border-brand-border rounded-xl p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-600">
-                  Compliance CSID (Sandbox Diagnostics)
+                  Compliance CSID &amp; Gateway Mode
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                  <Shield size={11} /> Cleared
+                <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border ${
+                  zatcaData?.egs?.simulationMode
+                    ? "text-amber-700 bg-amber-50 border-amber-200"
+                    : "text-emerald-700 bg-emerald-50 border-emerald-200"
+                }`}>
+                  <Shield size={11} /> {zatcaData?.egs?.simulationMode ? "Simulation Mode" : (zatcaData?.egs?.environment || "Live").toUpperCase()}
                 </span>
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-bold font-mono text-brand-text-primary">
-                  {ccsidCountdown.days > 0 ? `${ccsidCountdown.days}d ` : ""}{ccsidCountdown.hours}h {ccsidCountdown.minutes}m {ccsidCountdown.seconds}s
-                </span>
-                <span className="text-xs text-brand-text-secondary font-semibold">remaining</span>
+                {zatcaData?.certificates?.complianceCsid?.exists && zatcaData?.certificates?.complianceCsid?.expiresAt ? (
+                  <>
+                    <span className="text-3xl font-bold font-mono text-brand-text-primary">
+                      {ccsidCountdown.days > 0 ? `${ccsidCountdown.days}d ` : ""}{ccsidCountdown.hours}h {ccsidCountdown.minutes}m {ccsidCountdown.seconds}s
+                    </span>
+                    <span className="text-xs text-brand-text-secondary font-semibold">remaining</span>
+                  </>
+                ) : (
+                  <span className="text-lg font-bold font-mono text-slate-600">
+                    {zatcaData?.metrics?.clearedInvoices ?? 0} Cleared / {zatcaData?.metrics?.pendingInvoices ?? 0} Pending / {zatcaData?.metrics?.rejectedInvoices ?? 0} Rejected
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-brand-text-secondary">
-                Standard Phase 2 validation suites passed for Standard and Simplified tax invoices.
+                {zatcaData?.egs?.simulationMode
+                  ? "Local ZATCA Phase 2 cryptographic simulation is active. Set ZATCA_SIMULATION_MODE=false with valid Fatoora CSID credentials for production clearance."
+                  : `Live ZATCA gateway connected (${zatcaData?.egs?.gatewayUrl || "Fatoora API"}).`}
               </p>
             </div>
           </div>
+
+          {/* Rejected Invoices Monitor */}
+          {Array.isArray(zatcaData?.rejectedInvoiceList) && zatcaData.rejectedInvoiceList.length > 0 && (
+            <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-5 space-y-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-800 flex items-center gap-2">
+                <AlertTriangle size={15} />
+                ZATCA Rejected Invoices Requiring Action ({zatcaData.rejectedInvoiceList.length})
+              </h3>
+              <div className="space-y-2">
+                {zatcaData.rejectedInvoiceList.map((rej: any) => (
+                  <div key={rej.id} className="bg-white border border-rose-200 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-mono font-bold text-rose-700">{rej.code}</span>
+                      <span className="text-slate-600 ml-2">{rej.clientName}</span>
+                      <div className="text-[11px] text-rose-600 mt-0.5">{rej.zatcaError}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/finance/invoices/${rej.id}`)}
+                      className="px-3 py-1 bg-rose-600 text-white rounded-lg font-bold text-[11px] hover:bg-rose-700 shrink-0"
+                    >
+                      Inspect Invoice
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Cryptographic Compliance Stamp Card */}
           <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-xs space-y-4">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
               <QrCode size={16} className="text-brand-purple" />
-              Active Cryptographic Compliance Stamp & TLV Base64 QR Code
+              Latest Cleared Invoice Cryptographic Stamp &amp; TLV Base64 QR Code
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
@@ -1208,8 +1285,8 @@ export default function AdminModule() {
                 {qrCodeDataUrl ? (
                   <img src={qrCodeDataUrl} alt="ZATCA Phase 2 QR" className="w-40 h-40 border border-brand-border rounded-lg" />
                 ) : (
-                  <div className="w-40 h-40 bg-slate-100 flex items-center justify-center text-brand-text-secondary text-xs font-mono">
-                    Generating QR...
+                  <div className="w-40 h-40 bg-slate-100 flex items-center justify-center text-brand-text-secondary text-xs font-mono text-center p-2">
+                    No cleared invoice QR yet
                   </div>
                 )}
                 <span className="text-[10px] font-mono text-brand-text-secondary mt-2">
@@ -1224,14 +1301,16 @@ export default function AdminModule() {
                   </span>
                   <div className="flex items-center gap-2">
                     <code className="text-xs font-mono font-bold text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 block truncate flex-1">
-                      {zatcaData?.lastClearedInvoice?.zatcaHash || "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+                      {zatcaData?.lastClearedInvoice?.zatcaInvoiceHash || "No cleared invoice recorded yet"}
                     </code>
-                    <button
-                      onClick={() => handleCopy(zatcaData?.lastClearedInvoice?.zatcaHash || "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "hash")}
-                      className="p-2 border border-brand-border rounded-lg bg-white hover:bg-slate-50 text-xs font-bold text-brand-purple"
-                    >
-                      {copiedField === "hash" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                    </button>
+                    {zatcaData?.lastClearedInvoice?.zatcaInvoiceHash && (
+                      <button
+                        onClick={() => handleCopy(zatcaData.lastClearedInvoice.zatcaInvoiceHash, "hash")}
+                        className="p-2 border border-brand-border rounded-lg bg-white hover:bg-slate-50 text-xs font-bold text-brand-purple"
+                      >
+                        {copiedField === "hash" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1241,19 +1320,28 @@ export default function AdminModule() {
                   </span>
                   <div className="flex items-center gap-2">
                     <code className="text-xs font-mono font-bold text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 block truncate flex-1">
-                      {zatcaData?.lastClearedInvoice?.zatcaUuid || "8f4e2c1a-5b3d-4e9f-8a1c-7d6e5f4a3b2c"}
+                      {zatcaData?.lastClearedInvoice?.zatcaUuid || "No cleared invoice recorded yet"}
                     </code>
-                    <button
-                      onClick={() => handleCopy(zatcaData?.lastClearedInvoice?.zatcaUuid || "8f4e2c1a-5b3d-4e9f-8a1c-7d6e5f4a3b2c", "uuid")}
-                      className="p-2 border border-brand-border rounded-lg bg-white hover:bg-slate-50 text-xs font-bold text-brand-purple"
-                    >
-                      {copiedField === "uuid" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                    </button>
+                    {zatcaData?.lastClearedInvoice?.zatcaUuid && (
+                      <button
+                        onClick={() => handleCopy(zatcaData.lastClearedInvoice.zatcaUuid, "uuid")}
+                        className="p-2 border border-brand-border rounded-lg bg-white hover:bg-slate-50 text-xs font-bold text-brand-purple"
+                      >
+                        {copiedField === "uuid" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-lg text-xs text-emerald-800">
-                  <strong>EGS Telemetry Status:</strong> Full cryptographic clearance pipeline operational under ZATCA Phase 2 regulation.
+                <div className={`p-3 border rounded-lg text-xs ${
+                  zatcaData?.egs?.simulationMode
+                    ? "bg-amber-50 border-amber-200 text-amber-900"
+                    : "bg-emerald-50 border-emerald-100 text-emerald-800"
+                }`}>
+                  <strong>EGS Telemetry Status:</strong>{" "}
+                  {zatcaData?.egs?.simulationMode
+                    ? "Running in Simulation Mode (local cryptographic signing & TLV QR generation). Production CSID onboarding is required before live ZATCA submission."
+                    : `Connected to ZATCA ${zatcaData?.egs?.environment || "production"} gateway (${zatcaData?.egs?.status}).`}
                 </div>
               </div>
             </div>
@@ -1304,8 +1392,8 @@ export default function AdminModule() {
                   <input
                     type="text"
                     required
-                    value={settings.companyCr || "4030123456"}
-                    onChange={(e) => setSettings({ ...settings, companyCr: e.target.value })}
+                    value={settings.crNumber || settings.companyCr || ""}
+                    onChange={(e) => setSettings({ ...settings, crNumber: e.target.value })}
                     className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-mono font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
                   />
                 </div>

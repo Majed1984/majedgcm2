@@ -807,6 +807,77 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
           value: `SAR ${Number(c.value || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
         })),
       };
+    } else if (reportType === "materials" || reportType === "inventory") {
+      if (!hasPermission(role, "materials", "view") && !hasPermission(role, "reports", "view")) {
+        return res.status(403).json({ error: "Access denied: Materials permission required." });
+      }
+      const maskProcurement = shouldMask(role, "procurement_costs");
+      const mats = await prisma.material.findMany({ orderBy: { code: "asc" } });
+      const totalVal = mats.reduce((s, m) => s + Number(m.quantity || 0) * Number(m.unitCost || 0), 0);
+      const lowStock = mats.filter((m) => Number(m.quantity || 0) <= Number(m.minStock || 0)).length;
+      templateData = {
+        title: customTitle || "Inventory & Materials Stock Valuation Report",
+        reportType: "Materials",
+        generatedBy: userEmail,
+        summaryMetrics: [
+          { label: "Total SKUs", value: mats.length },
+          { label: "Low Stock Alerts", value: lowStock },
+          { label: "Total Valuation", value: maskProcurement ? "Restricted" : `SAR ${totalVal.toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
+        ],
+        columns: [
+          { header: "Material SKU", key: "code" },
+          { header: "Item Description", key: "name" },
+          { header: "Status", key: "status" },
+          { header: "Stock Qty", key: "quantity", align: "right" },
+          { header: "Unit Cost", key: "unitCost", align: "right" },
+          { header: "Valuation", key: "valuation", align: "right" },
+          { header: "Min Stock", key: "minStock", align: "right" },
+        ],
+        rows: mats.map((m) => ({
+          code: m.code,
+          name: m.name,
+          status: m.status || "ACTIVE",
+          quantity: `${Number(m.quantity || 0).toLocaleString("en-US")} ${m.unit || "EA"}`,
+          unitCost: maskProcurement ? "Restricted" : `SAR ${Number(m.unitCost || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          valuation: maskProcurement ? "Restricted" : `SAR ${(Number(m.quantity || 0) * Number(m.unitCost || 0)).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          minStock: `${Number(m.minStock || 0).toLocaleString("en-US")} ${m.unit || "EA"}`,
+        })),
+      };
+    } else if (reportType === "executive") {
+      const maskFinance = shouldMask(role, "finance_totals");
+      const [projectsCount, activeWorkers, fleetCount, invoices, pos] = await Promise.all([
+        prisma.project.count(),
+        prisma.worker.count({ where: { status: "ACTIVE" } }),
+        prisma.equipment.count(),
+        prisma.financeInvoice.findMany({ where: { isIssued: true, status: { not: "CANCELLED" } } }),
+        prisma.purchaseOrder.findMany({ where: { status: { notIn: ["CANCELLED", "REJECTED"] } } }),
+      ]);
+      const invoicedTotal = invoices.reduce((s, i) => s + Number(i.amount || 0), 0);
+      const poTotal = pos.reduce((s, p) => s + Number(p.totalAmount || 0), 0);
+      templateData = {
+        title: customTitle || "GCM SMART ERP — Executive Consolidated Summary Report",
+        reportType: "Executive",
+        generatedBy: userEmail,
+        summaryMetrics: [
+          { label: "Total Projects", value: projectsCount },
+          { label: "Active Manpower", value: activeWorkers },
+          { label: "Fleet Units", value: fleetCount },
+          { label: "Invoiced Revenue", value: maskFinance ? "Restricted" : `SAR ${invoicedTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
+        ],
+        columns: [
+          { header: "Domain", key: "domain" },
+          { header: "Metric", key: "metric" },
+          { header: "Current Value", key: "value", align: "right" },
+          { header: "Status", key: "status", align: "center" },
+        ],
+        rows: [
+          { domain: "Projects Control", metric: "Total Managed Projects", value: String(projectsCount), status: "LIVE" },
+          { domain: "Manpower Logistics", metric: "Active Workforce Roster", value: String(activeWorkers), status: "LIVE" },
+          { domain: "Heavy Fleet", metric: "Registered Fleet Units", value: String(fleetCount), status: "LIVE" },
+          { domain: "Finance & Billing", metric: "Issued Customer Invoices", value: `${invoices.length} (${maskFinance ? "Restricted" : `SAR ${invoicedTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`})`, status: "LIVE" },
+          { domain: "Procurement", metric: "Active Purchase Orders", value: `${pos.length} (${maskFinance ? "Restricted" : `SAR ${poTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`})`, status: "LIVE" },
+        ],
+      };
     } else {
       // Generic fallback
       templateData = {
@@ -821,6 +892,43 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
           { date: new Date().toLocaleString(), status: "PROCESSED" },
         ],
       };
+    }
+
+    const requestedFormat = String(req.body?.format || req.query.format || "pdf").toLowerCase();
+    if (requestedFormat === "csv" || requestedFormat === "xlsx") {
+      const csvEscape = (v: any) => {
+        const s = String(v ?? "");
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const headers = (templateData.columns || []).map((c: any) => csvEscape(c.header)).join(",");
+      const dataLines = (templateData.rows || []).map((row: any) =>
+        (templateData.columns || []).map((c: any) => csvEscape(row[c.key])).join(",")
+      );
+      const csvContent = "\uFEFF" + [headers, ...dataLines].join("\r\n");
+      const filename = `${reportType}_report_${Date.now()}.csv`;
+
+      await logAudit(
+        "export_report",
+        "Report",
+        reportType,
+        `Exported ${reportType} (${templateData.title}) in CSV format (${(templateData.rows || []).length} rows).`,
+        role
+      );
+
+      if (req.query.download === "true") {
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+        return res.send(csvContent);
+      }
+
+      const csvBase64 = Buffer.from(csvContent, "utf-8").toString("base64");
+      return res.json({
+        success: true,
+        message: "CSV export generated successfully.",
+        downloadUrl: `data:text/csv;charset=utf-8;base64,${csvBase64}`,
+        filename,
+        format: "csv",
+      });
     }
 
     // Generate real PDF Buffer using Puppeteer

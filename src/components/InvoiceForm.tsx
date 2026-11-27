@@ -432,6 +432,16 @@ export default function InvoiceForm() {
     
     setSaving(true);
     try {
+      const structuredLines = lines
+        .filter(l => (Number(l.quantity) || 0) > 0 && (Number(l.unitRate) || 0) > 0)
+        .map((l, idx) => ({
+          lineNumber: idx + 1,
+          name: l.description.trim() || `Billable Line ${idx + 1}`,
+          description: l.description.trim() || `Billable Line ${idx + 1}`,
+          quantity: Number(l.quantity) || 1,
+          unitPrice: Number(l.unitRate) || 0,
+          vatRate: 0.15,
+        }));
       const res = await axios.post("/api/finance/invoices", {
         clientId: selectedClientId,
         amount: netSubtotal,
@@ -441,6 +451,7 @@ export default function InvoiceForm() {
         dueDate,
         classification,
         paymentTerms,
+        lines: structuredLines,
         description: lines.map(l => `${l.description} (Qty: ${l.quantity} @ ${formatSAR(l.unitRate)})`).join(" | ")
       }, {
         headers: { "x-user-role": activeRole }

@@ -84,6 +84,21 @@ const router = express.Router();
         return res.status(400).json({ error: "Client name is required" });
       }
 
+      const trimmedVat = vatNumber !== undefined && vatNumber !== null ? String(vatNumber).trim() : "";
+      const trimmedCr = crNumber !== undefined && crNumber !== null ? String(crNumber).trim() : "";
+      if (trimmedVat && !/^3\d{13}3$/.test(trimmedVat)) {
+        return res.status(400).json({
+          error: "Invalid Saudi VAT Number. Must be exactly 15 digits starting and ending with '3' (e.g. 310123456700003).",
+          code: "INVALID_VAT_NUMBER",
+        });
+      }
+      if (trimmedCr && !/^\d{10}$/.test(trimmedCr)) {
+        return res.status(400).json({
+          error: "Invalid Commercial Registration (CR) Number. Saudi CR must be exactly 10 digits.",
+          code: "INVALID_CR_NUMBER",
+        });
+      }
+
       if (!ignoreDuplicates) {
         let duplicateCheck = null;
         if (vatNumber || crNumber) {
@@ -199,6 +214,23 @@ const router = express.Router();
       const allowedTypes = ["CLIENT", "VENDOR", "BOTH", "Corporate", "Government", "Individual"];
       if (type !== undefined && !allowedTypes.includes(type)) {
         return res.status(400).json({ error: `Invalid client type '${type}'.` });
+      }
+
+      if (vatNumber !== undefined && vatNumber !== null && String(vatNumber).trim() !== "") {
+        if (!/^3\d{13}3$/.test(String(vatNumber).trim())) {
+          return res.status(400).json({
+            error: "Invalid Saudi VAT Number. Must be exactly 15 digits starting and ending with '3'.",
+            code: "INVALID_VAT_NUMBER",
+          });
+        }
+      }
+      if (crNumber !== undefined && crNumber !== null && String(crNumber).trim() !== "") {
+        if (!/^\d{10}$/.test(String(crNumber).trim())) {
+          return res.status(400).json({
+            error: "Invalid Commercial Registration (CR) Number. Saudi CR must be exactly 10 digits.",
+            code: "INVALID_CR_NUMBER",
+          });
+        }
       }
 
       if (!ignoreDuplicates) {

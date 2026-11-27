@@ -201,23 +201,23 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
     const headerParts = header.split("|");
 
     expect(headerParts[0]).toBe("SCR");
-    expect(headerParts[1]).toBe("2050012345"); // Employer CR
+    expect(headerParts[1]).toMatch(/^\d{10}$/); // Employer 10-digit CR from SystemSetting
     expect(headerParts[2]).toBe("RIBL"); // Employer Bank
     expect(headerParts[3]).toMatch(/^\d{4}-\d{2}-\d{2}$/); // Date YYYY-MM-DD
     expect(headerParts[4]).toMatch(/^\d{2}:\d{2}:\d{2}$/); // Time HH:mm:ss
-    expect(headerParts[5]).toBe("14250.00"); // Reconciled Total Amount
+    expect(headerParts[5]).toBe("14250.00"); // Reconciled Total Amount (8500 + 5750)
     expect(headerParts[6]).toBe("2"); // Employee Count
     expect(headerParts[7]).toBe("SAR"); // Currency SAR
 
-    // 5. Validate Employee Records (SDR)
+    // 5. Validate Employee Records (SDR) — strictly reconciled without double-counting housing allowance
     const emp1 = lines[1].split("|");
     expect(emp1[0]).toBe("SDR");
     expect(emp1[1]).toBe("2450123456"); // Worker 1 Iqama
     expect(emp1[2]).toBe("Tariq Mansour Al-Harbi"); // Worker Name
     expect(emp1[4]).toBe("SA5580000201608010167519"); // IBAN
     expect(emp1[5]).toBe("6000.00"); // Basic Salary
-    expect(emp1[6]).toBe("1250.00"); // Housing Allowance
-    expect(emp1[7]).toBe("2750.00"); // Other Earnings (OT 1250 + Allowances 1500)
+    expect(emp1[6]).toBe("1250.00"); // Housing Allowance (subset of 1500 total allowances)
+    expect(emp1[7]).toBe("1500.00"); // Other Earnings (OT 1250 + non-housing allowances 250) -> 6000+1250+1500-250 = 8500.00
     expect(emp1[8]).toBe("250.00"); // Deductions
 
     const emp2 = lines[2].split("|");
@@ -225,8 +225,8 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
     expect(emp2[1]).toBe("2390887654"); // Worker 2 Iqama
     expect(emp2[2]).toBe("Suresh Kumar Nair");
     expect(emp2[5]).toBe("4500.00"); // Basic Salary
-    expect(emp2[6]).toBe("800.00"); // Housing Allowance
-    expect(emp2[7]).toBe("1350.00"); // Other Earnings (OT 550 + Allowances 800)
+    expect(emp2[6]).toBe("800.00"); // Housing Allowance (subset of 800 total allowances)
+    expect(emp2[7]).toBe("550.00"); // Other Earnings (OT 550 + non-housing allowances 0) -> 4500+800+550-100 = 5750.00
     expect(emp2[8]).toBe("100.00"); // Deductions
 
     // 6. Verify AuditLog entry was recorded

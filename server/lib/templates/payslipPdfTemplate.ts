@@ -21,14 +21,15 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
   const workerName = escapeHtml(worker.full_name || `${worker.first_name || "Employee"} ${worker.last_name || ""}`.trim());
   const iqamaNumber = escapeHtml(worker.iqama_number || worker.passport_number || "—");
   const trade = escapeHtml(worker.trade || worker.job_title || "Site Specialist");
-  const bankName = escapeHtml(worker.bank_name || "Riyad Bank (RIBL)");
-  const iban = escapeHtml(worker.iban || "SA0380000000608010167519");
+  const bankName = escapeHtml(worker.bank_name || "—");
+  const iban = escapeHtml(worker.iban || "Not Configured");
 
   const basicSalary = Number(payslip.basicSalary || 0);
   const overtimeSalary = Number(payslip.overtimeSalary || 0);
-  const allowances = Number(payslip.allowances || 0);
-  const housingAllowance = Number(worker.housing_allowance || 0);
-  const totalEarnings = basicSalary + overtimeSalary + allowances + housingAllowance;
+  const totalAllowances = Number(payslip.allowances || 0);
+  const housingAllowance = Math.min(Number(worker.housing_allowance || 0), totalAllowances);
+  const allowances = Math.max(0, totalAllowances - housingAllowance);
+  const totalEarnings = basicSalary + overtimeSalary + totalAllowances;
 
   const deductions = Number(payslip.deductions || 0);
   const netSalary = Number(payslip.netSalary || (totalEarnings - deductions));
