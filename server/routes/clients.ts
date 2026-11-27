@@ -77,6 +77,9 @@ const router = express.Router();
         city,
         postalZone,
         country,
+        creditLimit,
+        paymentTerms,
+        defaultDiscountPct,
         ignoreDuplicates
       } = req.body;
 
@@ -144,6 +147,9 @@ const router = express.Router();
           city: city ?? undefined,
           postalZone: postalZone ?? undefined,
           country: country ?? undefined,
+          creditLimit: creditLimit !== undefined ? Math.max(0, Number(creditLimit) || 0) : 0,
+          paymentTerms: paymentTerms ? String(paymentTerms).trim() : "Net 30 Days",
+          defaultDiscountPct: defaultDiscountPct !== undefined ? Math.max(0, Math.min(100, Number(defaultDiscountPct) || 0)) : 0,
           status: "ACTIVE"
         }
       });
@@ -203,6 +209,9 @@ const router = express.Router();
         city,
         postalZone,
         country,
+        creditLimit,
+        paymentTerms,
+        defaultDiscountPct,
         status,
         ignoreDuplicates
       } = req.body;
@@ -271,6 +280,9 @@ const router = express.Router();
           ...(city !== undefined ? { city } : {}),
           ...(postalZone !== undefined ? { postalZone } : {}),
           ...(country !== undefined ? { country } : {}),
+          ...(creditLimit !== undefined ? { creditLimit: Math.max(0, Number(creditLimit) || 0) } : {}),
+          ...(paymentTerms !== undefined ? { paymentTerms: String(paymentTerms).trim() } : {}),
+          ...(defaultDiscountPct !== undefined ? { defaultDiscountPct: Math.max(0, Math.min(100, Number(defaultDiscountPct) || 0)) } : {}),
           ...(status !== undefined ? { status } : {})
         }
       });

@@ -57,6 +57,8 @@ const ProcurementModule = React.lazy(() => import("./components/ProcurementModul
 
 const PayrollModule = React.lazy(() => import("./components/PayrollModule"));
 const MaterialsModule = React.lazy(() => import("./components/MaterialsModule"));
+const SalesOrdersModule = React.lazy(() => import("./components/SalesOrdersModule"));
+const InventoryHubModule = React.lazy(() => import("./components/InventoryHubModule"));
 const DocumentsModule = React.lazy(() => import("./components/DocumentsModule"));
 const ReportsModule = React.lazy(() => import("./components/ReportsModule"));
 const AdminModule = React.lazy(() => import("./components/AdminModule"));
@@ -145,6 +147,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.proposals", "Proposals Matrix"), path: "/proposals", icon: FileCode2, module: "proposals" },
         { name: t("nav.contracts", "Contracts & Scope"), path: "/contracts", icon: Briefcase, module: "contracts" },
         { name: t("nav.transactions", "Enterprise Quotes"), path: "/transactions", icon: Receipt, module: "transactions" },
+        { name: t("nav.sales_orders", "Sales Orders & Delivery"), path: "/sales", icon: ShoppingBag, module: "rfqs" },
       ]
     },
     {
@@ -155,6 +158,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.fleet", "Heavy Fleet Logistics"), path: "/fleet", icon: Truck, module: "fleet" },
         { name: t("nav.procurement", "Procurement POs"), path: "/procurement", icon: ShoppingBag, module: "procurement" },
         { name: t("nav.materials", "Materials & Stock"), path: "/materials", icon: Package, module: "materials" },
+        { name: t("nav.inventory_hub", "Warehouses & Valuation"), path: "/inventory", icon: Building2, module: "materials" },
       ]
     },
     {
@@ -756,6 +760,10 @@ export default function App() {
             <Route path="transactions" element={<ProtectedRoute module="transactions" role={role}><TransactionsList /></ProtectedRoute>} />
             <Route path="transactions/new" element={<ProtectedRoute module="transactions" action="create" role={role}><TransactionNew /></ProtectedRoute>} />
             <Route path="transactions/:id" element={<ProtectedRoute module="transactions" role={role}><TransactionDetail /></ProtectedRoute>} />
+
+            {/* Wave 2: Sales Orders, Delivery Notes & Multi-Warehouse Inventory */}
+            <Route path="sales" element={<ProtectedRoute module="rfqs" role={role}><SalesOrdersModule /></ProtectedRoute>} />
+            <Route path="inventory" element={<ProtectedRoute module="materials" role={role}><InventoryHubModule /></ProtectedRoute>} />
             
             {/* Contracts Module */}
             <Route path="contracts" element={<ProtectedRoute module="contracts" role={role}><ContractsList /></ProtectedRoute>} />

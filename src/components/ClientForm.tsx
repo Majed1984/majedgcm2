@@ -110,6 +110,8 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         country: (formData as any).country?.trim() || "SA",
         postalZone: (formData as any).postalCode?.trim() || (formData as any).postalZone?.trim() || undefined,
         buildingNumber: (formData as any).buildingNumber?.trim() || undefined,
+        creditLimit: Number((formData as any).creditLimit || 0),
+        paymentTerms: (formData as any).paymentTerms || "Net 30 Days",
         status: formData.status,
         ignoreDuplicates
       };

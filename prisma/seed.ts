@@ -98,6 +98,21 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.deliveryNoteItem.deleteMany(),
+    prisma.salesOrderItem.deleteMany(),
+    prisma.financeInvoiceLine.deleteMany(),
+    prisma.payment.deleteMany(),
+    prisma.financeInvoice.deleteMany(),
+    prisma.deliveryNote.deleteMany(),
+    prisma.salesOrder.deleteMany(),
+    prisma.clientPriceOverride.deleteMany(),
+    prisma.priceListItem.deleteMany(),
+    prisma.priceList.deleteMany(),
+    prisma.cycleCountItem.deleteMany(),
+    prisma.cycleCount.deleteMany(),
+    prisma.stockAdjustment.deleteMany(),
+    prisma.stockTransfer.deleteMany(),
+    prisma.warehouseStock.deleteMany(),
     prisma.vendorBillItem.deleteMany(),
     prisma.vendorBill.deleteMany(),
     prisma.siteMaterialRequisitionItem.deleteMany(),
@@ -105,9 +120,6 @@ async function main() {
     prisma.journalEntryLine.deleteMany(),
     prisma.journalEntry.deleteMany(),
     prisma.account.deleteMany(),
-    prisma.payment.deleteMany(),
-    prisma.financeInvoiceLine.deleteMany(),
-    prisma.financeInvoice.deleteMany(),
     prisma.invoiceReadyRecord.deleteMany(),
     prisma.invoiceRequest.deleteMany(),
     prisma.payrollBatchSource.deleteMany(),
@@ -132,6 +144,7 @@ async function main() {
     prisma.poItem.deleteMany(),
     prisma.purchaseOrder.deleteMany(),
     prisma.materialMovement.deleteMany(),
+    prisma.warehouse.deleteMany(),
     prisma.material.deleteMany(),
     prisma.projectScope.deleteMany(),
     prisma.projectCost.deleteMany(),
@@ -1713,6 +1726,168 @@ async function main() {
         }
       }
     });
+  }
+
+  // [14/14] Seed Wave 2: Warehouses, Multi-Warehouse Stock, Price Lists, Sales Orders & Delivery Notes
+  console.log("\n[14/14] Seeding Wave 2 Multi-Warehouse Inventory, Price Lists, Sales Orders & Delivery Notes...");
+  const whMain = await prisma.warehouse.create({
+    data: {
+      code: "WH-MAIN",
+      name: "Main Yanbu Central Warehouse",
+      location: "Yanbu Industrial City, KSA",
+      managerName: "Yousef Al-Mutairi",
+      isDefault: true,
+      isActive: true,
+    },
+  });
+  const whJubail = await prisma.warehouse.create({
+    data: {
+      code: "WH-JUBAIL",
+      name: "Jubail Eastern Province Depot",
+      location: "Jubail Industrial City, KSA",
+      managerName: "Hassan Al-Zahrani",
+      isDefault: false,
+      isActive: true,
+    },
+  });
+
+  const seededMaterials = await prisma.material.findMany({ take: 25, orderBy: { code: "asc" } });
+  for (let idx = 0; idx < seededMaterials.length; idx++) {
+    const mat = seededMaterials[idx];
+    const sellPrice = Number((mat.unitCost * 1.3).toFixed(2));
+    await prisma.material.update({
+      where: { id: mat.id },
+      data: {
+        sellingPrice: sellPrice,
+        category: idx % 3 === 0 ? "Structural Steel" : idx % 3 === 1 ? "Electrical & MEP" : "Industrial Consumables",
+        itemType: "PRODUCT",
+        taxCategoryCode: "S",
+        vatRate: 0.15,
+      },
+    });
+    const mainQty = Math.max(10, Math.round(mat.quantity * 0.7));
+    const jubailQty = Math.max(5, Math.round(mat.quantity * 0.3));
+    await prisma.warehouseStock.createMany({
+      data: [
+        { warehouseId: whMain.id, materialId: mat.id, quantity: mainQty, reservedQuantity: 0, avgUnitCost: mat.unitCost },
+        { warehouseId: whJubail.id, materialId: mat.id, quantity: jubailQty, reservedQuantity: 0, avgUnitCost: mat.unitCost },
+      ],
+    });
+  }
+
+  const stdPriceList = await prisma.priceList.create({
+    data: {
+      code: "PL-STD-2026",
+      name: "Standard KSA Commercial Price List (2026)",
+      currency: "SAR",
+      isDefault: true,
+      isActive: true,
+      items: {
+        create: seededMaterials.slice(0, 10).map((m) => ({
+          materialId: m.id,
+          unitPrice: Number((m.unitCost * 1.3).toFixed(2)),
+          discountPct: 0,
+        })),
+      },
+    },
+  });
+  await prisma.priceList.create({
+    data: {
+      code: "PL-VIP-2026",
+      name: "Strategic Tier (Aramco / SABIC / RCY) Price List",
+      currency: "SAR",
+      isDefault: false,
+      isActive: true,
+      items: {
+        create: seededMaterials.slice(0, 10).map((m) => ({
+          materialId: m.id,
+          unitPrice: Number((m.unitCost * 1.2).toFixed(2)),
+          discountPct: 5,
+        })),
+      },
+    },
+  });
+
+  const seededClients = await prisma.client.findMany({ take: 6, orderBy: { createdAt: "asc" } });
+  if (seededClients.length > 0 && seededMaterials.length >= 3) {
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const cli = seededClients[sIdx % seededClients.length];
+      const mat = seededMaterials[sIdx];
+      const qty = 10 + sIdx * 5;
+      const unitPrice = Number((mat.unitCost * 1.3).toFixed(2));
+      const lineTotal = Number((qty * unitPrice).toFixed(2));
+      const vatAmount = Number((lineTotal * 0.15).toFixed(2));
+      const grossTotal = Number((lineTotal + vatAmount).toFixed(2));
+      const status = sIdx === 0 ? "CONFIRMED" : sIdx === 1 ? "PARTIALLY_DELIVERED" : sIdx === 2 ? "DELIVERED" : "INVOICED";
+
+      const so = await prisma.salesOrder.create({
+        data: {
+          code: `SO-2026-${String(sIdx + 1).padStart(4, "0")}`,
+          clientId: cli.id,
+          priceListId: stdPriceList.id,
+          warehouseId: whMain.id,
+          salespersonName: sIdx % 2 === 0 ? "Omar Farooq" : "Faisal Al-Otaibi",
+          commissionRate: 2.5,
+          commissionAmount: Number((lineTotal * 0.025).toFixed(2)),
+          status,
+          subtotal: lineTotal,
+          discountTotal: 0,
+          vatTotal: vatAmount,
+          grossTotal,
+          invoicedAmount: status === "INVOICED" ? grossTotal : 0,
+          notes: `Seeded Enterprise Sales Order #${sIdx + 1}`,
+          items: {
+            create: [
+              {
+                materialId: mat.id,
+                description: mat.name,
+                quantity: qty,
+                deliveredQuantity: status === "DELIVERED" || status === "INVOICED" ? qty : status === "PARTIALLY_DELIVERED" ? Math.floor(qty / 2) : 0,
+                invoicedQuantity: status === "INVOICED" ? qty : 0,
+                unitPrice,
+                discountPct: 0,
+                discountAmount: 0,
+                taxCategoryCode: "S",
+                vatRate: 0.15,
+                lineTotal,
+                vatAmount,
+                grossAmount: grossTotal,
+              },
+            ],
+          },
+        },
+        include: { items: true },
+      });
+
+      if (status !== "CONFIRMED") {
+        const delQty = status === "PARTIALLY_DELIVERED" ? Math.floor(qty / 2) : qty;
+        const cogs = Number((delQty * mat.unitCost).toFixed(2));
+        await prisma.deliveryNote.create({
+          data: {
+            code: `DN-2026-${String(sIdx + 1).padStart(4, "0")}`,
+            salesOrderId: so.id,
+            clientId: cli.id,
+            warehouseId: whMain.id,
+            status: status === "INVOICED" ? "INVOICED" : "DELIVERED",
+            driverName: "Salman Al-Harbi",
+            vehiclePlate: `KSA-${4100 + sIdx}`,
+            totalCogs: cogs,
+            items: {
+              create: [
+                {
+                  salesOrderItemId: so.items[0].id,
+                  materialId: mat.id,
+                  description: mat.name,
+                  quantity: delQty,
+                  unitCost: mat.unitCost,
+                  totalCost: cogs,
+                },
+              ],
+            },
+          },
+        });
+      }
+    }
   }
 
   console.log("\n================================================================");

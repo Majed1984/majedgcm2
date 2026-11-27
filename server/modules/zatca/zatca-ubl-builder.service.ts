@@ -75,7 +75,10 @@ export interface UblInvoiceLineInput {
   quantity: number;
   unitCode?: string;
   unitPrice: number;
-  vatRate?: number; // Default 15%
+  taxCategoryCode?: string; // "S" | "Z" | "E" | "O"
+  vatRate?: number; // Default 15% for S, 0% for Z/E/O
+  taxExemptionReasonCode?: string | null; // e.g. VATEX-SA-32, VATEX-SA-29
+  taxExemptionReason?: string | null;
   lineExtensionAmount?: number;
   taxAmount?: number;
   roundingAmount?: number;
@@ -86,7 +89,9 @@ export interface UblInvoiceBuilderParams {
   code: string;
   issueDate?: string | Date; // YYYY-MM-DD
   issueTime?: string; // HH:mm:ss
-  invoiceTypeCode?: string; // Default: "388"
+  invoiceTypeCode?: string; // Default: "388" ("381" Credit Note, "383" Debit Note)
+  billingReferenceId?: string; // Original invoice code for 381/383
+  adjustmentReason?: string; // Mandatory BR-KSA-17 reason for 381/383
   previousInvoiceHash?: string; // PIH (base64 or hex)
   qrCodeBase64?: string; // QR code TLV base64
   signatureValue?: string; // Base64 ECDSA signature
@@ -754,13 +759,42 @@ export class ZatcaUblBuilderService {
     </ext:UBLExtensions>`
       : "";
 
+    // Group tax subtotals by (taxCategoryCode, vatRate, taxExemptionReasonCode) for ZATCA multi-category compliance
+    const taxGroups = new Map<string, {
+      category: string;
+      percent: number;
+      taxableAmount: number;
+      taxAmount: number;
+      exemptionCode?: string;
+      exemptionReason?: string;
+    }>();
+
     const xmlLines = lines
       .map((line, idx) => {
-        const rate = line.vatRate ?? 0.15;
+        const cat = String(line.taxCategoryCode || ((line.vatRate ?? 0.15) === 0 ? "Z" : "S")).toUpperCase();
+        const validCat = ["S", "Z", "E", "O"].includes(cat) ? cat : "S";
+        const rate = validCat === "S" ? (line.vatRate ?? 0.15) : 0;
         const unitCode = escapeXmlText(line.unitCode || "PCE");
-        const lineExt = roundHalala(line.quantity * line.unitPrice);
-        const lineTax = roundHalala(lineExt * rate);
+        const lineExt = line.lineExtensionAmount !== undefined ? roundHalala(line.lineExtensionAmount) : roundHalala(line.quantity * line.unitPrice);
+        const lineTax = line.taxAmount !== undefined ? roundHalala(line.taxAmount) : roundHalala(lineExt * rate);
         const lineRounding = roundHalala(lineExt + lineTax);
+
+        const grpKey = `${validCat}|${(rate * 100).toFixed(2)}|${line.taxExemptionReasonCode || ""}`;
+        const existingGrp = taxGroups.get(grpKey);
+        if (existingGrp) {
+          existingGrp.taxableAmount = roundHalala(existingGrp.taxableAmount + lineExt);
+          existingGrp.taxAmount = roundHalala(existingGrp.taxAmount + lineTax);
+        } else {
+          taxGroups.set(grpKey, {
+            category: validCat,
+            percent: Number((rate * 100).toFixed(2)),
+            taxableAmount: lineExt,
+            taxAmount: lineTax,
+            exemptionCode: line.taxExemptionReasonCode || (validCat === "Z" ? "VATEX-SA-32" : validCat === "E" ? "VATEX-SA-29" : validCat === "O" ? "VATEX-SA-OOS" : undefined),
+            exemptionReason: line.taxExemptionReason || (validCat !== "S" ? "Statutory KSA VAT Category Exemption" : undefined),
+          });
+        }
+
         return `
     <cac:InvoiceLine>
         <cbc:ID>${escapeXmlText(String(line.id || idx + 1))}</cbc:ID>
@@ -773,7 +807,7 @@ export class ZatcaUblBuilderService {
         <cac:Item>
             <cbc:Name>${escapeXmlText(line.name)}</cbc:Name>
             <cac:ClassifiedTaxCategory>
-                <cbc:ID>S</cbc:ID>
+                <cbc:ID>${escapeXmlText(validCat)}</cbc:ID>
                 <cbc:Percent>${(rate * 100).toFixed(2)}</cbc:Percent>
                 <cac:TaxScheme>
                     <cbc:ID>VAT</cbc:ID>
@@ -787,6 +821,46 @@ export class ZatcaUblBuilderService {
       })
       .join("");
 
+    const taxSubtotalsXml = Array.from(taxGroups.values())
+      .map((grp) => `
+        <cac:TaxSubtotal>
+            <cbc:TaxableAmount currencyID="SAR">${grp.taxableAmount.toFixed(2)}</cbc:TaxableAmount>
+            <cbc:TaxAmount currencyID="SAR">${grp.taxAmount.toFixed(2)}</cbc:TaxAmount>
+            <cac:TaxCategory>
+                <cbc:ID>${escapeXmlText(grp.category)}</cbc:ID>
+                <cbc:Percent>${grp.percent.toFixed(2)}</cbc:Percent>${
+                  grp.category !== "S" && grp.exemptionCode
+                    ? `
+                <cbc:TaxExemptionReasonCode>${escapeXmlText(grp.exemptionCode)}</cbc:TaxExemptionReasonCode>
+                <cbc:TaxExemptionReason>${escapeXmlText(grp.exemptionReason || "Statutory Exemption")}</cbc:TaxExemptionReason>`
+                    : ""
+                }
+                <cac:TaxScheme>
+                    <cbc:ID>VAT</cbc:ID>
+                </cac:TaxScheme>
+            </cac:TaxCategory>
+        </cac:TaxSubtotal>`)
+      .join("");
+
+    const billingReferenceXml =
+      (invoiceTypeCode === "381" || invoiceTypeCode === "383") && params.billingReferenceId
+        ? `
+    <cac:BillingReference>
+        <cac:InvoiceDocumentReference>
+            <cbc:ID>${escapeXmlText(params.billingReferenceId)}</cbc:ID>
+        </cac:InvoiceDocumentReference>
+    </cac:BillingReference>`
+        : "";
+
+    const paymentMeansXml =
+      (invoiceTypeCode === "381" || invoiceTypeCode === "383") && params.adjustmentReason
+        ? `
+    <cac:PaymentMeans>
+        <cbc:PaymentMeansCode>30</cbc:PaymentMeansCode>
+        <cbc:InstructionNote>${escapeXmlText(params.adjustmentReason)}</cbc:InstructionNote>
+    </cac:PaymentMeans>`
+        : "";
+
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
          xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -799,7 +873,7 @@ export class ZatcaUblBuilderService {
     <cbc:IssueTime>${escapeXmlText(issueTime)}</cbc:IssueTime>
     <cbc:InvoiceTypeCode name="${escapeXmlText(invoiceSubtype)}">${escapeXmlText(invoiceTypeCode)}</cbc:InvoiceTypeCode>
     <cbc:DocumentCurrencyCode>SAR</cbc:DocumentCurrencyCode>
-    <cbc:TaxCurrencyCode>SAR</cbc:TaxCurrencyCode>
+    <cbc:TaxCurrencyCode>SAR</cbc:TaxCurrencyCode>${billingReferenceXml}
     <cac:AdditionalDocumentReference>
         <cbc:ID>ICV</cbc:ID>
         <cbc:UUID>${escapeXmlText(icv)}</cbc:UUID>
@@ -862,20 +936,9 @@ export class ZatcaUblBuilderService {
                 <cbc:RegistrationName>${buyer.name}</cbc:RegistrationName>
             </cac:PartyLegalEntity>
         </cac:Party>
-    </cac:AccountingCustomerParty>
+    </cac:AccountingCustomerParty>${paymentMeansXml}
     <cac:TaxTotal>
-        <cbc:TaxAmount currencyID="SAR">${vatAmount.toFixed(2)}</cbc:TaxAmount>
-        <cac:TaxSubtotal>
-            <cbc:TaxableAmount currencyID="SAR">${baseAmount.toFixed(2)}</cbc:TaxableAmount>
-            <cbc:TaxAmount currencyID="SAR">${vatAmount.toFixed(2)}</cbc:TaxAmount>
-            <cac:TaxCategory>
-                <cbc:ID>S</cbc:ID>
-                <cbc:Percent>15.00</cbc:Percent>
-                <cac:TaxScheme>
-                    <cbc:ID>VAT</cbc:ID>
-                </cac:TaxScheme>
-            </cac:TaxCategory>
-        </cac:TaxSubtotal>
+        <cbc:TaxAmount currencyID="SAR">${vatAmount.toFixed(2)}</cbc:TaxAmount>${taxSubtotalsXml}
     </cac:TaxTotal>
     <cac:LegalMonetaryTotal>
         <cbc:LineExtensionAmount currencyID="SAR">${baseAmount.toFixed(2)}</cbc:LineExtensionAmount>

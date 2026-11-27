@@ -31,6 +31,9 @@ model Client {
   city           String?
   postalZone     String?
   country        String?  @default("SA")
+  creditLimit    Float    @default(0)
+  paymentTerms   String?  @default("Net 30 Days")
+  defaultDiscountPct Float @default(0)
   status         String   @default("ACTIVE") // ACTIVE, ARCHIVED
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -46,6 +49,9 @@ model Client {
   invoice_records      InvoiceReadyRecord[]
   equipmentAssignments EquipmentAssignment[]
   Project              Project[]
+  salesOrders          SalesOrder[]
+  deliveryNotes        DeliveryNote[]
+  priceOverrides       ClientPriceOverride[]
 }
 
 model Contact {
@@ -108,12 +114,13 @@ model Proposal {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  rfq       Rfq                @relation(fields: [rfqId], references: [id])
-  client    Client             @relation(fields: [clientId], references: [id])
-  contract  Contract?
-  versions  ProposalVersion[]
-  approvals ProposalApproval[]
-  followUps ProposalFollowUp[]
+  rfq         Rfq                @relation(fields: [rfqId], references: [id])
+  client      Client             @relation(fields: [clientId], references: [id])
+  contract    Contract?
+  versions    ProposalVersion[]
+  approvals   ProposalApproval[]
+  followUps   ProposalFollowUp[]
+  salesOrders SalesOrder[]
 }
 
 model Contract {
@@ -297,6 +304,13 @@ model FinanceInvoice {
   clientId                 String
   requestId                String?
   invoiceReadyRecordId     String?
+  salesOrderId             String?
+  deliveryNoteId           String?
+  invoiceTypeCode          String    @default("388") // 388 = Tax Invoice, 381 = Credit Note, 383 = Debit Note
+  invoiceSubtype           String    @default("0100000") // 0100000 = Standard B2B, 0200000 = Simplified B2C
+  originalInvoiceId        String?
+  adjustmentReason         String?
+  icv                      Int?
   amount                   Float
   vatAmount                Float?
   grossAmount              Float?
@@ -320,30 +334,39 @@ model FinanceInvoice {
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 
-  client   Client               @relation(fields: [clientId], references: [id])
-  request  InvoiceRequest?      @relation(fields: [requestId], references: [id])
-  payments Payment[]
-  lines    FinanceInvoiceLine[]
+  client          Client               @relation(fields: [clientId], references: [id])
+  request         InvoiceRequest?      @relation(fields: [requestId], references: [id])
+  salesOrder      SalesOrder?          @relation(fields: [salesOrderId], references: [id])
+  deliveryNote    DeliveryNote?        @relation(fields: [deliveryNoteId], references: [id])
+  originalInvoice FinanceInvoice?      @relation("InvoiceAdjustments", fields: [originalInvoiceId], references: [id])
+  adjustmentNotes FinanceInvoice[]     @relation("InvoiceAdjustments")
+  payments        Payment[]
+  lines           FinanceInvoiceLine[]
 }
 
 model FinanceInvoiceLine {
-  id                  String         @id @default(uuid())
-  invoiceId           String
-  lineNumber          Int            @default(1)
-  name                String
-  description         String?
-  quantity            Float          @default(1)
-  unitCode            String         @default("PCE")
-  unitPrice           Float
-  vatRate             Float          @default(0.15)
-  discountAmount      Float          @default(0)
-  lineExtensionAmount Float
-  taxAmount           Float
-  roundingAmount      Float
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
+  id                     String         @id @default(uuid())
+  invoiceId              String
+  materialId             String?
+  lineNumber             Int            @default(1)
+  name                   String
+  description            String?
+  quantity               Float          @default(1)
+  unitCode               String         @default("PCE")
+  unitPrice              Float
+  taxCategoryCode        String         @default("S") // S=Standard(15%), Z=Zero-Rated(0%), E=Exempt(0%), O=Out-of-Scope(0%)
+  vatRate                Float          @default(0.15)
+  taxExemptionReasonCode String?
+  taxExemptionReason     String?
+  discountAmount         Float          @default(0)
+  lineExtensionAmount    Float
+  taxAmount              Float
+  roundingAmount         Float
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
 
-  invoice FinanceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice  FinanceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  material Material?      @relation(fields: [materialId], references: [id])
 }
 
 model Payment {
@@ -479,6 +502,7 @@ model PoItem {
   id                String  @id @default(uuid())
   poId              String
   requisitionItemId String?
+  materialId        String?
   description       String
   quantity          Float
   unitPrice         Float
@@ -486,6 +510,7 @@ model PoItem {
 
   po              PurchaseOrder                @relation(fields: [poId], references: [id])
   requisitionItem SiteMaterialRequisitionItem? @relation(fields: [requisitionItemId], references: [id])
+  material        Material?                    @relation(fields: [materialId], references: [id])
   billItems       VendorBillItem[]
 }
 
@@ -647,29 +672,52 @@ model Material {
   code                 String                        @unique
   name                 String
   description          String?
+  itemType             String                        @default("PRODUCT") // PRODUCT, SERVICE
+  category             String                        @default("General")
   quantity             Float                         @default(0)
   minStock             Float                         @default(10)
   unitCost             Float
+  sellingPrice         Float                         @default(0)
   unit                 String                        @default("PCS")
+  taxCategoryCode      String                        @default("S") // S, Z, E, O
+  vatRate              Float                         @default(0.15)
+  trackBatch           Boolean                       @default(false)
+  trackSerial          Boolean                       @default(false)
   status               String                        @default("ACTIVE")
   createdAt            DateTime                      @default(now())
   updatedAt            DateTime                      @updatedAt
   movements            MaterialMovement[]
   siteRequisitionItems SiteMaterialRequisitionItem[]
+  poItems              PoItem[]
+  invoiceLines         FinanceInvoiceLine[]
+  warehouseStocks      WarehouseStock[]
+  salesOrderItems      SalesOrderItem[]
+  deliveryNoteItems    DeliveryNoteItem[]
+  stockTransfers       StockTransfer[]
+  stockAdjustments     StockAdjustment[]
+  cycleCountItems      CycleCountItem[]
+  priceListItems       PriceListItem[]
+  clientOverrides      ClientPriceOverride[]
 }
 
 model MaterialMovement {
-  id         String   @id @default(uuid())
-  code       String   @unique
-  materialId String
-  type       String // RECEIVE, ISSUE
-  quantity   Float
-  reference  String? // e.g. PO code or Project code
-  notes      String?
-  createdBy  String   @default("SYSTEM")
-  createdAt  DateTime @default(now())
+  id             String   @id @default(uuid())
+  code           String   @unique
+  materialId     String
+  warehouseId    String?
+  type           String // RECEIVE, ISSUE, TRANSFER_IN, TRANSFER_OUT, ADJUSTMENT, DELIVERY
+  quantity       Float
+  unitCost       Float?
+  batchNumber    String?
+  serialNumber   String?
+  journalEntryId String?
+  reference      String? // e.g. PO code, SO/DN code, or Project code
+  notes          String?
+  createdBy      String   @default("SYSTEM")
+  createdAt      DateTime @default(now())
 
-  material Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  material  Material   @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id])
 }
 
 model RfqMessage {
@@ -1477,5 +1525,249 @@ model ConsumedDownloadToken {
   consumedAt DateTime @default(now())
 
   @@index([expiresAt])
+}
+
+// ============================================================================
+// WAVE 2: MULTI-WAREHOUSE INVENTORY, UNIFIED PRICING & SALES ORDER / DELIVERY
+// ============================================================================
+
+model Warehouse {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  location    String?
+  managerName String?
+  isDefault   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  stocks           WarehouseStock[]
+  movements        MaterialMovement[]
+  transfersOut     StockTransfer[]   @relation("TransferFromWarehouse")
+  transfersIn      StockTransfer[]   @relation("TransferToWarehouse")
+  adjustments      StockAdjustment[]
+  cycleCounts      CycleCount[]
+  salesOrders      SalesOrder[]
+  deliveryNotes    DeliveryNote[]
+}
+
+model WarehouseStock {
+  id               String   @id @default(uuid())
+  warehouseId      String
+  materialId       String
+  quantity         Float    @default(0)
+  reservedQuantity Float    @default(0)
+  avgUnitCost      Float    @default(0)
+  batchNumber      String?
+  serialNumber     String?
+  updatedAt        DateTime @updatedAt
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  material  Material  @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([warehouseId, materialId])
+}
+
+model StockTransfer {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  materialId      String
+  fromWarehouseId String
+  toWarehouseId   String
+  quantity        Float
+  batchNumber     String?
+  serialNumber    String?
+  status          String   @default("COMPLETED") // DRAFT, IN_TRANSIT, COMPLETED, CANCELLED
+  notes           String?
+  createdBy       String   @default("SYSTEM")
+  createdAt       DateTime @default(now())
+
+  material      Material  @relation(fields: [materialId], references: [id])
+  fromWarehouse Warehouse @relation("TransferFromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouse   Warehouse @relation("TransferToWarehouse", fields: [toWarehouseId], references: [id])
+}
+
+model StockAdjustment {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  materialId     String
+  warehouseId    String?
+  adjustmentType String // DAMAGED, LOST, CORRECTION, OPENING_BALANCE
+  quantityDelta  Float
+  unitCost       Float    @default(0)
+  totalValue     Float    @default(0)
+  reason         String
+  status         String   @default("POSTED") // DRAFT, POSTED
+  journalEntryId String?
+  createdBy      String   @default("SYSTEM")
+  createdAt      DateTime @default(now())
+
+  material  Material   @relation(fields: [materialId], references: [id])
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id])
+}
+
+model CycleCount {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  warehouseId String
+  countDate   DateTime @default(now())
+  status      String   @default("DRAFT") // DRAFT, RECONCILED
+  notes       String?
+  createdBy   String   @default("SYSTEM")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  warehouse Warehouse        @relation(fields: [warehouseId], references: [id])
+  items     CycleCountItem[]
+}
+
+model CycleCountItem {
+  id            String @id @default(uuid())
+  cycleCountId  String
+  materialId    String
+  systemQty     Float
+  countedQty    Float
+  varianceQty   Float
+  unitCost      Float  @default(0)
+  varianceValue Float  @default(0)
+
+  cycleCount CycleCount @relation(fields: [cycleCountId], references: [id], onDelete: Cascade)
+  material   Material   @relation(fields: [materialId], references: [id])
+}
+
+model PriceList {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  currency  String   @default("SAR")
+  isDefault Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items       PriceListItem[]
+  salesOrders SalesOrder[]
+}
+
+model PriceListItem {
+  id          String @id @default(uuid())
+  priceListId String
+  materialId  String
+  unitPrice   Float
+  discountPct Float  @default(0)
+
+  priceList PriceList @relation(fields: [priceListId], references: [id], onDelete: Cascade)
+  material  Material  @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([priceListId, materialId])
+}
+
+model ClientPriceOverride {
+  id          String @id @default(uuid())
+  clientId    String
+  materialId  String
+  unitPrice   Float
+  discountPct Float  @default(0)
+
+  client   Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  material Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, materialId])
+}
+
+model SalesOrder {
+  id                   String    @id @default(uuid())
+  code                 String    @unique
+  clientId             String
+  proposalId           String?
+  priceListId          String?
+  warehouseId          String?
+  salespersonName      String?
+  commissionRate       Float     @default(0)
+  commissionAmount     Float     @default(0)
+  orderDate            DateTime  @default(now())
+  expectedDeliveryDate DateTime?
+  status               String    @default("DRAFT") // DRAFT, CONFIRMED, PARTIALLY_DELIVERED, DELIVERED, INVOICED, CANCELLED
+  subtotal             Float     @default(0)
+  discountTotal        Float     @default(0)
+  vatTotal             Float     @default(0)
+  grossTotal           Float     @default(0)
+  invoicedAmount       Float     @default(0)
+  notes                String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  client        Client           @relation(fields: [clientId], references: [id])
+  proposal      Proposal?        @relation(fields: [proposalId], references: [id])
+  priceList     PriceList?       @relation(fields: [priceListId], references: [id])
+  warehouse     Warehouse?       @relation(fields: [warehouseId], references: [id])
+  items         SalesOrderItem[]
+  deliveryNotes DeliveryNote[]
+  invoices      FinanceInvoice[]
+}
+
+model SalesOrderItem {
+  id                     String  @id @default(uuid())
+  salesOrderId           String
+  materialId             String?
+  description            String
+  quantity               Float
+  deliveredQuantity      Float   @default(0)
+  invoicedQuantity       Float   @default(0)
+  unitPrice              Float
+  discountPct            Float   @default(0)
+  discountAmount         Float   @default(0)
+  taxCategoryCode        String  @default("S") // S, Z, E, O
+  vatRate                Float   @default(0.15)
+  taxExemptionReasonCode String?
+  taxExemptionReason     String?
+  lineTotal              Float
+  vatAmount              Float
+  grossAmount            Float
+
+  salesOrder        SalesOrder         @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  material          Material?          @relation(fields: [materialId], references: [id])
+  deliveryNoteItems DeliveryNoteItem[]
+}
+
+model DeliveryNote {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  salesOrderId   String
+  clientId       String
+  warehouseId    String?
+  deliveryDate   DateTime @default(now())
+  status         String   @default("DRAFT") // DRAFT, DISPATCHED, DELIVERED, INVOICED, CANCELLED
+  driverName     String?
+  vehiclePlate   String?
+  notes          String?
+  totalCogs      Float    @default(0)
+  journalEntryId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  salesOrder SalesOrder         @relation(fields: [salesOrderId], references: [id])
+  client     Client             @relation(fields: [clientId], references: [id])
+  warehouse  Warehouse?         @relation(fields: [warehouseId], references: [id])
+  items      DeliveryNoteItem[]
+  invoices   FinanceInvoice[]
+}
+
+model DeliveryNoteItem {
+  id               String  @id @default(uuid())
+  deliveryNoteId   String
+  salesOrderItemId String?
+  materialId       String?
+  description      String
+  quantity         Float
+  unitCost         Float   @default(0)
+  totalCost        Float   @default(0)
+  batchNumber      String?
+  serialNumber     String?
+
+  deliveryNote   DeliveryNote    @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
+  salesOrderItem SalesOrderItem? @relation(fields: [salesOrderItemId], references: [id])
+  material       Material?       @relation(fields: [materialId], references: [id])
 }
 

@@ -1,0 +1,612 @@
+import React, { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import {
+  ShoppingCart, Truck, Package, Award, Plus, CheckCircle2,
+  Receipt, Tag, RefreshCw, AlertCircle, Layers
+} from "lucide-react";
+import {
+  PageBreadcrumb,
+  ActionButton,
+  SummaryCardGrid,
+  SummaryCard,
+  StatusBadge,
+  FormError,
+  FormSuccess,
+} from "./SharedComponents";
+import { formatSafe } from "../lib/dateUtils";
+
+const formatSAR = (n: number | string | null | undefined) =>
+  `SAR ${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export default function SalesOrdersModule() {
+  const navigate = useNavigate();
+  const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "catalogue" | "commissions">("orders");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const [orders, setOrders] = useState<any[]>([]);
+  const [deliveryNotes, setDeliveryNotes] = useState<any[]>([]);
+  const [catalogue, setCatalogue] = useState<any[]>([]);
+  const [priceLists, setPriceLists] = useState<any[]>([]);
+  const [clients, setClients] = useState<any[]>([]);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [commissions, setCommissions] = useState<any>({ summary: [], orders: [] });
+
+  // Create Sales Order Form State
+  const [showOrderForm, setShowOrderForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [selectedClientId, setSelectedClientId] = useState("");
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
+  const [selectedPriceListId, setSelectedPriceListId] = useState("");
+  const [commissionRate, setCommissionRate] = useState(2.5);
+  const [orderNotes, setOrderNotes] = useState("");
+  const [orderLines, setOrderLines] = useState<Array<{
+    materialId: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    discountPct: number;
+    taxCategoryCode: "S" | "Z" | "E" | "O";
+    taxExemptionReasonCode: string;
+  }>>([
+    { materialId: "", description: "", quantity: 1, unitPrice: 0, discountPct: 0, taxCategoryCode: "S", taxExemptionReasonCode: "" },
+  ]);
+
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const [ordRes, dnRes, catRes, plRes, cliRes, whRes, commRes] = await Promise.all([
+        axios.get("/api/sales/orders").catch(() => ({ data: [] })),
+        axios.get("/api/sales/delivery-notes").catch(() => ({ data: [] })),
+        axios.get("/api/sales/catalogue").catch(() => ({ data: [] })),
+        axios.get("/api/sales/price-lists").catch(() => ({ data: [] })),
+        axios.get("/api/clients?limit=200").catch(() => ({ data: [] })),
+        axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
+        axios.get("/api/sales/commissions").catch(() => ({ data: { summary: [], orders: [] } })),
+      ]);
+      setOrders(Array.isArray(ordRes.data) ? ordRes.data : []);
+      setDeliveryNotes(Array.isArray(dnRes.data) ? dnRes.data : []);
+      setCatalogue(Array.isArray(catRes.data) ? catRes.data : []);
+      setPriceLists(Array.isArray(plRes.data) ? plRes.data : []);
+      const clientList = Array.isArray(cliRes.data) ? cliRes.data : (cliRes.data?.items || cliRes.data?.clients || []);
+      setClients(clientList);
+      setWarehouses(Array.isArray(whRes.data) ? whRes.data : []);
+      setCommissions(commRes.data || { summary: [], orders: [] });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const handleSelectMaterial = (idx: number, matId: string) => {
+    const item = catalogue.find((c) => c.id === matId);
+    setOrderLines((prev) =>
+      prev.map((ln, i) =>
+        i === idx
+          ? {
+              ...ln,
+              materialId: matId,
+              description: item ? `${item.code} - ${item.name}` : ln.description,
+              unitPrice: item ? Number(item.effectiveUnitPrice || item.sellingPrice || item.unitCost || 0) : ln.unitPrice,
+              taxCategoryCode: (item?.taxCategoryCode || "S") as "S" | "Z" | "E" | "O",
+            }
+          : ln
+      )
+    );
+  };
+
+  const handleCreateOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    if (!selectedClientId) {
+      setError("Please select a customer client.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await axios.post("/api/sales/orders", {
+        clientId: selectedClientId,
+        warehouseId: selectedWarehouseId || undefined,
+        priceListId: selectedPriceListId || undefined,
+        commissionRate: Number(commissionRate || 0),
+        notes: orderNotes,
+        items: orderLines.map((l) => ({
+          materialId: l.materialId || undefined,
+          description: l.description,
+          quantity: Number(l.quantity),
+          unitPrice: Number(l.unitPrice),
+          discountPct: Number(l.discountPct || 0),
+          taxCategoryCode: l.taxCategoryCode,
+          vatRate: l.taxCategoryCode === "S" ? 0.15 : 0,
+          taxExemptionReasonCode: l.taxCategoryCode !== "S" ? (l.taxExemptionReasonCode || "VATEX-SA-32") : undefined,
+        })),
+      });
+      setSuccess(`Sales Order ${res.data.code} created successfully (Gross ${formatSAR(res.data.grossTotal)}).`);
+      setShowOrderForm(false);
+      setOrderLines([{ materialId: "", description: "", quantity: 1, unitPrice: 0, discountPct: 0, taxCategoryCode: "S", taxExemptionReasonCode: "" }]);
+      setOrderNotes("");
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to create Sales Order.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmOrder = async (orderId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.put(`/api/sales/orders/${orderId}/confirm`);
+      setSuccess(`Sales Order ${res.data.code} confirmed and warehouse inventory reserved.`);
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to confirm Sales Order.");
+    }
+  };
+
+  const handleCreateAndDispatchDn = async (orderId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.post("/api/sales/delivery-notes", {
+        salesOrderId: orderId,
+        driverName: "Assigned Fleet Driver",
+        autoDispatch: true,
+      });
+      const jvCode = res.data?.journalEntry?.code;
+      setSuccess(`Delivery Note ${res.data.code} dispatched! Stock deducted & COGS posted (${formatSAR(res.data.totalCogs)})${jvCode ? ` — JV ${jvCode}` : ""}.`);
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to dispatch Delivery Note.");
+    }
+  };
+
+  const handleGenerateInvoiceFromOrder = async (orderId: string, partialPercentage = 100) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.post(`/api/sales/orders/${orderId}/generate-invoice`, { partialPercentage });
+      setSuccess(`Draft Tax Invoice ${res.data.code} generated from Sales Order (${partialPercentage}%).`);
+      navigate(`/finance/invoices/${res.data.id}`);
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to generate invoice from Sales Order.");
+    }
+  };
+
+  const handleGenerateInvoiceFromDn = async (dnId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.post(`/api/sales/delivery-notes/${dnId}/generate-invoice`, {});
+      setSuccess(`Draft Tax Invoice ${res.data.code} generated from Delivery Note.`);
+      navigate(`/finance/invoices/${res.data.id}`);
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to generate invoice from Delivery Note.");
+    }
+  };
+
+  const totalOrderValue = orders.reduce((s, o) => s + Number(o.grossTotal || 0), 0);
+  const totalCommissions = orders.reduce((s, o) => s + Number(o.commissionAmount || 0), 0);
+
+  return (
+    <div className="w-full space-y-6 animate-fade-in">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+        <div>
+          <PageBreadcrumb items={[{ label: "Commercial & Sales" }, { label: "Sales Orders & Delivery Notes" }]} />
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shadow-xs">
+              <ShoppingCart size={20} />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+                Sales Orders, Delivery Notes &amp; Unified Catalogue
+              </h1>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Order-to-Cash fulfillment, stock reservation, COGS GL delivery dispatch, price lists, credit limits &amp; commissions.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll} disabled={loading}>
+            Refresh
+          </ActionButton>
+          <ActionButton variant="primary" icon={Plus} onClick={() => { setActiveTab("orders"); setShowOrderForm(true); }}>
+            New Sales Order
+          </ActionButton>
+        </div>
+      </div>
+
+      <FormError message={error} />
+      <FormSuccess message={success} />
+
+      <SummaryCardGrid>
+        <SummaryCard title="Total Sales Orders" value={orders.length} icon={ShoppingCart} color="purple" />
+        <SummaryCard title="Order Book Gross Value" value={formatSAR(totalOrderValue)} icon={Receipt} color="green" />
+        <SummaryCard title="Delivery Notes Dispatched" value={deliveryNotes.filter((d) => d.status !== "DRAFT").length} icon={Truck} color="blue" />
+        <SummaryCard title="Accrued Sales Commissions" value={formatSAR(totalCommissions)} icon={Award} color="amber" />
+      </SummaryCardGrid>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-brand-border pb-3">
+        {[
+          { id: "orders", label: `Sales Orders (${orders.length})`, icon: ShoppingCart },
+          { id: "deliveries", label: `Delivery Notes (${deliveryNotes.length})`, icon: Truck },
+          { id: "catalogue", label: `Catalogue & Price Lists (${catalogue.length})`, icon: Package },
+          { id: "commissions", label: "Sales Commissions", icon: Award },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id as any)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === t.id
+                ? "bg-brand-purple text-white shadow-xs"
+                : "bg-white border border-brand-border text-brand-text-secondary hover:bg-slate-50"
+            }`}
+          >
+            <t.icon size={14} /> {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Create Sales Order Form */}
+      {showOrderForm && activeTab === "orders" && (
+        <form onSubmit={handleCreateOrder} className="bg-white border border-indigo-200 rounded-2xl p-6 shadow-sm space-y-5">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-slate-900">Create New Enterprise Sales Order</h3>
+            <button type="button" onClick={() => setShowOrderForm(false)} className="text-xs font-bold text-slate-500 hover:text-slate-800">Cancel</button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Customer *</label>
+              <select
+                required
+                value={selectedClientId}
+                onChange={(e) => setSelectedClientId(e.target.value)}
+                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+              >
+                <option value="">Select Customer...</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.creditLimit > 0 ? `(Credit Limit: ${formatSAR(c.creditLimit)})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Fulfillment Warehouse</label>
+              <select
+                value={selectedWarehouseId}
+                onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+              >
+                <option value="">Default Warehouse</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>{w.code} — {w.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Price List</label>
+              <select
+                value={selectedPriceListId}
+                onChange={(e) => setSelectedPriceListId(e.target.value)}
+                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+              >
+                <option value="">Catalogue Standard</option>
+                {priceLists.map((pl) => (
+                  <option key={pl.id} value={pl.id}>{pl.code} — {pl.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Sales Commission %</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="50"
+                value={commissionRate}
+                onChange={(e) => setCommissionRate(Number(e.target.value))}
+                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-mono font-bold"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-700 uppercase">Order Line Items (Unified Catalogue &amp; VAT Categories)</span>
+              <button
+                type="button"
+                onClick={() => setOrderLines([...orderLines, { materialId: "", description: "", quantity: 1, unitPrice: 0, discountPct: 0, taxCategoryCode: "S", taxExemptionReasonCode: "" }])}
+                className="text-xs font-bold text-brand-purple hover:underline"
+              >
+                + Add Line
+              </button>
+            </div>
+            {orderLines.map((ln, idx) => (
+              <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 items-center">
+                <select
+                  value={ln.materialId}
+                  onChange={(e) => handleSelectMaterial(idx, e.target.value)}
+                  className="md:col-span-3 px-2.5 py-1.5 border border-brand-border rounded-lg text-xs bg-white"
+                >
+                  <option value="">Pick Catalogue Item (Optional)</option>
+                  {catalogue.map((c) => (
+                    <option key={c.id} value={c.id}>{c.code} - {c.name} (Avail: {c.availableQuantity})</option>
+                  ))}
+                </select>
+                <input
+                  required
+                  placeholder="Line description"
+                  value={ln.description}
+                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, description: e.target.value } : r))}
+                  className="md:col-span-3 px-2.5 py-1.5 border border-brand-border rounded-lg text-xs bg-white"
+                />
+                <input
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={ln.quantity}
+                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, quantity: Number(e.target.value) } : r))}
+                  className="md:col-span-1 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-mono bg-white"
+                  placeholder="Qty"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={ln.unitPrice}
+                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))}
+                  className="md:col-span-2 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-mono bg-white"
+                  placeholder="Unit Price"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={ln.discountPct}
+                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, discountPct: Number(e.target.value) } : r))}
+                  className="md:col-span-1 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-mono bg-white"
+                  placeholder="Disc %"
+                />
+                <select
+                  value={ln.taxCategoryCode}
+                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, taxCategoryCode: e.target.value as any } : r))}
+                  className="md:col-span-2 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-bold bg-white"
+                >
+                  <option value="S">S — Standard 15%</option>
+                  <option value="Z">Z — Zero Rated 0%</option>
+                  <option value="E">E — Exempt 0%</option>
+                  <option value="O">O — Out of Scope</option>
+                </select>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <ActionButton variant="outline" onClick={() => setShowOrderForm(false)}>Cancel</ActionButton>
+            <ActionButton variant="primary" type="submit" disabled={submitting}>
+              {submitting ? "Creating..." : "Create Sales Order"}
+            </ActionButton>
+          </div>
+        </form>
+      )}
+
+      {/* TAB 1: SALES ORDERS */}
+      {activeTab === "orders" && (
+        <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                <tr>
+                  <th className="p-3.5">Order #</th>
+                  <th className="p-3.5">Customer</th>
+                  <th className="p-3.5">Warehouse</th>
+                  <th className="p-3.5 text-right">Net / VAT / Gross</th>
+                  <th className="p-3.5 text-right">Commission</th>
+                  <th className="p-3.5">Status</th>
+                  <th className="p-3.5 text-right">Workflow Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {orders.map((o) => (
+                  <tr key={o.id} className="hover:bg-slate-50/80">
+                    <td className="p-3.5 font-mono font-bold text-brand-purple">
+                      {o.code}
+                      <div className="text-[10px] text-slate-400 font-normal">{formatSafe(o.orderDate, "yyyy-MM-dd")}</div>
+                    </td>
+                    <td className="p-3.5 font-bold text-slate-800">{o.client?.name || "—"}</td>
+                    <td className="p-3.5 text-slate-600">{o.warehouse?.code || "WH-MAIN"}</td>
+                    <td className="p-3.5 text-right font-mono">
+                      <div className="font-bold text-slate-900">{formatSAR(o.grossTotal)}</div>
+                      <div className="text-[10px] text-slate-500">Net {formatSAR(o.subtotal)} • VAT {formatSAR(o.vatTotal)}</div>
+                    </td>
+                    <td className="p-3.5 text-right font-mono text-amber-700 font-bold">
+                      {formatSAR(o.commissionAmount)} ({o.commissionRate}%)
+                    </td>
+                    <td className="p-3.5"><StatusBadge status={o.status} /></td>
+                    <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                      {o.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmOrder(o.id)}
+                          className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-[11px] font-bold hover:bg-indigo-700 cursor-pointer"
+                        >
+                          Confirm &amp; Reserve
+                        </button>
+                      )}
+                      {["CONFIRMED", "PARTIALLY_DELIVERED"].includes(o.status) && (
+                        <button
+                          type="button"
+                          onClick={() => handleCreateAndDispatchDn(o.id)}
+                          className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold hover:bg-blue-700 cursor-pointer"
+                        >
+                          Dispatch Delivery
+                        </button>
+                      )}
+                      {["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && o.invoicedAmount < o.grossTotal - 0.01 && (
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateInvoiceFromOrder(o.id, 100)}
+                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Generate Invoice
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {orders.length === 0 && (
+                  <tr><td colSpan={7} className="p-8 text-center text-slate-400">No Sales Orders created yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: DELIVERY NOTES */}
+      {activeTab === "deliveries" && (
+        <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                <tr>
+                  <th className="p-3.5">DN Code</th>
+                  <th className="p-3.5">Sales Order</th>
+                  <th className="p-3.5">Customer</th>
+                  <th className="p-3.5">Warehouse</th>
+                  <th className="p-3.5 text-right">COGS Posted (GL 5010/1300)</th>
+                  <th className="p-3.5">Status</th>
+                  <th className="p-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {deliveryNotes.map((dn) => (
+                  <tr key={dn.id} className="hover:bg-slate-50/80">
+                    <td className="p-3.5 font-mono font-bold text-brand-purple">{dn.code}</td>
+                    <td className="p-3.5 font-mono text-slate-700">{dn.salesOrder?.code || "—"}</td>
+                    <td className="p-3.5 font-bold text-slate-800">{dn.client?.name || "—"}</td>
+                    <td className="p-3.5 text-slate-600">{dn.warehouse?.code || "WH-MAIN"}</td>
+                    <td className="p-3.5 text-right font-mono font-bold text-slate-800">{formatSAR(dn.totalCogs)}</td>
+                    <td className="p-3.5"><StatusBadge status={dn.status} /></td>
+                    <td className="p-3.5 text-right">
+                      {dn.status === "DELIVERED" && (
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateInvoiceFromDn(dn.id)}
+                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Invoice from DN
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {deliveryNotes.length === 0 && (
+                  <tr><td colSpan={7} className="p-8 text-center text-slate-400">No Delivery Notes recorded yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: UNIFIED CATALOGUE & PRICE LISTS */}
+      {activeTab === "catalogue" && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {priceLists.map((pl) => (
+              <div key={pl.id} className="bg-white border border-brand-border rounded-xl p-4 flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Tag size={14} className="text-brand-purple" />
+                    <span className="font-mono font-bold text-xs text-brand-purple">{pl.code}</span>
+                    {pl.isDefault && <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">Default</span>}
+                  </div>
+                  <div className="text-sm font-bold text-slate-800 mt-1">{pl.name}</div>
+                </div>
+                <span className="text-xs font-mono font-bold text-slate-500">{pl.items?.length || 0} SKUs</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                  <tr>
+                    <th className="p-3.5">SKU</th>
+                    <th className="p-3.5">Product / Service</th>
+                    <th className="p-3.5">Type / Category</th>
+                    <th className="p-3.5 text-right">Selling Price</th>
+                    <th className="p-3.5 text-center">VAT Cat</th>
+                    <th className="p-3.5 text-right">Available / Reserved</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {catalogue.slice(0, 50).map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50">
+                      <td className="p-3.5 font-mono font-bold text-brand-purple">{item.code}</td>
+                      <td className="p-3.5 font-bold text-slate-800">{item.name}</td>
+                      <td className="p-3.5 text-slate-600">{item.itemType} • {item.category}</td>
+                      <td className="p-3.5 text-right font-mono font-bold text-emerald-700">{formatSAR(item.effectiveUnitPrice)}</td>
+                      <td className="p-3.5 text-center font-mono font-bold">{item.taxCategoryCode} ({Math.round((item.vatRate ?? 0.15) * 100)}%)</td>
+                      <td className="p-3.5 text-right font-mono">
+                        <span className="font-bold text-slate-900">{item.availableQuantity}</span>
+                        <span className="text-slate-400"> / {item.reservedQuantity} rsv</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: SALES COMMISSIONS */}
+      {activeTab === "commissions" && (
+        <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                <tr>
+                  <th className="p-3.5">Salesperson</th>
+                  <th className="p-3.5 text-right">Confirmed Orders</th>
+                  <th className="p-3.5 text-right">Net Sales Volume</th>
+                  <th className="p-3.5 text-right">Commission Earned</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono">
+                {(commissions.summary || []).map((row: any) => (
+                  <tr key={row.salesperson} className="hover:bg-slate-50">
+                    <td className="p-3.5 font-sans font-bold text-slate-900">{row.salesperson}</td>
+                    <td className="p-3.5 text-right">{row.orderCount}</td>
+                    <td className="p-3.5 text-right">{formatSAR(row.totalSalesNet)}</td>
+                    <td className="p-3.5 text-right font-bold text-emerald-700">{formatSAR(row.totalCommission)}</td>
+                  </tr>
+                ))}
+                {(commissions.summary || []).length === 0 && (
+                  <tr><td colSpan={4} className="p-8 text-center font-sans text-slate-400">No confirmed sales commissions recorded yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,668 @@
+import express from "express";
+import {
+  prisma,
+  generateCode,
+  hasPermission,
+  maskEntity,
+  logAudit,
+  roundHalala,
+  withSerializableTransaction,
+} from "../utils";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
+
+const router = express.Router();
+
+// ============================================================================
+// 1. MULTI-WAREHOUSE MANAGEMENT
+// ============================================================================
+router.get("/warehouses", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "materials", "view") && !hasPermission(role, "procurement", "view") && !hasPermission(role, "rfqs", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    let warehouses = await prisma.warehouse.findMany({
+      include: {
+        stocks: { include: { material: true } },
+      },
+      orderBy: [{ isDefault: "desc" }, { code: "asc" }],
+    });
+
+    // Auto-initialize default Main Warehouse if none exists yet
+    if (warehouses.length === 0) {
+      const mainWh = await prisma.warehouse.create({
+        data: {
+          code: "WH-MAIN",
+          name: "Main Yanbu Central Warehouse",
+          location: "Yanbu Industrial City, KSA",
+          managerName: "Warehouse Supervisor",
+          isDefault: true,
+          isActive: true,
+        },
+        include: { stocks: { include: { material: true } } },
+      });
+      warehouses = [mainWh];
+    }
+
+    const enriched = warehouses.map((wh) => {
+      const totalSkus = wh.stocks.length;
+      const totalUnits = roundHalala(wh.stocks.reduce((s, st) => s + Number(st.quantity || 0), 0));
+      const totalValuation = roundHalala(
+        wh.stocks.reduce((s, st) => s + Number(st.quantity || 0) * Number(st.avgUnitCost || st.material?.unitCost || 0), 0)
+      );
+      return { ...wh, totalSkus, totalUnits, totalValuation };
+    });
+
+    res.json(maskEntity(enriched, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to fetch warehouses", message: e.message });
+  }
+});
+
+router.post("/warehouses", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "create") && !hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { code, name, location, managerName, isDefault } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: "Warehouse name is required." });
+    }
+
+    const whCode = code ? String(code).trim().toUpperCase() : await generateCode("Warehouse", "materials");
+    const created = await prisma.warehouse.create({
+      data: {
+        code: whCode,
+        name: String(name).trim(),
+        location: location ? String(location).trim() : null,
+        managerName: managerName ? String(managerName).trim() : null,
+        isDefault: Boolean(isDefault),
+        isActive: true,
+      },
+    });
+
+    await logAudit("CREATE", "Warehouse", created.id, `Created Warehouse ${created.code} (${created.name})`, user || role);
+    res.status(201).json(maskEntity(created, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to create warehouse", message: e.message });
+  }
+});
+
+// ============================================================================
+// 2. REAL-TIME STOCK AVAILABILITY & WAC VALUATION REPORT
+// ============================================================================
+router.get("/stock", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "materials", "view") && !hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const warehouseId = req.query.warehouseId ? String(req.query.warehouseId) : null;
+    const [materials, stocks] = await Promise.all([
+      prisma.material.findMany({ orderBy: { code: "asc" } }),
+      prisma.warehouseStock.findMany({
+        where: warehouseId ? { warehouseId } : undefined,
+        include: { warehouse: true },
+      }),
+    ]);
+
+    const rows = materials.map((m) => {
+      const matStocks = stocks.filter((s) => s.materialId === m.id);
+      const warehouseTotal = matStocks.reduce((s, st) => s + Number(st.quantity || 0), 0);
+      const reservedQty = matStocks.reduce((s, st) => s + Number(st.reservedQuantity || 0), 0);
+      const onHandQty = warehouseId ? warehouseTotal : (matStocks.length > 0 ? warehouseTotal : Number(m.quantity || 0));
+      const availableQty = roundHalala(Math.max(0, onHandQty - reservedQty));
+      const wacCost = matStocks.length > 0 && matStocks[0].avgUnitCost > 0 ? matStocks[0].avgUnitCost : m.unitCost;
+      const valuation = roundHalala(onHandQty * wacCost);
+      return {
+        ...m,
+        onHandQty: roundHalala(onHandQty),
+        reservedQty: roundHalala(reservedQty),
+        availableQty,
+        wacUnitCost: roundHalala(wacCost),
+        valuation,
+        isLowStock: m.itemType === "PRODUCT" && availableQty <= m.minStock,
+        warehouseBreakdown: matStocks.map((st) => ({
+          warehouseId: st.warehouseId,
+          warehouseCode: st.warehouse.code,
+          warehouseName: st.warehouse.name,
+          quantity: st.quantity,
+          reservedQuantity: st.reservedQuantity,
+          availableQuantity: Math.max(0, st.quantity - st.reservedQuantity),
+          avgUnitCost: st.avgUnitCost,
+          batchNumber: st.batchNumber,
+          serialNumber: st.serialNumber,
+        })),
+      };
+    });
+
+    const totalValuation = roundHalala(rows.reduce((s, r) => s + r.valuation, 0));
+    const lowStockCount = rows.filter((r) => r.isLowStock).length;
+
+    res.json(
+      maskEntity(
+        {
+          items: rows,
+          summary: {
+            totalSkus: rows.length,
+            productSkus: rows.filter((r) => r.itemType === "PRODUCT").length,
+            serviceSkus: rows.filter((r) => r.itemType === "SERVICE").length,
+            lowStockCount,
+            totalValuation,
+          },
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load real-time inventory stock", message: e.message });
+  }
+});
+
+// ============================================================================
+// 3. WAREHOUSE-TO-WAREHOUSE STOCK TRANSFERS
+// ============================================================================
+router.get("/transfers", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "materials", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const transfers = await prisma.stockTransfer.findMany({
+      include: { material: true, fromWarehouse: true, toWarehouse: true },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(transfers, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to list stock transfers", message: e.message });
+  }
+});
+
+router.post("/transfers", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes } = req.body;
+    const qty = Number(quantity || 0);
+    if (!materialId || !fromWarehouseId || !toWarehouseId || qty <= 0) {
+      return res.status(400).json({ error: "materialId, fromWarehouseId, toWarehouseId, and positive quantity are required." });
+    }
+    if (fromWarehouseId === toWarehouseId) {
+      return res.status(400).json({ error: "Source and destination warehouses must be different." });
+    }
+
+    const transferCode = await generateCode("StockTransfer", "materials");
+
+    const transfer = await withSerializableTransaction(async (tx) => {
+      const material = await tx.material.findUnique({ where: { id: materialId } });
+      if (!material) {
+        const err: any = new Error("Material item not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+
+      const sourceStock = await tx.warehouseStock.findUnique({
+        where: { warehouseId_materialId: { warehouseId: fromWarehouseId, materialId } },
+      });
+      const sourceAvailable = sourceStock ? sourceStock.quantity - sourceStock.reservedQuantity : 0;
+      if (sourceAvailable < qty) {
+        const err: any = new Error(`Insufficient available stock in source warehouse. Available: ${sourceAvailable}, Requested: ${qty}.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      const unitCost = roundHalala(sourceStock?.avgUnitCost || material.unitCost);
+
+      await tx.warehouseStock.update({
+        where: { id: sourceStock!.id },
+        data: { quantity: { decrement: qty } },
+      });
+
+      const destStock = await tx.warehouseStock.findUnique({
+        where: { warehouseId_materialId: { warehouseId: toWarehouseId, materialId } },
+      });
+      if (destStock) {
+        const newQty = destStock.quantity + qty;
+        const newWac = newQty > 0
+          ? roundHalala(((destStock.quantity * destStock.avgUnitCost) + (qty * unitCost)) / newQty)
+          : unitCost;
+        await tx.warehouseStock.update({
+          where: { id: destStock.id },
+          data: { quantity: newQty, avgUnitCost: newWac, ...(batchNumber ? { batchNumber } : {}), ...(serialNumber ? { serialNumber } : {}) },
+        });
+      } else {
+        await tx.warehouseStock.create({
+          data: {
+            warehouseId: toWarehouseId,
+            materialId,
+            quantity: qty,
+            reservedQuantity: 0,
+            avgUnitCost: unitCost,
+            batchNumber: batchNumber || null,
+            serialNumber: serialNumber || null,
+          },
+        });
+      }
+
+      const created = await tx.stockTransfer.create({
+        data: {
+          code: transferCode,
+          materialId,
+          fromWarehouseId,
+          toWarehouseId,
+          quantity: qty,
+          batchNumber: batchNumber || null,
+          serialNumber: serialNumber || null,
+          status: "COMPLETED",
+          notes: notes || null,
+          createdBy: user?.email || role,
+        },
+        include: { material: true, fromWarehouse: true, toWarehouse: true },
+      });
+
+      await tx.materialMovement.createMany({
+        data: [
+          {
+            code: `MOV-TOUT-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
+            materialId,
+            warehouseId: fromWarehouseId,
+            type: "TRANSFER_OUT",
+            quantity: qty,
+            unitCost,
+            batchNumber: batchNumber || null,
+            serialNumber: serialNumber || null,
+            reference: transferCode,
+            notes: `Transfer out to ${created.toWarehouse.code}`,
+            createdBy: user?.email || role,
+          },
+          {
+            code: `MOV-TIN-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
+            materialId,
+            warehouseId: toWarehouseId,
+            type: "TRANSFER_IN",
+            quantity: qty,
+            unitCost,
+            batchNumber: batchNumber || null,
+            serialNumber: serialNumber || null,
+            reference: transferCode,
+            notes: `Transfer in from ${created.fromWarehouse.code}`,
+            createdBy: user?.email || role,
+          },
+        ],
+      });
+
+      await logAudit("CREATE", "StockTransfer", created.id, `Transferred ${qty} ${material.unit} of ${material.code} from ${created.fromWarehouse.code} to ${created.toWarehouse.code}`, user || role, tx);
+      return created;
+    });
+
+    res.status(201).json(maskEntity(transfer, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to execute stock transfer" });
+  }
+});
+
+// ============================================================================
+// 4. STOCK ADJUSTMENTS (DAMAGED, LOST, CORRECTION, OPENING_BALANCE) + GL POSTING
+// ============================================================================
+router.get("/adjustments", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "materials", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const adjustments = await prisma.stockAdjustment.findMany({
+      include: { material: true, warehouse: true },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(adjustments, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to list stock adjustments", message: e.message });
+  }
+});
+
+router.post("/adjustments", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { materialId, warehouseId, adjustmentType, quantityDelta, reason, unitCost: customUnitCost } = req.body;
+    const allowedTypes = ["DAMAGED", "LOST", "CORRECTION", "OPENING_BALANCE"];
+    const type = String(adjustmentType || "CORRECTION").trim().toUpperCase();
+    const delta = Number(quantityDelta || 0);
+
+    if (!materialId || !allowedTypes.includes(type) || delta === 0 || !String(reason || "").trim()) {
+      return res.status(400).json({
+        error: `materialId, valid adjustmentType (${allowedTypes.join(", ")}), non-zero quantityDelta, and reason are required.`,
+      });
+    }
+    if ((type === "DAMAGED" || type === "LOST") && delta > 0) {
+      return res.status(400).json({ error: `Adjustment type ${type} must have a negative quantityDelta.` });
+    }
+
+    const adjCode = await generateCode("StockAdjustment", "materials");
+    const jvCode = await AccountingAutomationService.generateJvCode("JV-ADJ");
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const material = await tx.material.findUnique({ where: { id: materialId } });
+      if (!material) {
+        const err: any = new Error("Material not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+
+      let wh = warehouseId
+        ? await tx.warehouse.findUnique({ where: { id: warehouseId } })
+        : await tx.warehouse.findFirst({ where: { isDefault: true } });
+      if (!wh) {
+        wh = await tx.warehouse.create({
+          data: { code: "WH-MAIN", name: "Main Yanbu Central Warehouse", location: "Yanbu", isDefault: true, isActive: true },
+        });
+      }
+
+      const existingWs = await tx.warehouseStock.findUnique({
+        where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
+      });
+      const currentWhQty = existingWs ? existingWs.quantity : material.quantity;
+      if (currentWhQty + delta < 0) {
+        const err: any = new Error(`Adjustment would make stock negative (current: ${currentWhQty}, delta: ${delta}).`);
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      const effectiveUnitCost = roundHalala(Number(customUnitCost ?? existingWs?.avgUnitCost ?? material.unitCost));
+      const totalValue = roundHalala(Math.abs(delta) * effectiveUnitCost);
+
+      await tx.warehouseStock.upsert({
+        where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
+        update: {
+          quantity: roundHalala(currentWhQty + delta),
+          avgUnitCost: effectiveUnitCost,
+        },
+        create: {
+          warehouseId: wh.id,
+          materialId,
+          quantity: roundHalala(currentWhQty + delta),
+          reservedQuantity: 0,
+          avgUnitCost: effectiveUnitCost,
+        },
+      });
+
+      await tx.material.update({
+        where: { id: materialId },
+        data: { quantity: roundHalala(Math.max(0, material.quantity + delta)) },
+      });
+
+      // Post balanced GL Journal Entry for inventory valuation impact
+      let journalEntry = null;
+      if (totalValue > 0) {
+        await AccountingAutomationService.ensureChartOfAccounts(tx);
+        const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
+        const offsetAcc = await tx.account.findUnique({ where: { code: type === "OPENING_BALANCE" ? "3010" : "5010" } });
+        if (invAcc && offsetAcc) {
+          const isIncrease = delta > 0;
+          journalEntry = await tx.journalEntry.create({
+            data: {
+              code: jvCode,
+              entryDate: new Date(),
+              description: `Inventory Stock Adjustment ${adjCode} (${type}): ${reason}`,
+              referenceType: "STOCK_ADJUSTMENT",
+              referenceId: adjCode,
+              status: "POSTED",
+              totalDebit: totalValue,
+              totalCredit: totalValue,
+              lines: {
+                create: isIncrease
+                  ? [
+                      { accountId: invAcc.id, debit: totalValue, credit: 0, description: `Debit Inventory (1300) for ${adjCode}` },
+                      { accountId: offsetAcc.id, debit: 0, credit: totalValue, description: `Credit ${offsetAcc.name} (${offsetAcc.code}) for ${adjCode}` },
+                    ]
+                  : [
+                      { accountId: offsetAcc.id, debit: totalValue, credit: 0, description: `Debit Inventory Write-off (${offsetAcc.code}) for ${adjCode}` },
+                      { accountId: invAcc.id, debit: 0, credit: totalValue, description: `Credit Inventory (1300) for ${adjCode}` },
+                    ],
+              },
+            },
+            include: { lines: { include: { account: true } } },
+          });
+
+          if (isIncrease) {
+            await tx.account.update({ where: { id: invAcc.id }, data: { balance: { increment: totalValue } } });
+            const offsetIsDebit = ["ASSET", "EXPENSE"].includes(offsetAcc.type);
+            await tx.account.update({
+              where: { id: offsetAcc.id },
+              data: { balance: offsetIsDebit ? { decrement: totalValue } : { increment: totalValue } },
+            });
+          } else {
+            await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalValue } } });
+            await tx.account.update({ where: { id: offsetAcc.id }, data: { balance: { increment: totalValue } } });
+          }
+        }
+      }
+
+      const adjustment = await tx.stockAdjustment.create({
+        data: {
+          code: adjCode,
+          materialId,
+          warehouseId: wh.id,
+          adjustmentType: type,
+          quantityDelta: delta,
+          unitCost: effectiveUnitCost,
+          totalValue,
+          reason: String(reason).trim(),
+          status: "POSTED",
+          journalEntryId: journalEntry?.id || null,
+          createdBy: user?.email || role,
+        },
+        include: { material: true, warehouse: true },
+      });
+
+      await tx.materialMovement.create({
+        data: {
+          code: `MOV-ADJ-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
+          materialId,
+          warehouseId: wh.id,
+          type: "ADJUSTMENT",
+          quantity: Math.abs(delta),
+          unitCost: effectiveUnitCost,
+          journalEntryId: journalEntry?.id || null,
+          reference: adjCode,
+          notes: `${type} (${delta > 0 ? "+" : ""}${delta}): ${reason}`,
+          createdBy: user?.email || role,
+        },
+      });
+
+      await logAudit("CREATE", "StockAdjustment", adjustment.id, `Posted ${type} stock adjustment ${adjCode} (${delta > 0 ? "+" : ""}${delta} ${material.unit}, SAR ${totalValue.toFixed(2)})`, user || role, tx);
+      return { ...adjustment, journalEntry };
+    });
+
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to post stock adjustment" });
+  }
+});
+
+// ============================================================================
+// 5. CYCLE COUNTING & RECONCILIATION
+// ============================================================================
+router.get("/cycle-counts", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "materials", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const counts = await prisma.cycleCount.findMany({
+      include: { warehouse: true, items: { include: { material: true } } },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(counts, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to list cycle counts", message: e.message });
+  }
+});
+
+router.post("/cycle-counts", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { warehouseId, notes, items } = req.body;
+    if (!warehouseId || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: "warehouseId and counted items[] are required." });
+    }
+
+    const code = await generateCode("CycleCount", "materials");
+    const count = await withSerializableTransaction(async (tx) => {
+      const prepared = [];
+      for (const raw of items) {
+        const mat = await tx.material.findUnique({ where: { id: raw.materialId } });
+        if (!mat) continue;
+        const ws = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId, materialId: mat.id } },
+        });
+        const systemQty = ws ? ws.quantity : mat.quantity;
+        const countedQty = Number(raw.countedQty ?? 0);
+        const varianceQty = roundHalala(countedQty - systemQty);
+        const unitCost = roundHalala(ws?.avgUnitCost || mat.unitCost);
+        prepared.push({
+          materialId: mat.id,
+          systemQty,
+          countedQty,
+          varianceQty,
+          unitCost,
+          varianceValue: roundHalala(varianceQty * unitCost),
+        });
+      }
+
+      return tx.cycleCount.create({
+        data: {
+          code,
+          warehouseId,
+          status: "DRAFT",
+          notes: notes || null,
+          createdBy: user?.email || role,
+          items: { create: prepared },
+        },
+        include: { warehouse: true, items: { include: { material: true } } },
+      });
+    });
+
+    res.status(201).json(maskEntity(count, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to create cycle count", message: e.message });
+  }
+});
+
+router.post("/cycle-counts/:id/reconcile", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const jvCode = await AccountingAutomationService.generateJvCode("JV-CC");
+    const reconciled = await withSerializableTransaction(async (tx) => {
+      const cc = await tx.cycleCount.findUnique({
+        where: { id: req.params.id },
+        include: { items: { include: { material: true } }, warehouse: true },
+      });
+      if (!cc) {
+        const err: any = new Error("Cycle count not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (cc.status === "RECONCILED") {
+        const err: any = new Error("Cycle count is already reconciled.");
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      let netVarianceValue = 0;
+      for (const item of cc.items) {
+        if (Math.abs(item.varianceQty) < 0.0001) continue;
+        netVarianceValue = roundHalala(netVarianceValue + item.varianceValue);
+
+        await tx.warehouseStock.upsert({
+          where: { warehouseId_materialId: { warehouseId: cc.warehouseId, materialId: item.materialId } },
+          update: { quantity: item.countedQty },
+          create: {
+            warehouseId: cc.warehouseId,
+            materialId: item.materialId,
+            quantity: item.countedQty,
+            reservedQuantity: 0,
+            avgUnitCost: item.unitCost,
+          },
+        });
+        await tx.material.update({
+          where: { id: item.materialId },
+          data: { quantity: Math.max(0, roundHalala(item.material.quantity + item.varianceQty)) },
+        });
+      }
+
+      if (Math.abs(netVarianceValue) >= 0.01) {
+        await AccountingAutomationService.ensureChartOfAccounts(tx);
+        const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
+        const expAcc = await tx.account.findUnique({ where: { code: "5010" } });
+        if (invAcc && expAcc) {
+          const absVal = Math.abs(netVarianceValue);
+          const isGain = netVarianceValue > 0;
+          await tx.journalEntry.create({
+            data: {
+              code: jvCode,
+              entryDate: new Date(),
+              description: `Cycle Count ${cc.code} Inventory Reconciliation Variance (${cc.warehouse.code})`,
+              referenceType: "CYCLE_COUNT",
+              referenceId: cc.id,
+              status: "POSTED",
+              totalDebit: absVal,
+              totalCredit: absVal,
+              lines: {
+                create: isGain
+                  ? [
+                      { accountId: invAcc.id, debit: absVal, credit: 0, description: `Debit Inventory (1300) gain for ${cc.code}` },
+                      { accountId: expAcc.id, debit: 0, credit: absVal, description: `Credit COGS Variance (5010) for ${cc.code}` },
+                    ]
+                  : [
+                      { accountId: expAcc.id, debit: absVal, credit: 0, description: `Debit Inventory Shrinkage (5010) for ${cc.code}` },
+                      { accountId: invAcc.id, debit: 0, credit: absVal, description: `Credit Inventory (1300) for ${cc.code}` },
+                    ],
+              },
+            },
+          });
+          await tx.account.update({ where: { id: invAcc.id }, data: { balance: isGain ? { increment: absVal } : { decrement: absVal } } });
+          await tx.account.update({ where: { id: expAcc.id }, data: { balance: isGain ? { decrement: absVal } : { increment: absVal } } });
+        }
+      }
+
+      const updated = await tx.cycleCount.update({
+        where: { id: cc.id },
+        data: { status: "RECONCILED" },
+        include: { warehouse: true, items: { include: { material: true } } },
+      });
+
+      await logAudit("UPDATE", "CycleCount", cc.id, `Reconciled Cycle Count ${cc.code} (Net Variance SAR ${netVarianceValue.toFixed(2)})`, user || role, tx);
+      return updated;
+    });
+
+    res.json(maskEntity(reconciled, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reconcile cycle count" });
+  }
+});
+
+export default router;

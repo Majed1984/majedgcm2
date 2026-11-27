@@ -1,0 +1,1176 @@
+import express from "express";
+import {
+  prisma,
+  generateCode,
+  hasPermission,
+  maskEntity,
+  logAudit,
+  roundHalala,
+  withSerializableTransaction,
+} from "../utils";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
+
+const router = express.Router();
+
+const TAX_CATEGORY_DEFAULT_RATE: Record<string, number> = {
+  S: 0.15,
+  Z: 0,
+  E: 0,
+  O: 0,
+};
+
+function normalizeTaxCategory(code?: string, explicitRate?: number): { taxCategoryCode: string; vatRate: number } {
+  const cat = String(code || "S").trim().toUpperCase();
+  const validCat = ["S", "Z", "E", "O"].includes(cat) ? cat : "S";
+  if (validCat !== "S") {
+    return { taxCategoryCode: validCat, vatRate: 0 };
+  }
+  const rate = explicitRate !== undefined && Number.isFinite(Number(explicitRate)) ? Number(explicitRate) : TAX_CATEGORY_DEFAULT_RATE[validCat];
+  return { taxCategoryCode: "S", vatRate: rate };
+}
+
+async function ensureDefaultWarehouse(tx: any) {
+  let wh = await tx.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
+  if (!wh) {
+    wh = await tx.warehouse.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } });
+  }
+  if (!wh) {
+    wh = await tx.warehouse.create({
+      data: {
+        code: "WH-MAIN",
+        name: "Main Yanbu Central Warehouse",
+        location: "Yanbu Industrial City, KSA",
+        managerName: "Warehouse Supervisor",
+        isDefault: true,
+        isActive: true,
+      },
+    });
+  }
+  return wh;
+}
+
+// ============================================================================
+// 1. UNIFIED PRODUCT & SERVICE CATALOGUE + EFFECTIVE PRICE RESOLUTION
+// ============================================================================
+router.get("/catalogue", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view") && !hasPermission(role, "materials", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const clientId = req.query.clientId ? String(req.query.clientId) : null;
+    const priceListId = req.query.priceListId ? String(req.query.priceListId) : null;
+
+    const [items, warehouseStocks, priceListItems, clientOverrides] = await Promise.all([
+      prisma.material.findMany({
+        where: { status: "ACTIVE" },
+        orderBy: { code: "asc" },
+      }),
+      prisma.warehouseStock.findMany({ include: { warehouse: true } }),
+      priceListId
+        ? prisma.priceListItem.findMany({ where: { priceListId } })
+        : Promise.resolve([]),
+      clientId
+        ? prisma.clientPriceOverride.findMany({ where: { clientId } })
+        : Promise.resolve([]),
+    ]);
+
+    const plMap = new Map(priceListItems.map((p) => [p.materialId, p]));
+    const overrideMap = new Map(clientOverrides.map((c) => [c.materialId, c]));
+
+    const enriched = items.map((item) => {
+      const stocks = warehouseStocks.filter((s) => s.materialId === item.id);
+      const reservedQty = stocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
+      const availableQty = Math.max(0, Number(item.quantity || 0) - reservedQty);
+      const baseSelling = item.sellingPrice > 0 ? item.sellingPrice : roundHalala(item.unitCost * 1.25);
+      const plItem = plMap.get(item.id);
+      const clientOverride = overrideMap.get(item.id);
+
+      const effectiveUnitPrice = clientOverride
+        ? clientOverride.unitPrice
+        : plItem
+          ? plItem.unitPrice
+          : baseSelling;
+      const effectiveDiscountPct = clientOverride
+        ? clientOverride.discountPct
+        : plItem
+          ? plItem.discountPct
+          : 0;
+
+      return {
+        ...item,
+        sellingPrice: baseSelling,
+        effectiveUnitPrice: roundHalala(effectiveUnitPrice),
+        effectiveDiscountPct,
+        priceSource: clientOverride ? "CLIENT_OVERRIDE" : plItem ? "PRICE_LIST" : "CATALOGUE",
+        reservedQuantity: roundHalala(reservedQty),
+        availableQuantity: roundHalala(availableQty),
+        warehouseStocks: stocks,
+      };
+    });
+
+    res.json(maskEntity(enriched, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load product & service catalogue", message: e.message });
+  }
+});
+
+// ============================================================================
+// 2. PRICE LISTS & CUSTOMER-SPECIFIC PRICING
+// ============================================================================
+router.get("/price-lists", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const lists = await prisma.priceList.findMany({
+      include: {
+        items: { include: { material: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(lists, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to fetch price lists", message: e.message });
+  }
+});
+
+router.post("/price-lists", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const { name, currency, isDefault, items } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: "Price list name is required." });
+    }
+    const code = req.body.code || (await generateCode("PriceList", "sales"));
+    const created = await prisma.priceList.create({
+      data: {
+        code,
+        name: String(name).trim(),
+        currency: String(currency || "SAR").toUpperCase(),
+        isDefault: Boolean(isDefault),
+        isActive: true,
+        items: Array.isArray(items) && items.length > 0
+          ? {
+              create: items.map((it: any) => ({
+                materialId: String(it.materialId),
+                unitPrice: roundHalala(Number(it.unitPrice || 0)),
+                discountPct: Number(it.discountPct || 0),
+              })),
+            }
+          : undefined,
+      },
+      include: { items: { include: { material: true } } },
+    });
+    await logAudit("CREATE", "PriceList", created.id, `Created Price List ${created.code} (${created.name})`, user || role);
+    res.status(201).json(maskEntity(created, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to create price list", message: e.message });
+  }
+});
+
+router.post("/client-pricing/:clientId", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const { materialId, unitPrice, discountPct } = req.body;
+    if (!materialId || Number(unitPrice) <= 0) {
+      return res.status(400).json({ error: "Valid materialId and positive unitPrice are required." });
+    }
+    const override = await prisma.clientPriceOverride.upsert({
+      where: {
+        clientId_materialId: {
+          clientId: req.params.clientId,
+          materialId: String(materialId),
+        },
+      },
+      update: {
+        unitPrice: roundHalala(Number(unitPrice)),
+        discountPct: Number(discountPct || 0),
+      },
+      create: {
+        clientId: req.params.clientId,
+        materialId: String(materialId),
+        unitPrice: roundHalala(Number(unitPrice)),
+        discountPct: Number(discountPct || 0),
+      },
+      include: { material: true, client: true },
+    });
+    res.status(201).json(maskEntity(override, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to save client price override", message: e.message });
+  }
+});
+
+// ============================================================================
+// 3. SALES ORDERS (CREATE, FROM PROPOSAL, CONFIRM, CANCEL, LIST)
+// ============================================================================
+router.get("/orders", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const orders = await prisma.salesOrder.findMany({
+      include: {
+        client: true,
+        proposal: true,
+        warehouse: true,
+        priceList: true,
+        items: { include: { material: true } },
+        deliveryNotes: true,
+        invoices: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(orders, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to list sales orders", message: e.message });
+  }
+});
+
+router.get("/orders/:id", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const order = await prisma.salesOrder.findUnique({
+      where: { id: req.params.id },
+      include: {
+        client: true,
+        proposal: true,
+        warehouse: true,
+        priceList: true,
+        items: { include: { material: true } },
+        deliveryNotes: { include: { items: true } },
+        invoices: true,
+      },
+    });
+    if (!order) return res.status(404).json({ error: "Sales Order not found" });
+    res.json(maskEntity(order, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to fetch sales order", message: e.message });
+  }
+});
+
+router.post("/orders", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "create") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const {
+      clientId,
+      proposalId,
+      priceListId,
+      warehouseId,
+      salespersonName,
+      commissionRate,
+      expectedDeliveryDate,
+      notes,
+      items,
+      overrideCreditLimit,
+    } = req.body;
+
+    if (!clientId) {
+      return res.status(400).json({ error: "clientId is required." });
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: "At least one sales order line item is required." });
+    }
+
+    const client = await prisma.client.findUnique({ where: { id: clientId } });
+    if (!client) {
+      return res.status(404).json({ error: "Client not found." });
+    }
+
+    // Compute line totals, discounts, and VAT categories
+    let subtotal = 0;
+    let discountTotal = 0;
+    let vatTotal = 0;
+
+    const preparedItems = items.map((raw: any, idx: number) => {
+      const qty = Number(raw.quantity || 0);
+      const unitPrice = roundHalala(Number(raw.unitPrice || 0));
+      const discountPct = Math.max(0, Math.min(100, Number(raw.discountPct ?? client.defaultDiscountPct ?? 0)));
+      if (qty <= 0 || unitPrice < 0) {
+        throw new Error(`Invalid quantity or unit price on line ${idx + 1}.`);
+      }
+
+      const grossBeforeDiscount = roundHalala(qty * unitPrice);
+      const discountAmount = raw.discountAmount !== undefined
+        ? roundHalala(Number(raw.discountAmount))
+        : roundHalala(grossBeforeDiscount * (discountPct / 100));
+      const lineTotal = roundHalala(Math.max(0, grossBeforeDiscount - discountAmount));
+      const { taxCategoryCode, vatRate } = normalizeTaxCategory(raw.taxCategoryCode, raw.vatRate);
+      if (taxCategoryCode !== "S" && !String(raw.taxExemptionReasonCode || "").trim()) {
+        // Provide standard KSA default exemption reason code when omitted on non-standard categories
+        raw.taxExemptionReasonCode = taxCategoryCode === "Z" ? "VATEX-SA-32" : taxCategoryCode === "E" ? "VATEX-SA-29" : "VATEX-SA-OOS";
+      }
+      const vatAmount = roundHalala(lineTotal * vatRate);
+      const grossAmount = roundHalala(lineTotal + vatAmount);
+
+      subtotal = roundHalala(subtotal + lineTotal);
+      discountTotal = roundHalala(discountTotal + discountAmount);
+      vatTotal = roundHalala(vatTotal + vatAmount);
+
+      return {
+        materialId: raw.materialId || null,
+        description: String(raw.description || raw.name || `Item ${idx + 1}`).trim(),
+        quantity: qty,
+        unitPrice,
+        discountPct,
+        discountAmount,
+        taxCategoryCode,
+        vatRate,
+        taxExemptionReasonCode: taxCategoryCode !== "S" ? String(raw.taxExemptionReasonCode || "").trim() || null : null,
+        taxExemptionReason: taxCategoryCode !== "S" ? String(raw.taxExemptionReason || "Statutory KSA VAT Exemption / Zero-Rated Supply").trim() : null,
+        lineTotal,
+        vatAmount,
+        grossAmount,
+      };
+    });
+
+    const grossTotal = roundHalala(subtotal + vatTotal);
+
+    // Enforce Customer Credit Limit (if creditLimit > 0)
+    if (client.creditLimit && client.creditLimit > 0 && !(overrideCreditLimit && hasPermission(role, "finance", "approve"))) {
+      const [unpaidInvoices, openOrders] = await Promise.all([
+        prisma.financeInvoice.findMany({
+          where: { clientId: client.id, isIssued: true, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
+          include: { payments: true },
+        }),
+        prisma.salesOrder.findMany({
+          where: { clientId: client.id, status: { in: ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"] } },
+        }),
+      ]);
+      const openAr = unpaidInvoices.reduce((sum, inv) => {
+        const gross = inv.grossAmount ?? roundHalala(inv.amount * 1.15);
+        const paid = inv.payments.reduce((pSum, p) => pSum + Number(p.amount || 0), 0);
+        return sum + Math.max(0, gross - paid);
+      }, 0);
+      const unbilledOrders = openOrders.reduce((sum, o) => sum + Math.max(0, o.grossTotal - o.invoicedAmount), 0);
+      const projectedExposure = roundHalala(openAr + unbilledOrders + grossTotal);
+      if (projectedExposure > client.creditLimit) {
+        return res.status(409).json({
+          error: `Customer credit limit exceeded. Limit: SAR ${client.creditLimit.toFixed(2)}, Current Exposure: SAR ${(openAr + unbilledOrders).toFixed(2)}, Order Total: SAR ${grossTotal.toFixed(2)}, Projected: SAR ${projectedExposure.toFixed(2)}.`,
+          code: "CREDIT_LIMIT_EXCEEDED",
+          creditLimit: client.creditLimit,
+          currentExposure: roundHalala(openAr + unbilledOrders),
+          projectedExposure,
+        });
+      }
+    }
+
+    const commRate = Math.max(0, Number(commissionRate || 0));
+    const commAmount = roundHalala(subtotal * (commRate / 100));
+    const code = await generateCode("SalesOrder", "sales");
+
+    const order = await withSerializableTransaction(async (tx) => {
+      const targetWh = warehouseId
+        ? await tx.warehouse.findUnique({ where: { id: warehouseId } })
+        : await ensureDefaultWarehouse(tx);
+
+      const created = await tx.salesOrder.create({
+        data: {
+          code,
+          clientId: client.id,
+          proposalId: proposalId || null,
+          priceListId: priceListId || null,
+          warehouseId: targetWh?.id || null,
+          salespersonName: salespersonName || user?.name || user?.email || role,
+          commissionRate: commRate,
+          commissionAmount: commAmount,
+          expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
+          status: "DRAFT",
+          subtotal,
+          discountTotal,
+          vatTotal,
+          grossTotal,
+          notes: notes || null,
+          items: { create: preparedItems },
+        },
+        include: {
+          client: true,
+          warehouse: true,
+          items: { include: { material: true } },
+        },
+      });
+
+      await logAudit(
+        "CREATE",
+        "SalesOrder",
+        created.id,
+        `Created Sales Order ${created.code} for ${client.name} (Gross SAR ${grossTotal.toFixed(2)}, Commission SAR ${commAmount.toFixed(2)})`,
+        user || role,
+        tx
+      );
+      return created;
+    });
+
+    res.status(201).json(maskEntity(order, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to create Sales Order" });
+  }
+});
+
+// Convert Proposal / Quotation -> Sales Order
+router.post("/orders/from-proposal/:proposalId", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "create") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const proposal = await prisma.proposal.findUnique({
+      where: { id: req.params.proposalId },
+      include: { client: true },
+    });
+    if (!proposal) {
+      return res.status(404).json({ error: "Proposal not found." });
+    }
+    if (!["APPROVED", "READY_FOR_SUBMISSION", "SUBMITTED", "WON"].includes(proposal.status)) {
+      return res.status(400).json({
+        error: `Proposal must be APPROVED, SUBMITTED, or WON before converting to a Sales Order (current: ${proposal.status}).`,
+      });
+    }
+
+    const code = await generateCode("SalesOrder", "sales");
+    const subtotal = roundHalala(proposal.value || 0);
+    const vatTotal = roundHalala(subtotal * 0.15);
+    const grossTotal = roundHalala(subtotal + vatTotal);
+    const commRate = Number(req.body?.commissionRate || 2.5);
+    const commAmount = roundHalala(subtotal * (commRate / 100));
+
+    const order = await withSerializableTransaction(async (tx) => {
+      const wh = await ensureDefaultWarehouse(tx);
+      const created = await tx.salesOrder.create({
+        data: {
+          code,
+          clientId: proposal.clientId,
+          proposalId: proposal.id,
+          warehouseId: wh.id,
+          salespersonName: req.body?.salespersonName || user?.name || role,
+          commissionRate: commRate,
+          commissionAmount: commAmount,
+          status: "DRAFT",
+          subtotal,
+          discountTotal: 0,
+          vatTotal,
+          grossTotal,
+          notes: `Converted from Quotation/Proposal ${proposal.code}: ${proposal.title}`,
+          items: {
+            create: [
+              {
+                description: proposal.title,
+                quantity: 1,
+                unitPrice: subtotal,
+                discountPct: 0,
+                discountAmount: 0,
+                taxCategoryCode: "S",
+                vatRate: 0.15,
+                lineTotal: subtotal,
+                vatAmount: vatTotal,
+                grossAmount: grossTotal,
+              },
+            ],
+          },
+        },
+        include: { client: true, items: true, proposal: true },
+      });
+
+      await logAudit(
+        "CREATE",
+        "SalesOrder",
+        created.id,
+        `Converted Proposal ${proposal.code} into Sales Order ${created.code} (SAR ${grossTotal.toFixed(2)})`,
+        user || role,
+        tx
+      );
+      return created;
+    });
+
+    res.status(201).json(maskEntity(order, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to convert proposal to Sales Order", message: e.message });
+  }
+});
+
+// Confirm Sales Order & Reserve Warehouse Stock
+router.put("/orders/:id/confirm", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const updated = await withSerializableTransaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id: req.params.id },
+        include: { items: { include: { material: true } } },
+      });
+      if (!order) {
+        const err: any = new Error("Sales Order not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (order.status !== "DRAFT") {
+        const err: any = new Error(`Only DRAFT sales orders can be confirmed (current: ${order.status}).`);
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      const wh = order.warehouseId
+        ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
+        : await ensureDefaultWarehouse(tx);
+
+      // Reserve warehouse stock for physical PRODUCT items
+      for (const item of order.items) {
+        if (item.materialId && item.material?.itemType === "PRODUCT" && wh) {
+          const existingStock = await tx.warehouseStock.findUnique({
+            where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
+          });
+          const currentQty = existingStock ? existingStock.quantity : item.material.quantity;
+          const currentReserved = existingStock ? existingStock.reservedQuantity : 0;
+          const available = currentQty - currentReserved;
+          if (available < item.quantity) {
+            const err: any = new Error(
+              `Insufficient available stock for ${item.material.code} (${item.material.name}) in ${wh.name}. Available: ${available}, Required: ${item.quantity}.`
+            );
+            err.httpStatus = 409;
+            throw err;
+          }
+          await tx.warehouseStock.upsert({
+            where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
+            update: { reservedQuantity: { increment: item.quantity } },
+            create: {
+              warehouseId: wh.id,
+              materialId: item.materialId,
+              quantity: item.material.quantity,
+              reservedQuantity: item.quantity,
+              avgUnitCost: item.material.unitCost,
+            },
+          });
+        }
+      }
+
+      const confirmed = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: { status: "CONFIRMED", warehouseId: wh?.id || order.warehouseId },
+        include: { client: true, items: { include: { material: true } }, warehouse: true },
+      });
+
+      await logAudit("UPDATE", "SalesOrder", order.id, `Confirmed Sales Order ${order.code} and reserved inventory stock`, user || role, tx);
+      return confirmed;
+    });
+
+    res.json(maskEntity(updated, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to confirm Sales Order" });
+  }
+});
+
+// ============================================================================
+// 4. DELIVERY NOTES & ATOMIC STOCK DEDUCTION + COGS GL POSTING
+// ============================================================================
+router.get("/delivery-notes", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "materials", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const notes = await prisma.deliveryNote.findMany({
+      include: {
+        salesOrder: true,
+        client: true,
+        warehouse: true,
+        items: { include: { material: true } },
+        invoices: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(notes, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to list delivery notes", message: e.message });
+  }
+});
+
+router.post("/delivery-notes", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const { salesOrderId, warehouseId, driverName, vehiclePlate, notes, items, autoDispatch } = req.body;
+    if (!salesOrderId) {
+      return res.status(400).json({ error: "salesOrderId is required." });
+    }
+
+    const order = await prisma.salesOrder.findUnique({
+      where: { id: salesOrderId },
+      include: { items: { include: { material: true } } },
+    });
+    if (!order) return res.status(404).json({ error: "Sales Order not found." });
+    if (!["CONFIRMED", "PARTIALLY_DELIVERED"].includes(order.status)) {
+      return res.status(400).json({ error: `Sales Order must be CONFIRMED or PARTIALLY_DELIVERED to create a Delivery Note (current: ${order.status}).` });
+    }
+
+    const dnItemsInput = Array.isArray(items) && items.length > 0
+      ? items
+      : order.items
+          .filter((it) => it.quantity - it.deliveredQuantity > 0)
+          .map((it) => ({
+            salesOrderItemId: it.id,
+            materialId: it.materialId,
+            description: it.description,
+            quantity: roundHalala(it.quantity - it.deliveredQuantity),
+          }));
+
+    if (dnItemsInput.length === 0) {
+      return res.status(400).json({ error: "All lines on this Sales Order have already been fully delivered." });
+    }
+
+    const orderItemMap = new Map(order.items.map((it) => [it.id, it]));
+    const code = await generateCode("DeliveryNote", "sales");
+
+    const dn = await withSerializableTransaction(async (tx) => {
+      const wh = warehouseId
+        ? await tx.warehouse.findUnique({ where: { id: warehouseId } })
+        : order.warehouseId
+          ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
+          : await ensureDefaultWarehouse(tx);
+
+      const preparedDnItems = dnItemsInput.map((raw: any) => {
+        const soItem = raw.salesOrderItemId ? orderItemMap.get(raw.salesOrderItemId) : null;
+        const qty = Number(raw.quantity || 0);
+        if (qty <= 0) {
+          throw new Error("Delivery quantity must be greater than zero.");
+        }
+        if (soItem && qty > roundHalala(soItem.quantity - soItem.deliveredQuantity) + 0.0001) {
+          throw new Error(`Delivery quantity (${qty}) exceeds remaining undelivered quantity for '${soItem.description}'.`);
+        }
+        const unitCost = soItem?.material?.unitCost || 0;
+        return {
+          salesOrderItemId: soItem?.id || null,
+          materialId: raw.materialId || soItem?.materialId || null,
+          description: raw.description || soItem?.description || "Delivered Item",
+          quantity: qty,
+          unitCost: roundHalala(unitCost),
+          totalCost: roundHalala(qty * unitCost),
+          batchNumber: raw.batchNumber || null,
+          serialNumber: raw.serialNumber || null,
+        };
+      });
+
+      const created = await tx.deliveryNote.create({
+        data: {
+          code,
+          salesOrderId: order.id,
+          clientId: order.clientId,
+          warehouseId: wh?.id || null,
+          status: "DRAFT",
+          driverName: driverName || null,
+          vehiclePlate: vehiclePlate || null,
+          notes: notes || null,
+          items: { create: preparedDnItems },
+        },
+        include: { items: { include: { material: true } }, salesOrder: true, client: true, warehouse: true },
+      });
+
+      await logAudit("CREATE", "DeliveryNote", created.id, `Created Delivery Note ${created.code} for Sales Order ${order.code}`, user || role, tx);
+      return created;
+    });
+
+    if (autoDispatch) {
+      // Forward to dispatch handler logic inline via redirect-free dispatch
+      const dispatched = await dispatchDeliveryNoteAtomic(dn.id, user, role);
+      return res.status(201).json(maskEntity(dispatched, role));
+    }
+
+    res.status(201).json(maskEntity(dn, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to create Delivery Note" });
+  }
+});
+
+async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, role: string) {
+  const jvCode = await AccountingAutomationService.generateJvCode("JV-COGS");
+  return withSerializableTransaction(async (tx) => {
+    const dn = await tx.deliveryNote.findUnique({
+      where: { id: deliveryNoteId },
+      include: {
+        items: { include: { material: true } },
+        salesOrder: { include: { items: true } },
+        warehouse: true,
+      },
+    });
+    if (!dn) {
+      const err: any = new Error("Delivery Note not found.");
+      err.httpStatus = 404;
+      throw err;
+    }
+    if (dn.status !== "DRAFT") {
+      const err: any = new Error(`Delivery Note ${dn.code} is already ${dn.status}.`);
+      err.httpStatus = 409;
+      throw err;
+    }
+
+    const wh = dn.warehouse || (await ensureDefaultWarehouse(tx));
+    let totalCogs = 0;
+
+    for (const item of dn.items) {
+      if (item.materialId && item.material?.itemType === "PRODUCT") {
+        const ws = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
+        });
+        const currentQty = ws ? ws.quantity : item.material.quantity;
+        if (currentQty < item.quantity) {
+          const err: any = new Error(
+            `Insufficient warehouse stock to dispatch ${item.material.code}. On hand: ${currentQty}, Dispatching: ${item.quantity}.`
+          );
+          err.httpStatus = 409;
+          throw err;
+        }
+        const unitCost = roundHalala(ws && ws.avgUnitCost > 0 ? ws.avgUnitCost : item.material.unitCost);
+        const lineCost = roundHalala(unitCost * item.quantity);
+        totalCogs = roundHalala(totalCogs + lineCost);
+
+        // Decrement WarehouseStock & release reserved qty
+        const newReserved = Math.max(0, (ws?.reservedQuantity || 0) - item.quantity);
+        await tx.warehouseStock.upsert({
+          where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
+          update: {
+            quantity: { decrement: item.quantity },
+            reservedQuantity: newReserved,
+          },
+          create: {
+            warehouseId: wh.id,
+            materialId: item.materialId,
+            quantity: Math.max(0, item.material.quantity - item.quantity),
+            reservedQuantity: 0,
+            avgUnitCost: unitCost,
+          },
+        });
+
+        // Decrement global Material.quantity atomically
+        await tx.material.update({
+          where: { id: item.materialId },
+          data: { quantity: { decrement: item.quantity } },
+        });
+
+        await tx.deliveryNoteItem.update({
+          where: { id: item.id },
+          data: { unitCost, totalCost: lineCost },
+        });
+
+        await tx.materialMovement.create({
+          data: {
+            code: `MOV-DN-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
+            materialId: item.materialId,
+            warehouseId: wh.id,
+            type: "DELIVERY",
+            quantity: item.quantity,
+            unitCost,
+            batchNumber: item.batchNumber || null,
+            serialNumber: item.serialNumber || null,
+            reference: dn.code,
+            notes: `Outbound delivery for Sales Order ${dn.salesOrder.code}`,
+            createdBy: user?.email || role,
+          },
+        });
+      }
+
+      if (item.salesOrderItemId) {
+        await tx.salesOrderItem.update({
+          where: { id: item.salesOrderItemId },
+          data: { deliveredQuantity: { increment: item.quantity } },
+        });
+      }
+    }
+
+    // Post COGS GL Journal Entry (Dr 5010 COGS / Cr 1300 Inventory) if physical goods were delivered
+    let journalEntry = null;
+    if (totalCogs > 0) {
+      await AccountingAutomationService.ensureChartOfAccounts(tx);
+      const cogsAcc = await tx.account.findUnique({ where: { code: "5010" } });
+      const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
+      if (cogsAcc && invAcc) {
+        journalEntry = await tx.journalEntry.create({
+          data: {
+            code: jvCode,
+            entryDate: new Date(),
+            description: `Cost of Goods Sold (COGS) for Delivery Note ${dn.code} (SO ${dn.salesOrder.code})`,
+            referenceType: "DELIVERY_NOTE",
+            referenceId: dn.id,
+            status: "POSTED",
+            totalDebit: totalCogs,
+            totalCredit: totalCogs,
+            lines: {
+              create: [
+                { accountId: cogsAcc.id, debit: totalCogs, credit: 0, description: `Debit COGS (5010) for ${dn.code}` },
+                { accountId: invAcc.id, debit: 0, credit: totalCogs, description: `Credit Inventory (1300) for ${dn.code}` },
+              ],
+            },
+          },
+          include: { lines: { include: { account: true } } },
+        });
+        await tx.account.update({ where: { id: cogsAcc.id }, data: { balance: { increment: totalCogs } } });
+        await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalCogs } } });
+      }
+    }
+
+    // Recompute SalesOrder fulfillment status
+    const refreshedOrderItems = await tx.salesOrderItem.findMany({ where: { salesOrderId: dn.salesOrderId } });
+    const allDelivered = refreshedOrderItems.every((it) => it.deliveredQuantity >= it.quantity - 0.0001);
+    await tx.salesOrder.update({
+      where: { id: dn.salesOrderId },
+      data: { status: allDelivered ? "DELIVERED" : "PARTIALLY_DELIVERED" },
+    });
+
+    const updatedDn = await tx.deliveryNote.update({
+      where: { id: dn.id },
+      data: {
+        status: "DELIVERED",
+        totalCogs,
+        journalEntryId: journalEntry?.id || null,
+      },
+      include: { items: { include: { material: true } }, salesOrder: true, client: true, warehouse: true },
+    });
+
+    await logAudit(
+      "UPDATE",
+      "DeliveryNote",
+      dn.id,
+      `Dispatched & delivered ${dn.code} for SO ${dn.salesOrder.code}. Total COGS: SAR ${totalCogs.toFixed(2)}${journalEntry ? ` (${journalEntry.code})` : ""}.`,
+      user || role,
+      tx
+    );
+
+    return { ...updatedDn, journalEntry };
+  });
+}
+
+router.post("/delivery-notes/:id/dispatch", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const result = await dispatchDeliveryNoteAtomic(req.params.id, user, role);
+    res.json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to dispatch Delivery Note" });
+  }
+});
+
+// ============================================================================
+// 5. GENERATE CUSTOMER TAX INVOICE FROM SALES ORDER OR DELIVERY NOTE (PARTIAL/FULL)
+// ============================================================================
+router.post("/orders/:id/generate-invoice", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "rfqs", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const partialPct = req.body?.partialPercentage ? Number(req.body.partialPercentage) : 100;
+    if (partialPct <= 0 || partialPct > 100) {
+      return res.status(400).json({ error: "partialPercentage must be between 1 and 100." });
+    }
+
+    const invCode = await generateCode("Invoice", "finance");
+    const invoiceSubtype = req.body?.classification === "SIMPLIFIED_B2C" ? "0200000" : "0100000";
+
+    const invoice = await withSerializableTransaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id: req.params.id },
+        include: { items: true, client: true },
+      });
+      if (!order) {
+        const err: any = new Error("Sales Order not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (["DRAFT", "CANCELLED"].includes(order.status)) {
+        const err: any = new Error(`Sales Order must be confirmed before generating an invoice (current: ${order.status}).`);
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      const remainingGross = roundHalala(order.grossTotal - order.invoicedAmount);
+      if (remainingGross <= 0.01) {
+        const err: any = new Error(`Sales Order ${order.code} has already been fully invoiced.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      const ratio = Math.min(1, partialPct / 100);
+      let netAmount = 0;
+      let vatAmount = 0;
+
+      const invoiceLines = order.items.map((it, idx) => {
+        const remainingQty = Math.max(0, roundHalala(it.quantity - it.invoicedQuantity));
+        const billQty = roundHalala(Math.min(remainingQty, it.quantity * ratio));
+        const lineExt = roundHalala((it.lineTotal / it.quantity) * billQty);
+        const lineVat = roundHalala(lineExt * it.vatRate);
+        const lineGross = roundHalala(lineExt + lineVat);
+        netAmount = roundHalala(netAmount + lineExt);
+        vatAmount = roundHalala(vatAmount + lineVat);
+        return {
+          lineNumber: idx + 1,
+          materialId: it.materialId,
+          name: it.description,
+          description: `From SO ${order.code} (${partialPct}% billing)`,
+          quantity: billQty > 0 ? billQty : 1,
+          unitCode: "PCE",
+          unitPrice: billQty > 0 ? roundHalala(lineExt / billQty) : lineExt,
+          taxCategoryCode: it.taxCategoryCode,
+          vatRate: it.vatRate,
+          taxExemptionReasonCode: it.taxExemptionReasonCode,
+          taxExemptionReason: it.taxExemptionReason,
+          discountAmount: roundHalala((it.discountAmount / it.quantity) * billQty),
+          lineExtensionAmount: lineExt,
+          taxAmount: lineVat,
+          roundingAmount: lineGross,
+          _soItemId: it.id,
+          _billQty: billQty,
+        };
+      }).filter((l) => l.lineExtensionAmount > 0);
+
+      if (invoiceLines.length === 0) {
+        const err: any = new Error("No remaining unbilled quantity left on this Sales Order.");
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      const grossAmount = roundHalala(netAmount + vatAmount);
+      const created = await tx.financeInvoice.create({
+        data: {
+          code: invCode,
+          clientId: order.clientId,
+          salesOrderId: order.id,
+          invoiceTypeCode: "388",
+          invoiceSubtype,
+          amount: netAmount,
+          vatAmount,
+          grossAmount,
+          status: "DRAFT",
+          isIssued: false,
+          lines: {
+            create: invoiceLines.map(({ _soItemId, _billQty, ...clean }) => clean),
+          },
+        },
+        include: { client: true, lines: true, salesOrder: true },
+      });
+
+      for (const ln of invoiceLines) {
+        await tx.salesOrderItem.update({
+          where: { id: ln._soItemId },
+          data: { invoicedQuantity: { increment: ln._billQty } },
+        });
+      }
+
+      const newInvoiced = roundHalala(order.invoicedAmount + grossAmount);
+      await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          invoicedAmount: newInvoiced,
+          status: newInvoiced >= order.grossTotal - 0.01 ? "INVOICED" : order.status,
+        },
+      });
+
+      await logAudit("CREATE", "FinanceInvoice", created.id, `Generated Invoice ${created.code} (${partialPct}%) from Sales Order ${order.code} (Gross SAR ${grossAmount.toFixed(2)})`, user || role, tx);
+      return created;
+    });
+
+    res.status(201).json(maskEntity(invoice, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to generate invoice from Sales Order" });
+  }
+});
+
+router.post("/delivery-notes/:id/generate-invoice", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "rfqs", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const invCode = await generateCode("Invoice", "finance");
+    const invoiceSubtype = req.body?.classification === "SIMPLIFIED_B2C" ? "0200000" : "0100000";
+
+    const invoice = await withSerializableTransaction(async (tx) => {
+      const dn = await tx.deliveryNote.findUnique({
+        where: { id: req.params.id },
+        include: {
+          items: { include: { salesOrderItem: true } },
+          salesOrder: true,
+          invoices: true,
+        },
+      });
+      if (!dn) {
+        const err: any = new Error("Delivery Note not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (dn.status !== "DELIVERED") {
+        const err: any = new Error(`Delivery Note must be DELIVERED before invoicing (current: ${dn.status}).`);
+        err.httpStatus = 400;
+        throw err;
+      }
+      if (dn.invoices && dn.invoices.some((i) => i.status !== "CANCELLED")) {
+        const err: any = new Error(`Delivery Note ${dn.code} has already been invoiced.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      let netAmount = 0;
+      let vatAmount = 0;
+      const lines = dn.items.map((it, idx) => {
+        const soItem = it.salesOrderItem;
+        const unitPrice = soItem ? roundHalala(soItem.lineTotal / soItem.quantity) : roundHalala(it.unitCost * 1.25);
+        const lineExt = roundHalala(unitPrice * it.quantity);
+        const taxCategoryCode = soItem?.taxCategoryCode || "S";
+        const vatRate = soItem?.vatRate ?? 0.15;
+        const lineVat = roundHalala(lineExt * vatRate);
+        const lineGross = roundHalala(lineExt + lineVat);
+        netAmount = roundHalala(netAmount + lineExt);
+        vatAmount = roundHalala(vatAmount + lineVat);
+        return {
+          lineNumber: idx + 1,
+          materialId: it.materialId,
+          name: it.description,
+          description: `Delivered via ${dn.code} (SO ${dn.salesOrder.code})`,
+          quantity: it.quantity,
+          unitCode: "PCE",
+          unitPrice,
+          taxCategoryCode,
+          vatRate,
+          taxExemptionReasonCode: soItem?.taxExemptionReasonCode || null,
+          taxExemptionReason: soItem?.taxExemptionReason || null,
+          discountAmount: 0,
+          lineExtensionAmount: lineExt,
+          taxAmount: lineVat,
+          roundingAmount: lineGross,
+          _soItemId: soItem?.id || null,
+        };
+      });
+
+      const grossAmount = roundHalala(netAmount + vatAmount);
+      const created = await tx.financeInvoice.create({
+        data: {
+          code: invCode,
+          clientId: dn.clientId,
+          salesOrderId: dn.salesOrderId,
+          deliveryNoteId: dn.id,
+          invoiceTypeCode: "388",
+          invoiceSubtype,
+          amount: netAmount,
+          vatAmount,
+          grossAmount,
+          status: "DRAFT",
+          isIssued: false,
+          lines: { create: lines.map(({ _soItemId, ...clean }) => clean) },
+        },
+        include: { client: true, lines: true, deliveryNote: true, salesOrder: true },
+      });
+
+      for (const ln of lines) {
+        if (ln._soItemId) {
+          await tx.salesOrderItem.update({
+            where: { id: ln._soItemId },
+            data: { invoicedQuantity: { increment: ln.quantity } },
+          });
+        }
+      }
+
+      await tx.deliveryNote.update({ where: { id: dn.id }, data: { status: "INVOICED" } });
+      const newOrderInvoiced = roundHalala(dn.salesOrder.invoicedAmount + grossAmount);
+      await tx.salesOrder.update({
+        where: { id: dn.salesOrderId },
+        data: {
+          invoicedAmount: newOrderInvoiced,
+          status: newOrderInvoiced >= dn.salesOrder.grossTotal - 0.01 ? "INVOICED" : dn.salesOrder.status,
+        },
+      });
+
+      await logAudit("CREATE", "FinanceInvoice", created.id, `Generated Invoice ${created.code} from Delivery Note ${dn.code} (Gross SAR ${grossAmount.toFixed(2)})`, user || role, tx);
+      return created;
+    });
+
+    res.status(201).json(maskEntity(invoice, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to generate invoice from Delivery Note" });
+  }
+});
+
+// ============================================================================
+// 6. SALES COMMISSIONS REPORT
+// ============================================================================
+router.get("/commissions", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const orders = await prisma.salesOrder.findMany({
+      where: { status: { notIn: ["DRAFT", "CANCELLED"] } },
+      include: { client: { select: { name: true } } },
+      orderBy: { orderDate: "desc" },
+    });
+
+    const bySalesperson: Record<string, { salesperson: string; orderCount: number; totalSalesNet: number; totalCommission: number }> = {};
+    for (const o of orders) {
+      const key = o.salespersonName || "Unassigned";
+      if (!bySalesperson[key]) {
+        bySalesperson[key] = { salesperson: key, orderCount: 0, totalSalesNet: 0, totalCommission: 0 };
+      }
+      bySalesperson[key].orderCount += 1;
+      bySalesperson[key].totalSalesNet = roundHalala(bySalesperson[key].totalSalesNet + o.subtotal);
+      bySalesperson[key].totalCommission = roundHalala(bySalesperson[key].totalCommission + o.commissionAmount);
+    }
+
+    res.json(
+      maskEntity(
+        {
+          summary: Object.values(bySalesperson),
+          orders: orders.map((o) => ({
+            id: o.id,
+            code: o.code,
+            clientName: o.client?.name,
+            salespersonName: o.salespersonName,
+            subtotal: o.subtotal,
+            commissionRate: o.commissionRate,
+            commissionAmount: o.commissionAmount,
+            status: o.status,
+            orderDate: o.orderDate,
+          })),
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to calculate sales commissions", message: e.message });
+  }
+});
+
+export default router;

@@ -81,6 +81,8 @@ export interface ZatcaInvoiceInput {
   icv?: number | string;
   invoiceTypeCode?: "388" | "381" | "383";
   invoiceSubtype?: "0100000" | "0200000";
+  billingReferenceId?: string;
+  adjustmentReason?: string;
   invoiceType?: "STANDARD" | "SIMPLIFIED"; // STANDARD = B2B (Clearance), SIMPLIFIED = B2C (Reporting)
   strictValidation?: boolean;
 }
@@ -179,6 +181,8 @@ export function generateUbl21Xml(params: {
   invoiceSubtype: string; // "0100000" for Standard B2B, "0200000" for Simplified B2C
   invoiceTypeCode?: "388" | "381" | "383";
   icv?: number | string;
+  billingReferenceId?: string;
+  adjustmentReason?: string;
   previousInvoiceHash?: string;
   qrCodeBase64?: string;
   signatureValue?: string;
@@ -194,6 +198,8 @@ export function generateUbl21Xml(params: {
     invoiceTypeCode: params.invoiceTypeCode || "388",
     invoiceSubtype: params.invoiceSubtype,
     icv: params.icv,
+    billingReferenceId: params.billingReferenceId,
+    adjustmentReason: params.adjustmentReason,
     previousInvoiceHash: params.previousInvoiceHash,
     qrCodeBase64: params.qrCodeBase64,
     signatureValue: params.signatureValue,
@@ -474,6 +480,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       invoiceSubtype: invoice.invoiceSubtype || "0100000",
       invoiceTypeCode: invoice.invoiceTypeCode || "388",
       icv: invoice.icv,
+      billingReferenceId: invoice.billingReferenceId,
+      adjustmentReason: invoice.adjustmentReason,
       previousInvoiceHash: previousHash,
       lines: effectiveLines,
       strictValidation: invoice.strictValidation,
@@ -520,6 +528,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       invoiceSubtype: invoice.invoiceSubtype || "0100000",
       invoiceTypeCode: invoice.invoiceTypeCode || "388",
       icv: invoice.icv,
+      billingReferenceId: invoice.billingReferenceId,
+      adjustmentReason: invoice.adjustmentReason,
       previousInvoiceHash: previousHash,
       qrCodeBase64: qrCode,
       signatureValue: cryptoStamp.signatureBase64,

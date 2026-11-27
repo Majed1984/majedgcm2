@@ -17,9 +17,10 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261112000000_consumed_download_token_forward_fix",
     "20261113000000_enforce_consumed_download_token_uniqueness",
     "20261114000000_payroll_batch_source_provenance",
+    "20261115000000_wave2_sales_inventory_billing",
   ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 11 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 12 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -57,6 +58,19 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "auditlog",
       "consumeddownloadtoken",
       "payrollbatchsource",
+      "warehouse",
+      "warehousestock",
+      "stocktransfer",
+      "stockadjustment",
+      "cyclecount",
+      "cyclecountitem",
+      "pricelist",
+      "pricelistitem",
+      "clientpriceoverride",
+      "salesorder",
+      "salesorderitem",
+      "deliverynote",
+      "deliverynoteitem",
     ];
 
     for (const t of expectedTables) {
@@ -903,6 +917,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20261112000000_consumed_download_token_forward_fix": "02b7678037e45e300d4dbc7cb2072679c588a2b4abe091e21d3c21c6f7e017d7",
       "20261113000000_enforce_consumed_download_token_uniqueness": "0bb16804e327a757926754f747b6ba253d4df34655d6a01e8c1c164097667d6c",
       "20261114000000_payroll_batch_source_provenance": "228590b699ec9f185264dda6df59f9177f2ed83ebafc931733f08cd0b7370afd",
+      "20261115000000_wave2_sales_inventory_billing": "86eaf9c46735421ef04c9e6eaa8e7588535a7abf92822e93cf3c5d57f5704a69",
     };
 
     for (const [name, expectedHash] of Object.entries(expectedChecksums)) {
@@ -921,7 +936,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       const appliedRes = await freshServer.pg.query<{ migration_name: string; checksum: string }>(
         `SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY migration_name;`
       );
-      expect(appliedRes.rows).toHaveLength(11);
+      expect(appliedRes.rows).toHaveLength(12);
       for (const row of appliedRes.rows) {
         expect(row.checksum).toBe(expectedChecksums[row.migration_name]);
       }
@@ -939,7 +954,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     try {
       await seedPrismaMigrationsHistory(upgM3Server.pg, migrationDirs.slice(0, 3));
       const deployM3 = await runPrismaMigrateDeploy(upgM3Server.databaseUrl);
-      expect(deployM3.stdout).toContain("11 migrations found in prisma/migrations");
+      expect(deployM3.stdout).toContain("12 migrations found in prisma/migrations");
       expect(deployM3.stdout).toContain("Applying migration `20261101010000_automated_data_repair_and_reconciliation`");
       expect(deployM3.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployM3.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
@@ -975,7 +990,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       expect(Number(preTableCheck.rows[0].c)).toBe(0);
 
       const deployFromM8 = await runPrismaMigrateDeploy(upgAbsentTokenServer.databaseUrl);
-      expect(deployFromM8.stdout).toContain("11 migrations found in prisma/migrations");
+      expect(deployFromM8.stdout).toContain("12 migrations found in prisma/migrations");
       expect(deployFromM8.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261114000000_payroll_batch_source_provenance`");
@@ -986,7 +1001,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       const postHistory = await upgAbsentTokenServer.pg.query<{ migration_name: string; checksum: string }>(
         `SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY migration_name;`
       );
-      expect(postHistory.rows).toHaveLength(11);
+      expect(postHistory.rows).toHaveLength(12);
       for (const row of postHistory.rows) {
         expect(row.checksum).toBe(expectedChecksums[row.migration_name]);
       }
@@ -1064,7 +1079,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       const postD2History = await upgRecordedM9DefectiveServer.pg.query<{ migration_name: string; checksum: string }>(
         `SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY migration_name;`
       );
-      expect(postD2History.rows).toHaveLength(11);
+      expect(postD2History.rows).toHaveLength(12);
       for (const row of postD2History.rows) {
         if (row.migration_name === "20261112000000_consumed_download_token_forward_fix") {
           expect(row.checksum).toBe(archive4SimulatedM9Checksum);
@@ -1127,7 +1142,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       const postD3History = await upgValidM9Server.pg.query<{ migration_name: string; checksum: string }>(
         `SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY migration_name;`
       );
-      expect(postD3History.rows).toHaveLength(11);
+      expect(postD3History.rows).toHaveLength(12);
       for (const row of postD3History.rows) {
         expect(row.checksum).toBe(expectedChecksums[row.migration_name]);
       }
@@ -1595,6 +1610,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     const m9Name = "20261112000000_consumed_download_token_forward_fix";
     const m10Name = "20261113000000_enforce_consumed_download_token_uniqueness";
     const m11Name = "20261114000000_payroll_batch_source_provenance";
+    const m12Name = "20261115000000_wave2_sales_inventory_billing";
 
     const pgServer = await createDisposablePostgresServer();
 
@@ -1819,7 +1835,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
         expect(readyAtM8Body.initialized).toBe(false);
         expect(readyAtM8Body.inventoryValid).toBe(true);
         expect(readyAtM8Body.migrationsPending).toBe(true);
-        expect(readyAtM8Body.pendingMigrations).toEqual([m9Name, m10Name, m11Name]);
+        expect(readyAtM8Body.pendingMigrations).toEqual([m9Name, m10Name, m11Name, m12Name]);
         expect(await getAccountCount()).toBe(0);
 
         // Case 5: Incomplete migration row in _prisma_migrations (finished_at IS NULL) -> /ready is 503, Account count remains 0
@@ -1891,13 +1907,22 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
         expect(readySimulatedM9Body.pendingMigrations).toContain(m9Name);
         expect(await getAccountCount()).toBe(0);
 
-        // Restore M9 real hash
+        // Restore M9 real hash and apply M12 so full inventory (M1..M12) is applied
         await pgServer.pg.query(
           `UPDATE "_prisma_migrations" SET "checksum" = $1 WHERE "migration_name" = $2;`,
           [m9RealHash, m9Name]
         );
+        const m12Path = path.join(migrationsDir, m12Name, "migration.sql");
+        const m12Sql = fs.readFileSync(m12Path, "utf-8");
+        const m12Hash = crypto.createHash("sha256").update(fs.readFileSync(m12Path)).digest("hex");
+        await pgServer.pg.exec(m12Sql);
+        await pgServer.pg.query(
+          `INSERT INTO "_prisma_migrations" ("id", "checksum", "finished_at", "migration_name", "logs", "rolled_back_at", "started_at", "applied_steps_count")
+           VALUES ($1, $2, NOW(), $3, NULL, NULL, NOW(), 1);`,
+          ["m12-rec-" + Date.now(), m12Hash, m12Name]
+        );
 
-        // Case 6: Recovery to 200 OK after M9 and M10 are applied -> initializes accounting services (Account count > 0)
+        // Case 6: Recovery to 200 OK after M9..M12 are applied -> initializes accounting services (Account count > 0)
         const readyRecoveredRes = await fetch(`http://127.0.0.1:${port}/ready`);
         expect(readyRecoveredRes.status).toBe(200);
         const readyRecoveredBody = await readyRecoveredRes.json();

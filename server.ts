@@ -33,6 +33,8 @@ import procurementRouter from "./server/routes/procurement";
 import payrollRouter from "./server/routes/payroll";
 import materialsRouter from "./server/routes/materials";
 import transactionsRouter from "./server/routes/transactions";
+import salesRouter from "./server/routes/sales";
+import inventoryRouter from "./server/routes/inventory";
 import cronRouter from "./server/routes/cron";
 import apiRouter from "./server/routes/api/index";
 import { AccountingAutomationService } from "./server/services/accounting-automation.service";
@@ -656,6 +658,8 @@ async function startServer() {
   app.use("/api/payroll", payrollRouter);
   app.use("/api/materials", materialsRouter);
   app.use("/api/transactions", transactionsRouter);
+  app.use("/api/sales", salesRouter);
+  app.use("/api/inventory", inventoryRouter);
 
   // 404 handler for unmatched /api routes to prevent Vite SPA fallback HTML
   app.all("/api/*", (req, res) => {

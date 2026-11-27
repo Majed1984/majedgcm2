@@ -60,6 +60,41 @@ export default function InvoiceDetail() {
   const [xmlLoading, setXmlLoading] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // ZATCA Credit Note (381) / Debit Note (383) State
+  const [noteModalType, setNoteModalType] = useState<"381" | "383" | null>(null);
+  const [noteAmount, setNoteAmount] = useState<string>("");
+  const [noteReason, setNoteReason] = useState<string>("");
+
+  const handleIssueAdjustmentNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteModalType || !noteReason.trim()) {
+      setError("ZATCA [BR-KSA-17]: An adjustment reason is mandatory.");
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const endpoint = noteModalType === "381" ? `/api/finance/invoices/${id}/credit-note` : `/api/finance/invoices/${id}/debit-note`;
+      const payload: any = { reason: noteReason.trim(), autoIssue: true };
+      if (noteAmount && Number(noteAmount) > 0) {
+        payload.amount = Number(noteAmount);
+      }
+      const res = await axios.post(endpoint, payload, { headers: { "x-user-role": getActiveRole() } });
+      setNoteModalType(null);
+      setNoteAmount("");
+      setNoteReason("");
+      setSuccess(
+        `ZATCA ${noteModalType === "381" ? "Credit Note (381)" : "Debit Note (383)"} ${res.data.code} issued & posted to GL${res.data.journalEntry?.code ? ` (${res.data.journalEntry.code})` : ""}.`
+      );
+      await fetchInvoice();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to issue adjustment note.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleViewXml = async () => {
     setShowXmlModal(true);
     setXmlLoading(true);
@@ -407,6 +442,36 @@ export default function InvoiceDetail() {
             </ActionButton>
           )}
 
+          {/* Credit Note (381) & Debit Note (383) Triggers for Issued Tax Invoices */}
+          {invoice.isIssued && invoice.invoiceTypeCode === "388" && (
+            <>
+              <ActionButton
+                variant="outline"
+                icon={FileCode}
+                onClick={() => {
+                  setNoteModalType("381");
+                  setNoteAmount(String(invoice.amount || ""));
+                  setNoteReason("");
+                }}
+                className="text-amber-700 border-amber-200 hover:bg-amber-50"
+              >
+                Issue Credit Note (381)
+              </ActionButton>
+              <ActionButton
+                variant="outline"
+                icon={FileCode}
+                onClick={() => {
+                  setNoteModalType("383");
+                  setNoteAmount("");
+                  setNoteReason("");
+                }}
+                className="text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+              >
+                Issue Debit Note (383)
+              </ActionButton>
+            </>
+          )}
+
           {/* Cancel Invoice Trigger (Draft / Unissued invoices only; issued invoices require Credit Note) */}
           {!invoice.isIssued && invoice.status !== "CANCELLED" && (
             <ActionButton
@@ -429,6 +494,83 @@ export default function InvoiceDetail() {
         title="Official Tax Invoice Lifecycle & ZATCA Fatoorah Clearance Pipeline"
         steps={getInvoiceWorkflowSteps(invoice.id, invoice.status, activeWorkflowStep)} 
       />
+
+      {/* Inline ZATCA Credit Note (381) / Debit Note (383) Form */}
+      {noteModalType && (
+        <form onSubmit={handleIssueAdjustmentNote} className="bg-amber-50/70 border border-amber-300 rounded-2xl p-5 space-y-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-amber-950">
+              {noteModalType === "381"
+                ? `Issue ZATCA Credit Note (Type 381) against ${invoice.code}`
+                : `Issue ZATCA Debit Note (Type 383) against ${invoice.code}`}
+            </h3>
+            <button type="button" onClick={() => setNoteModalType(null)} className="text-xs font-bold text-slate-600 hover:text-slate-900">
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">Net Adjustment Amount (SAR, Ex-VAT)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                value={noteAmount}
+                onChange={(e) => setNoteAmount(e.target.value)}
+                placeholder={noteModalType === "381" ? `Max ${invoice.amount}` : "Enter additional amount"}
+                className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-xs font-mono font-bold"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">ZATCA BR-KSA-17 Mandatory Reason *</label>
+              <input
+                required
+                value={noteReason}
+                onChange={(e) => setNoteReason(e.target.value)}
+                placeholder="e.g., Goods returned / Price adjustment / Billing correction"
+                className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-xs"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <ActionButton variant="outline" onClick={() => setNoteModalType(null)}>Cancel</ActionButton>
+            <ActionButton variant="primary" type="submit" disabled={actionLoading}>
+              {actionLoading ? "Issuing..." : `Issue & Post ${noteModalType === "381" ? "Credit Note (381)" : "Debit Note (383)"}`}
+            </ActionButton>
+          </div>
+        </form>
+      )}
+
+      {/* Linked Original Invoice or Adjustment Notes (381/383) Banner */}
+      {(invoice.originalInvoice || (Array.isArray(invoice.adjustmentNotes) && invoice.adjustmentNotes.length > 0)) && (
+        <div className="bg-indigo-50/60 border border-indigo-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          {invoice.originalInvoice && (
+            <div>
+              <span className="font-bold text-indigo-900">
+                {invoice.invoiceTypeCode === "381" ? "Credit Note (Type 381)" : "Debit Note (Type 383)"} linked to Original Invoice:{" "}
+              </span>
+              <Link to={`/finance/invoices/${invoice.originalInvoice.id}`} className="font-mono font-bold text-brand-purple hover:underline">
+                {invoice.originalInvoice.code}
+              </Link>
+              {invoice.adjustmentReason && <span className="text-slate-600 ml-2">— {invoice.adjustmentReason}</span>}
+            </div>
+          )}
+          {Array.isArray(invoice.adjustmentNotes) && invoice.adjustmentNotes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-indigo-900">Linked Credit/Debit Notes:</span>
+              {invoice.adjustmentNotes.map((n: any) => (
+                <Link
+                  key={n.id}
+                  to={`/finance/invoices/${n.id}`}
+                  className="px-2.5 py-1 bg-white border border-indigo-200 rounded-lg font-mono font-bold text-[11px] text-brand-purple hover:bg-indigo-100"
+                >
+                  {n.code} (Type {n.invoiceTypeCode} • {formatSAR(n.grossAmount)})
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 4-Card Overview SummaryCardGrid */}
       <SummaryCardGrid>
