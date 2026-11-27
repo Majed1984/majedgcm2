@@ -1,7 +1,7 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, normalizeRole, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, recalculateAccountBalances, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
 import { zatcaProvider } from "../lib/zatcaProvider";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateInvoiceHtml } from "../lib/templates/invoicePdfTemplate";
@@ -61,7 +61,8 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
         const invNumber = inv.code;
         const customer = `"${(inv.client?.name || "").replace(/"/g, '""')}"`;
         const amount = inv.amount.toFixed(2);
-        const tax = (inv.amount * 0.15).toFixed(2);
+        const baseAmount = Number((inv.amount / 1.15).toFixed(2));
+        const tax = (inv.amount - baseAmount).toFixed(2);
         const status = inv.status;
         const totalPaid = inv.payments.reduce((sum, p) => sum + p.amount, 0).toFixed(2);
         
@@ -113,7 +114,7 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
         return res.status(400).json({ error: "Invoice amount must be greater than zero" });
       }
 
-      // Block duplicate invoice from same invoice-ready source if it's active
+      // Block duplicate invoice from same invoice-ready or invoice-request source if active
       if (invoiceReadyRecordId) {
         const duplicate = await prisma.financeInvoice.findFirst({
           where: {
@@ -122,39 +123,82 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
           }
         });
         if (duplicate) {
-          return res.status(400).json({ error: "An active invoice already exists for this invoice-ready record." });
+          return res.status(409).json({ error: "An active invoice already exists for this invoice-ready record." });
         }
       }
 
-      const year = new Date().getFullYear();
-      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const code = `INV-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-      
-      const inv = await prisma.financeInvoice.create({
-        data: {
-          code,
-          clientId,
-          requestId: requestId || null,
-          invoiceReadyRecordId: invoiceReadyRecordId || null,
-          amount: parseFloat(amount),
-          status: "DRAFT", // Customer invoices start as DRAFT
-          isIssued: false
-        }
-      });
-      
       if (requestId) {
-        await prisma.invoiceRequest.update({
-          where: { id: requestId },
-          data: { status: 'INVOICED' }
+        const duplicateReq = await prisma.financeInvoice.findFirst({
+          where: {
+            requestId,
+            status: { not: "CANCELLED" }
+          }
         });
+        if (duplicateReq) {
+          return res.status(409).json({ error: "An active invoice already exists for this billing request." });
+        }
       }
 
-      if (invoiceReadyRecordId) {
-        await prisma.invoiceReadyRecord.update({
-          where: { id: invoiceReadyRecordId },
-          data: { status: 'INVOICED' }
-        });
+      // Cross-link requestId <-> invoiceReadyRecordId to prevent double billing across the two queues
+      let resolvedRequestId = requestId || null;
+      let resolvedReadyId = invoiceReadyRecordId || null;
+      if (resolvedReadyId && !resolvedRequestId) {
+        const readyRec = await prisma.invoiceReadyRecord.findUnique({ where: { id: resolvedReadyId } });
+        if (readyRec?.source_key) {
+          const linkedReq = await prisma.invoiceRequest.findUnique({ where: { id: readyRec.source_key } });
+          if (linkedReq) {
+            const dupByReq = await prisma.financeInvoice.findFirst({
+              where: { requestId: linkedReq.id, status: { not: "CANCELLED" } }
+            });
+            if (dupByReq) {
+              return res.status(409).json({ error: "An active invoice already exists for the underlying billing request." });
+            }
+            resolvedRequestId = linkedReq.id;
+          }
+        }
+      } else if (resolvedRequestId && !resolvedReadyId) {
+        const linkedReady = await prisma.invoiceReadyRecord.findUnique({ where: { source_key: resolvedRequestId } });
+        if (linkedReady) {
+          const dupByReady = await prisma.financeInvoice.findFirst({
+            where: { invoiceReadyRecordId: linkedReady.id, status: { not: "CANCELLED" } }
+          });
+          if (dupByReady) {
+            return res.status(409).json({ error: "An active invoice already exists for the underlying invoice-ready record." });
+          }
+          resolvedReadyId = linkedReady.id;
+        }
       }
+
+      const code = await generateCode("FinanceInvoice", "finance");
+      
+      const inv = await prisma.$transaction(async (tx) => {
+        const created = await tx.financeInvoice.create({
+          data: {
+            code,
+            clientId,
+            requestId: resolvedRequestId,
+            invoiceReadyRecordId: resolvedReadyId,
+            amount: parseFloat(amount),
+            status: "DRAFT", // Customer invoices start as DRAFT
+            isIssued: false
+          }
+        });
+        
+        if (resolvedRequestId) {
+          await tx.invoiceRequest.update({
+            where: { id: resolvedRequestId },
+            data: { status: 'INVOICED' }
+          });
+        }
+
+        if (resolvedReadyId) {
+          await tx.invoiceReadyRecord.update({
+            where: { id: resolvedReadyId },
+            data: { status: 'INVOICED' }
+          });
+        }
+        return created;
+      });
       
       await logAudit(
         "CREATE",
@@ -186,15 +230,21 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
       if (inv.status === "CANCELLED") {
         return res.status(400).json({ error: "Cannot issue a cancelled invoice" });
       }
+      if (inv.isIssued || inv.status !== "DRAFT") {
+        return res.status(409).json({
+          error: `Invoice ${inv.code} has already been issued (current status: ${inv.status}). Re-issuance is blocked to prevent duplicate GL and ZATCA entries.`,
+          code: "ALREADY_ISSUED"
+        });
+      }
 
-      // Look up previous issued invoice's zatcaInvoiceHash to maintain the cryptographic PIH chain
+      // Look up previous issued invoice's zatcaInvoiceHash ordered by submission time (not updatedAt, which payments mutate)
       const previousInvoice = await prisma.financeInvoice.findFirst({
         where: {
           isIssued: true,
           zatcaInvoiceHash: { not: null },
           id: { not: inv.id }
         },
-        orderBy: { updatedAt: "desc" }
+        orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }]
       });
       const previousInvoiceHash = previousInvoice?.zatcaInvoiceHash || null;
 
@@ -210,12 +260,14 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
       } = {};
 
       try {
-        const vatAmount = Number((inv.amount * 0.15).toFixed(2));
+        // Consistent VAT-inclusive convention: inv.amount = baseAmount + vatAmount (15%)
+        const baseAmount = Number((inv.amount / 1.15).toFixed(2));
+        const vatAmount = Number((inv.amount - baseAmount).toFixed(2));
         const clearanceResult = await zatcaProvider.submitInvoiceForClearance({
           id: inv.id,
           code: inv.code,
           clientId: inv.clientId,
-          amount: inv.amount,
+          amount: baseAmount,
           vatAmount,
           issueDate: new Date(),
           previousInvoiceHash,
@@ -337,9 +389,19 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
       }
 
       const inv = await prisma.financeInvoice.findUnique({
-        where: { id: req.params.id }
+        where: { id: req.params.id },
+        include: { payments: true }
       });
       if (!inv) return res.status(404).json({ error: "Invoice not found" });
+      if (inv.status === "CANCELLED") {
+        return res.status(409).json({ error: "Invoice is already cancelled." });
+      }
+      if (inv.status === "PAID" || inv.status === "PARTIAL" || (inv.payments && inv.payments.length > 0)) {
+        return res.status(400).json({
+          error: "Cannot cancel an invoice that has recorded payments. Issue a credit note or refund instead.",
+          code: "CANNOT_CANCEL_PAID_INVOICE"
+        });
+      }
 
       const updated = await prisma.financeInvoice.update({
         where: { id: inv.id },
@@ -515,7 +577,8 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
   router.post("/invoices/:id/payments", async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "finance", "edit")) {
+      const normRole = normalizeRole(role);
+      if (!hasPermission(role, "finance", "edit") && normRole !== "Collector") {
         return res.status(403).json({ error: "Access denied" });
       }
 
@@ -704,9 +767,7 @@ async function updateAccountBalances(lines: Array<{ accountId: string; debit?: n
         });
       }
 
-      const year = new Date().getFullYear();
-      const count = await prisma.journalEntry.count();
-      const code = `JV-${year}-${String(count + 1).padStart(6, '0')}`;
+      const code = await generateCode("JournalEntry", "finance");
 
       const normalizedLines = lines.map((l: any) => ({
         accountId: l.accountId,

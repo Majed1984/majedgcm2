@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, recalculateAccountBalances, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 
@@ -75,8 +75,8 @@ const router = express.Router();
 
   router.post("/batches", async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!PAYROLL_PRIVILEGED_ROLES.includes(role)) {
-      return res.status(403).json({ error: "Access denied: unauthorized role to manage payroll." });
+    if (!hasPermission(role, "payroll", "create")) {
+      return res.status(403).json({ error: "Access denied: unauthorized role to compile payroll batches." });
     }
 
     const compileLogs: string[] = [];
@@ -323,11 +323,12 @@ const router = express.Router();
 
   router.put("/batches/:id", async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!PAYROLL_PRIVILEGED_ROLES.includes(role)) {
-      return res.status(403).json({ error: "Access denied." });
+    const { status } = req.body;
+    const requiresApproval = status === "APPROVED" || status === "PAID";
+    if (requiresApproval ? !hasPermission(role, "payroll", "approve") : !hasPermission(role, "payroll", "edit")) {
+      return res.status(403).json({ error: "Access denied: Approving or disbursing payroll batches requires Finance/Executive approval authority." });
     }
     try {
-      const { status } = req.body;
       const batch = await prisma.payrollBatch.findUnique({
         where: { id: req.params.id },
         include: { payslips: true }
@@ -337,6 +338,8 @@ const router = express.Router();
       if (status && !checkTransition("PayrollBatch", batch.status, status)) {
         return res.status(400).json({ error: "Invalid status transition" });
       }
+
+      const wasAlreadyPaid = batch.status === "PAID";
 
       const updatedBatch = await prisma.payrollBatch.update({
         where: { id: req.params.id },
@@ -353,55 +356,61 @@ const router = express.Router();
         });
       }
 
-      // Automated SOCPA / IFRS General Ledger Double-Entry Posting for Paid Payroll Batch:
+      // Automated SOCPA / IFRS General Ledger Double-Entry Posting for Paid Payroll Batch (idempotent):
       // Debit 5010 Direct Operating & Labor Costs (or 2020 Accrued Salaries)
       // Credit 1010 Cash and Bank Balances
-      if (status === "PAID" && batch.totalAmount > 0) {
+      if (status === "PAID" && !wasAlreadyPaid && batch.totalAmount > 0) {
         try {
-          let expenseAccount = await prisma.account.findUnique({ where: { code: "5010" } });
-          if (!expenseAccount) {
-            expenseAccount = await prisma.account.findUnique({ where: { code: "2020" } });
-          }
-          if (!expenseAccount) {
-            expenseAccount = await prisma.account.findFirst({ where: { type: "EXPENSE" } });
-          }
+          const existingGl = await prisma.journalEntry.findFirst({
+            where: { referenceType: "PAYROLL_BATCH", referenceId: batch.id }
+          });
+          if (!existingGl) {
+            let expenseAccount = await prisma.account.findUnique({ where: { code: "5010" } });
+            if (!expenseAccount) {
+              expenseAccount = await prisma.account.findUnique({ where: { code: "2020" } });
+            }
+            if (!expenseAccount) {
+              expenseAccount = await prisma.account.findFirst({ where: { type: "EXPENSE" } });
+            }
 
-          let cashAccount = await prisma.account.findUnique({ where: { code: "1010" } });
-          if (!cashAccount) {
-            cashAccount = await prisma.account.findFirst({ where: { type: "ASSET" } });
-          }
+            let cashAccount = await prisma.account.findUnique({ where: { code: "1010" } });
+            if (!cashAccount) {
+              cashAccount = await prisma.account.findFirst({ where: { type: "ASSET" } });
+            }
 
-          if (expenseAccount && cashAccount) {
-            const jvCode = `JV-PAY-${batch.code}-${Date.now().toString().slice(-4)}`;
-            const postAmount = Number(batch.totalAmount.toFixed(2));
-            await prisma.journalEntry.create({
-              data: {
-                code: jvCode,
-                entryDate: new Date(),
-                description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
-                referenceType: "PAYROLL_BATCH",
-                referenceId: batch.id,
-                status: "POSTED",
-                totalDebit: postAmount,
-                totalCredit: postAmount,
-                lines: {
-                  create: [
-                    {
-                      accountId: expenseAccount.id,
-                      debit: postAmount,
-                      credit: 0,
-                      description: `Debit Labor Operating Expense for Payroll Batch ${batch.code}`
-                    },
-                    {
-                      accountId: cashAccount.id,
-                      debit: 0,
-                      credit: postAmount,
-                      description: `Credit Cash and Bank Balances for Payroll Batch ${batch.code}`
-                    }
-                  ]
+            if (expenseAccount && cashAccount) {
+              const jvCode = await generateCode("JournalEntry", "finance");
+              const postAmount = Number(batch.totalAmount.toFixed(2));
+              await prisma.journalEntry.create({
+                data: {
+                  code: jvCode,
+                  entryDate: new Date(),
+                  description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
+                  referenceType: "PAYROLL_BATCH",
+                  referenceId: batch.id,
+                  status: "POSTED",
+                  totalDebit: postAmount,
+                  totalCredit: postAmount,
+                  lines: {
+                    create: [
+                      {
+                        accountId: expenseAccount.id,
+                        debit: postAmount,
+                        credit: 0,
+                        description: `Debit Labor Operating Expense for Payroll Batch ${batch.code}`
+                      },
+                      {
+                        accountId: cashAccount.id,
+                        debit: 0,
+                        credit: postAmount,
+                        description: `Credit Cash and Bank Balances for Payroll Batch ${batch.code}`
+                      }
+                    ]
+                  }
                 }
-              }
-            });
+              });
+              await recalculateAccountBalances(prisma);
+            }
           }
         } catch (glErr) {
           console.warn(`[GL WARNING] General ledger posting failed for payroll batch ${batch.code}:`, glErr);
@@ -428,7 +437,7 @@ const router = express.Router();
   router.get("/batches/:id/export-sif", async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!PAYROLL_PRIVILEGED_ROLES.includes(role)) {
+      if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
         return res.status(403).json({ error: "Access denied: Role cannot export official WPS files." });
       }
 
@@ -443,6 +452,13 @@ const router = express.Router();
 
       if (!batch) {
         return res.status(404).json({ error: "Payroll batch not found." });
+      }
+
+      if (!["APPROVED", "PAID"].includes(batch.status)) {
+        return res.status(400).json({
+          error: `Only APPROVED or PAID payroll batches can be exported to WPS SIF (current status: ${batch.status}).`,
+          code: "DRAFT_BATCH_EXPORT_BLOCKED"
+        });
       }
 
       const now = new Date();

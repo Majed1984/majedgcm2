@@ -1,4 +1,5 @@
 import express, { Request, Response, NextFunction } from "express";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { execFileSync } from "child_process";
@@ -8,18 +9,30 @@ import { pruneOldBackups, gzipFile, uploadToCloudStorage } from "../../scripts/b
 
 const router = express.Router();
 
-export const CRON_SECRET = process.env.CRON_SECRET || "gcm-cron-production-token-2026-auth";
+export const CRON_SECRET = process.env.CRON_SECRET || (process.env.NODE_ENV === "production" ? "" : "gcm-cron-production-token-2026-auth");
 
 /**
- * Middleware enforcing CRON_SECRET header validation
+ * Middleware enforcing CRON_SECRET header validation using constant-time comparison
  */
 export function verifyCronAuth(req: Request, res: Response, next: NextFunction) {
+  const configuredSecret = process.env.CRON_SECRET || CRON_SECRET;
+  if (!configuredSecret) {
+    return res.status(503).json({
+      error: "Cron authentication secret is not configured.",
+      code: "CRON_SECRET_MISSING",
+    });
+  }
+
   const authHeader = req.headers["authorization"] || "";
   const tokenFromBearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   const tokenFromHeader = (req.headers["x-cron-secret"] as string) || "";
   const token = tokenFromBearer || tokenFromHeader;
 
-  if (!token || token !== CRON_SECRET) {
+  const expectedBuf = Buffer.from(configuredSecret);
+  const actualBuf = Buffer.from(token);
+  const isValid = token.length > 0 && expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+  if (!isValid) {
     return res.status(401).json({
       error: "Unauthorized cron trigger. Missing or invalid secret token.",
       code: "CRON_AUTH_REQUIRED",
@@ -155,9 +168,11 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
     const pendingInvoices = await prisma.financeInvoice.findMany({
       where: {
         isIssued: true,
+        status: { not: "CANCELLED" },
         OR: [
           { zatcaClearanceStatus: null },
           { zatcaClearanceStatus: "PENDING" },
+          { zatcaClearanceStatus: "REJECTED" },
         ],
       },
       include: {
@@ -166,6 +181,17 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
       take: 25,
       orderBy: { createdAt: "asc" },
     });
+
+    // Preserve cryptographic PIH chain across queued ZATCA submissions
+    const latestCleared = await prisma.financeInvoice.findFirst({
+      where: {
+        isIssued: true,
+        zatcaInvoiceHash: { not: null },
+        zatcaClearanceStatus: "CLEARED",
+      },
+      orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+    });
+    let rollingPih: string | null = latestCleared?.zatcaInvoiceHash || null;
 
     let clearedCount = 0;
     let failedCount = 0;
@@ -183,6 +209,7 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
           clientId: inv.clientId,
           amount: baseAmount,
           vatAmount,
+          previousInvoiceHash: rollingPih,
           sellerName: process.env.COMPANY_NAME || "Gulf Contracting & Manpower Co.",
           vatRegistrationNumber: process.env.COMPANY_VAT_NUMBER || "310123456700003",
           clientName: inv.client?.name || "Corporate Client",
@@ -202,6 +229,7 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
               zatcaXmlUrl: result.xmlUrl,
             },
           });
+          rollingPih = result.invoiceHash || rollingPih;
           clearedCount++;
         } else {
           failedCount++;

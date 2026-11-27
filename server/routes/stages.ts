@@ -405,12 +405,16 @@ const router = express.Router();
 
   // Stage Cost Line Items Endpoints
   router.get("/:id/line-items", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "projects", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
     try {
       const items = await prisma.stageCostLineItem.findMany({
         where: { stageId: req.params.id },
         orderBy: { createdAt: "desc" }
       });
-      res.json(items);
+      res.json(maskEntity(items, role));
     } catch (e) {
       res.status(500).json({ error: "Failed to fetch stage line items" });
     }

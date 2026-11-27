@@ -1,5 +1,5 @@
 import express from "express";
-import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
+import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, checkTransition } from "../utils";
 
 function maskProject(obj: any, mask: boolean) {
   if (!mask || !obj) return obj;
@@ -266,6 +266,9 @@ router.put("/:id", async (req, res) => {
   }
 
   try {
+    const existing = await prisma.project.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: "Project not found" });
+
     const allowedFields = [
       "title", "status", "contractId", "clientId", "poReference",
       "projectManager", "site", "location", "description", "priority",
@@ -283,13 +286,17 @@ router.put("/:id", async (req, res) => {
       }
     }
 
+    if (updateData.status && !checkTransition("Project", existing.status, updateData.status)) {
+      return res.status(400).json({ error: `Invalid project status transition from ${existing.status} to ${updateData.status}` });
+    }
+
     const project = await prisma.project.update({
       where: { id: req.params.id },
       data: updateData
     });
 
     await recordProjectAudit(project.id, "Updated", "Project details updated", performedBy);
-    res.json(project);
+    res.json(maskEntity(project, role));
   } catch (error) {
     console.error("Error updating project:", error);
     res.status(500).json({ error: "Failed to update project" });
@@ -299,16 +306,22 @@ router.put("/:id", async (req, res) => {
 router.post("/:id/approve", async (req, res) => {
   const role = (req as any).user?.role as string;
   const performedBy = (req as any).user?.name || (req as any).user?.email || "System";
-  if (!hasPermission(role, "projects", "approve") && !hasPermission(role, "projects", "edit")) {
-    return res.status(403).json({ error: "Access denied" });
+  if (!hasPermission(role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied: Project approval requires approval authority." });
   }
   try {
+    const existing = await prisma.project.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: "Project not found" });
+    const nextStatus = req.body.status || "ACTIVE";
+    if (!checkTransition("Project", existing.status, nextStatus)) {
+      return res.status(400).json({ error: `Invalid project status transition from ${existing.status} to ${nextStatus}` });
+    }
     const project = await prisma.project.update({
       where: { id: req.params.id },
-      data: { status: req.body.status || "ACTIVE" }
+      data: { status: nextStatus }
     });
     await recordProjectAudit(project.id, "Approved", `Project approved and status set to ${project.status}`, performedBy);
-    res.json(project);
+    res.json(maskEntity(project, role));
   } catch (error) {
     res.status(500).json({ error: "Failed to approve project" });
   }
@@ -612,15 +625,28 @@ router.post("/:id/billing", async (req, res) => {
 router.post("/:id/billing/:reqId/approve", async (req, res) => {
   const role = (req as any).user?.role as string;
   const performedBy = (req as any).user?.name || (req as any).user?.email || "System";
-  if (!hasPermission(role, "projects", "approve") && !hasPermission(role, "projects", "edit")) {
-    return res.status(403).json({ error: "Access denied" });
+  if (!hasPermission(role, "projects", "approve") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied: Billing approval requires approval authority." });
   }
   try {
+    const existingReq = await prisma.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
+    if (!existingReq || existingReq.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Billing request not found for this project" });
+    }
+    if (existingReq.status !== "PENDING") {
+      return res.status(409).json({ error: `Billing request is already ${existingReq.status} and cannot be approved again.` });
+    }
+
+    const project = await prisma.project.findUnique({
+      where: { id: req.params.id },
+      include: { contract: true }
+    });
+    const resolvedClientId = project?.clientId || project?.contract?.clientId || null;
+
     const billingReq = await prisma.invoiceRequest.update({
       where: { id: req.params.reqId },
       data: { status: "APPROVED" }
     });
-    const project = await prisma.project.findUnique({ where: { id: req.params.id } });
     const reqType = (billingReq as any).type || billingReq.requestType || "BILLING_REQUEST";
     
     // Generate Invoice Ready
@@ -628,8 +654,8 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
     const ir = await prisma.invoiceReadyRecord.create({
       data: {
         code: irCode,
-        clientId: project?.clientId || null,
-        client_id: project?.clientId || null,
+        clientId: resolvedClientId,
+        client_id: resolvedClientId,
         contractId: project?.contractId || null,
         contract_id: project?.contractId || null,
         projectId: req.params.id,
@@ -709,22 +735,31 @@ router.post("/:id/amendments", async (req, res) => {
 router.post("/:id/amendments/:amdId/approve", async (req, res) => {
   const role = (req as any).user?.role as string;
   const performedBy = (req as any).user?.name || (req as any).user?.email || "System";
-  if (!hasPermission(role, "projects", "approve") && !hasPermission(role, "projects", "edit")) {
-    return res.status(403).json({ error: "Access denied" });
+  if (!hasPermission(role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied: Amendment approval requires approval authority." });
   }
   try {
-    const amd = await prisma.projectAmendment.update({
-      where: { id: req.params.amdId },
-      data: { status: "APPROVED", approvedBy: performedBy }
-    });
-    
-    const project = await prisma.project.findUnique({ where: { id: req.params.id } });
-    if (project && amd.valueChange !== 0) {
-      await prisma.project.update({
-        where: { id: req.params.id },
-        data: { contractValue: (project.contractValue || 0) + amd.valueChange }
-      });
+    const existingAmd = await prisma.projectAmendment.findUnique({ where: { id: req.params.amdId } });
+    if (!existingAmd || existingAmd.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Amendment not found for this project" });
     }
+    if (existingAmd.status !== "PENDING") {
+      return res.status(409).json({ error: `Amendment is already ${existingAmd.status} and cannot be approved again.` });
+    }
+
+    const amd = await prisma.$transaction(async (tx) => {
+      const updated = await tx.projectAmendment.update({
+        where: { id: req.params.amdId },
+        data: { status: "APPROVED", approvedBy: performedBy }
+      });
+      if (updated.valueChange !== 0) {
+        await tx.project.update({
+          where: { id: req.params.id },
+          data: { contractValue: { increment: updated.valueChange } }
+        });
+      }
+      return updated;
+    });
     
     await recordProjectAudit(req.params.id, "Amendment Approved", `Amendment ${amd.code} approved. Project value updated.`, performedBy);
     res.json(amd);

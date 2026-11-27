@@ -43,6 +43,7 @@ import { format } from "date-fns";
 import { 
   generateCode, 
   hasPermission, 
+  normalizeRole,
   validateApprover, 
   shouldMask, 
   maskValue, 
@@ -193,7 +194,29 @@ export const ai = new GoogleGenAI({
   }
 
 
-export { Type, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, ROLES, PERMISSIONS };
+export async function recalculateAccountBalances(db: any = prisma) {
+  const accounts = await db.account.findMany({
+    include: { lines: { include: { journalEntry: true } } }
+  });
+  for (const acc of accounts) {
+    let bal = 0;
+    for (const line of acc.lines) {
+      if (line.journalEntry && line.journalEntry.status === "POSTED") {
+        if (acc.type === "ASSET" || acc.type === "EXPENSE") {
+          bal += (line.debit - line.credit);
+        } else {
+          bal += (line.credit - line.debit);
+        }
+      }
+    }
+    await db.account.update({
+      where: { id: acc.id },
+      data: { balance: parseFloat(bal.toFixed(2)) }
+    });
+  }
+}
+
+export { Type, prisma, generateCode, hasPermission, normalizeRole, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, ROLES, PERMISSIONS };
 
 import { z } from "zod";
 
@@ -266,24 +289,25 @@ export const ProjectUpdateSchema = z.object({
 
 const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
   Project: {
-    "DRAFT": ["ACTIVE", "ON_HOLD", "COMPLETED", "DRAFT"],
+    "DRAFT": ["ACTIVE", "ON_HOLD", "DRAFT"],
     "ACTIVE": ["COMPLETED", "ON_HOLD", "ACTIVE"],
     "ON_HOLD": ["ACTIVE", "COMPLETED", "ON_HOLD"],
     "COMPLETED": ["COMPLETED"]
   },
   Rfq: {
     "Pending Review": ["Accepted", "Declined", "Pending Review"],
-    "Accepted": ["On Sourcing", "Proposal Preparation", "Accepted"],
+    "Accepted": ["Assigned", "On Sourcing", "Proposal Preparation", "Declined", "Accepted"],
+    "Assigned": ["On Sourcing", "Proposal Preparation", "Declined", "Assigned"],
     "Declined": ["Pending Review", "Declined"],
-    "On Sourcing": ["Proposal Preparation", "On Sourcing"],
+    "On Sourcing": ["Proposal Preparation", "Declined", "On Sourcing"],
     "Proposal Preparation": ["Closed Won", "Closed Lost", "Proposal Preparation"],
     "Closed Won": ["Closed Won"],
     "Closed Lost": ["Closed Lost"]
   },
   Proposal: {
     "DRAFT": ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "APPROVED", "DRAFT"],
-    "INTERNAL_APPROVAL_PENDING": ["APPROVED", "REJECTED", "REVISION_STAGE", "INTERNAL_APPROVAL_PENDING"],
-    "REVISION_STAGE": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REVISION_STAGE"],
+    "INTERNAL_APPROVAL_PENDING": ["APPROVED", "READY_FOR_SUBMISSION", "REJECTED", "REVISION_STAGE", "INTERNAL_APPROVAL_PENDING"],
+    "REVISION_STAGE": ["DRAFT", "PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "APPROVED", "REVISION_STAGE"],
     "PENDING_APPROVAL": ["APPROVED", "REJECTED", "DRAFT", "REVISION", "PENDING_APPROVAL"],
     "APPROVED": ["READY_FOR_SUBMISSION", "SUBMITTED", "REVISION", "WON", "LOST", "APPROVED"],
     "REJECTED": ["DRAFT", "REVISION", "PENDING_APPROVAL", "REJECTED"],
@@ -294,12 +318,25 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "WON": ["WON"],
     "LOST": ["LOST"]
   },
-
   InvoiceRequest: {
     "PENDING": ["APPROVED", "REJECTED", "PENDING"],
     "APPROVED": ["INVOICED", "APPROVED"],
     "REJECTED": ["PENDING", "REJECTED"],
     "INVOICED": ["INVOICED"]
+  },
+  InvoiceReadyRecord: {
+    "PENDING": ["PROCESSED", "INVOICED", "BYPASSED", "PENDING"],
+    "PROCESSED": ["INVOICED", "PENDING", "PROCESSED"],
+    "INVOICED": ["PENDING", "INVOICED"],
+    "BYPASSED": ["PENDING", "BYPASSED"]
+  },
+  FinanceInvoice: {
+    "DRAFT": ["UNPAID", "CANCELLED", "DRAFT"],
+    "UNPAID": ["PARTIAL", "PAID", "OVERDUE", "CANCELLED", "UNPAID"],
+    "PARTIAL": ["PAID", "OVERDUE", "PARTIAL"],
+    "OVERDUE": ["PARTIAL", "PAID", "CANCELLED", "OVERDUE"],
+    "PAID": ["PAID"],
+    "CANCELLED": ["CANCELLED"]
   },
   PayrollBatch: {
     "DRAFT": ["APPROVED", "DRAFT"],
@@ -307,13 +344,13 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "PAID": ["PAID"]
   },
   PurchaseOrder: {
-    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "ORDERED", "CANCELLED", "DRAFT"],
+    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED", "DRAFT"],
     "PENDING_APPROVAL": ["APPROVED", "REJECTED", "CANCELLED", "DRAFT", "PENDING_APPROVAL"],
     "APPROVED": ["ORDERED", "CANCELLED", "APPROVED"],
     "REJECTED": ["DRAFT", "PENDING_APPROVAL", "REJECTED"],
     "ORDERED": ["GRN_PENDING", "FULLY_RECEIVED", "CANCELLED", "ORDERED"],
     "GRN_PENDING": ["FULLY_RECEIVED", "CANCELLED", "GRN_PENDING"],
-    "FULLY_RECEIVED": ["CANCELLED", "FULLY_RECEIVED"],
+    "FULLY_RECEIVED": ["FULLY_RECEIVED"],
     "CANCELLED": ["DRAFT", "CANCELLED"]
   },
   Contract: {
@@ -321,7 +358,20 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "PENDING_APPROVAL": ["APPROVED", "REJECTED", "PENDING_APPROVAL"],
     "REJECTED": ["DRAFT", "PENDING_APPROVAL", "REJECTED"],
     "APPROVED": ["ACTIVE", "APPROVED"],
-    "ACTIVE": ["COMPLETED", "ACTIVE"]
+    "ACTIVE": ["COMPLETED", "ACTIVE"],
+    "COMPLETED": ["COMPLETED"]
+  },
+  ManpowerRequirement: {
+    "DRAFT": ["PENDING_APPROVAL", "CANCELLED", "DRAFT"],
+    "PENDING_APPROVAL": ["APPROVED", "REJECTED", "CANCELLED", "PENDING_APPROVAL"],
+    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "CANCELLED", "REJECTED"],
+    "APPROVED": ["RESOURCE_MATCHING", "MOBILIZING", "ACTIVE", "CANCELLED", "APPROVED"],
+    "RESOURCE_MATCHING": ["MOBILIZING", "ACTIVE", "CANCELLED", "RESOURCE_MATCHING"],
+    "MOBILIZING": ["ACTIVE", "CANCELLED", "MOBILIZING"],
+    "ACTIVE": ["CLOSING", "COMPLETED", "CANCELLED", "ACTIVE"],
+    "CLOSING": ["COMPLETED", "CLOSING"],
+    "COMPLETED": ["COMPLETED"],
+    "CANCELLED": ["CANCELLED"]
   },
   EquipmentMaintenance: {
     "SCHEDULED": ["IN_PROGRESS", "CANCELLED", "SCHEDULED"],
@@ -333,7 +383,8 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
 };
 
 export function checkTransition(entity: string, currentStatus: string, nextStatus: string): boolean {
-  if (currentStatus === nextStatus) return true;
   const allowed = VALID_TRANSITIONS[entity]?.[currentStatus];
-  return allowed ? allowed.includes(nextStatus) : true;
+  if (!allowed) return false;
+  if (currentStatus === nextStatus) return true;
+  return allowed.includes(nextStatus);
 }

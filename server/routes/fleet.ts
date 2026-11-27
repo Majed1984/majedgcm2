@@ -274,8 +274,15 @@ const router = express.Router();
                 include: { contract: true }
               })
             : null;
-          const resolvedClientId = project?.clientId || project?.contract?.clientId || null;
+          let resolvedClientId = project?.clientId || project?.contract?.clientId || null;
           const resolvedContractId = project?.contractId || null;
+          if (!resolvedClientId && usage.equipmentId) {
+            const activeAssignment = await prisma.equipmentAssignment.findFirst({
+              where: { equipmentId: usage.equipmentId, status: "ACTIVE" },
+              orderBy: { createdAt: "desc" }
+            });
+            resolvedClientId = activeAssignment?.clientId || null;
+          }
           const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
           const irrCode = `IRR-EQ-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -344,26 +351,40 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied." });
     }
     try {
-      const year = new Date().getFullYear();
-      const count = await prisma.equipmentAssignment.count();
-      const code = `EQA-${year}-${String(count + 1).padStart(6, '0')}`;
+      const equipment = await prisma.equipment.findUnique({ where: { id: req.body.equipmentId } });
+      if (!equipment) {
+        return res.status(404).json({ error: "Equipment not found" });
+      }
+      if (equipment.status !== "AVAILABLE") {
+        return res.status(409).json({
+          error: `Equipment ${equipment.code} is currently ${equipment.status} and cannot be double-booked.`,
+          code: "EQUIPMENT_UNAVAILABLE"
+        });
+      }
+
+      const code = await generateCode("EquipmentAssignment", "fleet");
       
-      const item = await prisma.equipmentAssignment.create({
-        data: {
-          ...req.body,
-          startDate: new Date(req.body.startDate),
-          endDate: req.body.endDate ? new Date(req.body.endDate) : null,
-          code
-        },
-        include: { equipment: true, project: true, client: true }
+      const item = await prisma.$transaction(async (tx) => {
+        const created = await tx.equipmentAssignment.create({
+          data: {
+            ...req.body,
+            startDate: new Date(req.body.startDate),
+            endDate: req.body.endDate ? new Date(req.body.endDate) : null,
+            code,
+            status: "ACTIVE"
+          },
+          include: { equipment: true, project: true, client: true }
+        });
+
+        await tx.equipment.update({
+          where: { id: created.equipmentId },
+          data: { status: "ASSIGNED" }
+        });
+
+        return created;
       });
 
-      await prisma.equipment.update({
-        where: { id: item.equipmentId },
-        data: { status: "ASSIGNED" }
-      });
-
-      res.status(201).json(item);
+      res.status(201).json(maskEntity(item, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create assignment" });
@@ -955,6 +976,22 @@ const router = express.Router();
       await prisma.equipmentMaintenance.delete({
         where: { id: req.params.id }
       });
+
+      const remainingMaintenance = await prisma.equipmentMaintenance.count({
+        where: {
+          equipmentId: record.equipmentId,
+          status: { in: ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"] }
+        }
+      });
+      if (remainingMaintenance === 0) {
+        const activeAssignments = await prisma.equipmentAssignment.count({
+          where: { equipmentId: record.equipmentId, status: "ACTIVE" }
+        });
+        await prisma.equipment.update({
+          where: { id: record.equipmentId },
+          data: { status: activeAssignments > 0 ? "ASSIGNED" : "AVAILABLE" }
+        }).catch(() => {});
+      }
 
       await logAudit(
         "DELETE",

@@ -1158,26 +1158,29 @@ export function getContractWorkflowSteps(contractId: string, currentStatus: stri
 export function getInvoiceWorkflowSteps(invoiceId: string, currentStatus: string, activeStepId: string): WorkflowStep[] {
   const statusUpper = (currentStatus || "").toUpperCase();
   const isAtLeast = (target: string[]) => target.map(t => t.toUpperCase()).includes(statusUpper);
+  const isCancelled = statusUpper === "CANCELLED";
 
-  let step2State: "completed" | "current" | "upcoming" = "upcoming";
-  if (statusUpper === "DRAFT") {
+  let step2State: "completed" | "current" | "upcoming" | "rejected" = "upcoming";
+  if (isCancelled) {
+    step2State = "rejected";
+  } else if (statusUpper === "DRAFT") {
     step2State = "current";
-  } else if (isAtLeast(["ISSUED", "PAID", "CLEARED"])) {
+  } else if (isAtLeast(["ISSUED", "UNPAID", "PARTIAL", "OVERDUE", "PAID", "CLEARED"])) {
     step2State = "completed";
   }
 
   let step3State: "completed" | "current" | "upcoming" = "upcoming";
-  if (statusUpper === "ISSUED") {
+  if (isAtLeast(["ISSUED", "UNPAID", "OVERDUE"])) {
     step3State = "current";
-  } else if (isAtLeast(["PAID", "CLEARED"])) {
+  } else if (isAtLeast(["PARTIAL", "PAID", "CLEARED"])) {
     step3State = "completed";
   }
 
   let step4State: "completed" | "current" | "upcoming" = "upcoming";
   if (statusUpper === "PAID") {
     step4State = "completed";
-  } else if (statusUpper === "ISSUED") {
-    step4State = "upcoming";
+  } else if (isAtLeast(["ISSUED", "UNPAID", "PARTIAL", "OVERDUE"])) {
+    step4State = "current";
   }
 
   return [

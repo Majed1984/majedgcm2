@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import fs from "fs";
 import path from "path";
+import { execFileSync } from "child_process";
 import { prisma, hasPermission, logAudit } from "../utils";
 import { zatcaProvider, decodeZatcaTlvQrCode } from "../lib/zatcaProvider";
 
@@ -408,6 +409,30 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
   } catch (e: any) {
     console.error("Clearance error:", e);
     res.status(500).json({ error: "Failed to simulate clearance", message: e.message });
+  }
+});
+
+router.post("/reseed", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "admin", "edit")) {
+    return res.status(403).json({ error: "Access denied: Admin privileges required to reseed database." });
+  }
+  try {
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+    const seedScript = path.join(process.cwd(), "prisma", "seed.ts");
+    if (!fs.existsSync(seedScript)) {
+      return res.status(404).json({ error: "Seed script not found." });
+    }
+    if (fs.existsSync(tsxBin)) {
+      execFileSync(tsxBin, [seedScript], { stdio: "pipe" });
+    } else {
+      execFileSync("npx", ["tsx", seedScript], { stdio: "pipe" });
+    }
+    await logAudit("DATABASE_RESEED", "SystemConfig", "global", "Full 60-model ERP database reseed executed via Admin API.", role);
+    res.json({ success: true, message: "All 60 ERP modules seeded successfully." });
+  } catch (e: any) {
+    console.error("Reseed error:", e);
+    res.status(500).json({ error: "Failed to reseed database", message: e.message });
   }
 });
 

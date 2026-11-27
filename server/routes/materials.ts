@@ -112,21 +112,20 @@ const router = express.Router();
     }
     try {
       const matId = req.params.id;
-      const mat = await prisma.material.findUnique({ where: { id: matId } });
-      if (!mat) return res.status(404).json({ error: "Material not found" });
-
       const qty = parseFloat(req.body.quantity);
       if (isNaN(qty) || qty <= 0) {
         return res.status(400).json({ error: "Invalid quantity specified." });
       }
 
-      const year = new Date().getFullYear();
-      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+      const code = await generateCode("MaterialMovement", "materials");
 
-      // Append-only stock movement transaction
-      const result = await prisma.$transaction(async (tx) => {
-        const mvt = await tx.materialMovement.create({
+      // Atomic append-only stock movement transaction
+      const { mvt, mat } = await prisma.$transaction(async (tx) => {
+        const currentMat = await tx.material.findUnique({ where: { id: matId } });
+        if (!currentMat) {
+          throw Object.assign(new Error("Material not found"), { statusCode: 404 });
+        }
+        const createdMvt = await tx.materialMovement.create({
           data: {
             code,
             materialId: matId,
@@ -139,22 +138,23 @@ const router = express.Router();
 
         await tx.material.update({
           where: { id: matId },
-          data: { quantity: mat.quantity + qty }
+          data: { quantity: { increment: qty } }
         });
 
-        return mvt;
+        return { mvt: createdMvt, mat: currentMat };
       });
 
       await logAudit(
         "CREATE",
         "MaterialMovement",
-        result.id,
+        mvt.id,
         `Received ${qty} units of material ${mat.name} (${mat.code})`,
         role
       );
 
-      res.json(result);
+      res.json(mvt);
     } catch (e: any) {
+      if (e?.statusCode === 404) return res.status(404).json({ error: e.message });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to record stock receipt." });
     }
@@ -168,25 +168,31 @@ const router = express.Router();
     }
     try {
       const matId = req.params.id;
-      const mat = await prisma.material.findUnique({ where: { id: matId } });
-      if (!mat) return res.status(404).json({ error: "Material not found" });
-
       const qty = parseFloat(req.body.quantity);
       if (isNaN(qty) || qty <= 0) {
         return res.status(400).json({ error: "Invalid quantity specified." });
       }
 
-      if (mat.quantity < qty) {
-        return res.status(400).json({ error: `Insufficient stock. Current quantity: ${mat.quantity} units.` });
-      }
+      const code = await generateCode("MaterialMovement", "materials");
 
-      const year = new Date().getFullYear();
-      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+      // Atomic stock check + append-only stock movement transaction
+      const { mvt, mat } = await prisma.$transaction(async (tx) => {
+        const currentMat = await tx.material.findUnique({ where: { id: matId } });
+        if (!currentMat) {
+          throw Object.assign(new Error("Material not found"), { statusCode: 404 });
+        }
+        const updated = await tx.material.updateMany({
+          where: { id: matId, quantity: { gte: qty } },
+          data: { quantity: { decrement: qty } }
+        });
+        if (updated.count === 0) {
+          throw Object.assign(
+            new Error(`Insufficient stock. Current quantity: ${currentMat.quantity} units.`),
+            { statusCode: 400 }
+          );
+        }
 
-      // Append-only stock movement transaction
-      const result = await prisma.$transaction(async (tx) => {
-        const mvt = await tx.materialMovement.create({
+        const createdMvt = await tx.materialMovement.create({
           data: {
             code,
             materialId: matId,
@@ -197,24 +203,21 @@ const router = express.Router();
           }
         });
 
-        await tx.material.update({
-          where: { id: matId },
-          data: { quantity: mat.quantity - qty }
-        });
-
-        return mvt;
+        return { mvt: createdMvt, mat: currentMat };
       });
 
       await logAudit(
         "CREATE",
         "MaterialMovement",
-        result.id,
+        mvt.id,
         `Issued ${qty} units of material ${mat.name} (${mat.code})`,
         role
       );
 
-      res.json(result);
+      res.json(mvt);
     } catch (e: any) {
+      if (e?.statusCode === 404) return res.status(404).json({ error: e.message });
+      if (e?.statusCode === 400) return res.status(400).json({ error: e.message });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to record stock issuance." });
     }

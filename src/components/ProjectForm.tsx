@@ -52,8 +52,9 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const contractsRes = await axios.get("/api/contracts");
-        const contractList = Array.isArray(contractsRes.data) ? contractsRes.data : [];
+        const contractsRes = await axios.get("/api/contracts?pageSize=500");
+        const rawContracts = contractsRes.data;
+        const contractList = Array.isArray(rawContracts) ? rawContracts : (rawContracts?.items || []);
         setContracts(contractList);
 
         if (isEdit && id) {

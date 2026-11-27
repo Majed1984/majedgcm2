@@ -164,6 +164,11 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const existing = await prisma.proposal.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "Proposal not found" });
+      if (!["APPROVED", "READY_FOR_SUBMISSION"].includes(existing.status)) {
+        return res.status(400).json({ error: `Proposal must be APPROVED or READY_FOR_SUBMISSION before client submission (current: ${existing.status}).` });
+      }
       const updated = await prisma.proposal.update({
         where: { id: req.params.id },
         data: { status: "SUBMITTED" }
@@ -250,6 +255,19 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      if (req.body.clientId) {
+        const client = await prisma.client.findUnique({ where: { id: req.body.clientId } });
+        if (client && client.status === "ARCHIVED") {
+          return res.status(400).json({ error: "Cannot create a proposal for an archived client." });
+        }
+      }
+      if (req.body.rfqId) {
+        const rfq = await prisma.rfq.findUnique({ where: { id: req.body.rfqId } });
+        if (rfq && rfq.status === "Declined") {
+          return res.status(400).json({ error: "Cannot create a proposal for a declined RFQ." });
+        }
+      }
+
       const code = await generateCode("Proposal", "proposals");
       
       const proposal = await prisma.proposal.create({
@@ -259,7 +277,7 @@ const router = express.Router();
           clientId: req.body.clientId,
           title: req.body.title,
           value: parseFloat(req.body.value) || 0,
-          status: req.body.status || "DRAFT",
+          status: "DRAFT",
           ...(req.body.rejectReason !== undefined && { rejectReason: req.body.rejectReason })
         }
       });
@@ -291,6 +309,11 @@ const router = express.Router();
 
       const requestedStatus = req.body.status;
       if (requestedStatus && requestedStatus !== original.status) {
+        if (["APPROVED", "READY_FOR_SUBMISSION", "REJECTED"].includes(requestedStatus)) {
+          if (!hasPermission(role, "proposals", "approve")) {
+            return res.status(403).json({ error: "Access denied: approving or rejecting a proposal requires approval authority." });
+          }
+        }
         if (requestedStatus === "APPROVED" || requestedStatus === "READY_FOR_SUBMISSION" || requestedStatus === "SUBMITTED" || requestedStatus === "WON") {
           // Check: requester cannot approve own request
           const auditLogs = await prisma.auditLog.findMany({
@@ -368,9 +391,7 @@ const router = express.Router();
     }
     const { clientId, subject, transactionType, currency, rfqId } = req.body;
     try {
-      const year = new Date().getFullYear();
-      const count = await prisma.transactionHeader.count();
-      const code = `TRN-${year}-${String(count + 1).padStart(4, '0')}`;
+      const code = await generateCode("TransactionHeader", "transactions");
       
       const newTransaction = await prisma.transactionHeader.create({
         data: {
@@ -420,24 +441,34 @@ const router = express.Router();
       if (existingContract) {
         return res.json(maskEntity(existingContract, role));
       }
+
+      if (prop.status !== "WON") {
+        return res.status(400).json({
+          error: `Only WON proposals can be converted to a binding contract (current status: ${prop.status}).`,
+          code: "PROPOSAL_NOT_WON"
+        });
+      }
       
       const code = await generateCode("Contract", "contracts");
       
-      const contract = await prisma.contract.create({
-        data: {
-          code,
-          proposalId: prop.id,
-          clientId: prop.clientId,
-          title: prop.title,
-          value: prop.value,
-          status: "DRAFT"
+      const contract = await prisma.$transaction(async (tx) => {
+        const created = await tx.contract.create({
+          data: {
+            code,
+            proposalId: prop.id,
+            clientId: prop.clientId,
+            title: prop.title,
+            value: prop.value,
+            status: "DRAFT"
+          }
+        });
+        if (prop.rfqId) {
+          await tx.rfq.update({
+            where: { id: prop.rfqId },
+            data: { status: "Closed Won" }
+          }).catch(() => {});
         }
-      });
-      
-      // Update proposal status
-      await prisma.proposal.update({
-        where: { id: prop.id },
-        data: { status: "WON" }
+        return created;
       });
       
       await logAudit(

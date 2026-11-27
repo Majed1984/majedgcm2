@@ -33,8 +33,13 @@ const router = express.Router();
       const current = await prisma.invoiceRequest.findUnique({ where: { id: req.params.id } });
       if (!current) return res.status(404).json({ error: "Not found" });
       
-      if (validation.data.status && !checkTransition("InvoiceRequest", current.status, validation.data.status)) {
-        return res.status(400).json({ error: "Invalid status transition" });
+      if (validation.data.status && validation.data.status !== current.status) {
+        if (["APPROVED", "REJECTED"].includes(validation.data.status) && !hasPermission(role, "finance", "approve")) {
+          return res.status(403).json({ error: "Access denied: Approving or rejecting billing requests requires approval authority." });
+        }
+        if (!checkTransition("InvoiceRequest", current.status, validation.data.status)) {
+          return res.status(400).json({ error: "Invalid status transition" });
+        }
       }
 
       const ir = await prisma.invoiceRequest.update({
@@ -106,8 +111,8 @@ const router = express.Router();
 
   router.post("/:id/approve", async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "projects", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
+    if (!hasPermission(role, "finance", "approve") && !hasPermission(role, "projects", "approve")) {
+      return res.status(403).json({ error: "Access denied: Billing approval requires approval authority." });
     }
     try {
       const current = await prisma.invoiceRequest.findUnique({
@@ -115,6 +120,12 @@ const router = express.Router();
         include: { project: true }
       });
       if (!current) return res.status(404).json({ error: "Invoice request not found" });
+      if (current.status !== "PENDING") {
+        return res.status(409).json({
+          error: `Invoice request ${current.code} is already ${current.status} and cannot be approved again.`,
+          code: "ALREADY_PROCESSED"
+        });
+      }
 
       const updated = await prisma.invoiceRequest.update({
         where: { id: req.params.id },

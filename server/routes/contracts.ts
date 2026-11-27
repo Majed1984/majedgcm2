@@ -79,7 +79,13 @@ const router = express.Router();
     }
     try {
       const code = await generateCode("Contract", "contracts");
-      const { title, clientId, proposalId, value, type, status } = req.body;
+      const { title, clientId, proposalId, value, type } = req.body;
+      if (clientId) {
+        const client = await prisma.client.findUnique({ where: { id: clientId } });
+        if (client && client.status === "ARCHIVED") {
+          return res.status(400).json({ error: "Cannot create a contract for an archived client." });
+        }
+      }
       
       const contract = await prisma.contract.create({
         data: {
@@ -89,7 +95,7 @@ const router = express.Router();
           proposalId: (proposalId && typeof proposalId === "string" && proposalId.trim() !== "") ? proposalId : null,
           value: parseFloat(value || 0),
           type: type || "Project",
-          status: status || "DRAFT"
+          status: "DRAFT"
         }
       });
       
@@ -120,6 +126,11 @@ const router = express.Router();
 
       const requestedStatus = req.body.status;
       if (requestedStatus && requestedStatus !== original.status) {
+        if (["APPROVED", "REJECTED", "ACTIVE"].includes(requestedStatus)) {
+          if (!hasPermission(role, "contracts", "approve")) {
+            return res.status(403).json({ error: "Access denied: contract approval, rejection, or activation requires executive approval authority." });
+          }
+        }
         if (requestedStatus === "APPROVED" || requestedStatus === "ACTIVE") {
           // Check: requester cannot approve own request
           const auditLogs = await prisma.auditLog.findMany({
@@ -225,6 +236,27 @@ const router = express.Router();
     }
     
     try {
+      const contract = await prisma.contract.findUnique({
+        where: { id: req.params.id },
+        include: { scopeRoutes: true }
+      });
+      if (!contract) {
+        return res.status(404).json({ error: "Contract not found" });
+      }
+      if (contract.status !== "ACTIVE") {
+        return res.status(400).json({
+          error: `Scope routing requires an ACTIVE contract (current status: ${contract.status}).`,
+          code: "CONTRACT_NOT_ACTIVE"
+        });
+      }
+      const existingAllocated = contract.scopeRoutes.reduce((sum, r) => sum + (Number(r.allocatedValue) || 0), 0);
+      if (contract.value > 0 && existingAllocated + val > contract.value + 0.01) {
+        return res.status(400).json({
+          error: `Allocation exceeds contract value. Remaining budget: ${(contract.value - existingAllocated).toFixed(2)}`,
+          code: "SCOPE_ALLOCATION_EXCEEDS_CONTRACT"
+        });
+      }
+
       const scopeRoute = await prisma.contractScopeRoute.create({
         data: {
           contractId: req.params.id,

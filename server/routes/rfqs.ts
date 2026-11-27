@@ -52,11 +52,34 @@ const router = express.Router();
       }
 
       const code = await generateCode("Rfq", "rfqs");
+      const {
+        clientId,
+        type,
+        title,
+        description,
+        requestedScope,
+        priority,
+        submissionDeadline,
+        followUpFrequencyDays,
+        notes
+      } = req.body;
+      if (!clientId || !title) {
+        return res.status(400).json({ error: "clientId and title are required." });
+      }
       
       const rfq = await prisma.rfq.create({
         data: {
           code,
-          ...req.body
+          clientId,
+          type: type || "INBOUND",
+          title,
+          description: description ?? null,
+          requestedScope: requestedScope ?? null,
+          priority: priority || "Medium",
+          submissionDeadline: submissionDeadline ? new Date(submissionDeadline) : null,
+          followUpFrequencyDays: followUpFrequencyDays ? Number(followUpFrequencyDays) : 7,
+          notes: notes ?? null,
+          status: "Pending Review"
         }
       });
       
@@ -80,19 +103,26 @@ const router = express.Router();
 
   router.post("/:id/review", async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "rfqs", "approve") && !hasPermission(role, "rfqs", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
+    if (!hasPermission(role, "rfqs", "approve")) {
+      return res.status(403).json({ error: "Access denied: RFQ review requires approval authority." });
     }
     try {
+      const existing = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "RFQ not found" });
+
       const { action, reason } = req.body;
       if (action === "Decline" && !reason) {
         return res.status(400).json({ error: "Decline reason is required" });
+      }
+      const nextStatus = action === "Decline" ? "Declined" : "Accepted";
+      if (!checkTransition("Rfq", existing.status, nextStatus)) {
+        return res.status(400).json({ error: `Invalid RFQ transition from ${existing.status} to ${nextStatus}` });
       }
       
       const rfq = await prisma.rfq.update({
         where: { id: req.params.id },
         data: {
-          status: action === "Decline" ? "Declined" : "Accepted",
+          status: nextStatus,
           declineReason: action === "Decline" ? reason : null,
           declinedBy: action === "Decline" ? role : null,
           declinedAt: action === "Decline" ? new Date() : null,
@@ -119,6 +149,12 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const existing = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "RFQ not found" });
+      if (!checkTransition("Rfq", existing.status, "Assigned")) {
+        return res.status(400).json({ error: `Cannot assign RFQ from status ${existing.status}` });
+      }
+
       const { assignedTeamId, assignedUserIds, assignmentNotes, sourcingDeadline, priority } = req.body;
       const rfq = await prisma.rfq.update({
         where: { id: req.params.id },
@@ -148,6 +184,12 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const existing = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "RFQ not found" });
+      if (!checkTransition("Rfq", existing.status, "On Sourcing")) {
+        return res.status(400).json({ error: `Cannot start sourcing from status ${existing.status}` });
+      }
+
       const rfq = await prisma.rfq.update({
         where: { id: req.params.id },
         data: { status: "On Sourcing" }
@@ -168,7 +210,10 @@ const router = express.Router();
     }
     try {
       const rfq = await prisma.rfq.findUnique({ where: { id: req.params.id } });
-      if (!rfq || rfq.status === "Declined") return res.status(400).json({ error: "Cannot create proposal" });
+      if (!rfq) return res.status(404).json({ error: "RFQ not found" });
+      if (!checkTransition("Rfq", rfq.status, "Proposal Preparation")) {
+        return res.status(400).json({ error: `Cannot create proposal from RFQ status ${rfq.status}` });
+      }
 
       await prisma.rfq.update({
         where: { id: req.params.id },
@@ -246,7 +291,11 @@ const router = express.Router();
 
       const requestedStatus = req.body.status;
       if (requestedStatus && requestedStatus !== rfq.status) {
-        if (requestedStatus === "ACCEPTED" || requestedStatus === "APPROVED") {
+        const normalizedNext = String(requestedStatus).toUpperCase();
+        if (normalizedNext === "ACCEPTED" || normalizedNext === "APPROVED" || normalizedNext === "DECLINED") {
+          if (!hasPermission(role, "rfqs", "approve")) {
+            return res.status(403).json({ error: "Access denied: approving or declining an RFQ requires approval authority." });
+          }
           // Check: requester cannot approve own request
           const auditLogs = await prisma.auditLog.findMany({
             where: { entity: "Rfq", entityId: rfq.id },
@@ -259,7 +308,8 @@ const router = express.Router();
             const match = firstLog.details.match(/\[User: (.*?)\]/);
             if (match) creatorRole = match[1];
           }
-          if (creatorRole && creatorRole === role) {
+          const isHighPrivilege = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+          if (creatorRole && creatorRole === role && !isHighPrivilege) {
             return res.status(403).json({ error: "Requester cannot approve their own RFQ request." });
           }
         }

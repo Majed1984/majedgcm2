@@ -7,7 +7,11 @@ const router = express.Router();
 
   router.get("/", async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "admin", "view") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "projects", "view")) {
+    if (
+      !hasPermission(role, "admin", "view") &&
+      !hasPermission(role, "finance", "approve") &&
+      !hasPermission(role, "proposals", "approve")
+    ) {
       return res.status(403).json({ error: "Access denied" });
     }
     const { entity, entityId, search } = req.query;

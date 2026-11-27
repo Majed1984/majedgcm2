@@ -1,13 +1,17 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, recalculateAccountBalances, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
 
 const router = express.Router();
 
   router.get("/pos/:id/pdf", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view") || shouldMask(role, "procurement_costs")) {
+      return res.status(403).json({ error: "Access denied: Role cannot download unmasked Purchase Order PDFs." });
+    }
     try {
       const po = await prisma.purchaseOrder.findUnique({
         where: { id: req.params.id },
@@ -122,9 +126,14 @@ const router = express.Router();
     try {
       const current = await prisma.purchaseOrder.findUnique({ where: { id: req.params.id } });
       if (!current) return res.status(404).json({ error: "Not found" });
-      
-      if (validation.data.status && !checkTransition("PurchaseOrder", current.status, validation.data.status)) {
-        return res.status(400).json({ error: "Invalid status transition" });
+
+      if (validation.data.status && validation.data.status !== current.status) {
+        if (["APPROVED", "REJECTED"].includes(validation.data.status) && !hasPermission(role, "procurement", "approve")) {
+          return res.status(403).json({ error: "Access denied: Approving or rejecting a Purchase Order requires approval authority." });
+        }
+        if (!checkTransition("PurchaseOrder", current.status, validation.data.status)) {
+          return res.status(400).json({ error: "Invalid status transition" });
+        }
       }
 
       const po = await prisma.purchaseOrder.update({
@@ -138,7 +147,7 @@ const router = express.Router();
         `Updated Purchase Order ${po.code} status to ${po.status}`,
         role
       );
-      res.json(po);
+      res.json(maskEntity(po, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       res.status(500).json({ error: "Failed to update Purchase Order" });
@@ -160,74 +169,94 @@ const router = express.Router();
       });
       if (!po) return res.status(404).json({ error: "Purchase Order not found" });
 
-      const year = new Date().getFullYear();
-      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const code = `GRN-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-      
-      const { receivedBy, itemReceipts, items } = req.body;
-      
-      const grn = await prisma.grn.create({
-        data: {
-          code,
-          poId,
-          receivedBy: receivedBy || "Storekeeper",
-          receivedDate: new Date()
-        }
-      });
+      if (!["APPROVED", "ORDERED", "GRN_PENDING"].includes(po.status)) {
+        return res.status(400).json({
+          error: `Cannot record GRN for Purchase Order in status ${po.status}. PO must be APPROVED, ORDERED, or GRN_PENDING.`,
+          code: "INVALID_PO_STATUS_FOR_GRN"
+        });
+      }
 
+      const { receivedBy, itemReceipts, items } = req.body;
+      const receiptList: Array<{ itemId: string; qty: number }> = [];
       if (Array.isArray(items)) {
         for (const it of items) {
           const targetId = it.itemId || it.id;
-          const recQty = parseFloat(it.receivedQuantity || 0);
-          if (targetId && recQty > 0) {
-            const item = po.items.find((pi: any) => pi.id === targetId);
-            if (item) {
-              const newRecQty = item.receivedQuantity + recQty;
-              await prisma.poItem.update({
-                where: { id: targetId },
-                data: { receivedQuantity: newRecQty }
-              });
-            }
+          const recQty = parseFloat(it.receivedQuantity);
+          if (!targetId || isNaN(recQty) || recQty < 0) {
+            return res.status(400).json({ error: "GRN receipt quantities must be non-negative numbers." });
           }
+          if (recQty > 0) receiptList.push({ itemId: targetId, qty: recQty });
         }
       } else if (itemReceipts && typeof itemReceipts === "object") {
         for (const [itemId, qty] of Object.entries(itemReceipts)) {
-          const item = po.items.find((it: any) => it.id === itemId);
-          if (item) {
-            const newRecQty = item.receivedQuantity + parseFloat(qty as string);
-            await prisma.poItem.update({
-              where: { id: itemId },
-              data: { receivedQuantity: newRecQty }
-            });
+          const recQty = parseFloat(qty as string);
+          if (isNaN(recQty) || recQty < 0) {
+            return res.status(400).json({ error: "GRN receipt quantities must be non-negative numbers." });
           }
+          if (recQty > 0) receiptList.push({ itemId, qty: recQty });
         }
       }
 
-      const updatedPo = await prisma.purchaseOrder.findUnique({
-        where: { id: poId },
-        include: { items: true }
-      });
-      
-      let allFullyReceived = true;
-      let zeroReceived = true;
-      if (updatedPo && updatedPo.items) {
-        for (const item of updatedPo.items) {
-          if (item.receivedQuantity < item.quantity) {
-            allFullyReceived = false;
-          }
-          if (item.receivedQuantity > 0) {
-            zeroReceived = false;
-          }
+      for (const rec of receiptList) {
+        const item = po.items.find((pi: any) => pi.id === rec.itemId);
+        if (!item) {
+          return res.status(400).json({ error: `PO item ${rec.itemId} does not belong to Purchase Order ${po.code}.` });
+        }
+        if (item.receivedQuantity + rec.qty > item.quantity + 0.0001) {
+          return res.status(400).json({
+            error: `Over-receipt blocked for "${item.description}": ordered ${item.quantity}, already received ${item.receivedQuantity}, attempted +${rec.qty}.`,
+            code: "GRN_OVER_RECEIPT"
+          });
         }
       }
 
-      let nextStatus = "ORDERED";
-      if (allFullyReceived) nextStatus = "FULLY_RECEIVED";
-      else if (!zeroReceived) nextStatus = "GRN_PENDING";
+      const code = await generateCode("Grn", "procurement");
 
-      await prisma.purchaseOrder.update({
-        where: { id: poId },
-        data: { status: nextStatus }
+      const grn = await prisma.$transaction(async (tx) => {
+        const createdGrn = await tx.grn.create({
+          data: {
+            code,
+            poId,
+            receivedBy: receivedBy || "Storekeeper",
+            receivedDate: new Date()
+          }
+        });
+
+        for (const rec of receiptList) {
+          await tx.poItem.update({
+            where: { id: rec.itemId },
+            data: { receivedQuantity: { increment: rec.qty } }
+          });
+        }
+
+        const updatedPo = await tx.purchaseOrder.findUnique({
+          where: { id: poId },
+          include: { items: true }
+        });
+
+        let allFullyReceived = true;
+        let zeroReceived = true;
+        if (updatedPo && updatedPo.items) {
+          for (const item of updatedPo.items) {
+            if (item.receivedQuantity < item.quantity) {
+              allFullyReceived = false;
+            }
+            if (item.receivedQuantity > 0) {
+              zeroReceived = false;
+            }
+          }
+        }
+
+        let nextStatus = "ORDERED";
+        if (allFullyReceived) nextStatus = "FULLY_RECEIVED";
+        else if (!zeroReceived) nextStatus = "GRN_PENDING";
+
+        await tx.purchaseOrder.update({
+          where: { id: poId },
+          data: { status: nextStatus }
+        });
+
+        return createdGrn;
       });
 
       await logAudit(
@@ -395,7 +424,7 @@ const router = express.Router();
   router.post(["/pos/:id/vendor-invoices/approve", "/pos/:id/approve-vendor-invoice"], async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit")) {
+      if (!hasPermission(role, "procurement", "approve") && !hasPermission(role, "finance", "approve")) {
         return res.status(403).json({ error: "Access denied: Role cannot approve vendor invoices." });
       }
 
@@ -415,6 +444,20 @@ const router = express.Router();
       }
 
       const invoiceNumber = req.body.invoiceNumber || `VINV-${Date.now().toString().slice(-6)}`;
+      const existingJv = await prisma.journalEntry.findFirst({
+        where: {
+          referenceType: "VENDOR_INVOICE",
+          referenceId: po.id,
+          description: { contains: `(Invoice: ${invoiceNumber})` }
+        }
+      });
+      if (existingJv) {
+        return res.status(409).json({
+          error: `Vendor Invoice ${invoiceNumber} has already been approved and posted for PO ${po.code} (${existingJv.code}).`,
+          code: "DUPLICATE_VENDOR_INVOICE"
+        });
+      }
+
       await logAudit(
         "APPROVE",
         "VendorInvoice",
@@ -459,7 +502,7 @@ const router = express.Router();
         const amountToPost = Number(Number(invoiceTotal).toFixed(2));
 
         if (amountToPost > 0) {
-          const jvCode = `JV-VINV-${po.code}-${Date.now().toString().slice(-4)}`;
+          const jvCode = await generateCode("JournalEntry", "finance");
           await prisma.journalEntry.create({
             data: {
               code: jvCode,
@@ -488,6 +531,7 @@ const router = express.Router();
               }
             }
           });
+          await recalculateAccountBalances(prisma);
         }
       }
     } catch (glErr) {
@@ -499,7 +543,7 @@ const router = express.Router();
   router.post("/vendor-invoices/approve", async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit")) {
+      if (!hasPermission(role, "procurement", "approve") && !hasPermission(role, "finance", "approve")) {
         return res.status(403).json({ error: "Access denied: Role cannot approve vendor invoices." });
       }
 
@@ -524,6 +568,20 @@ const router = express.Router();
       }
 
       const invNum = invoiceNumber || `VINV-${Date.now().toString().slice(-6)}`;
+      const existingJv = await prisma.journalEntry.findFirst({
+        where: {
+          referenceType: "VENDOR_INVOICE",
+          referenceId: po.id,
+          description: { contains: `(Invoice: ${invNum})` }
+        }
+      });
+      if (existingJv) {
+        return res.status(409).json({
+          error: `Vendor Invoice ${invNum} has already been approved and posted for PO ${po.code} (${existingJv.code}).`,
+          code: "DUPLICATE_VENDOR_INVOICE"
+        });
+      }
+
       await logAudit(
         "APPROVE",
         "VendorInvoice",

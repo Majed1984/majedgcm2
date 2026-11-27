@@ -8,6 +8,10 @@ const router = express.Router();
 
 
   router.get("/dashboard", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
     try {
       const requirements = await prisma.manpowerRequirement.groupBy({
         by: ['status'],
@@ -56,10 +60,10 @@ const router = express.Router();
           totalActive: linesAggr._sum.active_quantity || 0,
           remainingVacancies: linesAggr._sum.remaining_quantity || 0,
 
-          timesheetsPending: tsStatusCount("UNDER_REVIEW") + tsStatusCount("SUBMITTED"),
+          timesheetsPending: tsStatusCount("PENDING_VERIFICATION") + tsStatusCount("UNDER_REVIEW") + tsStatusCount("SUBMITTED"),
           timesheetsApproved: tsStatusCount("APPROVED"),
           payrollReadyCount,
-          invoiceReadyValue: invoiceReadyAggr._sum.billing_amount || 0,
+          invoiceReadyValue: shouldMask(role, "finance_totals") ? "Restricted" : (invoiceReadyAggr._sum.billing_amount || 0),
           
           mobilizationIssues,
           documentAlerts: 0 // Placeholder
@@ -557,14 +561,12 @@ const router = express.Router();
         data.code = `REQ-${String(count + 1).padStart(4, '0')}`;
       }
       
-      let contractId = data.contract_id;
+      let contractId = data.contract_id || null;
       if (!contractId && data.client_id) {
-        const firstContract = await prisma.contract.findFirst({ where: { clientId: data.client_id } });
+        const firstContract = await prisma.contract.findFirst({
+          where: { clientId: data.client_id, status: { in: ["ACTIVE", "APPROVED"] } }
+        }) || await prisma.contract.findFirst({ where: { clientId: data.client_id } });
         if (firstContract) contractId = firstContract.id;
-      }
-      if (!contractId) {
-        const anyContract = await prisma.contract.findFirst();
-        if (anyContract) contractId = anyContract.id;
       }
 
       const newRequirement = await prisma.manpowerRequirement.create({
@@ -583,8 +585,8 @@ const router = express.Router();
           standard_hours_per_day: data.standard_hours_per_day ? parseFloat(data.standard_hours_per_day) : 8.0,
           standard_days_per_week: data.standard_days_per_week ? parseInt(data.standard_days_per_week) : 6,
           priority: data.priority || "MEDIUM",
-          status: data.status || "DRAFT",
-          requested_by: data.requested_by || "Admin",
+          status: "DRAFT",
+          requested_by: data.requested_by || role || "Admin",
           notes: data.notes
         }
       });
@@ -1786,6 +1788,28 @@ const router = express.Router();
       });
       if (!ts) return res.status(404).json({ error: "Timesheet not found" });
 
+      if (ts.status === "PROCESSED") {
+        return res.status(409).json({
+          error: "Processed timesheets are locked and cannot be modified or re-approved.",
+          code: "TIMESHEET_ALREADY_PROCESSED"
+        });
+      }
+
+      const lockedOutputs = await Promise.all([
+        prisma.payrollReadyRecord.count({
+          where: { group_timesheet_id: ts.id, status: { in: ["PROCESSED", "PAID"] } }
+        }),
+        prisma.invoiceReadyRecord.count({
+          where: { group_timesheet_id: ts.id, status: { in: ["INVOICED", "PROCESSED"] } }
+        })
+      ]);
+      if (lockedOutputs[0] > 0 || lockedOutputs[1] > 0) {
+        return res.status(409).json({
+          error: "Timesheet already has invoiced or payroll-processed downstream records and cannot be re-approved.",
+          code: "DOWNSTREAM_OUTPUTS_LOCKED"
+        });
+      }
+
       const allowedApprovers = ["Admin", "System Admin", "MD / Executive Director", "HR / Payroll", "Manpower Manager", "Manager"];
       if (status === "APPROVED" && !allowedApprovers.includes(role)) {
         return res.status(403).json({ error: "Access denied: Only authorized roles can approve timesheets" });
@@ -1846,13 +1870,13 @@ const router = express.Router();
           const rateOvertime = Number(workerObj.overtime_rate || 0);
           const payAmount = (workerTs.approved_regular_hours * rateRegular) + (workerTs.approved_overtime_hours * rateOvertime);
 
-          // Delete existing payroll ready and invoice ready records if they somehow exist to prevent duplicates
+          // Delete only PENDING payroll ready records to prevent duplicates without touching processed records
           await prisma.payrollReadyRecord.deleteMany({
-            where: { group_timesheet_worker_id: workerTs.id }
+            where: { group_timesheet_worker_id: workerTs.id, status: "PENDING" }
           });
 
           // 1. Payroll Ready
-          const prCode = `PR-${String(await prisma.payrollReadyRecord.count() + 1).padStart(4, '0')}`;
+          const prCode = await generateCode("PayrollReadyRecord", "payroll");
           await prisma.payrollReadyRecord.create({
             data: {
               code: prCode,
@@ -1882,15 +1906,16 @@ const router = express.Router();
           const clientRateOvertime = Number(dgw?.client_overtime_rate || 0);
           const billingAmount = (workerTs.approved_regular_hours * clientRateRegular) + (workerTs.approved_overtime_hours * clientRateOvertime);
 
-          // Delete existing invoice ready records for this worker in this timesheet to prevent duplicates
+          // Delete only PENDING invoice ready records for this worker in this timesheet
           await prisma.invoiceReadyRecord.deleteMany({
             where: {
               group_timesheet_id: ts.id,
-              worker_id: workerTs.worker_id
+              worker_id: workerTs.worker_id,
+              status: "PENDING"
             }
           });
 
-          const invCode = `INV-RDY-${String(await prisma.invoiceReadyRecord.count() + 1).padStart(4, '0')}`;
+          const invCode = await generateCode("InvoiceReadyRecord", "finance");
           await prisma.invoiceReadyRecord.create({
             data: {
               code: invCode,
@@ -2277,6 +2302,10 @@ const router = express.Router();
 
 
   router.post("/requirements/:id/mobilization/bulk", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
     try {
       const { id } = req.params;
       const { action, selectedIds } = req.body; 
@@ -2286,9 +2315,18 @@ const router = express.Router();
       let whereClause: any = { worker_assignment: { manpower_requirement_id: id } };
       if (selectedIds && selectedIds.length > 0) {
         whereClause.id = { in: selectedIds };
-      } else if (action === "MOBILIZE_ELIGIBLE") {
+      }
+      if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
+        // Only target non-deployed records to prevent double-incrementing line counts
         whereClause.status = { not: "DEPLOYED" };
       }
+
+      const preTargets = (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE")
+        ? await prisma.mobilizationRecord.findMany({
+            where: whereClause,
+            include: { worker_assignment: true }
+          })
+        : [];
 
       let dataToUpdate: any = {};
       if (action === "MARK_GATE_PASS") dataToUpdate.gate_pass_status = "COMPLETED";
@@ -2307,13 +2345,9 @@ const router = express.Router();
         data: dataToUpdate
       });
 
-      // If mobilized, update worker assignments and requirement counts
+      // If mobilized, update worker assignments and requirement counts only for newly deployed records
       if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
-         const updatedMobs = await prisma.mobilizationRecord.findMany({
-           where: whereClause,
-           include: { worker_assignment: true }
-         });
-         for (const mob of updatedMobs) {
+         for (const mob of preTargets) {
            if (mob.worker_assignment) {
              await prisma.workerAssignment.update({
                where: { id: mob.worker_assignment.id },
@@ -2360,6 +2394,10 @@ const router = express.Router();
 
 
   router.post("/requirements/:id/timesheets", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "create")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
     try {
       const { id } = req.params;
       const { period_start, period_end, start_date, end_date, notes, workers_attendance, deployment_group_id } = req.body;
@@ -2416,6 +2454,11 @@ const router = express.Router();
       sDate.setHours(0, 0, 0, 0);
       eDate.setHours(23, 59, 59, 999);
 
+      const existingDgWorkers = await prisma.deploymentGroupWorker.findMany({
+        where: { deployment_group_id: dg.id }
+      });
+      const dgwByWorkerId = new Map(existingDgWorkers.map((w: any) => [w.worker_id, w]));
+
       let total_regular_hours = 0;
       let total_overtime_hours = 0;
 
@@ -2423,12 +2466,14 @@ const router = express.Router();
         const explicit = workers_attendance?.find((w: any) => w.worker_id === asg.worker_id);
         const regular_hours = explicit ? Number(explicit.regular_hours || 0) : 8 * 22;
         const overtime_hours = explicit ? Number(explicit.overtime_hours || 0) : 0;
+        const matchedDgw = dgwByWorkerId.get(asg.worker_id);
         
         total_regular_hours += regular_hours;
         total_overtime_hours += overtime_hours;
 
         return {
           worker_id: asg.worker_id,
+          deployment_group_worker_id: matchedDgw?.id || null,
           regular_hours,
           overtime_hours,
           holiday_hours: explicit ? Number(explicit.holiday_hours || 0) : 0,
@@ -2547,6 +2592,10 @@ const router = express.Router();
 
   // SINGLE-PAGE REGISTRATION WORKFLOW
   router.post("/requirements/:id/workers/register", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "create")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
     try {
       const { id } = req.params;
       let workersToRegister = req.body.workers || [req.body]; // support bulk or single
@@ -3137,6 +3186,10 @@ const router = express.Router();
           completed_by: role || "Admin"
         }
       });
+      const groupAssignments = await prisma.workerAssignment.findMany({
+        where: { deployment_group_id: dgId },
+        select: { worker_id: true }
+      });
       await prisma.workerAssignment.updateMany({
         where: { deployment_group_id: dgId },
         data: { status: "COMPLETED", end_date: new Date() }
@@ -3145,6 +3198,18 @@ const router = express.Router();
         where: { deployment_group_id: dgId },
         data: { status: "RELEASED", released_at: new Date() }
       });
+      const workerIds = Array.from(new Set(groupAssignments.map(a => a.worker_id)));
+      for (const workerId of workerIds) {
+        const otherActive = await prisma.workerAssignment.count({
+          where: { worker_id: workerId, status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } }
+        });
+        if (otherActive === 0) {
+          await prisma.worker.update({
+            where: { id: workerId },
+            data: { status: "AVAILABLE" }
+          }).catch(() => {});
+        }
+      }
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

@@ -109,7 +109,7 @@ Generate your response in standard JSON format matching this schema:
       }
 
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "reports", "view")) {
+      if (!hasPermission(role, "ai", "view")) {
         return res.status(403).json({ error: "Access denied" });
       }
       

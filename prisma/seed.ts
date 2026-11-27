@@ -66,6 +66,7 @@ async function main() {
     prisma.payrollReadyRecord.deleteMany(),
     prisma.invoiceReadyRecord.deleteMany(),
     prisma.worker.deleteMany(),
+    prisma.equipmentMaintenance.deleteMany(),
     prisma.equipmentUsage.deleteMany(),
     prisma.equipmentAssignment.deleteMany(),
     prisma.equipment.deleteMany(),
@@ -77,6 +78,12 @@ async function main() {
     prisma.payment.deleteMany(),
     prisma.financeInvoice.deleteMany(),
     prisma.invoiceRequest.deleteMany(),
+    prisma.projectAudit.deleteMany(),
+    prisma.projectDocument.deleteMany(),
+    prisma.projectAmendment.deleteMany(),
+    prisma.projectCost.deleteMany(),
+    prisma.projectScope.deleteMany(),
+    prisma.stageCostLineItem.deleteMany(),
     prisma.stage.deleteMany(),
     prisma.milestone.deleteMany(),
     prisma.contractScopeRoute.deleteMany(),
@@ -389,11 +396,72 @@ async function main() {
       data: {
         code: `PRJ-2026-${String(1000 + i).padStart(6, '0')}`,
         contractId: contract.id,
+        clientId: contract.clientId,
         title: `${contract.title.replace("Master Framework Contract - ", "")} Execution Phase`,
+        projectManager: "Eng. Khalid Al-Ghamdi",
+        site: ["Yanbu Industrial City", "Jubail Complex Sector 4", "Ras Tanura Terminal", "Riyadh Logistics Hub"][i % 4],
+        location: ["Western Province, KSA", "Eastern Province, KSA", "Eastern Province, KSA", "Central Region, KSA"][i % 4],
+        priority: i % 3 === 0 ? "HIGH" : "NORMAL",
+        startDate: "2026-01-15",
+        targetEndDate: "2026-12-31",
+        contractValue: contractValue,
+        estimatedCost: Number((contractValue * 0.75).toFixed(2)),
+        actualCost: Number((contractValue * 0.42).toFixed(2)),
+        progress: 58,
         status: "ACTIVE"
       }
     });
     projects.push(project);
+
+    // Project Scope, Amendment, Document & Audit entries
+    await prisma.projectScope.create({
+      data: {
+        projectId: project.id,
+        title: `Core Engineering & Site Delivery Package - ${project.code}`,
+        description: "Civil, mechanical, manpower supply, and QA/QC commissioning deliverables.",
+        quantity: 1,
+        unit: "LUMPSUM",
+        contractValue: contractValue,
+        notes: "Baseline scope derived from executed master framework contract."
+      }
+    });
+
+    if (i < 25) {
+      await prisma.projectAmendment.create({
+        data: {
+          code: `PAMD-2026-${String(1000 + i).padStart(6, '0')}`,
+          projectId: project.id,
+          type: i % 2 === 0 ? "Scope Change" : "Value Increase",
+          description: "Additional industrial scaffolding and certified inspection hours requested by site QA.",
+          valueChange: randInt(25000, 120000),
+          status: i % 3 === 0 ? "APPROVED" : "PENDING",
+          approvedBy: i % 3 === 0 ? "Tariq Al-Mansoor" : null,
+          effectiveDate: "2026-06-01",
+          reason: "Client site expansion variation order"
+        }
+      });
+    }
+
+    await prisma.projectDocument.create({
+      data: {
+        code: `PDOC-2026-${String(1000 + i).padStart(6, '0')}`,
+        projectId: project.id,
+        category: i % 2 === 0 ? "DRAWING" : "HSE_PLAN",
+        title: i % 2 === 0 ? `IFC Structural Drawings - ${project.code}` : `Approved Site HSE Execution Plan - ${project.code}`,
+        fileUrl: `https://gcm-cloud-storage.internal/projects/${project.code}/doc-${i + 1}.pdf`,
+        notes: "Reviewed by Document Controller"
+      }
+    });
+
+    await prisma.projectAudit.create({
+      data: {
+        code: `PAUD-2026-${String(1000 + i).padStart(6, '0')}`,
+        projectId: project.id,
+        action: "Project Initialized",
+        description: `Project ${project.code} mobilized under Contract ${contract.code} with baseline value SR ${contractValue.toLocaleString()}.`,
+        performedBy: "Eng. Khalid Al-Ghamdi"
+      }
+    });
 
     // Milestones & Stages (3 milestones per project = 195 milestones; 2 stages per milestone = 390 stages)
     for (let m = 0; m < 3; m++) {
@@ -413,7 +481,7 @@ async function main() {
       });
 
       for (let s = 0; s < 2; s++) {
-        await prisma.stage.create({
+        const stage = await prisma.stage.create({
           data: {
             code: `STG-2026-${String(1000 + i)}-${m + 1}-${s + 1}`,
             milestoneId: milestone.id,
@@ -432,6 +500,34 @@ async function main() {
             actEquipment: 29000
           }
         });
+
+        // Seed StageCostLineItems & ProjectCost entries on primary milestones
+        if (m === 0 && s === 0) {
+          await prisma.stageCostLineItem.createMany({
+            data: [
+              { stageId: stage.id, category: "MATERIALS", isActual: false, itemName: "Structural Rebar & Fasteners", unit: "TON", quantity: 18, unitPrice: 2800 },
+              { stageId: stage.id, category: "MANPOWER", isActual: true, itemName: "Certified Site Welding & Rigging Crew", unit: "HRS", quantity: 1200, unitPrice: 63.33 },
+              { stageId: stage.id, category: "EQUIPMENT", isActual: true, itemName: "Mobile Crane & Generator Deployment", unit: "DAYS", quantity: 10, unitPrice: 2900 }
+            ]
+          });
+
+          await prisma.projectCost.create({
+            data: {
+              code: `PCOST-2026-${String(1000 + i).padStart(6, '0')}`,
+              projectId: project.id,
+              stageId: stage.id,
+              category: "Manpower & Materials",
+              description: `Stage 1 baseline execution cost ledger for ${project.code}`,
+              quantity: 1,
+              unit: "LOT",
+              unitCost: 153000,
+              estimatedCost: 160000,
+              actualCost: 153000,
+              supplier: "GCM Internal Operations",
+              sourceModule: "PROJECTS"
+            }
+          });
+        }
       }
     }
   }
@@ -937,6 +1033,35 @@ async function main() {
         operatorName: faker.person.fullName()
       }
     });
+
+    // Equipment Maintenance Work Orders (preventative, oil service, breakdown, inspection)
+    if (i < 18) {
+      const mStatuses = ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS", "COMPLETED"];
+      const mTypes = ["PREVENTATIVE", "OIL_SERVICE", "HYDRAULIC", "INSPECTION_SAFETY", "BREAKDOWN"];
+      const mStatus = mStatuses[i % mStatuses.length];
+      const partsCost = randInt(800, 6500);
+      const laborCost = randInt(400, 2500);
+      await prisma.equipmentMaintenance.create({
+        data: {
+          code: `MNT-2026-${String(1000 + i).padStart(6, '0')}`,
+          equipmentId: eq.id,
+          serviceType: mTypes[i % mTypes.length],
+          priority: i % 4 === 0 ? "HIGH" : "MEDIUM",
+          status: mStatus,
+          title: `${mTypes[i % mTypes.length].replace("_", " ")} Service — ${eq.name}`,
+          description: "Scheduled 500-hour inspection, filter replacement, and hydraulic pressure verification.",
+          scheduledDate: faker.date.recent({ days: 15 }),
+          completedDate: mStatus === "COMPLETED" ? new Date() : null,
+          meterHours: randInt(1200, 6800),
+          technicianName: "Eng. Salman Al-Otaibi",
+          workshopVendor: "GCM Heavy Equipment Workshop - Yanbu",
+          partsCost,
+          laborCost,
+          totalCost: partsCost + laborCost,
+          sparePartsUsed: "Hydraulic Filter Kit, 15W-40 Engine Oil, Seals"
+        }
+      });
+    }
   }
 
   // 10. SEED MATERIALS (100+ CATALOG), INVENTORY MOVEMENTS, PURCHASE ORDERS (35+), PO ITEMS & GRNS

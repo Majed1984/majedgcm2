@@ -4,6 +4,7 @@ import "express-async-errors";
 import express from "express";
 import path from "path";
 import fs from "fs";
+import { execFileSync } from "child_process";
 import { createServer as createViteServer } from "vite";
 import rateLimit from "express-rate-limit";
 import { prisma, notificationsRouter, authenticateToken } from "./server/utils";
@@ -34,7 +35,68 @@ import materialsRouter from "./server/routes/materials";
 import transactionsRouter from "./server/routes/transactions";
 import cronRouter from "./server/routes/cron";
 
+async function ensureDatabaseBootstrapped() {
+  if (process.env.VITEST || process.env.AUTO_SEED === "false") return;
+  try {
+    let clientCount = 0;
+    let accountCount = 0;
+    let projectCostCount = 0;
+    let maintenanceCount = 0;
+
+    try {
+      [clientCount, accountCount, projectCostCount, maintenanceCount] = await Promise.all([
+        prisma.client.count(),
+        prisma.account.count(),
+        prisma.projectCost.count(),
+        prisma.equipmentMaintenance.count(),
+      ]);
+    } catch (dbErr: any) {
+      if (dbErr?.code === "P2021" || dbErr?.message?.includes("does not exist")) {
+        console.log("[DB BOOTSTRAP] Database tables missing. Pushing Prisma schema...");
+        const prismaBin = path.join(process.cwd(), "node_modules", ".bin", "prisma");
+        if (fs.existsSync(prismaBin)) {
+          execFileSync(prismaBin, ["db", "push", "--skip-generate"], { stdio: "inherit" });
+        } else {
+          execFileSync("npx", ["prisma", "db", "push", "--skip-generate"], { stdio: "inherit" });
+        }
+        [clientCount, accountCount, projectCostCount, maintenanceCount] = await Promise.all([
+          prisma.client.count(),
+          prisma.account.count(),
+          prisma.projectCost.count(),
+          prisma.equipmentMaintenance.count(),
+        ]);
+      } else {
+        throw dbErr;
+      }
+    }
+
+    const isFreshEmptyDb = clientCount === 0 && accountCount === 0;
+    const isPartialLegacySeed =
+      process.env.NODE_ENV !== "production" &&
+      clientCount > 0 &&
+      projectCostCount === 0 &&
+      maintenanceCount === 0;
+
+    if (isFreshEmptyDb || isPartialLegacySeed || process.env.FORCE_RESEED === "true") {
+      console.log("[DB BOOTSTRAP] Empty or unseeded database detected. Seeding all 60 ERP models...");
+      const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+      const seedScript = path.join(process.cwd(), "prisma", "seed.ts");
+      if (fs.existsSync(seedScript)) {
+        if (fs.existsSync(tsxBin)) {
+          execFileSync(tsxBin, [seedScript], { stdio: "inherit" });
+        } else {
+          execFileSync("npx", ["tsx", seedScript], { stdio: "inherit" });
+        }
+        console.log("[DB BOOTSTRAP] Full ERP seed completed.");
+      }
+    }
+  } catch (err) {
+    console.warn("[DB BOOTSTRAP] Auto-seed check skipped or failed:", err);
+  }
+}
+
 async function startServer() {
+  await ensureDatabaseBootstrapped();
   const app = express();
   app.set("trust proxy", 1);
   const PORT = process.env.PORT || 3000;
