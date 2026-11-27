@@ -52,6 +52,7 @@ model Client {
   salesOrders          SalesOrder[]
   deliveryNotes        DeliveryNote[]
   priceOverrides       ClientPriceOverride[]
+  posSales             PosSale[]
 }
 
 model Contact {
@@ -342,6 +343,8 @@ model FinanceInvoice {
   adjustmentNotes FinanceInvoice[]     @relation("InvoiceAdjustments")
   payments        Payment[]
   lines           FinanceInvoiceLine[]
+  posSales        PosSale[]            @relation("PosSaleInvoice")
+  posRefundSales  PosSale[]            @relation("PosRefundCreditNote")
 }
 
 model FinanceInvoiceLine {
@@ -698,6 +701,7 @@ model Material {
   cycleCountItems      CycleCountItem[]
   priceListItems       PriceListItem[]
   clientOverrides      ClientPriceOverride[]
+  posSaleItems         PosSaleItem[]
 }
 
 model MaterialMovement {
@@ -1550,6 +1554,8 @@ model Warehouse {
   cycleCounts      CycleCount[]
   salesOrders      SalesOrder[]
   deliveryNotes    DeliveryNote[]
+  posSessions      PosSession[]
+  posSales         PosSale[]
 }
 
 model WarehouseStock {
@@ -1769,5 +1775,105 @@ model DeliveryNoteItem {
   deliveryNote   DeliveryNote    @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
   salesOrderItem SalesOrderItem? @relation(fields: [salesOrderItemId], references: [id])
   material       Material?       @relation(fields: [materialId], references: [id])
+}
+
+// ============================================================================
+// WAVE 3: POINT OF SALE (POS), CASHIER SESSIONS & ZATCA B2C REPORTING QUEUE
+// ============================================================================
+
+model PosSession {
+  id                  String    @id @default(uuid())
+  code                String    @unique
+  warehouseId         String
+  cashierUserId       String?
+  cashierName         String
+  openedAt            DateTime  @default(now())
+  closedAt            DateTime?
+  openingCash         Float     @default(0)
+  expectedCash        Float     @default(0)
+  countedCash         Float?
+  cashVariance        Float     @default(0)
+  totalCashSales      Float     @default(0)
+  totalCardSales      Float     @default(0)
+  totalTransferSales  Float     @default(0)
+  totalRefunds        Float     @default(0)
+  status              String    @default("OPEN") // OPEN, CLOSED
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+  sales     PosSale[]
+}
+
+model PosSale {
+  id                  String    @id @default(uuid())
+  code                String    @unique
+  sessionId           String
+  warehouseId         String
+  clientId            String?
+  customerName        String    @default("Walk-In Customer")
+  customerPhone       String?
+  cashierName         String
+  subtotal            Float
+  discountTotal       Float     @default(0)
+  vatTotal            Float     @default(0)
+  grossTotal          Float
+  totalPaid           Float
+  changeDue           Float     @default(0)
+  totalCogs           Float     @default(0)
+  status              String    @default("COMPLETED") // COMPLETED, REFUNDED, PARTIALLY_REFUNDED, VOIDED
+  refundReason        String?
+  refundedAmount      Float     @default(0)
+  invoiceId           String?
+  refundCreditNoteId  String?
+  journalEntryId      String?
+  cogsJournalEntryId  String?
+  zatcaReportingState String    @default("PENDING") // PENDING, REPORTED, QUEUED_RETRY, REJECTED
+  zatcaRetryCount     Int       @default(0)
+  zatcaReportedAt     DateTime?
+  zatcaLastError      String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  session          PosSession      @relation(fields: [sessionId], references: [id])
+  warehouse        Warehouse       @relation(fields: [warehouseId], references: [id])
+  client           Client?         @relation(fields: [clientId], references: [id])
+  invoice          FinanceInvoice? @relation("PosSaleInvoice", fields: [invoiceId], references: [id])
+  refundCreditNote FinanceInvoice? @relation("PosRefundCreditNote", fields: [refundCreditNoteId], references: [id])
+  items            PosSaleItem[]
+  payments         PosPayment[]
+}
+
+model PosSaleItem {
+  id              String  @id @default(uuid())
+  posSaleId       String
+  materialId      String?
+  description     String
+  quantity        Float
+  refundedQty     Float   @default(0)
+  unitPrice       Float
+  unitCost        Float   @default(0)
+  discountPct     Float   @default(0)
+  discountAmount  Float   @default(0)
+  taxCategoryCode String  @default("S")
+  vatRate         Float   @default(0.15)
+  lineTotal       Float
+  vatAmount       Float
+  grossAmount     Float
+
+  posSale  PosSale   @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+  material Material? @relation(fields: [materialId], references: [id])
+}
+
+model PosPayment {
+  id            String   @id @default(uuid())
+  posSaleId     String
+  paymentMethod String // CASH, CARD, MADA, BANK_TRANSFER, APPLE_PAY
+  amount        Float
+  reference     String?
+  createdAt     DateTime @default(now())
+
+  posSale PosSale @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
 }
 

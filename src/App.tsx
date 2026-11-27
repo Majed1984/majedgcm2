@@ -8,7 +8,7 @@ import {
   History, DollarSign, Clock, Bot, Send, Loader2, ArrowRight,
   Truck, ShoppingBag, ShieldCheck, Search, Bell, Settings, Package, FileCode, FolderOpen,
   AlertTriangle, CheckCircle2, XCircle, AlertCircle, TrendingUp, BarChart3, Check, FileSpreadsheet, Menu, X,
-  Building2, UserCog, Banknote, Receipt, Globe, LogOut, ChevronRight
+  Building2, UserCog, Banknote, Receipt, Globe, LogOut, ChevronRight, CreditCard
 } from "lucide-react";
 import clsx from "clsx";
 import axios from "axios";
@@ -59,6 +59,7 @@ const PayrollModule = React.lazy(() => import("./components/PayrollModule"));
 const MaterialsModule = React.lazy(() => import("./components/MaterialsModule"));
 const SalesOrdersModule = React.lazy(() => import("./components/SalesOrdersModule"));
 const InventoryHubModule = React.lazy(() => import("./components/InventoryHubModule"));
+const PosModule = React.lazy(() => import("./components/PosModule"));
 const DocumentsModule = React.lazy(() => import("./components/DocumentsModule"));
 const ReportsModule = React.lazy(() => import("./components/ReportsModule"));
 const AdminModule = React.lazy(() => import("./components/AdminModule"));
@@ -148,6 +149,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.contracts", "Contracts & Scope"), path: "/contracts", icon: Briefcase, module: "contracts" },
         { name: t("nav.transactions", "Enterprise Quotes"), path: "/transactions", icon: Receipt, module: "transactions" },
         { name: t("nav.sales_orders", "Sales Orders & Delivery"), path: "/sales", icon: ShoppingBag, module: "rfqs" },
+        { name: t("nav.pos", "Point of Sale (POS)"), path: "/pos", icon: CreditCard, module: "finance" },
       ]
     },
     {
@@ -761,9 +763,10 @@ export default function App() {
             <Route path="transactions/new" element={<ProtectedRoute module="transactions" action="create" role={role}><TransactionNew /></ProtectedRoute>} />
             <Route path="transactions/:id" element={<ProtectedRoute module="transactions" role={role}><TransactionDetail /></ProtectedRoute>} />
 
-            {/* Wave 2: Sales Orders, Delivery Notes & Multi-Warehouse Inventory */}
+            {/* Wave 2 & 3: Sales Orders, Inventory Hub & Point of Sale (POS) */}
             <Route path="sales" element={<ProtectedRoute module="rfqs" role={role}><SalesOrdersModule /></ProtectedRoute>} />
             <Route path="inventory" element={<ProtectedRoute module="materials" role={role}><InventoryHubModule /></ProtectedRoute>} />
+            <Route path="pos" element={<ProtectedRoute module="finance" role={role}><PosModule /></ProtectedRoute>} />
             
             {/* Contracts Module */}
             <Route path="contracts" element={<ProtectedRoute module="contracts" role={role}><ContractsList /></ProtectedRoute>} />

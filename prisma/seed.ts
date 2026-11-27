@@ -98,6 +98,10 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.posPayment.deleteMany(),
+    prisma.posSaleItem.deleteMany(),
+    prisma.posSale.deleteMany(),
+    prisma.posSession.deleteMany(),
     prisma.deliveryNoteItem.deleteMany(),
     prisma.salesOrderItem.deleteMany(),
     prisma.financeInvoiceLine.deleteMany(),
@@ -1888,6 +1892,86 @@ async function main() {
         });
       }
     }
+  }
+
+  // [15/15] Seed Wave 3: Point of Sale (POS) Cashier Shift & Retail B2C Sales
+  console.log("\n[15/15] Seeding Wave 3 POS Cashier Session & Retail B2C Sales...");
+  if (seededMaterials.length >= 2) {
+    const walkIn = await prisma.client.create({
+      data: {
+        code: "CLI-WALKIN-B2C",
+        name: "Walk-In Retail Customer (B2C)",
+        type: "Individual",
+        city: "Yanbu",
+        country: "SA",
+        status: "ACTIVE",
+      },
+    });
+    const posShift = await prisma.posSession.create({
+      data: {
+        code: "POS-SHFT-2026-0001",
+        warehouseId: whMain.id,
+        cashierName: "System Administrator",
+        openingCash: 1000,
+        expectedCash: 1345,
+        totalCashSales: 345,
+        totalCardSales: 460,
+        totalTransferSales: 0,
+        totalRefunds: 0,
+        status: "OPEN",
+        notes: "Active Main Counter POS Shift",
+      },
+    });
+    const matA = seededMaterials[0];
+    const unitA = Number((matA.unitCost * 1.3).toFixed(2));
+    const netA = Number((unitA * 2).toFixed(2));
+    const vatA = Number((netA * 0.15).toFixed(2));
+    const grossA = Number((netA + vatA).toFixed(2));
+
+    await prisma.posSale.create({
+      data: {
+        code: "POS-SALE-2026-0001",
+        sessionId: posShift.id,
+        warehouseId: whMain.id,
+        clientId: walkIn.id,
+        customerName: "Walk-In Retail Customer",
+        cashierName: "System Administrator",
+        subtotal: netA,
+        discountTotal: 0,
+        vatTotal: vatA,
+        grossTotal: grossA,
+        totalPaid: grossA,
+        changeDue: 0,
+        totalCogs: Number((matA.unitCost * 2).toFixed(2)),
+        status: "COMPLETED",
+        zatcaReportingState: "REPORTED",
+        zatcaReportedAt: new Date(),
+        items: {
+          create: [
+            {
+              materialId: matA.id,
+              description: matA.name,
+              quantity: 2,
+              unitPrice: unitA,
+              unitCost: matA.unitCost,
+              discountPct: 0,
+              discountAmount: 0,
+              taxCategoryCode: "S",
+              vatRate: 0.15,
+              lineTotal: netA,
+              vatAmount: vatA,
+              grossAmount: grossA,
+            },
+          ],
+        },
+        payments: {
+          create: [
+            { paymentMethod: "CASH", amount: Number((grossA / 2).toFixed(2)) },
+            { paymentMethod: "MADA", amount: Number((grossA - Number((grossA / 2).toFixed(2))).toFixed(2)), reference: "MADA-88412" },
+          ],
+        },
+      },
+    });
   }
 
   console.log("\n================================================================");
