@@ -20,9 +20,9 @@ const router = express.Router();
 Create a structured project breakdown of 3 to 5 realistic milestone phases with stages for the following project:
 
 Project Title: ${projectTitle}
-Contract Value: $${projectValue}
+Contract Value: SAR ${projectValue}
 
-Important: The sum of estimatedValue across all milestones must exactly equal the total contract value ($${projectValue}).
+Important: The sum of estimatedValue across all milestones must exactly equal the total contract value (SAR ${projectValue}).
 Each milestone can have 1 to 3 sub-stages. The sum of estimatedValue of stages inside a milestone must equal that milestone's estimatedValue.
 
 Generate your response in standard JSON format matching this schema:
@@ -94,7 +94,7 @@ Generate your response in standard JSON format matching this schema:
       if (e?.status === 429) { res.status(429).json({ error: "AI Quota Exceeded. Please try again later or check your API key." }); } else if (e?.status === 503 || String(e).includes("Timeout") || String(e).includes("fetch failed") || e?.code === "UND_ERR_HEADERS_TIMEOUT") {
         res.status(503).json({ error: "AI model is currently experiencing high demand. Please try again later." });
       } else {
-        res.status(500).json({ error: "Failed to generate milestones with AI", details: String(e), stack: e?.stack });
+        res.status(500).json({ error: "Failed to generate milestones with AI" });
       }
     }
   });
@@ -194,12 +194,13 @@ CRITICAL SECURITY DIRECTIVES:
 
       const systemInstruction = await buildSanitizedAdvisorContext(role);
 
+      const safeHistory = Array.isArray(history) ? history : [];
       const formattedContents = [
-        ...((history || []).map((h: any) => ({
-          role: h.role === "user" ? "user" : "model",
-          parts: [{ text: h.text }]
+        ...(safeHistory.map((h: any) => ({
+          role: h?.role === "user" ? "user" : "model",
+          parts: [{ text: String(h?.text || "") }]
         }))),
-        { role: "user", parts: [{ text: message }] }
+        { role: "user", parts: [{ text: String(message || "") }] }
       ];
 
       const response = await ai.models.generateContent({

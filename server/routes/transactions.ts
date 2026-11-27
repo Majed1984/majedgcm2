@@ -153,10 +153,13 @@ export async function updateTransactionFinancialSummary(transactionId: string) {
 
   if (transaction.proposalId) {
     try {
-      await prisma.proposal.update({
-        where: { id: transaction.proposalId },
-        data: { value: totalRevenueExVat }
-      });
+      const linkedProp = await prisma.proposal.findUnique({ where: { id: transaction.proposalId } });
+      if (linkedProp && ["DRAFT", "COSTING", "REVISION", "REVISION_STAGE"].includes(linkedProp.status)) {
+        await prisma.proposal.update({
+          where: { id: transaction.proposalId },
+          data: { value: totalRevenueExVat }
+        });
+      }
     } catch (e) {
       console.warn(`Failed to sync proposal value for ${transaction.proposalId}`, e);
     }
@@ -618,10 +621,15 @@ router.delete("/:id/line-items/:lineItemId", async (req, res) => {
   try {
     const txHeader = await prisma.transactionHeader.findUnique({ where: { id: req.params.id } });
     if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
-    if (txHeader.status === "Approved" || txHeader.status === "Converted") {
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
       return res.status(400).json({
         error: `Quotation is locked in ${txHeader.status} status. Create a new revision to delete BoQ line items.`
       });
+    }
+
+    const lineItem = await prisma.transactionLineItem.findUnique({ where: { id: req.params.lineItemId } });
+    if (!lineItem || lineItem.transactionId !== req.params.id) {
+      return res.status(404).json({ error: "Line item not found on this quotation." });
     }
 
     await prisma.transactionLineItem.delete({
@@ -801,6 +809,15 @@ router.delete("/:id/responsibilities/:respId", async (req, res) => {
   }
 
   try {
+    const txHeader = await prisma.transactionHeader.findUnique({ where: { id: req.params.id } });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
+      return res.status(400).json({ error: `Quotation is locked in ${txHeader.status} status.` });
+    }
+    const existingResp = await prisma.transactionClientResponsibility.findUnique({ where: { id: req.params.respId } });
+    if (!existingResp || existingResp.transactionId !== req.params.id) {
+      return res.status(404).json({ error: "Client responsibility not found on this quotation." });
+    }
     await prisma.transactionClientResponsibility.delete({
       where: { id: req.params.respId }
     });
@@ -830,6 +847,11 @@ router.post("/:id/parties", async (req, res) => {
   }
 
   try {
+    const txHeader = await prisma.transactionHeader.findUnique({ where: { id: req.params.id } });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
+      return res.status(400).json({ error: `Quotation is locked in ${txHeader.status} status.` });
+    }
     const party = await prisma.transactionParty.create({
       data: {
         transactionId: req.params.id,
@@ -866,6 +888,15 @@ router.delete("/:id/parties/:partyId", async (req, res) => {
   }
 
   try {
+    const txHeader = await prisma.transactionHeader.findUnique({ where: { id: req.params.id } });
+    if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
+      return res.status(400).json({ error: `Quotation is locked in ${txHeader.status} status.` });
+    }
+    const existingParty = await prisma.transactionParty.findUnique({ where: { id: req.params.partyId } });
+    if (!existingParty || existingParty.transactionId !== req.params.id) {
+      return res.status(404).json({ error: "Party not found on this quotation." });
+    }
     await prisma.transactionParty.delete({
       where: { id: req.params.partyId }
     });
@@ -901,6 +932,11 @@ router.post("/:id/workflow", async (req, res) => {
     if (normalizedAction === "SUBMIT") {
       if (!hasPermission(role, "transactions", "edit")) {
         return res.status(403).json({ error: "Access denied" });
+      }
+      if (!["Draft", "Revision", "Rejected"].includes(txHeader.status)) {
+        return res.status(400).json({
+          error: `Cannot submit quotation from '${txHeader.status}' status.`
+        });
       }
       if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
         return res.status(400).json({
@@ -949,6 +985,16 @@ router.post("/:id/workflow", async (req, res) => {
     } else if (normalizedAction === "APPROVE") {
       if (!hasPermission(role, "transactions", "approve")) {
         return res.status(403).json({ error: "Access denied: approval authority required" });
+      }
+      if (txHeader.status !== "Pending Approval") {
+        return res.status(400).json({
+          error: `Quotation must be in 'Pending Approval' status before approval (current status: '${txHeader.status}').`
+        });
+      }
+      if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
+        return res.status(400).json({
+          error: "Cannot approve quotation with zero BoQ line items."
+        });
       }
 
       const isExecutiveOverride =
@@ -1089,11 +1135,8 @@ router.post("/:id/workflow", async (req, res) => {
 router.post("/:id/convert-to-proposal", async (req, res) => {
   const user = (req as any).user;
   const role = user?.role as string;
-  if (
-    !hasPermission(role, "transactions", "edit") &&
-    !hasPermission(role, "proposals", "create")
-  ) {
-    return res.status(403).json({ error: "Access denied" });
+  if (!hasPermission(role, "proposals", "create")) {
+    return res.status(403).json({ error: "Access denied. Proposal creation permission required." });
   }
 
   const transactionId = req.params.id;
@@ -1113,6 +1156,12 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
     if (!txHeader) {
       return res.status(404).json({ error: "Quotation not found" });
     }
+    if (["Rejected", "Expired"].includes(txHeader.status)) {
+      return res.status(400).json({ error: `Cannot convert a quotation in '${txHeader.status}' status to a proposal.` });
+    }
+    if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
+      return res.status(400).json({ error: "Cannot convert an empty quotation (0 line items) to a proposal." });
+    }
 
     const totalRevenueExVat = roundHalala(
       txHeader.financialSummary?.totalRevenueExVat ??
@@ -1128,6 +1177,14 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
       if (!existingProposal) {
         return res.status(404).json({ error: "Target Proposal not found" });
       }
+      if (existingProposal.clientId !== txHeader.clientId) {
+        return res.status(400).json({ error: "Target proposal belongs to a different client." });
+      }
+      if (!["DRAFT", "COSTING", "REVISION", "REVISION_STAGE"].includes(existingProposal.status)) {
+        return res.status(400).json({
+          error: `Cannot overwrite commercial value of target proposal in '${existingProposal.status}' status.`
+        });
+      }
 
       proposal = await prisma.proposal.update({
         where: { id: existingProposal.id },
@@ -1141,10 +1198,14 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
         where: { id: txHeader.proposalId }
       });
       if (linkedProposal) {
-        proposal = await prisma.proposal.update({
-          where: { id: linkedProposal.id },
-          data: { value: totalRevenueExVat }
-        });
+        if (["DRAFT", "COSTING", "REVISION", "REVISION_STAGE"].includes(linkedProposal.status)) {
+          proposal = await prisma.proposal.update({
+            where: { id: linkedProposal.id },
+            data: { value: totalRevenueExVat }
+          });
+        } else {
+          proposal = linkedProposal;
+        }
       }
     }
 
@@ -1152,7 +1213,10 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
       let resolvedRfqId = txHeader.rfqId;
       if (!resolvedRfqId) {
         const existingClientRfq = await prisma.rfq.findFirst({
-          where: { clientId: txHeader.clientId },
+          where: {
+            clientId: txHeader.clientId,
+            status: { notIn: ["Declined", "Closed Won", "Closed Lost"] }
+          },
           orderBy: { createdAt: "desc" }
         });
         if (existingClientRfq) {
@@ -1178,6 +1242,7 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
       }
 
       const code = await generateCode("Proposal", "proposals");
+      const targetStatus = txHeader.status === "Approved" ? "PENDING_APPROVAL" : "DRAFT";
       proposal = await prisma.proposal.create({
         data: {
           code,
@@ -1185,7 +1250,7 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
           clientId: txHeader.clientId,
           rfqId: resolvedRfqId,
           value: totalRevenueExVat,
-          status: txHeader.status === "Approved" ? "PENDING_APPROVAL" : "DRAFT"
+          status: targetStatus
         }
       });
 
@@ -1200,6 +1265,15 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
           status: "ACTIVE"
         }
       });
+
+      if (targetStatus === "PENDING_APPROVAL") {
+        await prisma.proposalApproval.createMany({
+          data: [
+            { proposalId: proposal.id, approvalRole: "Admin", approvalStatus: "Pending" },
+            { proposalId: proposal.id, approvalRole: "Team Lead", approvalStatus: "Pending" }
+          ]
+        });
+      }
 
       await logAudit(
         "create",

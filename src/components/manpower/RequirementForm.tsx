@@ -127,8 +127,8 @@ export default function RequirementForm() {
     };
 
     Promise.all([
-      fetchMetadata("/api/clients"),
-      fetchMetadata("/api/contracts"),
+      fetchMetadata("/api/clients?pageSize=500"),
+      fetchMetadata("/api/contracts?pageSize=500"),
       fetchMetadata("/api/projects?pageSize=500"),
     ])
       .then(([clientsData, contractsData, projectsData]) => {

@@ -1256,34 +1256,44 @@ export function getContractWorkflowSteps(contractId: string, currentStatus: stri
 export function getInvoiceWorkflowSteps(invoiceId: string, currentStatus: string, activeStepId: string): WorkflowStep[] {
   const statusUpper = (currentStatus || "").toUpperCase();
   const isAtLeast = (target: string[]) => target.map(t => t.toUpperCase()).includes(statusUpper);
+  const isCancelled = statusUpper === "CANCELLED";
+  const isIssuedOrBeyond = isAtLeast(["ISSUED", "CLEARED", "REPORTED", "UNPAID", "PARTIAL", "OVERDUE", "PAID"]);
 
-  let step2State: "completed" | "current" | "upcoming" = "upcoming";
-  if (statusUpper === "DRAFT") {
+  let step2State: "completed" | "current" | "upcoming" | "rejected" = "upcoming";
+  if (isCancelled) {
+    step2State = "rejected";
+  } else if (statusUpper === "DRAFT") {
     step2State = "current";
-  } else if (isAtLeast(["ISSUED", "PAID", "CLEARED"])) {
+  } else if (isIssuedOrBeyond) {
     step2State = "completed";
   }
 
   let step3State: "completed" | "current" | "upcoming" = "upcoming";
   if (statusUpper === "ISSUED") {
     step3State = "current";
-  } else if (isAtLeast(["PAID", "CLEARED"])) {
+  } else if (isAtLeast(["CLEARED", "REPORTED", "UNPAID", "PARTIAL", "OVERDUE", "PAID"])) {
     step3State = "completed";
   }
 
   let step4State: "completed" | "current" | "upcoming" = "upcoming";
   if (statusUpper === "PAID") {
     step4State = "completed";
-  } else if (statusUpper === "ISSUED") {
-    step4State = "upcoming";
+  } else if (isAtLeast(["UNPAID", "PARTIAL", "OVERDUE", "CLEARED", "REPORTED"])) {
+    step4State = "current";
   }
+
+  const step5State: "completed" | "current" | "upcoming" | "rejected" = isCancelled
+    ? "rejected"
+    : statusUpper === "PAID"
+      ? "completed"
+      : "upcoming";
 
   return [
     { id: "draft", stepNumber: 1, label: "Line Verification", subtitle: "Bill of Quantities Check", href: invoiceId ? `/finance/invoices/${invoiceId}` : undefined, state: activeStepId === "draft" ? "current" : "completed" },
     { id: "issue", stepNumber: 2, label: "Issuance & GL Posting", subtitle: "General Ledger Posting", href: invoiceId ? `/finance/invoices/${invoiceId}` : undefined, state: activeStepId === "issue" ? "current" : step2State },
     { id: "zatca", stepNumber: 3, label: "ZATCA Clearance & QR", subtitle: "Phase 2 Cryptographic TLV", href: invoiceId ? `/finance/invoices/${invoiceId}` : undefined, state: activeStepId === "zatca" ? "current" : step3State },
     { id: "payment", stepNumber: 4, label: "Payment Collection", subtitle: "Wire & Bank Reconciliation", href: invoiceId ? `/finance/invoices/${invoiceId}` : undefined, state: activeStepId === "payment" ? "current" : step4State },
-    { id: "audit", stepNumber: 5, label: "Audit & Cancellation Control", subtitle: "Statutory SOCPA Trail", href: invoiceId ? `/finance/invoices/${invoiceId}` : undefined, state: activeStepId === "audit" ? "current" : "upcoming" },
+    { id: "audit", stepNumber: 5, label: "Audit & Cancellation Control", subtitle: "Statutory SOCPA Trail", href: invoiceId ? `/finance/invoices/${invoiceId}` : undefined, state: activeStepId === "audit" ? "current" : step5State },
   ];
 }
 

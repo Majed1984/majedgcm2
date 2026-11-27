@@ -52,7 +52,7 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const contractsRes = await axios.get("/api/contracts");
+        const contractsRes = await axios.get("/api/contracts?pageSize=500");
         const contractList = Array.isArray(contractsRes.data)
           ? contractsRes.data
           : (Array.isArray(contractsRes.data?.items) ? contractsRes.data.items : []);
@@ -151,10 +151,20 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
         status: formData.status,
         startDate: formData.startDate ? new Date(formData.startDate).toISOString() : null,
         targetEndDate: formData.targetEndDate ? new Date(formData.targetEndDate).toISOString() : null,
-        contractValue: formData.contractValue !== "" ? parseFloat(String(formData.contractValue)) : 0,
-        estimatedCost: formData.estimatedCost !== "" ? parseFloat(String(formData.estimatedCost)) : 0,
         description: formData.description.trim() || null,
       };
+      if (formData.contractValue !== "" && formData.contractValue !== "Restricted") {
+        const parsedCv = parseFloat(String(formData.contractValue));
+        if (!isNaN(parsedCv)) payload.contractValue = parsedCv;
+      } else if (!isEdit) {
+        payload.contractValue = 0;
+      }
+      if (formData.estimatedCost !== "" && formData.estimatedCost !== "Restricted") {
+        const parsedEst = parseFloat(String(formData.estimatedCost));
+        if (!isNaN(parsedEst)) payload.estimatedCost = parsedEst;
+      } else if (!isEdit) {
+        payload.estimatedCost = 0;
+      }
 
       if (isEdit && id) {
         await axios.put(`/api/projects/${id}`, payload);

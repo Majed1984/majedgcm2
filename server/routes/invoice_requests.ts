@@ -1,7 +1,7 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, InvoiceRequestUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, InvoiceRequestUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, withSerializableTransaction, getSystemSettings } from "../utils";
 
 const router = express.Router();
 
@@ -52,11 +52,30 @@ const router = express.Router();
         }
       }
 
+      const settings = await getSystemSettings();
+      const configuredVatRate = Number(settings.vatRate ?? 0.15);
+
+      const safeUpdateData: Record<string, any> = {};
+      if (validation.data.status !== undefined) safeUpdateData.status = validation.data.status;
+      if (validation.data.description !== undefined) safeUpdateData.description = validation.data.description;
+
       const result = await withSerializableTransaction(async (tx) => {
         const ir = await tx.invoiceRequest.update({
           where: { id: req.params.id },
-          data: validation.data
+          data: safeUpdateData
         });
+
+        // If reverting an APPROVED request back to REJECTED or PENDING, cancel any uninvoiced paired InvoiceReadyRecord
+        if (
+          current.status === "APPROVED" &&
+          validation.data.status &&
+          ["REJECTED", "PENDING"].includes(validation.data.status)
+        ) {
+          await tx.invoiceReadyRecord.updateMany({
+            where: { source_key: current.id, status: { in: ["PENDING", "READY"] } },
+            data: { status: "CANCELLED" }
+          });
+        }
 
         if (validation.data.status === "APPROVED") {
           const existingReady = await tx.invoiceReadyRecord.findFirst({
@@ -77,8 +96,7 @@ const router = express.Router();
             const contractId = project?.contractId || null;
             const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
             const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
-            const vatRate = 0.15;
-            const vatAmount = Math.round(((baseAmount * vatRate) + Number.EPSILON) * 100) / 100;
+            const vatAmount = Math.round(((baseAmount * configuredVatRate) + Number.EPSILON) * 100) / 100;
             const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
 
             await tx.invoiceReadyRecord.create({
@@ -86,6 +104,8 @@ const router = express.Router();
                 code: irCode,
                 project_id: current.projectId,
                 projectId: current.projectId,
+                milestoneId: current.milestoneId || null,
+                stageId: current.stageId || null,
                 contract_id: contractId,
                 contractId: contractId,
                 client_id: clientId,
@@ -104,6 +124,11 @@ const router = express.Router();
                 source_key: current.id,
                 description: current.description || `Billing Approval for ${current.code}`
               }
+            });
+          } else if (existingReady.status === "CANCELLED") {
+            await tx.invoiceReadyRecord.update({
+              where: { id: existingReady.id },
+              data: { status: "READY" }
             });
           }
         }
@@ -230,6 +255,9 @@ const router = express.Router();
         return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own billing request." });
       }
 
+      const settings = await getSystemSettings();
+      const vatRate = Number(settings.vatRate ?? 0.15);
+
       const { updated, readyRecord, idempotent } = await withSerializableTransaction(async (tx) => {
         const claim = await tx.invoiceRequest.updateMany({
           where: { id: req.params.id, status: "PENDING" },
@@ -244,43 +272,58 @@ const router = express.Router();
 
         const updatedIr = await tx.invoiceRequest.findUnique({ where: { id: req.params.id } });
 
-        // Generate InvoiceReadyRecord
-        const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
-        const project = current.projectId ? await tx.project.findUnique({
-          where: { id: current.projectId },
-          include: { contract: true }
-        }) : null;
-        const clientId = project?.clientId || project?.contract?.clientId || null;
-        const contractId = project?.contractId || null;
-        const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
-        const vatRate = 0.15;
-        const vatAmount = Math.round(((baseAmount * vatRate) + Number.EPSILON) * 100) / 100;
-        const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
-
-        const newReadyRecord = await tx.invoiceReadyRecord.create({
-          data: {
-            code: irCode,
-            project_id: current.projectId,
-            projectId: current.projectId,
-            contract_id: contractId,
-            contractId: contractId,
-            client_id: clientId,
-            clientId: clientId,
-            amount: baseAmount,
-            billing_amount: baseAmount,
-            total_billable_amount: baseAmount,
-            total_billing: baseAmount,
-            vatAmount,
-            totalAmount,
-            status: "READY",
-            source_module: "PROJECT",
-            sourceModule: "projects",
-            source_type: "BILLING_REQUEST",
-            sourceType: "milestone_completed",
-            source_key: current.id,
-            description: current.description || `Billing Approval for ${current.code}`
-          }
+        // Reuse or reactivate existing InvoiceReadyRecord if previously created (avoids unique source_key crash on re-approval)
+        const existingReady = await tx.invoiceReadyRecord.findFirst({
+          where: { OR: [{ source_key: current.id }, { source_key: current.code }] }
         });
+
+        let newReadyRecord = existingReady;
+        if (existingReady) {
+          if (existingReady.status === "CANCELLED" || existingReady.status === "REJECTED") {
+            newReadyRecord = await tx.invoiceReadyRecord.update({
+              where: { id: existingReady.id },
+              data: { status: "READY" }
+            });
+          }
+        } else {
+          const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
+          const project = current.projectId ? await tx.project.findUnique({
+            where: { id: current.projectId },
+            include: { contract: true }
+          }) : null;
+          const clientId = project?.clientId || project?.contract?.clientId || null;
+          const contractId = project?.contractId || null;
+          const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
+          const vatAmount = Math.round(((baseAmount * vatRate) + Number.EPSILON) * 100) / 100;
+          const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
+
+          newReadyRecord = await tx.invoiceReadyRecord.create({
+            data: {
+              code: irCode,
+              project_id: current.projectId,
+              projectId: current.projectId,
+              milestoneId: current.milestoneId || null,
+              stageId: current.stageId || null,
+              contract_id: contractId,
+              contractId: contractId,
+              client_id: clientId,
+              clientId: clientId,
+              amount: baseAmount,
+              billing_amount: baseAmount,
+              total_billable_amount: baseAmount,
+              total_billing: baseAmount,
+              vatAmount,
+              totalAmount,
+              status: "READY",
+              source_module: "PROJECT",
+              sourceModule: "projects",
+              source_type: "BILLING_REQUEST",
+              sourceType: "milestone_completed",
+              source_key: current.id,
+              description: current.description || `Billing Approval for ${current.code}`
+            }
+          });
+        }
 
         await logAudit(
           "approve",

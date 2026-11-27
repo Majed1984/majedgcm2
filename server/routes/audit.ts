@@ -32,6 +32,7 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   Equipment: "fleet",
   EquipmentUsage: "fleet",
   EquipmentAssignment: "fleet",
+  EquipmentMaintenance: "fleet",
   PurchaseOrder: "procurement",
   PoItem: "procurement",
   Grn: "procurement",
@@ -57,6 +58,7 @@ export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
   const maskFinance = shouldMask(role, "finance_totals");
   const maskPayroll = shouldMask(role, "payroll_salaries");
   const maskProcurement = shouldMask(role, "procurement_costs");
+  const maskFleet = shouldMask(role, "fleet_rates");
 
   const redactMonetary = (text: string | null | undefined): string => {
     if (!text) return "";
@@ -80,7 +82,8 @@ export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
       const needsRedaction =
         (maskFinance && ["finance", "proposals", "contracts", "projects", "crm"].includes(mod)) ||
         (maskPayroll && ["payroll", "manpower"].includes(mod)) ||
-        (maskProcurement && ["procurement", "materials", "fleet", "projects"].includes(mod));
+        (maskProcurement && ["procurement", "materials", "projects"].includes(mod)) ||
+        (maskFleet && mod === "fleet");
 
       if (!needsRedaction) return log;
       return {
@@ -103,6 +106,9 @@ router.get("/", async (req, res) => {
     !hasPermission(role, "contracts", "view") &&
     !hasPermission(role, "proposals", "view") &&
     !hasPermission(role, "rfqs", "view") &&
+    !hasPermission(role, "documents", "view") &&
+    !hasPermission(role, "fleet", "view") &&
+    !hasPermission(role, "materials", "view") &&
     !hasPermission(role, "reports", "view")
   ) {
     return res.status(403).json({ error: "Access denied" });
@@ -111,20 +117,22 @@ router.get("/", async (req, res) => {
   const where: any = {};
   if (entity) where.entity = String(entity);
   if (entityId) where.entityId = String(entityId);
-  if (search) {
-    where.OR = [
-      { details: { contains: String(search) } },
-      { action: { contains: String(search) } },
-      { entity: { contains: String(search) } },
-      { code: { contains: String(search) } },
-    ];
-  }
   const logs = await prisma.auditLog.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    take: 100,
+    take: search ? 400 : 150,
   });
-  res.json(sanitizeAuditLogsForRole(logs, role));
+  let sanitized = sanitizeAuditLogsForRole(logs, role);
+  if (search) {
+    const q = String(search).toLowerCase();
+    sanitized = sanitized.filter((l) =>
+      String(l.details || "").toLowerCase().includes(q) ||
+      String(l.action || "").toLowerCase().includes(q) ||
+      String(l.entity || "").toLowerCase().includes(q) ||
+      String(l.code || "").toLowerCase().includes(q)
+    );
+  }
+  res.json(sanitized.slice(0, 100));
 });
 
 export default router;

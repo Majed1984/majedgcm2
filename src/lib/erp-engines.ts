@@ -34,23 +34,42 @@ const PREFIX_MAP: Record<string, string> = {
   AuditLog: "AUD"
 };
 
+const CANONICAL_RECORD_TYPE: Record<string, string> = {
+  CL: "Client",
+  V: "Vendor",
+  RFQ: "Rfq",
+  PROP: "Proposal",
+  CON: "Contract",
+  CTR: "Contract",
+  PRJ: "Project",
+  MS: "Milestone",
+  STG: "Stage",
+  IR: "InvoiceReadyRecord",
+  IRR: "InvoiceReadyRecord",
+  INV: "FinanceInvoice",
+  PAYM: "Payment",
+  DOC: "Document",
+  AUD: "AuditLog"
+};
+
 export async function generateCode(recordType: string, _module: string, branchCode?: string, client?: any): Promise<string> {
+  const canonicalType = CANONICAL_RECORD_TYPE[recordType] || recordType;
   const db = client || await getDb();
   if (!db) {
     const fallbackSeq = Math.floor(100000 + Math.random() * 900000);
-    const prefix = PREFIX_MAP[recordType] || recordType.slice(0, 3).toUpperCase();
+    const prefix = PREFIX_MAP[canonicalType] || canonicalType.slice(0, 3).toUpperCase();
     const year = new Date().getFullYear();
     return branchCode ? `${prefix}-${branchCode}-${year}-${fallbackSeq}` : `${prefix}-${year}-${fallbackSeq}`;
   }
-  const prefix = PREFIX_MAP[recordType] || recordType.slice(0, 3).toUpperCase();
+  const prefix = PREFIX_MAP[canonicalType] || canonicalType.slice(0, 3).toUpperCase();
   const year = new Date().getFullYear();
 
   let code = "";
   try {
     const numbering = await db.numberingSequence.upsert({
-      where: { recordType },
+      where: { recordType: canonicalType },
       update: { sequence: { increment: 1 } },
-      create: { recordType, prefix, year, sequence: 100 }
+      create: { recordType: canonicalType, prefix, year, sequence: 100 }
     });
 
     const seqStr = String(numbering.sequence).padStart(6, "0");

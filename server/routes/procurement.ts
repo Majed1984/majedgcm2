@@ -142,15 +142,19 @@ const router = express.Router();
         }
       }
 
-      // If linked to SMR, update SMR status to PO_CREATED
+      // If linked to SMR, verify SMR is APPROVED before marking PO_CREATED
       if (requisitionId) {
-        try {
+        const smr = await prisma.siteMaterialRequisition.findUnique({ where: { id: requisitionId } });
+        if (smr) {
+          if (smr.status !== "APPROVED") {
+            return res.status(400).json({
+              error: `Cannot link PO to Site Material Requisition ${smr.code} in '${smr.status}' status. SMR must be APPROVED first.`
+            });
+          }
           await prisma.siteMaterialRequisition.update({
             where: { id: requisitionId },
             data: { status: "PO_CREATED" }
           });
-        } catch (smrErr) {
-          console.warn("[Procurement] Could not update linked SMR status:", smrErr);
         }
       }
 
@@ -189,8 +193,9 @@ const router = express.Router();
 
 
   router.put("/pos/:id", async (req, res) => {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve") && !hasPermission(role, "procurement", "create")) {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve")) {
       return res.status(403).json({ error: "Access denied: Role cannot update purchase orders." });
     }
     
@@ -207,16 +212,35 @@ const router = express.Router();
         return res.status(400).json({ error: "Invalid status transition" });
       }
 
+      if (
+        validation.data.status &&
+        validation.data.status !== current.status &&
+        ["APPROVED", "ORDERED", "ISSUED", "REJECTED", "CANCELLED"].includes(validation.data.status)
+      ) {
+        if (!hasPermission(role, "procurement", "approve")) {
+          return res.status(403).json({
+            error: `Access denied: Procurement approval permission required to transition PO to ${validation.data.status}.`
+          });
+        }
+      }
+
+      const safeUpdate: Record<string, any> = {};
+      if (validation.data.supplierName !== undefined) safeUpdate.supplierName = validation.data.supplierName;
+      if (validation.data.status !== undefined) safeUpdate.status = validation.data.status;
+      if (validation.data.totalAmount !== undefined && ["DRAFT", "PENDING_APPROVAL"].includes(current.status)) {
+        safeUpdate.totalAmount = validation.data.totalAmount;
+      }
+
       const po = await prisma.purchaseOrder.update({
         where: { id: req.params.id },
-        data: validation.data
+        data: safeUpdate
       });
       await logAudit(
         "UPDATE",
         "PurchaseOrder",
         po.id,
         `Updated Purchase Order ${po.code} status to ${po.status}`,
-        role
+        user || role
       );
       res.json(maskEntity(po, role));
     } catch (e) {
@@ -240,6 +264,14 @@ const router = express.Router();
       });
       if (!po) return res.status(404).json({ error: "Purchase Order not found" });
 
+      const receivablePoStatuses = ["APPROVED", "ORDERED", "ISSUED", "GRN_PENDING", "PARTIALLY_RECEIVED"];
+      if (!receivablePoStatuses.includes(po.status)) {
+        return res.status(400).json({
+          error: `Cannot log Goods Receipt Note against Purchase Order ${po.code} in '${po.status}' status. PO must be APPROVED or ORDERED first.`,
+          code: "PO_NOT_RECEIVABLE"
+        });
+      }
+
       const year = new Date().getFullYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const generatedCode = `GRN-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
@@ -247,6 +279,40 @@ const router = express.Router();
       
       const { receivedBy, itemReceipts, items, receivedQty, deliveryNote, notes } = req.body;
       
+      // Handle direct receivedQty shorthand (single or primary line item)
+      let receipts = items;
+      if (!receipts && !itemReceipts && receivedQty !== undefined && po.items.length > 0) {
+        receipts = [{ itemId: po.items[0].id, receivedQuantity: receivedQty }];
+      }
+
+      // Validate over-receipt tolerance before creating GRN
+      const runningReceived = new Map<string, number>();
+      for (const pi of po.items) {
+        runningReceived.set(pi.id, Number(pi.receivedQuantity || 0));
+      }
+      if (Array.isArray(receipts)) {
+        for (const it of receipts) {
+          const targetId = it.itemId || it.id || (po.items[0] && po.items[0].id);
+          const recQty = parseFloat(it.receivedQuantity || 0);
+          if (recQty < 0) {
+            return res.status(400).json({ error: "Received quantity cannot be negative." });
+          }
+          if (targetId && recQty > 0) {
+            const item = po.items.find((pi: any) => pi.id === targetId);
+            if (item) {
+              const projected = (runningReceived.get(targetId) || 0) + recQty;
+              if (projected > Number(item.quantity || 0) * 1.05 + 0.001) {
+                return res.status(400).json({
+                  error: `Over-receipt blocked for '${item.description}': cumulative received (${projected}) exceeds ordered quantity (${item.quantity}) beyond 5% tolerance.`,
+                  code: "GRN_OVER_RECEIPT"
+                });
+              }
+              runningReceived.set(targetId, projected);
+            }
+          }
+        }
+      }
+
       const grn = await prisma.grn.create({
         data: {
           code,
@@ -257,11 +323,9 @@ const router = express.Router();
       });
 
       let currentGrnValue = 0;
-
-      // Handle direct receivedQty shorthand (single or primary line item)
-      let receipts = items;
-      if (!receipts && !itemReceipts && receivedQty !== undefined && po.items.length > 0) {
-        receipts = [{ itemId: po.items[0].id, receivedQuantity: receivedQty }];
+      const itemAccum = new Map<string, number>();
+      for (const pi of po.items) {
+        itemAccum.set(pi.id, Number(pi.receivedQuantity || 0));
       }
 
       if (Array.isArray(receipts)) {
@@ -271,7 +335,8 @@ const router = express.Router();
           if (targetId && recQty > 0) {
             const item = po.items.find((pi: any) => pi.id === targetId);
             if (item) {
-              const newRecQty = item.receivedQuantity + recQty;
+              const newRecQty = (itemAccum.get(targetId) || 0) + recQty;
+              itemAccum.set(targetId, newRecQty);
               currentGrnValue += recQty * Number(item.unitPrice || 0);
               await prisma.poItem.update({
                 where: { id: targetId },
@@ -283,8 +348,7 @@ const router = express.Router();
                   where: {
                     OR: [
                       { name: item.description },
-                      { name: { contains: "Type V" } },
-                      { code: { contains: item.description } }
+                      { code: item.description }
                     ]
                   }
                 });
@@ -511,15 +575,15 @@ const router = express.Router();
       });
 
       if (!evalResult.isMatched) {
-        return res.json({
+        return res.json(maskEntity({
           passed: false,
           code: "MATCHING_TOLERANCE_EXCEEDED",
           error: `3-Way Matching failed: ${evalResult.discrepancies.map(d => d.message).join("; ")}`,
           discrepancies: evalResult.discrepancies
-        });
+        }, role));
       }
 
-      res.json({ passed: true, summary: evalResult.summary });
+      res.json(maskEntity({ passed: true, summary: evalResult.summary }, role));
     } catch (e: any) {
       res.status(500).json({ error: "Failed to evaluate 3-way match", message: e.message });
     }
@@ -530,8 +594,8 @@ const router = express.Router();
     try {
       const user = (req as any).user;
       const role = user?.role as string;
-      if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve")) {
-        return res.status(403).json({ error: "Access denied: Role cannot approve vendor invoices." });
+      if (!hasPermission(role, "procurement", "approve") && !hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({ error: "Access denied: Procurement or Finance approval authority required to approve vendor invoices." });
       }
 
       const invoiceNumber = req.body.invoiceNumber || req.body.vendorBillNo || `VINV-${Date.now().toString().slice(-6)}`;
@@ -558,7 +622,7 @@ const router = express.Router();
         invoiceNumber,
         vendorBill: maskEntity(vendorBill, role),
         journalEntry: journalEntry ? maskEntity(journalEntry, role) : null,
-        matchResult,
+        matchResult: maskEntity(matchResult, role),
         message: "Vendor invoice verified and approved successfully under 3-way matching rules (0% price tolerance, 5% quantity tolerance)."
       });
     } catch (e: any) {
@@ -588,8 +652,8 @@ const router = express.Router();
     try {
       const user = (req as any).user;
       const role = user?.role as string;
-      if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit") && !hasPermission(role, "procurement", "approve")) {
-        return res.status(403).json({ error: "Access denied: Role cannot approve vendor invoices." });
+      if (!hasPermission(role, "procurement", "approve") && !hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({ error: "Access denied: Procurement or Finance approval authority required to approve vendor invoices." });
       }
 
       const { poId, invoiceNumber, vendorBillNo, items, billItems, supplierName } = req.body;
@@ -621,7 +685,7 @@ const router = express.Router();
         invoiceNumber: invNum,
         vendorBill: maskEntity(vendorBill, role),
         journalEntry: journalEntry ? maskEntity(journalEntry, role) : null,
-        matchResult,
+        matchResult: maskEntity(matchResult, role),
         message: "Vendor invoice verified and approved successfully under 3-way matching rules (0% price tolerance, 5% quantity tolerance)."
       });
     } catch (e: any) {

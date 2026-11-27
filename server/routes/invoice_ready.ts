@@ -66,7 +66,7 @@ const router = express.Router();
         amount: parseFloat(req.body.amount),
         createdBy: role
       });
-      res.json(record);
+      res.json(maskEntity(record, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       res.status(500).json({ error: "Failed to create invoice-ready record" });
@@ -76,14 +76,25 @@ const router = express.Router();
 
   router.put("/:id", async (req, res) => {
     try {
-      const role = (req as any).user?.role as string;
+      const user = (req as any).user;
+      const role = user?.role as string;
       if (!hasPermission(role, "finance", "edit")) {
         return res.status(403).json({ error: "Access denied" });
       }
+      const existing = await prisma.invoiceReadyRecord.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "Invoice-ready record not found" });
+
+      const nextStatus = req.body.status;
+      if (!nextStatus || !checkTransition("InvoiceReadyRecord", existing.status, nextStatus)) {
+        return res.status(400).json({
+          error: `Invalid status transition for invoice-ready record from '${existing.status}' to '${nextStatus}'.`
+        });
+      }
+
       const record = await prisma.invoiceReadyRecord.update({
         where: { id: req.params.id },
         data: {
-          status: req.body.status // PENDING, INVOICED, BYPASSED
+          status: nextStatus
         }
       });
       await logAudit(
@@ -91,9 +102,9 @@ const router = express.Router();
         "InvoiceReadyRecord",
         record.id,
         `Updated invoice-ready record ${record.code} status to ${record.status}`,
-        role
+        user || role
       );
-      res.json(record);
+      res.json(maskEntity(record, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       res.status(500).json({ error: "Failed to update invoice-ready record" });

@@ -7,6 +7,7 @@ const execFileAsync = promisify(execFile);
 import { prisma, getActiveSqliteFilePath } from "../db";
 import { getSystemSettings, roundHalala, cleanupExpiredConsumedTokens } from "../utils";
 import { zatcaProvider } from "../lib/zatcaProvider";
+import { executeDurableInvoiceIssuance } from "./finance";
 import { pruneOldBackups, gzipFile, uploadToCloudStorage } from "../../scripts/backup-db";
 
 const router = express.Router();
@@ -221,9 +222,28 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
 
     for (const inv of pendingInvoices) {
       try {
+        // Delegate unissued / recovery-pending invoices to the durable issuance coordinator so
+        // CLAIMED locking, SUBMITTED_ACCEPTED artifact recovery, GL posting, and UNPAID status sync stay atomic.
+        if (!inv.isIssued && (inv.issuanceStatus === "SUBMITTED_ACCEPTED" || inv.issuanceStatus === "FAILED_RETRYABLE")) {
+          const outcome = await executeDurableInvoiceIssuance({
+            invoiceId: inv.id,
+            user: { id: "cron-zatca-sync", email: "cron@gcm.sa", role: "System Admin" },
+            role: "System Admin",
+            alreadyIssuedStatusCode: 200,
+          });
+          if (outcome.ok) {
+            clearedCount++;
+          } else {
+            failedCount++;
+          }
+          processedCodes.push(inv.code);
+          continue;
+        }
+
         const vatRate = Number(settings.vatRate ?? 0.15);
         const baseAmount = roundHalala(inv.amount);
         const vatAmount = inv.vatAmount !== null && inv.vatAmount !== undefined ? roundHalala(inv.vatAmount) : roundHalala(baseAmount * vatRate);
+        const grossAmount = inv.grossAmount !== null && inv.grossAmount !== undefined ? roundHalala(inv.grossAmount) : roundHalala(baseAmount + vatAmount);
 
         const result = await zatcaProvider.submitInvoiceForClearance({
           id: inv.id,
@@ -246,13 +266,16 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
           clientPostalZone: inv.client?.postalZone || "",
         });
 
-        if (result.status === "CLEARED") {
+        if (result.status === "CLEARED" || result.status === "REPORTED") {
           await prisma.financeInvoice.update({
             where: { id: inv.id },
             data: {
               isIssued: true,
               issuanceStatus: "ISSUED",
-              zatcaClearanceStatus: "CLEARED",
+              status: inv.status === "DRAFT" ? "UNPAID" : inv.status,
+              vatAmount,
+              grossAmount,
+              zatcaClearanceStatus: result.status,
               zatcaComplianceStatus: result.complianceStatus,
               zatcaQrCode: result.qrCode,
               zatcaUuid: result.uuid,

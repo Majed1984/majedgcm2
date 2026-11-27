@@ -664,11 +664,13 @@ router.post("/invoices", async (req, res) => {
 
     let approvedSourceClientId: string | null = null;
     let approvedSourceAmount: number | null = null;
+    let resolvedRequestId: string | null = requestId || null;
+    let resolvedIrrId: string | null = invoiceReadyRecordId || null;
 
     if (requestId) {
       const invReq = await prisma.invoiceRequest.findUnique({
         where: { id: requestId },
-        include: { project: true },
+        include: { project: { include: { contract: true } } },
       });
       if (!invReq) {
         return res.status(404).json({ error: "Source billing request not found", code: "BILLING_SOURCE_NOT_FOUND" });
@@ -688,19 +690,43 @@ router.post("/invoices", async (req, res) => {
           code: "DUPLICATE_BILLING_SOURCE_INVOICE",
         });
       }
-      approvedSourceClientId = invReq.project?.clientId || null;
+      // Cross-check paired InvoiceReadyRecord created when this InvoiceRequest was approved
+      const pairedIrr = await prisma.invoiceReadyRecord.findFirst({
+        where: { source_key: requestId },
+      });
+      if (pairedIrr) {
+        if (pairedIrr.status === "INVOICED") {
+          return res.status(400).json({
+            error: "The paired invoice-ready record for this billing request has already been invoiced.",
+            code: "DUPLICATE_BILLING_SOURCE_INVOICE",
+          });
+        }
+        const dupPairedInv = await prisma.financeInvoice.findFirst({
+          where: { invoiceReadyRecordId: pairedIrr.id, status: { not: "CANCELLED" } },
+        });
+        if (dupPairedInv) {
+          return res.status(400).json({
+            error: "An active invoice already exists for this billing request's invoice-ready record.",
+            code: "DUPLICATE_BILLING_SOURCE_INVOICE",
+          });
+        }
+        if (!resolvedIrrId) {
+          resolvedIrrId = pairedIrr.id;
+        }
+      }
+      approvedSourceClientId = invReq.project?.clientId || invReq.project?.contract?.clientId || null;
       approvedSourceAmount = roundHalala(Number(invReq.amount || 0));
     }
 
     if (invoiceReadyRecordId) {
       const irr = await prisma.invoiceReadyRecord.findUnique({
         where: { id: invoiceReadyRecordId },
-        include: { Project: true, client: true },
+        include: { Project: { include: { contract: true } }, client: true },
       });
       if (!irr) {
         return res.status(404).json({ error: "Invoice-ready record not found", code: "BILLING_SOURCE_NOT_FOUND" });
       }
-      if (irr.status === "INVOICED" || irr.status === "REJECTED" || irr.status === "CANCELLED") {
+      if (!["PENDING", "READY"].includes(irr.status)) {
         return res.status(400).json({
           error: `Invoice-ready record is not eligible for invoicing (current status: ${irr.status}).`,
           code: "BILLING_SOURCE_NOT_APPROVED",
@@ -715,7 +741,36 @@ router.post("/invoices", async (req, res) => {
           code: "DUPLICATE_BILLING_SOURCE_INVOICE",
         });
       }
-      const irrClient = irr.clientId || irr.client_id || (irr.Project as any)?.clientId || null;
+      // Cross-check paired InvoiceRequest if source_key points to one
+      if (irr.source_key && !resolvedRequestId) {
+        const pairedReq = await prisma.invoiceRequest.findUnique({
+          where: { id: irr.source_key },
+        });
+        if (pairedReq) {
+          if (pairedReq.status === "INVOICED") {
+            return res.status(400).json({
+              error: "The source billing request for this invoice-ready record has already been invoiced.",
+              code: "DUPLICATE_BILLING_SOURCE_INVOICE",
+            });
+          }
+          const dupPairedReqInv = await prisma.financeInvoice.findFirst({
+            where: { requestId: pairedReq.id, status: { not: "CANCELLED" } },
+          });
+          if (dupPairedReqInv) {
+            return res.status(400).json({
+              error: "An active invoice already exists for the source billing request.",
+              code: "DUPLICATE_BILLING_SOURCE_INVOICE",
+            });
+          }
+          resolvedRequestId = pairedReq.id;
+        }
+      }
+      const irrClient =
+        irr.clientId ||
+        irr.client_id ||
+        (irr.Project as any)?.clientId ||
+        (irr.Project as any)?.contract?.clientId ||
+        null;
       const irrAmt = roundHalala(
         Number(irr.amount || irr.billing_amount || irr.total_billable_amount || irr.total_billing || 0)
       );
@@ -871,8 +926,8 @@ router.post("/invoices", async (req, res) => {
         data: {
           code,
           clientId,
-          requestId: requestId || null,
-          invoiceReadyRecordId: invoiceReadyRecordId || null,
+          requestId: resolvedRequestId,
+          invoiceReadyRecordId: resolvedIrrId,
           amount: parsedAmount,
           vatAmount: totalVat,
           grossAmount: totalGross,
@@ -888,16 +943,16 @@ router.post("/invoices", async (req, res) => {
         },
       });
 
-      if (requestId) {
+      if (resolvedRequestId) {
         await tx.invoiceRequest.update({
-          where: { id: requestId },
+          where: { id: resolvedRequestId },
           data: { status: "INVOICED" },
         });
       }
 
-      if (invoiceReadyRecordId) {
+      if (resolvedIrrId) {
         await tx.invoiceReadyRecord.update({
-          where: { id: invoiceReadyRecordId },
+          where: { id: resolvedIrrId },
           data: { status: "INVOICED" },
         });
       }
@@ -990,6 +1045,19 @@ router.post("/invoices/:id/cancel", async (req, res) => {
       include: { payments: true },
     });
     if (!inv) return res.status(404).json({ error: "Invoice not found" });
+    if (inv.status === "CANCELLED") {
+      return res.status(400).json({ error: "Invoice is already cancelled.", code: "INVOICE_ALREADY_CANCELLED" });
+    }
+    if (
+      inv.isIssued ||
+      ["ISSUED", "CLAIMED", "SUBMITTED_ACCEPTED"].includes(inv.issuanceStatus || "") ||
+      ["CLEARED", "REPORTED"].includes(inv.zatcaClearanceStatus || "")
+    ) {
+      return res.status(400).json({
+        error: "Cannot cancel an issued or ZATCA-submitted tax invoice. Issue a statutory ZATCA Credit Note to reverse posted GL balances.",
+        code: "INVOICE_CANCEL_BLOCKED_ISSUED",
+      });
+    }
     if (inv.payments && inv.payments.length > 0) {
       return res.status(400).json({ error: "Cannot cancel an invoice that already has recorded payments." });
     }
@@ -1499,31 +1567,77 @@ router.post("/journal-entries", async (req, res) => {
       });
     }
 
+    const RESERVED_REF_TYPES = ["INVOICE", "GRN", "PAYROLL_BATCH", "PAYMENT", "VENDOR_BILL"];
+    const sanitizedRefType = referenceType ? String(referenceType).trim().toUpperCase() : "MANUAL";
+    if (RESERVED_REF_TYPES.includes(sanitizedRefType)) {
+      return res.status(400).json({
+        error: `Reference type '${sanitizedRefType}' is reserved for automated sub-ledger postings. Use 'MANUAL' or 'ADJUSTMENT'.`,
+        code: "RESERVED_REFERENCE_TYPE",
+      });
+    }
+
+    const accountIds = Array.from(new Set(lines.map((l: any) => String(l.accountId || "")).filter(Boolean)));
+    if (accountIds.length === 0) {
+      return res.status(400).json({ error: "Each journal line must reference a valid accountId." });
+    }
+    const existingAccounts = await prisma.account.findMany({
+      where: { id: { in: accountIds } },
+    });
+    const accountMap = new Map(existingAccounts.map((a) => [a.id, a]));
+    for (const line of lines) {
+      const acc = accountMap.get(String(line.accountId || ""));
+      if (!acc) {
+        return res.status(400).json({ error: `Account '${line.accountId}' does not exist in the Chart of Accounts.` });
+      }
+      if (!acc.isActive) {
+        return res.status(400).json({ error: `Account '${acc.code} - ${acc.name}' is inactive.` });
+      }
+    }
+
     const code = await AccountingAutomationService.generateJvCode("JV");
 
-    const entry = await prisma.journalEntry.create({
-      data: {
-        code,
-        description,
-        referenceType: referenceType || "MANUAL",
-        referenceId: referenceId || null,
-        status: "POSTED",
-        totalDebit,
-        totalCredit,
-        lines: {
-          create: lines.map((l: any) => ({
-            accountId: l.accountId,
-            debit: roundH(l.debit || 0),
-            credit: roundH(l.credit || 0),
-            description: l.description || null,
-          })),
+    const entry = await withSerializableTransaction(async (tx) => {
+      const createdEntry = await tx.journalEntry.create({
+        data: {
+          code,
+          description,
+          referenceType: sanitizedRefType,
+          referenceId: referenceId || null,
+          status: "POSTED",
+          totalDebit,
+          totalCredit,
+          lines: {
+            create: lines.map((l: any) => ({
+              accountId: l.accountId,
+              debit: roundH(l.debit || 0),
+              credit: roundH(l.credit || 0),
+              description: l.description || null,
+            })),
+          },
         },
-      },
-      include: {
-        lines: {
-          include: { account: true },
+        include: {
+          lines: {
+            include: { account: true },
+          },
         },
-      },
+      });
+
+      // Keep Account.balance synchronized with posted journal lines
+      for (const l of lines) {
+        const acc = accountMap.get(String(l.accountId))!;
+        const debitVal = roundH(l.debit || 0);
+        const creditVal = roundH(l.credit || 0);
+        const isDebitNormal = ["ASSET", "EXPENSE"].includes(String(acc.type || "").toUpperCase());
+        const delta = isDebitNormal ? roundH(debitVal - creditVal) : roundH(creditVal - debitVal);
+        if (Math.abs(delta) > 0.0001) {
+          await tx.account.update({
+            where: { id: acc.id },
+            data: { balance: { increment: delta } },
+          });
+        }
+      }
+
+      return createdEntry;
     });
 
     await logAudit(

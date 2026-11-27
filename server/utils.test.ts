@@ -116,19 +116,31 @@ describe("checkTransition", () => {
     });
   });
 
-  describe("Fail-Open Behavior (Documentation)", () => {
-    // Note: The logic in checkTransition falls open (returns true)
-    // if the entity is not found in VALID_TRANSITIONS, or if the currentStatus
-    // is not found in the entity's map. This behavior is documented here.
-    // If we ever want to fail closed, we will need to change the implementation
-    // and update these tests.
-    
-    it("returns true for unrecognized entity (fail-open)", () => {
-      expect(checkTransition("UnknownEntity", "ANY_STATE", "ANY_OTHER_STATE")).toBe(true);
+  describe("Fail-Closed Behavior & Terminal States", () => {
+    it("returns false for unrecognized entity (fail-closed)", () => {
+      expect(checkTransition("UnknownEntity", "ANY_STATE", "ANY_OTHER_STATE")).toBe(false);
     });
 
-    it("returns true for unrecognized currentStatus for a known entity (fail-open)", () => {
-      expect(checkTransition("Proposal", "UNKNOWN_STATUS", "DRAFT")).toBe(true);
+    it("returns false for unrecognized currentStatus for a known entity (fail-closed)", () => {
+      expect(checkTransition("Proposal", "UNKNOWN_STATUS", "DRAFT")).toBe(false);
+    });
+
+    it("blocks reverting terminal Contract states", () => {
+      expect(checkTransition("Contract", "COMPLETED", "ACTIVE")).toBe(false);
+      expect(checkTransition("Contract", "CLOSED", "ACTIVE")).toBe(false);
+      expect(checkTransition("Contract", "CANCELLED", "ACTIVE")).toBe(false);
+      expect(checkTransition("Contract", "REJECTED", "ACTIVE")).toBe(false);
+    });
+
+    it("blocks invalid PurchaseOrder terminal reversions and cancelling received POs", () => {
+      expect(checkTransition("PurchaseOrder", "DRAFT", "FULLY_RECEIVED")).toBe(false);
+      expect(checkTransition("PurchaseOrder", "FULLY_RECEIVED", "CANCELLED")).toBe(false);
+      expect(checkTransition("PurchaseOrder", "CANCELLED", "APPROVED")).toBe(false);
+    });
+
+    it("blocks bypassing InvoiceRequest re-submission after rejection", () => {
+      expect(checkTransition("InvoiceRequest", "REJECTED", "APPROVED")).toBe(false);
+      expect(checkTransition("InvoiceRequest", "REJECTED", "PENDING")).toBe(true);
     });
   });
 });

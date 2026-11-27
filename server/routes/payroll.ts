@@ -1040,6 +1040,28 @@ const router = express.Router();
           });
         }
 
+        // Release compiled timesheet sources on REJECTED so timesheets are not permanently deadlocked
+        if (requestedStatus === "REJECTED" && batch.status !== "REJECTED") {
+          const sources = await tx.payrollBatchSource.findMany({
+            where: { payrollBatchId: batch.id },
+            select: { groupTimesheetId: true },
+          });
+          const tsIds = sources.map((s) => s.groupTimesheetId);
+          if (tsIds.length > 0) {
+            await tx.payrollBatchSource.deleteMany({
+              where: { payrollBatchId: batch.id },
+            });
+            await tx.groupTimesheet.updateMany({
+              where: { id: { in: tsIds }, status: "PROCESSED" },
+              data: { status: "APPROVED" },
+            });
+            await tx.payrollReadyRecord.updateMany({
+              where: { group_timesheet_id: { in: tsIds }, status: "PROCESSED" },
+              data: { status: "PENDING", processing_status: "PENDING" },
+            });
+          }
+        }
+
         // Automated SOCPA / IFRS General Ledger Double-Entry Posting for Paid Payroll Batch.
         // Participates strictly in the same transaction (`tx`); any failure rolls back the entire payment.
         let journalEntry: any = null;
@@ -1146,6 +1168,12 @@ const router = express.Router();
 
       if (!batch) {
         return res.status(404).json({ error: "Payroll batch not found." });
+      }
+      if (!["APPROVED", "PAID"].includes(batch.status)) {
+        return res.status(400).json({
+          error: `Official WPS SIF export requires an APPROVED or PAID payroll batch (current status: ${batch.status}).`,
+          code: "WPS_EXPORT_REQUIRES_APPROVED_BATCH"
+        });
       }
 
       const now = new Date();

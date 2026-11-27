@@ -1,6 +1,6 @@
 import express from "express";
 import crypto from "crypto";
-import { prisma, hasPermission, maskEntity, logAudit, roundHalala, getSystemSettings, withSerializableTransaction } from "../../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit, roundHalala, getSystemSettings, withSerializableTransaction } from "../../utils";
 import { ThreeWayMatchingService } from "../../modules/procurement/three-way-matching.service";
 import { SiteRequisitionService } from "../../modules/procurement/site-requisition.service";
 import { ZatcaQrTlvService } from "../../modules/zatca/zatca-qr-tlv.service";
@@ -518,8 +518,8 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
 // Returns the exact persisted signed XML artifact if the invoice has been accepted/issued.
 apiRouter.get("/finance/invoices/:id/ubl-xml", async (req, res) => {
   const role = (req as any).user?.role as string || "Viewer";
-  if (!hasPermission(role, "finance", "view") && !hasPermission(role, "invoices", "view")) {
-    return res.status(403).json({ error: "Access denied. Insufficient permission to view UBL XML." });
+  if ((!hasPermission(role, "finance", "view") && !hasPermission(role, "invoices", "view")) || shouldMask(role, "finance_totals")) {
+    return res.status(403).json({ error: "Access denied. Financial clearance required to view UBL XML." });
   }
 
   try {

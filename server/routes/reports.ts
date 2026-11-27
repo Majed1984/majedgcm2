@@ -86,8 +86,11 @@ async function getProjectsReportData(role: string, filters: any = {}) {
         }
       });
     });
+    // Include only pending/ready un-invoiced IRRs to prevent double-counting already invoiced amounts
     p.InvoiceReadyRecord.forEach((irr) => {
-      rawBilledSum += (irr.amount || 0);
+      if (irr.status === "PENDING" || irr.status === "READY") {
+        rawBilledSum += (irr.amount || 0);
+      }
     });
   });
 
@@ -101,7 +104,7 @@ async function getProjectsReportData(role: string, filters: any = {}) {
       ? Number(((completedMilestones / totalMilestones) * 100).toFixed(1))
       : (p.progress || 0);
 
-    // Calculate billing totals from invoice requests and invoice ready records
+    // Calculate billing totals from issued invoices + un-invoiced ready records (no double-counting)
     let billedAmount = 0;
     p.invoiceRequests.forEach((req) => {
       req.invoices.forEach((inv) => {
@@ -111,7 +114,9 @@ async function getProjectsReportData(role: string, filters: any = {}) {
       });
     });
     p.InvoiceReadyRecord.forEach((irr) => {
-      billedAmount += (irr.amount || 0);
+      if (irr.status === "PENDING" || irr.status === "READY") {
+        billedAmount += (irr.amount || 0);
+      }
     });
 
     const costVariance = p.actualCost - p.estimatedCost;
@@ -225,6 +230,7 @@ router.get("/:reportType", async (req, res) => {
     const maskFinance = shouldMask(role, "finance_totals");
     const maskPayroll = shouldMask(role, "payroll_salaries");
     const maskProcurement = shouldMask(role, "procurement_costs");
+    const maskFleet = shouldMask(role, "fleet_rates");
 
     // Workstream 3: Enforce module & financial/salary/procurement clearance on JSON report endpoints
     if (reportType === "payroll") {
@@ -241,6 +247,24 @@ router.get("/:reportType", async (req, res) => {
       if (!hasPermission(role, "procurement", "view") || maskProcurement) {
         return res.status(403).json({ error: "Access denied: Insufficient procurement clearance to view procurement report." });
       }
+    }
+    if ((reportType === "commercial" || reportType === "contracts") && !hasPermission(role, "contracts", "view") && !hasPermission(role, "reports", "view")) {
+      return res.status(403).json({ error: "Access denied: Contracts permission required." });
+    }
+    if (reportType === "crm" && !hasPermission(role, "crm", "view") && !hasPermission(role, "reports", "view")) {
+      return res.status(403).json({ error: "Access denied: CRM permission required." });
+    }
+    if (reportType === "fleet" && !hasPermission(role, "fleet", "view") && !hasPermission(role, "reports", "view")) {
+      return res.status(403).json({ error: "Access denied: Fleet permission required." });
+    }
+    if (reportType === "materials" && !hasPermission(role, "materials", "view") && !hasPermission(role, "reports", "view")) {
+      return res.status(403).json({ error: "Access denied: Materials permission required." });
+    }
+    if (reportType === "manpower" && !hasPermission(role, "manpower", "view") && !hasPermission(role, "reports", "view")) {
+      return res.status(403).json({ error: "Access denied: Manpower permission required." });
+    }
+    if (reportType === "projects" && !hasPermission(role, "projects", "view") && !hasPermission(role, "reports", "view")) {
+      return res.status(403).json({ error: "Access denied: Projects permission required." });
     }
 
     if (reportType === "projects") {
@@ -333,7 +357,7 @@ router.get("/:reportType", async (req, res) => {
         code: e.code,
         name: e.name,
         type: e.type,
-        dailyRate: maskProcurement ? "Restricted" : e.dailyRate,
+        dailyRate: maskFleet ? "Restricted" : e.dailyRate,
         status: e.status,
       }));
     } else if (reportType === "manpower") {
@@ -536,12 +560,13 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
             });
           });
           raw.InvoiceReadyRecord.forEach((irr: any) => {
+            const rawDate = irr.createdAt || irr.created_at;
             billingRows.push({
               reference: irr.code,
               type: "Invoice Ready",
-              date: new Date(irr.created_at).toLocaleDateString(),
-              amount: `SAR ${Number(irr.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
-              status: "READY",
+              date: rawDate ? new Date(rawDate).toLocaleDateString() : "N/A",
+              amount: maskFinance ? "Restricted" : `SAR ${Number(irr.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+              status: irr.status || "READY",
             });
           });
 
@@ -641,31 +666,34 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         };
       }
     } else if (reportType === "finance" || reportType === "financial") {
-      const invoices = await prisma.financeInvoice.findMany({ include: { client: true } });
-      const totalSum = invoices.reduce((s, i) => s + i.amount, 0);
+      const invoices = await prisma.financeInvoice.findMany({
+        where: { status: { notIn: ["DRAFT", "CANCELLED"] } },
+        include: { client: true }
+      });
+      const totalSum = invoices.reduce((s, i) => s + Number(i.grossAmount ?? i.amount ?? 0), 0);
       templateData = {
         title: customTitle || "Financial Accounts Receivable Report",
         reportType: "Finance",
         generatedBy: userEmail,
         summaryMetrics: [
-          { label: "Total Invoices", value: invoices.length },
+          { label: "Issued Invoices", value: invoices.length },
           { label: "Gross AR Total", value: `SAR ${totalSum.toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
           { label: "Paid", value: invoices.filter((i) => i.status === "PAID").length },
-          { label: "Unpaid / Pending", value: invoices.filter((i) => i.status === "UNPAID").length },
+          { label: "Unpaid / Pending", value: invoices.filter((i) => ["UNPAID", "PARTIAL", "OVERDUE"].includes(i.status)).length },
         ],
         columns: [
           { header: "Invoice #", key: "code" },
           { header: "Client", key: "client" },
           { header: "Status", key: "status" },
           { header: "Date", key: "date" },
-          { header: "Amount", key: "amount", align: "right" },
+          { header: "Gross Amount", key: "amount", align: "right" },
         ],
         rows: invoices.map((i) => ({
           code: i.code,
           client: i.client?.name || "N/A",
           status: i.status,
           date: new Date(i.createdAt).toLocaleDateString(),
-          amount: `SAR ${Number(i.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          amount: `SAR ${Number(i.grossAmount ?? i.amount ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
         })),
       };
     } else if (reportType === "payroll") {
@@ -721,6 +749,10 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         })),
       };
     } else if (reportType === "fleet") {
+      if (!hasPermission(role, "fleet", "view") && !hasPermission(role, "reports", "view")) {
+        return res.status(403).json({ error: "Access denied: Fleet permission required." });
+      }
+      const maskFleetRates = shouldMask(role, "fleet_rates");
       const eq = await prisma.equipment.findMany();
       templateData = {
         title: customTitle || "Fleet & Heavy Machinery Asset Inventory",
@@ -742,7 +774,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
           code: e.code,
           name: e.name,
           type: e.type,
-          dailyRate: `SAR ${Number(e.dailyRate).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          dailyRate: maskFleetRates ? "Restricted" : `SAR ${Number(e.dailyRate).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
           status: e.status,
         })),
       };

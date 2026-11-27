@@ -300,7 +300,12 @@ const router = express.Router();
           where: { isIssued: true, status: { not: "CANCELLED" } },
           include: { payments: true }
         });
-        totalReceivables = roundHalala(invoices.reduce((sum, inv) => sum + inv.amount, 0));
+        totalReceivables = roundHalala(
+          invoices.reduce((sum, inv) => {
+            const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+            return sum + gross;
+          }, 0)
+        );
         totalPaid = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
         totalOutstanding = roundHalala(Math.max(0, totalReceivables - totalPaid));
       }
@@ -476,7 +481,10 @@ const router = express.Router();
           where: { isIssued: true, status: { not: "CANCELLED" } },
           include: { payments: true }
         });
-        const totalReceivables = invoices.reduce((sum, inv) => sum + inv.amount, 0);
+        const totalReceivables = invoices.reduce((sum, inv) => {
+          const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+          return sum + gross;
+        }, 0);
         const totalPaid = invoices.reduce((sum, inv) => {
           const pSum = inv.payments?.reduce((s, p) => s + p.amount, 0) || 0;
           return sum + pSum;
@@ -935,7 +943,7 @@ const router = express.Router();
       const usagesPendingCount = await prisma.equipmentUsage.count({ where: { status: "DRAFT" } });
       const fleetInvoiceReadyCount = await prisma.equipmentUsage.count({ where: { status: "INVOICE_READY" } });
 
-      const pendingSmrCount = await prisma.siteMaterialRequisition.count({ where: { status: "SUBMITTED" } });
+      const pendingSmrCount = await prisma.siteMaterialRequisition.count({ where: { status: "PENDING_APPROVAL" } });
       const pendingPoCount = await prisma.purchaseOrder.count({ where: { status: { in: ["PENDING_APPROVAL", "DRAFT", "PENDING"] } } });
       const orderedPoCount = await prisma.purchaseOrder.count({ where: { status: "ORDERED" } });
       const grnPendingCount = await prisma.purchaseOrder.count({ where: { status: "GRN_PENDING" } });
@@ -947,7 +955,7 @@ const router = express.Router();
       const overdueInvoicesCount = await prisma.financeInvoice.count({ where: { status: "OVERDUE", isIssued: true } });
       const partialInvoicesCount = await prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } });
       const issuedInvoicesCount = await prisma.financeInvoice.count({ where: { isIssued: true } });
-      const invoiceReadyCount = await prisma.invoiceReadyRecord.count({ where: { status: "PENDING" } });
+      const invoiceReadyCount = await prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } });
 
       const materialsList = await prisma.material.findMany();
       const lowStockMaterialsCount = materialsList.filter(m => m.quantity <= m.minStock).length;
@@ -964,7 +972,15 @@ const router = express.Router();
       const totalLogsCount = await prisma.auditLog.count();
 
       const invoices = await prisma.financeInvoice.findMany({ where: { isIssued: true, status: { not: "CANCELLED" } }, include: { payments: true } });
-      const totalReceivablesRaw = invoices.reduce((sum, inv) => sum + inv.amount, 0);
+      const totalReceivablesRaw = roundHalala(
+        invoices.reduce((sum, inv) => {
+          const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+          return sum + gross;
+        }, 0)
+      );
+      const totalVatOutputRaw = roundHalala(
+        invoices.reduce((sum, inv) => sum + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)), 0)
+      );
       const totalPaidRaw = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
       const accountsReceivableRaw = roundHalala(Math.max(0, totalReceivablesRaw - totalPaidRaw));
 
@@ -1267,7 +1283,7 @@ const router = express.Router();
           addKpi("Payments Received", isFinanceMasked ? "Restricted" : `SAR ${totalIncomeYtdRaw.toLocaleString()}`, "Payment transactions YTD", "/finance", "finance", isFinanceMasked);
           addKpi("Accounts Receivable", isFinanceMasked ? "Restricted" : `SAR ${accountsReceivableRaw.toLocaleString()}`, "Client outstanding balance", "/finance", "finance", isFinanceMasked);
           addKpi("Accounts Payable", isProcurementMasked ? "Restricted" : `SAR ${accountsPayableRaw.toLocaleString()}`, "Sourcing cost liabilities", "/procurement", "procurement", isProcurementMasked);
-          addKpi("VAT Summary", isFinanceMasked ? "Restricted" : `SAR ${roundHalala(totalIncomeYtdRaw * 0.15).toLocaleString()}`, "Tax liability estimate", "/finance", "finance", isFinanceMasked);
+          addKpi("VAT Summary", isFinanceMasked ? "Restricted" : `SAR ${totalVatOutputRaw.toLocaleString()}`, "Output VAT on issued invoices", "/finance", "finance", isFinanceMasked);
 
           addAction("Create Invoice", "PlusCircle", "/finance/invoices/new", "finance");
           addAction("Issue Invoice", "Send", "/finance", "finance");

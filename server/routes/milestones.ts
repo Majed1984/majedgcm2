@@ -11,36 +11,58 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { name, estimatedValue, estimatedCost, weight, billingMethod, plannedStartDate, plannedEndDate, actualStartDate, actualEndDate, progress, approvedProgress, invoiceStatus } = req.body;
+      const {
+        name, description, estimatedValue, estimatedCost, actualCost, weight,
+        billingMethod, plannedStartDate, plannedEndDate, actualStartDate, actualEndDate,
+        progress, approvedProgress, status, approvalStatus, invoiceStatus
+      } = req.body;
       
       const ms = await prisma.milestone.findUnique({
         where: { id: req.params.id }
       });
       if (!ms) return res.status(404).json({ error: "Milestone not found" });
 
+      if (approvedProgress !== undefined || (approvalStatus !== undefined && approvalStatus === "APPROVED")) {
+        if (!hasPermission(role, "projects", "approve")) {
+          return res.status(403).json({ error: "Access denied. Project approval permission required to approve milestone progress." });
+        }
+      }
+
       if (weight !== undefined) {
+        const parsedWeight = parseFloat(weight);
+        if (isNaN(parsedWeight) || parsedWeight < 0 || parsedWeight > 100) {
+          return res.status(400).json({ error: "Validation Blocked: Milestone weight must be between 0% and 100%." });
+        }
         const otherMs = await prisma.milestone.findMany({
           where: { projectId: ms.projectId, NOT: { id: req.params.id } }
         });
-        const totalWeight = otherMs.reduce((sum, m) => sum + m.weight, 0) + parseFloat(weight || 0);
+        const totalWeight = otherMs.reduce((sum, m) => sum + m.weight, 0) + parsedWeight;
         if (totalWeight > 100) {
           return res.status(400).json({ error: `Validation Blocked: The sum of milestone weights (${totalWeight.toFixed(1)}%) cannot exceed 100% per project.` });
         }
       }
 
-      if (progress !== undefined && parseFloat(progress) > 100) {
-        return res.status(400).json({ error: "Validation Blocked: Progress cannot exceed 100%." });
+      if (progress !== undefined) {
+        const parsedProg = parseFloat(progress);
+        if (isNaN(parsedProg) || parsedProg < 0 || parsedProg > 100) {
+          return res.status(400).json({ error: "Validation Blocked: Progress must be between 0% and 100%." });
+        }
       }
-      if (approvedProgress !== undefined && parseFloat(approvedProgress) > 100) {
-        return res.status(400).json({ error: "Validation Blocked: Approved progress cannot exceed 100%." });
+      if (approvedProgress !== undefined) {
+        const parsedApp = parseFloat(approvedProgress);
+        if (isNaN(parsedApp) || parsedApp < 0 || parsedApp > 100) {
+          return res.status(400).json({ error: "Validation Blocked: Approved progress must be between 0% and 100%." });
+        }
       }
 
       const updated = await prisma.milestone.update({
         where: { id: req.params.id },
         data: {
           ...(name !== undefined && { name }),
+          ...(description !== undefined && { description }),
           ...(estimatedValue !== undefined && { estimatedValue: parseFloat(estimatedValue) }),
           ...(estimatedCost !== undefined && { estimatedCost: parseFloat(estimatedCost) }),
+          ...(actualCost !== undefined && { actualCost: parseFloat(actualCost) }),
           ...(weight !== undefined && { weight: parseFloat(weight) }),
           ...(billingMethod !== undefined && { billingMethod }),
           ...(plannedStartDate !== undefined && { plannedStartDate }),
@@ -49,16 +71,33 @@ const router = express.Router();
           ...(actualEndDate !== undefined && { actualEndDate }),
           ...(progress !== undefined && { progress: parseFloat(progress) }),
           ...(approvedProgress !== undefined && { approvedProgress: parseFloat(approvedProgress) }),
+          ...(status !== undefined && { status }),
+          ...(approvalStatus !== undefined && { approvalStatus }),
           ...(invoiceStatus !== undefined && { invoiceStatus })
         }
       });
+
+      // Roll up updated milestone progress to parent project
+      if (ms.projectId && (progress !== undefined || weight !== undefined)) {
+        const allMs = await prisma.milestone.findMany({ where: { projectId: ms.projectId } });
+        if (allMs.length > 0) {
+          const totalMsWeight = allMs.reduce((s, m) => s + (m.weight || 0), 0);
+          const projProgress = totalMsWeight > 0
+            ? allMs.reduce((s, m) => s + ((m.progress || 0) * ((m.weight || 0) / 100)), 0)
+            : allMs.reduce((s, m) => s + (m.progress || 0), 0) / allMs.length;
+          await prisma.project.update({
+            where: { id: ms.projectId },
+            data: { progress: parseFloat(projProgress.toFixed(2)) }
+          }).catch(() => {});
+        }
+      }
 
       await logAudit(
         "edit",
         "Milestone",
         updated.id,
         `Updated Milestone ${updated.name} (Code: ${updated.code}, Progress: ${updated.progress}%, Approved Progress: ${updated.approvedProgress}%)`,
-        role
+        (req as any).user || role
       );
 
       res.json(maskEntity(updated, role));
@@ -85,8 +124,8 @@ const router = express.Router();
       });
       const currentTotalWeight = otherMs.reduce((sum, m) => sum + m.weight, 0);
       const newWeight = parseFloat(weight || 0);
-      if (currentTotalWeight + newWeight > 100) {
-        return res.status(400).json({ error: `Validation Blocked: The sum of milestone weights (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per project.` });
+      if (isNaN(newWeight) || newWeight < 0 || currentTotalWeight + newWeight > 100) {
+        return res.status(400).json({ error: `Validation Blocked: Milestone weight must be non-negative and total (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per project.` });
       }
 
       const code = await generateCode("MS", "Milestone");
@@ -112,10 +151,10 @@ const router = express.Router();
         "Milestone",
         ms.id,
         `Created Milestone ${ms.name} (Code: ${code}, Weight: ${ms.weight}%)`,
-        role
+        (req as any).user || role
       );
 
-      res.status(201).json(ms);
+      res.status(201).json(maskEntity(ms, role));
     } catch (e: any) {
       console.error("Failed to create milestone:", e);
       res.status(500).json({ error: "Failed to create milestone" });

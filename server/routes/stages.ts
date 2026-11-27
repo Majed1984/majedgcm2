@@ -16,36 +16,74 @@ const router = express.Router();
       });
       if (!original) return res.status(404).json({ error: "Stage not found" });
 
-      const data = { ...req.body };
+      if (
+        req.body.approvedProgress !== undefined ||
+        req.body.billingEligibility !== undefined ||
+        req.body.invoiceRequestStatus !== undefined
+      ) {
+        if (!hasPermission(role, "projects", "approve")) {
+          return res.status(403).json({
+            error: "Access denied. Project approval permission required to approve stage progress or billing eligibility."
+          });
+        }
+      }
+
+      const allowedStageFields = [
+        "name", "description", "status", "progress", "approvedProgress", "weight",
+        "estimatedValue", "plannedStartDate", "plannedEndDate", "actualStartDate", "actualEndDate",
+        "billingEligibility", "approvalRequirement", "invoiceRequestStatus",
+        "estMaterials", "estManpower", "estEquipment", "estSubcontractor", "estTransportation", "estOverhead", "estOtherCosts",
+        "actMaterials", "actManpower", "actEquipment", "actSubcontractor", "actTransportation", "actOverhead", "actOtherCosts"
+      ];
+      const data: any = {};
+      for (const k of allowedStageFields) {
+        if (k in req.body && req.body[k] !== undefined) {
+          data[k] = req.body[k];
+        }
+      }
       
       if (data.weight !== undefined) {
+        const parsedWeight = parseFloat(data.weight);
+        if (isNaN(parsedWeight) || parsedWeight < 0 || parsedWeight > 100) {
+          return res.status(400).json({ error: "Validation Blocked: Stage weight must be between 0% and 100%." });
+        }
         const otherStages = await prisma.stage.findMany({
           where: { milestoneId: original.milestoneId, NOT: { id: req.params.id } }
         });
-        const totalWeight = otherStages.reduce((sum, s) => sum + s.weight, 0) + parseFloat(data.weight || 0);
+        const totalWeight = otherStages.reduce((sum, s) => sum + s.weight, 0) + parsedWeight;
         if (totalWeight > 100) {
           return res.status(400).json({ error: `Validation Blocked: The sum of stage weights (${totalWeight.toFixed(1)}%) cannot exceed 100% per milestone.` });
         }
       }
 
-      if (data.progress !== undefined && parseFloat(data.progress) > 100) {
-        return res.status(400).json({ error: "Validation Blocked: Progress cannot exceed 100%." });
+      if (data.progress !== undefined) {
+        const parsedProg = parseFloat(data.progress);
+        if (isNaN(parsedProg) || parsedProg < 0 || parsedProg > 100) {
+          return res.status(400).json({ error: "Validation Blocked: Progress must be between 0% and 100%." });
+        }
       }
-      if (data.approvedProgress !== undefined && parseFloat(data.approvedProgress) > 100) {
-        return res.status(400).json({ error: "Validation Blocked: Approved progress cannot exceed 100%." });
+      if (data.approvedProgress !== undefined) {
+        const parsedApp = parseFloat(data.approvedProgress);
+        if (isNaN(parsedApp) || parsedApp < 0 || parsedApp > 100) {
+          return res.status(400).json({ error: "Validation Blocked: Approved progress must be between 0% and 100%." });
+        }
       }
 
-      // Roll up actual costs if any of them are modified
-      const actM = data.actMaterials !== undefined ? parseFloat(data.actMaterials) : original.actMaterials;
-      const actH = data.actManpower !== undefined ? parseFloat(data.actManpower) : original.actManpower;
-      const actE = data.actEquipment !== undefined ? parseFloat(data.actEquipment) : original.actEquipment;
-      const actS = data.actSubcontractor !== undefined ? parseFloat(data.actSubcontractor) : original.actSubcontractor;
-      const actT = data.actTransportation !== undefined ? parseFloat(data.actTransportation) : original.actTransportation;
-      const actO = data.actOverhead !== undefined ? parseFloat(data.actOverhead) : original.actOverhead;
-      const actD = data.actOtherCosts !== undefined ? parseFloat(data.actOtherCosts) : original.actOtherCosts;
-      
-      const totalActualCost = actM + actH + actE + actS + actT + actO + actD;
-      data.actualCost = totalActualCost;
+      // Only recompute actualCost from category buckets when a category cost field was explicitly modified
+      const hasActCategoryEdit = [
+        "actMaterials", "actManpower", "actEquipment", "actSubcontractor",
+        "actTransportation", "actOverhead", "actOtherCosts"
+      ].some(k => data[k] !== undefined);
+      if (hasActCategoryEdit) {
+        const actM = data.actMaterials !== undefined ? parseFloat(data.actMaterials) : original.actMaterials;
+        const actH = data.actManpower !== undefined ? parseFloat(data.actManpower) : original.actManpower;
+        const actE = data.actEquipment !== undefined ? parseFloat(data.actEquipment) : original.actEquipment;
+        const actS = data.actSubcontractor !== undefined ? parseFloat(data.actSubcontractor) : original.actSubcontractor;
+        const actT = data.actTransportation !== undefined ? parseFloat(data.actTransportation) : original.actTransportation;
+        const actO = data.actOverhead !== undefined ? parseFloat(data.actOverhead) : original.actOverhead;
+        const actD = data.actOtherCosts !== undefined ? parseFloat(data.actOtherCosts) : original.actOtherCosts;
+        data.actualCost = actM + actH + actE + actS + actT + actO + actD;
+      }
 
       // Convert other numeric values
       if (data.progress !== undefined) data.progress = parseFloat(data.progress);
@@ -174,7 +212,12 @@ const router = express.Router();
       }
     });
 
-    const totalAct = Object.values(actByCategory).reduce((a, b) => a + b, 0);
+    const [stageDirectCosts] = await Promise.all([
+      prisma.projectCost.findMany({ where: { stageId } })
+    ]);
+    const directAct = stageDirectCosts.reduce((s, c) => s + (c.actualCost || 0), 0);
+
+    const totalAct = Object.values(actByCategory).reduce((a, b) => a + b, 0) + directAct;
     const totalEst = Object.values(estByCategory).reduce((a, b) => a + b, 0);
 
     const updatedStage = await prisma.stage.update({
@@ -196,39 +239,52 @@ const router = express.Router();
         actOverhead: actByCategory.OVERHEAD,
         actOtherCosts: actByCategory.OTHER,
 
-        actualCost: totalAct,
-        ...(totalEst > 0 ? { estimatedValue: totalEst } : {})
+        actualCost: totalAct
       },
       include: {
         milestone: true
       }
     });
 
-    // Roll up to Milestone & Project
+    // Roll up to Milestone & Project combining StageCostLineItem + ProjectCost
     if (updatedStage.milestone) {
       const projectId = updatedStage.milestone.projectId;
-      const allStages = await prisma.stage.findMany({
-        where: { milestone: { projectId } }
-      });
-      const projAct = allStages.reduce((sum, s) => sum + (s.actualCost || 0), 0);
-      const projEst = allStages.reduce((sum, s) => sum + (s.estimatedValue || 0), 0);
+      const [allStages, allProjCosts] = await Promise.all([
+        prisma.stage.findMany({ where: { milestone: { projectId } } }),
+        prisma.projectCost.findMany({ where: { projectId } })
+      ]);
+      const unattachedProjAct = allProjCosts
+        .filter(c => !c.stageId)
+        .reduce((s, c) => s + (c.actualCost || 0), 0);
+      const projAct = allStages.reduce((sum, s) => sum + (s.actualCost || 0), 0) + unattachedProjAct;
+      const stageEstSum = allStages.reduce(
+        (sum, s) => sum + (s.estMaterials || 0) + (s.estManpower || 0) + (s.estEquipment || 0) +
+          (s.estSubcontractor || 0) + (s.estTransportation || 0) + (s.estOverhead || 0) + (s.estOtherCosts || 0),
+        0
+      );
+      const projCostEstSum = allProjCosts.reduce((s, c) => s + (c.estimatedCost || 0), 0);
+      const projEst = stageEstSum + projCostEstSum;
 
       await prisma.project.update({
         where: { id: projectId },
         data: {
           actualCost: projAct,
-          ...(projEst > 0 ? { estimatedCost: projEst } : {})
+          estimatedCost: projEst
         }
       });
 
       const msStages = allStages.filter(s => s.milestoneId === updatedStage.milestoneId);
       const msAct = msStages.reduce((sum, s) => sum + (s.actualCost || 0), 0);
-      const msEst = msStages.reduce((sum, s) => sum + (s.estimatedValue || 0), 0);
+      const msEst = msStages.reduce(
+        (sum, s) => sum + (s.estMaterials || 0) + (s.estManpower || 0) + (s.estEquipment || 0) +
+          (s.estSubcontractor || 0) + (s.estTransportation || 0) + (s.estOverhead || 0) + (s.estOtherCosts || 0),
+        0
+      );
       await prisma.milestone.update({
         where: { id: updatedStage.milestoneId },
         data: {
           actualCost: msAct,
-          ...(msEst > 0 ? { estimatedCost: msEst } : {})
+          estimatedCost: msEst
         }
       });
     }

@@ -273,34 +273,47 @@ export class AccountingAutomationService {
 
     const jvCode = await this.generateJvCode("JV-GRN");
 
-    const journalEntry = await prisma.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate: new Date(),
-        description: `Automated Goods Receipt accrual for GRN ${grn.code} (PO ${grn.po.code})`,
-        referenceType: "GRN",
-        referenceId: grn.id,
-        status: "POSTED",
-        totalDebit,
-        totalCredit,
-        lines: {
-          create: [
-            {
-              accountId: debitAccount.id,
-              debit: totalDebit,
-              credit: 0,
-              description: `Debit ${debitAccount.code} (${debitAccount.name}): Received goods for PO ${grn.po.code} under GRN ${grn.code}`,
-            },
-            {
-              accountId: creditAccount.id,
-              debit: 0,
-              credit: totalCredit,
-              description: `Credit ${creditAccount.code} (${creditAccount.name}): Liability accrual for GRN ${grn.code} (PO ${grn.po.code})`,
-            },
-          ],
+    const journalEntry = await prisma.$transaction(async (tx) => {
+      const entry = await tx.journalEntry.create({
+        data: {
+          code: jvCode,
+          entryDate: new Date(),
+          description: `Automated Goods Receipt accrual for GRN ${grn.code} (PO ${grn.po.code})`,
+          referenceType: "GRN",
+          referenceId: grn.id,
+          status: "POSTED",
+          totalDebit,
+          totalCredit,
+          lines: {
+            create: [
+              {
+                accountId: debitAccount.id,
+                debit: totalDebit,
+                credit: 0,
+                description: `Debit ${debitAccount.code} (${debitAccount.name}): Received goods for PO ${grn.po.code} under GRN ${grn.code}`,
+              },
+              {
+                accountId: creditAccount.id,
+                debit: 0,
+                credit: totalCredit,
+                description: `Credit ${creditAccount.code} (${creditAccount.name}): Liability accrual for GRN ${grn.code} (PO ${grn.po.code})`,
+              },
+            ],
+          },
         },
-      },
-      include: { lines: { include: { account: true } } },
+        include: { lines: { include: { account: true } } },
+      });
+
+      await tx.account.update({
+        where: { id: debitAccount.id },
+        data: { balance: { increment: totalDebit } },
+      });
+      await tx.account.update({
+        where: { id: creditAccount.id },
+        data: { balance: { increment: totalCredit } },
+      });
+
+      return entry;
     });
 
     await logAudit(
@@ -525,7 +538,7 @@ export class AccountingAutomationService {
       throw err;
     }
 
-    // Resolve required active debit (Labor Expense / Accrued Salaries) and credit (Cash/Bank) accounts
+    // Resolve required active debit (Labor/Salaries Expense) and credit (Cash/Bank) accounts
     let debitAccount = await db.account.findUnique({ where: { code: "5010" } });
     if (debitAccount) {
       if (!debitAccount.isActive) {
@@ -537,11 +550,11 @@ export class AccountingAutomationService {
         throw err;
       }
     } else {
-      debitAccount = await db.account.findUnique({ where: { code: "2020" } });
+      debitAccount = await db.account.findUnique({ where: { code: "5020" } });
       if (debitAccount) {
         if (!debitAccount.isActive) {
           const err: any = new Error(
-            "GL_ACCOUNT_INACTIVE: SOCPA account 2020 (Accrued Salaries) is inactive. Payroll disbursement rolled back."
+            "GL_ACCOUNT_INACTIVE: SOCPA account 5020 (Salaries & Wages Expense) is inactive. Payroll disbursement rolled back."
           );
           err.httpStatus = 500;
           err.code = "GL_ACCOUNT_MISSING";

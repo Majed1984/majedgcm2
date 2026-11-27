@@ -91,6 +91,17 @@ const router = express.Router();
         });
       }
 
+      if (!clientId) {
+        return res.status(400).json({ error: "Client is required to create a contract." });
+      }
+      const clientRecord = await prisma.client.findUnique({ where: { id: clientId } });
+      if (!clientRecord) {
+        return res.status(404).json({ error: "Client not found." });
+      }
+      if (clientRecord.status === "ARCHIVED") {
+        return res.status(400).json({ error: "Cannot create a contract for an archived client." });
+      }
+
       if (cleanProposalId) {
         const awardCheck = await validateProposalAwardForContract(cleanProposalId, clientId);
         if (!awardCheck.valid) {
@@ -171,13 +182,45 @@ const router = express.Router();
       for (const key of allowedContractFields) {
         if (key in (validation.data as any) && (validation.data as any)[key] !== undefined) {
           if (key === "value") {
-            updateData[key] = parseFloat((validation.data as any)[key]) || 0;
+            const parsedVal = parseFloat((validation.data as any)[key]);
+            if (isNaN(parsedVal) || parsedVal < 0) {
+              return res.status(400).json({ error: "Contract value must be a non-negative number." });
+            }
+            updateData[key] = parsedVal;
           } else if (key === "proposalId") {
             const pId = (validation.data as any)[key];
             updateData[key] = (pId && typeof pId === "string" && pId.trim() !== "") ? pId.trim() : null;
           } else {
             updateData[key] = (validation.data as any)[key];
           }
+        }
+      }
+
+      // Guard against post-activation commercial tampering and scope-budget inversion
+      const isLockedCommercial = ["ACTIVE", "COMPLETED", "CLOSED", "CANCELLED"].includes(original.status);
+      if (isLockedCommercial) {
+        if (
+          (updateData.value !== undefined && Math.abs(updateData.value - Number(original.value || 0)) > 0.01) ||
+          (updateData.clientId !== undefined && updateData.clientId !== original.clientId) ||
+          (updateData.proposalId !== undefined && updateData.proposalId !== original.proposalId)
+        ) {
+          return res.status(400).json({
+            error: `Commercial terms (value, client, proposal) cannot be directly modified while contract is ${original.status}. Use a formal contract amendment.`,
+            code: "CONTRACT_COMMERCIAL_LOCKED"
+          });
+        }
+      }
+
+      if (updateData.value !== undefined) {
+        const existingRoutes = await prisma.contractScopeRoute.findMany({
+          where: { contractId: original.id }
+        });
+        const allocatedSum = existingRoutes.reduce((s, r) => s + (parseFloat(r.allocatedValue as any) || 0), 0);
+        if (updateData.value + 0.01 < allocatedSum) {
+          return res.status(400).json({
+            error: `Contract value (SAR ${updateData.value.toLocaleString()}) cannot be lower than already allocated scope routes (SAR ${allocatedSum.toLocaleString()}).`,
+            code: "CONTRACT_BELOW_ALLOCATED_SCOPES"
+          });
         }
       }
 
@@ -287,45 +330,65 @@ const router = express.Router();
     }
     
     try {
-      const contract = await prisma.contract.findUnique({
-        where: { id: req.params.id },
-        include: { scopeRoutes: true }
-      });
-      if (!contract) {
-        return res.status(404).json({ error: "Contract not found" });
-      }
-
-      const currentAllocated = (contract.scopeRoutes || []).reduce(
-        (sum, r) => sum + (parseFloat(r.allocatedValue as any) || 0),
-        0
-      );
-      const contractTotal = parseFloat(contract.value as any) || 0;
-
-      if (currentAllocated + val > contractTotal + 0.01) {
-        return res.status(400).json({
-          error: `Over-allocation Warning: Total allocated budget (SAR ${(currentAllocated + val).toLocaleString()}) cannot exceed total contract value (SAR ${contractTotal.toLocaleString()}). Maximum remaining allocatable budget is SAR ${Math.max(0, contractTotal - currentAllocated).toLocaleString()}.`,
-          code: "OVER_ALLOCATION_EXCEEDED"
+      const result = await prisma.$transaction(async (tx) => {
+        const contract = await tx.contract.findUnique({
+          where: { id: req.params.id },
+          include: { scopeRoutes: true }
         });
+        if (!contract) {
+          return { errorStatus: 404, errorBody: { error: "Contract not found" } };
+        }
+        if (!["APPROVED", "ACTIVE"].includes(contract.status)) {
+          return {
+            errorStatus: 400,
+            errorBody: {
+              error: `Scope routing requires an APPROVED or ACTIVE contract (current status: ${contract.status}).`,
+              code: "CONTRACT_NOT_ACTIVE"
+            }
+          };
+        }
+
+        const currentAllocated = (contract.scopeRoutes || []).reduce(
+          (sum, r) => sum + (parseFloat(r.allocatedValue as any) || 0),
+          0
+        );
+        const contractTotal = parseFloat(contract.value as any) || 0;
+
+        if (currentAllocated + val > contractTotal + 0.01) {
+          return {
+            errorStatus: 400,
+            errorBody: {
+              error: `Over-allocation Warning: Total allocated budget (SAR ${(currentAllocated + val).toLocaleString()}) cannot exceed total contract value (SAR ${contractTotal.toLocaleString()}). Maximum remaining allocatable budget is SAR ${Math.max(0, contractTotal - currentAllocated).toLocaleString()}.`,
+              code: "OVER_ALLOCATION_EXCEEDED"
+            }
+          };
+        }
+
+        const scopeRoute = await tx.contractScopeRoute.create({
+          data: {
+            contractId: req.params.id,
+            category,
+            allocatedValue: val,
+            department,
+            notes,
+            createdBy: (req as any).user?.email || (req as any).user?.name || "Unknown"
+          }
+        });
+        return { scopeRoute };
+      });
+
+      if ("errorStatus" in result) {
+        return res.status(result.errorStatus!).json(result.errorBody);
       }
 
-      const scopeRoute = await prisma.contractScopeRoute.create({
-        data: {
-          contractId: req.params.id,
-          category,
-          allocatedValue: val,
-          department,
-          notes,
-          createdBy: (req as any).user?.email || (req as any).user?.name || "Unknown"
-        }
-      });
       await logAudit(
         "contract_scope_route_created",
         "Contract",
         req.params.id,
         `Created scope route ${category} for department ${department} with allocated value SAR ${val}`,
-        role
+        (req as any).user || role
       );
-      res.status(201).json(scopeRoute);
+      res.status(201).json(maskEntity(result.scopeRoute, role));
     } catch (e) {
       res.status(500).json({ error: "Failed to create scope route" });
     }
@@ -341,112 +404,156 @@ const router = express.Router();
     }
 
     try {
-      const contract = await prisma.contract.findUnique({
-        where: { id: req.params.id },
-        include: { scopeRoutes: true, client: true }
-      });
-
-      if (!contract) {
-        return res.status(404).json({ error: "Contract not found" });
-      }
-
-      if (contract.status !== "ACTIVE") {
-        return res.status(400).json({
-          error: `Auto-partitioning requires an ACTIVE contract. Current status is ${contract.status}. Please activate the contract before dispatching operational scopes.`
-        });
-      }
-
-      const currentAllocated = (contract.scopeRoutes || []).reduce(
-        (sum, r) => sum + (parseFloat(r.allocatedValue as any) || 0),
-        0
-      );
-      const contractValue = parseFloat(contract.value as any) || 0;
-      const unallocatedBalance = Math.round(Math.max(0, contractValue - currentAllocated) * 100) / 100;
-
-      if (unallocatedBalance <= 0.01) {
-        return res.status(400).json({
-          error: "Contract budget is already fully allocated across operational scopes (SAR 0.00 unallocated balance)."
-        });
-      }
-
-      // Check for custom ratios or standard Yanbu Industrial Split: 40% Civil, 25% Manpower, 20% Fleet, 15% Materials
+      // Validate custom ratios before transaction
       const customRatios = req.body?.ratios;
-      const civilPct = customRatios?.civil !== undefined ? parseFloat(customRatios.civil) / 100 : 0.40;
-      const manpowerPct = customRatios?.manpower !== undefined ? parseFloat(customRatios.manpower) / 100 : 0.25;
-      const fleetPct = customRatios?.fleet !== undefined ? parseFloat(customRatios.fleet) / 100 : 0.20;
+      const civilRaw = customRatios?.civil !== undefined ? parseFloat(customRatios.civil) : 40;
+      const manpowerRaw = customRatios?.manpower !== undefined ? parseFloat(customRatios.manpower) : 25;
+      const fleetRaw = customRatios?.fleet !== undefined ? parseFloat(customRatios.fleet) : 20;
+      const materialsRaw = customRatios?.materials !== undefined
+        ? parseFloat(customRatios.materials)
+        : Math.round((100 - (civilRaw + manpowerRaw + fleetRaw)) * 100) / 100;
 
-      // Exact Penny Balancing across allocations
-      const civilAmount = Math.round(unallocatedBalance * civilPct * 100) / 100;
-      const manpowerAmount = Math.round(unallocatedBalance * manpowerPct * 100) / 100;
-      const fleetAmount = Math.round(unallocatedBalance * fleetPct * 100) / 100;
-      const materialsAmount = Math.round((unallocatedBalance - (civilAmount + manpowerAmount + fleetAmount)) * 100) / 100;
+      if (
+        [civilRaw, manpowerRaw, fleetRaw, materialsRaw].some(r => isNaN(r) || r < 0) ||
+        civilRaw + manpowerRaw + fleetRaw + materialsRaw > 100.01 ||
+        civilRaw + manpowerRaw + fleetRaw + materialsRaw <= 0
+      ) {
+        return res.status(400).json({
+          error: "Invalid auto-partition ratios. All percentages must be non-negative and total must not exceed 100%."
+        });
+      }
+
+      const civilPct = civilRaw / 100;
+      const manpowerPct = manpowerRaw / 100;
+      const fleetPct = fleetRaw / 100;
+      const materialsPct = materialsRaw / 100;
+      const isFullAllocation = Math.abs(civilRaw + manpowerRaw + fleetRaw + materialsRaw - 100) < 0.01;
 
       const userIdentifier = (req as any).user?.name || (req as any).user?.email || "System Admin";
 
-      const partitionSpecs = [
-        {
-          category: "Civil Works Sourcing",
-          department: "Civil Projects & Contracting Team",
-          allocatedValue: civilAmount,
-          notes: "Yanbu Industrial civil foundations, earthworks & structural execution (40% allocation)"
-        },
-        {
-          category: "Manpower Supply",
-          department: "Manpower Operations Division",
-          allocatedValue: manpowerAmount,
-          notes: "Certified field manpower, certified riggers, safety supervisors & technicians (25% allocation)"
-        },
-        {
-          category: "Heavy Fleet Logistics",
-          department: "Logistics & Fleet Operations",
-          allocatedValue: fleetAmount,
-          notes: "Heavy crane mobilization, trailers & specialized earth-moving machinery (20% allocation)"
-        },
-        {
-          category: "Procurement & Materials",
-          department: "Supply Chain & Procurement Division",
-          allocatedValue: materialsAmount,
-          notes: "Consumables, structural steel, pipeline footings & direct materials intake (15% allocation)"
-        }
-      ];
+      const txResult = await prisma.$transaction(async (tx) => {
+        const contract = await tx.contract.findUnique({
+          where: { id: req.params.id },
+          include: { scopeRoutes: true, client: true }
+        });
 
-      const createdRoutes = [];
-      for (const spec of partitionSpecs) {
-        if (spec.allocatedValue > 0) {
-          const route = await prisma.contractScopeRoute.create({
-            data: {
-              contractId: contract.id,
-              category: spec.category,
-              department: spec.department,
-              allocatedValue: spec.allocatedValue,
-              notes: spec.notes,
-              createdBy: userIdentifier
-            }
-          });
-          createdRoutes.push(route);
+        if (!contract) {
+          return { errorStatus: 404, errorBody: { error: "Contract not found" } };
         }
+
+        if (contract.status !== "ACTIVE") {
+          return {
+            errorStatus: 400,
+            errorBody: {
+              error: `Auto-partitioning requires an ACTIVE contract. Current status is ${contract.status}. Please activate the contract before dispatching operational scopes.`
+            }
+          };
+        }
+
+        const currentAllocated = (contract.scopeRoutes || []).reduce(
+          (sum, r) => sum + (parseFloat(r.allocatedValue as any) || 0),
+          0
+        );
+        const contractValue = parseFloat(contract.value as any) || 0;
+        const unallocatedBalance = Math.round(Math.max(0, contractValue - currentAllocated) * 100) / 100;
+
+        if (unallocatedBalance <= 0.01) {
+          return {
+            errorStatus: 400,
+            errorBody: {
+              error: "Contract budget is already fully allocated across operational scopes (SAR 0.00 unallocated balance)."
+            }
+          };
+        }
+
+        // Exact Penny Balancing across allocations
+        const civilAmount = Math.round(unallocatedBalance * civilPct * 100) / 100;
+        const manpowerAmount = Math.round(unallocatedBalance * manpowerPct * 100) / 100;
+        const fleetAmount = Math.round(unallocatedBalance * fleetPct * 100) / 100;
+        const materialsAmount = isFullAllocation
+          ? Math.round(Math.max(0, unallocatedBalance - (civilAmount + manpowerAmount + fleetAmount)) * 100) / 100
+          : Math.round(unallocatedBalance * materialsPct * 100) / 100;
+
+        const partitionSpecs = [
+          {
+            category: "Civil Works Sourcing",
+            department: "Civil Projects & Contracting Team",
+            allocatedValue: civilAmount,
+            notes: `Yanbu Industrial civil foundations, earthworks & structural execution (${civilRaw}% allocation)`
+          },
+          {
+            category: "Manpower Supply",
+            department: "Manpower Operations Division",
+            allocatedValue: manpowerAmount,
+            notes: `Certified field manpower, certified riggers, safety supervisors & technicians (${manpowerRaw}% allocation)`
+          },
+          {
+            category: "Heavy Fleet Logistics",
+            department: "Logistics & Fleet Operations",
+            allocatedValue: fleetAmount,
+            notes: `Heavy crane mobilization, trailers & specialized earth-moving machinery (${fleetRaw}% allocation)`
+          },
+          {
+            category: "Procurement & Materials",
+            department: "Supply Chain & Procurement Division",
+            allocatedValue: materialsAmount,
+            notes: `Consumables, structural steel, pipeline footings & direct materials intake (${materialsRaw}% allocation)`
+          }
+        ];
+
+        const createdRoutes = [];
+        for (const spec of partitionSpecs) {
+          if (spec.allocatedValue > 0) {
+            const route = await tx.contractScopeRoute.create({
+              data: {
+                contractId: contract.id,
+                category: spec.category,
+                department: spec.department,
+                allocatedValue: spec.allocatedValue,
+                notes: spec.notes,
+                createdBy: userIdentifier
+              }
+            });
+            createdRoutes.push(route);
+          }
+        }
+
+        const partitionedTotal = Math.round(createdRoutes.reduce((s, r) => s + Number(r.allocatedValue || 0), 0) * 100) / 100;
+        const remainingUnallocated = Math.round(Math.max(0, unallocatedBalance - partitionedTotal) * 100) / 100;
+
+        const allUpdatedRoutes = await tx.contractScopeRoute.findMany({
+          where: { contractId: contract.id },
+          orderBy: { createdAt: "desc" }
+        });
+
+        return {
+          contractId: contract.id,
+          partitionedTotal,
+          remainingUnallocated,
+          createdRoutes,
+          allUpdatedRoutes
+        };
+      });
+
+      if ("errorStatus" in txResult) {
+        return res.status(txResult.errorStatus!).json(txResult.errorBody);
       }
 
       await logAudit(
         "contract_auto_partitioned",
         "Contract",
-        contract.id,
-        `Auto-partitioned remaining budget of SAR ${unallocatedBalance.toFixed(2)} using Yanbu Industrial Standard Split (40% Civil, 25% Manpower, 20% Fleet, 15% Materials)`,
-        role
+        txResult.contractId,
+        `Auto-partitioned budget of SAR ${txResult.partitionedTotal.toFixed(2)} (${civilRaw}% Civil, ${manpowerRaw}% Manpower, ${fleetRaw}% Fleet, ${materialsRaw}% Materials)`,
+        (req as any).user || role
       );
-
-      const allUpdatedRoutes = await prisma.contractScopeRoute.findMany({
-        where: { contractId: contract.id },
-        orderBy: { createdAt: "desc" }
-      });
 
       return res.json({
         success: true,
-        message: `Successfully partitioned SAR ${unallocatedBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} using Yanbu Industrial Standard Ratios (40/25/20/15).`,
-        unallocatedBalance: 0,
-        partitionedAmount: unallocatedBalance,
-        routesCreated: createdRoutes,
-        allRoutes: maskEntity(allUpdatedRoutes, role)
+        message: `Successfully partitioned SAR ${txResult.partitionedTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} using Ratios (${civilRaw}/${manpowerRaw}/${fleetRaw}/${materialsRaw}).`,
+        unallocatedBalance: txResult.remainingUnallocated,
+        partitionedAmount: txResult.partitionedTotal,
+        routesCreated: maskEntity(txResult.createdRoutes, role),
+        allRoutes: maskEntity(txResult.allUpdatedRoutes, role)
       });
     } catch (e: any) {
       console.error("Auto-partition error:", e);

@@ -1,5 +1,5 @@
 import express from "express";
-import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition } from "../utils";
 
 function maskProject(obj: any, mask: boolean) {
   if (!mask || !obj) return obj;
@@ -79,18 +79,51 @@ router.post("/", async (req, res) => {
   }
 
   try {
-    const { title, clientId, contractId, description, startDate, targetEndDate, projectManager, priority, site, location, contractValue, estimatedCost } = req.body;
+    const {
+      title,
+      clientId,
+      contractId,
+      poReference,
+      description,
+      startDate,
+      targetEndDate,
+      projectManager,
+      priority,
+      site,
+      location,
+      contractValue,
+      estimatedCost
+    } = req.body;
     
     if (!title) return res.status(400).json({ error: "Title is required" });
+
+    let resolvedClientId = clientId || null;
+    if (contractId) {
+      const linkedContract = await prisma.contract.findUnique({ where: { id: contractId } });
+      if (!linkedContract) {
+        return res.status(404).json({ error: "Referenced contract not found" });
+      }
+      if (resolvedClientId && linkedContract.clientId && linkedContract.clientId !== resolvedClientId) {
+        return res.status(400).json({ error: "Project clientId does not match the linked contract's client." });
+      }
+      resolvedClientId = resolvedClientId || linkedContract.clientId || null;
+    }
+
+    const allowedInitStatuses = ["DRAFT", "PLANNED", "NOT_STARTED", "ACTIVE"];
+    const initStatus = req.body.status || "PLANNED";
+    if (!allowedInitStatuses.includes(initStatus)) {
+      return res.status(400).json({ error: `Invalid initial project status '${initStatus}'.` });
+    }
 
     const code = req.body.code || await generateCode("PRJ", "Project");
     const project = await prisma.project.create({
       data: {
         code,
         title,
-        status: req.body.status || "PLANNED",
-        clientId: clientId || null,
+        status: initStatus,
+        clientId: resolvedClientId,
         contractId: contractId || null,
+        poReference: poReference || null,
         description,
         startDate,
         targetEndDate,
@@ -122,8 +155,8 @@ router.get("/dashboard/stats", async (req, res) => {
   try {
     const [total, active, notStarted, onHold, closing, completed] = await Promise.all([
       prisma.project.count(),
-      prisma.project.count({ where: { status: "ACTIVE" } }),
-      prisma.project.count({ where: { status: "NOT_STARTED" } }),
+      prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
+      prisma.project.count({ where: { status: { in: ["NOT_STARTED", "PLANNED", "DRAFT"] } } }),
       prisma.project.count({ where: { status: "ON_HOLD" } }),
       prisma.project.count({ where: { status: "CLOSING" } }),
       prisma.project.count({ where: { status: "COMPLETED" } }),
@@ -230,9 +263,57 @@ router.put("/:id", async (req, res) => {
   }
 
   try {
+    const existing = await prisma.project.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: "Project not found" });
+
+    if (req.body.status && req.body.status !== existing.status) {
+      if (!checkTransition("Project", existing.status, req.body.status)) {
+        return res.status(400).json({
+          error: `Invalid project status transition from '${existing.status}' to '${req.body.status}'.`
+        });
+      }
+    }
+
+    const maskFinancials = shouldMask(role, "projects");
+    const allowedFields = [
+      "title", "description", "status", "startDate", "targetEndDate", "actualEndDate",
+      "projectManager", "priority", "site", "location", "poReference", "notes"
+    ];
+    const updateData: any = {};
+    for (const key of allowedFields) {
+      if (key in req.body && req.body[key] !== undefined) {
+        updateData[key] = req.body[key];
+      }
+    }
+
+    // Only non-masked financial roles may update estimatedCost; contractValue changes on ACTIVE projects require an approved amendment
+    if (!maskFinancials) {
+      if (req.body.estimatedCost !== undefined && req.body.estimatedCost !== null && req.body.estimatedCost !== "" && req.body.estimatedCost !== "Restricted") {
+        const parsedEst = parseFloat(req.body.estimatedCost);
+        if (!isNaN(parsedEst) && parsedEst >= 0) {
+          updateData.estimatedCost = parsedEst;
+        }
+      }
+      if (req.body.contractValue !== undefined && req.body.contractValue !== null && req.body.contractValue !== "" && req.body.contractValue !== "Restricted") {
+        const parsedCv = parseFloat(req.body.contractValue);
+        if (!isNaN(parsedCv) && parsedCv >= 0) {
+          if (
+            ["ACTIVE", "IN_PROGRESS", "CLOSING", "COMPLETED"].includes(existing.status) &&
+            Math.abs(parsedCv - Number(existing.contractValue || 0)) > 0.01
+          ) {
+            return res.status(400).json({
+              error: "Cannot directly modify contractValue on an active project. Submit and approve a Project Amendment instead.",
+              code: "PROJECT_VALUE_AMENDMENT_REQUIRED"
+            });
+          }
+          updateData.contractValue = parsedCv;
+        }
+      }
+    }
+
     const project = await prisma.project.update({
       where: { id: req.params.id },
-      data: req.body
+      data: updateData
     });
 
     await logAudit("UPDATE", "Project", project.id, "Project details updated", user || role);
@@ -500,28 +581,45 @@ router.post("/:id/costs", async (req, res) => {
         unit,
         unitCost: uCost,
         estimatedCost: finalEstimatedCost,
-        actualCost: finalActualCost
+        actualCost: finalActualCost,
+        supplier: req.body.supplier || null,
+        reference: req.body.reference || null,
+        sourceModule: req.body.sourceModule || null,
+        sourceKey: req.body.sourceKey || null,
+        notes: req.body.notes || null
       }
     });
     
-    // Update stage estimated / actual cost if associated
+    // Update stage actual cost (combining ProjectCost + StageCostLineItem without overwriting commercial estimatedValue)
     if (stageId) {
-      const stageCosts = await prisma.projectCost.findMany({ where: { stageId } });
-      const totalEst = stageCosts.reduce((sum, c) => sum + (c.estimatedCost || 0), 0);
-      const totalAct = stageCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0);
+      const [stageCosts, stageLineItems] = await Promise.all([
+        prisma.projectCost.findMany({ where: { stageId } }),
+        prisma.stageCostLineItem.findMany({ where: { stageId } })
+      ]);
+      const lineItemAct = stageLineItems
+        .filter(li => li.isActual)
+        .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
+      const totalAct = stageCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0) + lineItemAct;
       
       await prisma.stage.update({
         where: { id: stageId },
-        data: { estimatedValue: totalEst, actualCost: totalAct }
+        data: { actualCost: totalAct }
       });
     }
 
-    // Recalculate parent project's estimatedCost and actualCost totals from all projectCost records
-    const allProjCosts = await prisma.projectCost.findMany({
-      where: { projectId: req.params.id }
-    });
-    const totalProjectEstimatedCost = allProjCosts.reduce((sum, c) => sum + (c.estimatedCost || 0), 0);
-    const totalProjectActualCost = allProjCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0);
+    // Recalculate parent project's estimatedCost and actualCost totals from ProjectCost + StageCostLineItem
+    const [allProjCosts, allStageLineItems] = await Promise.all([
+      prisma.projectCost.findMany({ where: { projectId: req.params.id } }),
+      prisma.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId: req.params.id } } } })
+    ]);
+    const liEst = allStageLineItems
+      .filter(li => !li.isActual)
+      .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
+    const liAct = allStageLineItems
+      .filter(li => li.isActual)
+      .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
+    const totalProjectEstimatedCost = allProjCosts.reduce((sum, c) => sum + (c.estimatedCost || 0), 0) + liEst;
+    const totalProjectActualCost = allProjCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0) + liAct;
 
     await prisma.project.update({
       where: { id: req.params.id },
@@ -543,7 +641,7 @@ router.post("/:id/billing", async (req, res) => {
   const user = (req as any).user;
   const role = (user?.role as string) || "Viewer";
 
-  if (!hasPermission(role, "projects", "edit") && !hasPermission(role, "finance", "create") && !hasPermission(role, "invoices", "create")) {
+  if (!hasPermission(role, "projects", "edit") && !hasPermission(role, "finance", "create")) {
     return res.status(403).json({ error: "Access denied. Insufficient permissions to create billing request." });
   }
 
@@ -554,7 +652,22 @@ router.post("/:id/billing", async (req, res) => {
     });
     if (!project) return res.status(404).json({ error: "Project not found" });
 
-    const { amount, description, milestoneId, stageId, progressPercent } = req.body;
+    const {
+      amount,
+      description,
+      milestoneId,
+      stageId,
+      progressPercent,
+      requestType,
+      quantity,
+      cumulativeWorkVal,
+      previousWorkVal,
+      currentWorkVal,
+      retentionRate,
+      retentionDeducted,
+      advanceDeducted,
+      netPayable
+    } = req.body;
     const parsedAmount = parseFloat(amount);
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({ error: "Amount must be a valid positive number" });
@@ -588,6 +701,15 @@ router.post("/:id/billing", async (req, res) => {
         milestoneId: milestoneId || null,
         stageId: stageId || null,
         progressPercent: parsedProgress,
+        requestType: requestType || "PROGRESS",
+        ...(quantity !== undefined ? { quantity: parseFloat(quantity) } : {}),
+        ...(cumulativeWorkVal !== undefined ? { cumulativeWorkVal: parseFloat(cumulativeWorkVal) } : {}),
+        ...(previousWorkVal !== undefined ? { previousWorkVal: parseFloat(previousWorkVal) } : {}),
+        ...(currentWorkVal !== undefined ? { currentWorkVal: parseFloat(currentWorkVal) } : {}),
+        ...(retentionRate !== undefined ? { retentionRate: parseFloat(retentionRate) } : {}),
+        ...(retentionDeducted !== undefined ? { retentionDeducted: parseFloat(retentionDeducted) } : {}),
+        ...(advanceDeducted !== undefined ? { advanceDeducted: parseFloat(advanceDeducted) } : {}),
+        ...(netPayable !== undefined ? { netPayable: parseFloat(netPayable) } : {}),
         status: "PENDING"
       }
     });
@@ -633,7 +755,7 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
       const existingIr = await prisma.invoiceReadyRecord.findFirst({
         where: { source_key: reqRecord.id }
       });
-      return res.json({ reqRecord, ir: existingIr, invoiceReadyRecord: existingIr, idempotent: true });
+      return res.json(maskEntity({ reqRecord, ir: existingIr, invoiceReadyRecord: existingIr, idempotent: true }, role));
     }
 
     if (reqRecord.status !== "PENDING") {
@@ -685,6 +807,8 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
           code: irCode,
           project_id: req.params.id,
           projectId: req.params.id,
+          milestoneId: reqRecord.milestoneId || null,
+          stageId: reqRecord.stageId || null,
           client_id: resolvedClientId,
           clientId: resolvedClientId,
           contract_id: project.contractId || null,
@@ -692,7 +816,7 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
           billing_amount: baseAmount,
           total_billable_amount: baseAmount,
           amount: baseAmount,
-          status: "PENDING",
+          status: "READY",
           source_module: "PROJECT",
           sourceModule: "PROJECT",
           source_type: "BILLING_REQUEST",
@@ -705,13 +829,26 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
         }
       });
 
+      if (reqRecord.milestoneId) {
+        await tx.milestone.update({
+          where: { id: reqRecord.milestoneId },
+          data: { invoiceStatus: "INVOICE_READY" }
+        }).catch(() => {});
+      }
+      if (reqRecord.stageId) {
+        await tx.stage.update({
+          where: { id: reqRecord.stageId },
+          data: { invoiceRequestStatus: "APPROVED" }
+        }).catch(() => {});
+      }
+
       await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} approved. Invoice Ready ${irCode} generated.`, user || role, tx);
       await logAudit("approve", "InvoiceRequest", reqRecord.id, `Billing request approved by ${role}`, user || role, tx);
 
       return { updatedRecord: updated, ir: newIr, idempotent: false };
     });
 
-    res.json({ reqRecord: updatedRecord, ir, invoiceReadyRecord: ir, ...(idempotent ? { idempotent: true } : {}) });
+    res.json(maskEntity({ reqRecord: updatedRecord, ir, invoiceReadyRecord: ir, ...(idempotent ? { idempotent: true } : {}) }, role));
   } catch (error) {
     console.error("Failed to approve billing:", error);
     res.status(500).json({ error: "Failed to approve billing" });
@@ -821,10 +958,17 @@ router.post("/:id/amendments/:amdId/approve", async (req, res) => {
       const updatedAmd = await tx.projectAmendment.findUnique({ where: { id: req.params.amdId } });
 
       if (updatedAmd && Number(updatedAmd.valueChange) !== 0) {
+        const delta = Number(updatedAmd.valueChange);
         await tx.project.update({
           where: { id: req.params.id },
-          data: { contractValue: { increment: Number(updatedAmd.valueChange) } }
+          data: { contractValue: { increment: delta } }
         });
+        if (project.contractId) {
+          await tx.contract.update({
+            where: { id: project.contractId },
+            data: { value: { increment: delta } }
+          }).catch(() => {});
+        }
       }
 
       await logAudit(

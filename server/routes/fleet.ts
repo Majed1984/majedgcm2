@@ -14,7 +14,7 @@ const router = express.Router();
     const items = await prisma.equipment.findMany({
       orderBy: { createdAt: "desc" }
     });
-    res.json(items);
+    res.json(maskEntity(items, role));
   });
 
   router.get("/dashboard/action-items", async (req, res) => {
@@ -184,12 +184,13 @@ const router = express.Router();
       include: { equipment: true },
       orderBy: { date: "desc" }
     });
-    res.json(items);
+    res.json(maskEntity(items, role));
   });
 
 
   router.post("/usage", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "fleet", "create")) {
       return res.status(403).json({ error: "Access denied: Role cannot log equipment usage." });
     }
@@ -197,8 +198,23 @@ const router = express.Router();
       const year = new Date().getFullYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `EQU-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-      
-      const cost = parseFloat(req.body.hoursUsed) * (parseFloat(req.body.rate) || 50.0);
+
+      const eq = await prisma.equipment.findUnique({ where: { id: req.body.equipmentId } });
+      if (!eq) return res.status(404).json({ error: "Equipment asset not found" });
+
+      const hours = parseFloat(req.body.hoursUsed);
+      if (isNaN(hours) || hours <= 0) {
+        return res.status(400).json({ error: "hoursUsed must be a positive number." });
+      }
+      const hourlyRate = req.body.rate !== undefined && req.body.rate !== ""
+        ? parseFloat(req.body.rate)
+        : (Number(eq.dailyRate || 0) > 0 ? Number(eq.dailyRate) / 8 : 50.0);
+      const cost = Math.round(((hours * hourlyRate) + Number.EPSILON) * 100) / 100;
+
+      const requestedStatus = req.body.status || "DRAFT";
+      if (!["DRAFT", "LOGGED"].includes(requestedStatus) && !hasPermission(role, "fleet", "approve")) {
+        return res.status(403).json({ error: "New equipment usage logs must start in DRAFT status." });
+      }
 
       const usage = await prisma.equipmentUsage.create({
         data: {
@@ -206,9 +222,9 @@ const router = express.Router();
           equipmentId: req.body.equipmentId,
           projectId: req.body.projectId || null,
           date: new Date(req.body.date),
-          hoursUsed: parseFloat(req.body.hoursUsed),
-          cost: cost,
-          status: req.body.status || "DRAFT",
+          hoursUsed: hours,
+          cost,
+          status: requestedStatus,
           operatorName: req.body.operatorName || null
         }
       });
@@ -218,10 +234,10 @@ const router = express.Router();
         "EquipmentUsage",
         usage.id,
         `Logged heavy equipment usage for eq ${usage.equipmentId} on ${req.body.date}`,
-        role
+        user || role
       );
 
-      res.json(usage);
+      res.json(maskEntity(usage, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       res.status(500).json({ error: "Failed to log equipment usage" });
@@ -230,13 +246,28 @@ const router = express.Router();
 
 
   router.put("/usage/:id", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (
+      !hasPermission(role, "fleet", "edit") &&
+      !hasPermission(role, "fleet", "approve") &&
+      !hasPermission(role, "projects", "edit") &&
+      !hasPermission(role, "finance", "approve")
+    ) {
+      return res.status(403).json({ error: "Access denied: Role cannot modify equipment usage logs." });
+    }
     try {
       const usageBefore = await prisma.equipmentUsage.findUnique({
         where: { id: req.params.id },
         include: { equipment: true }
       });
       if (!usageBefore) return res.status(404).json({ error: "Usage record not found" });
+
+      if (["INVOICED", "INVOICE_READY", "APPROVED"].includes(usageBefore.status) && req.body.status === "DRAFT") {
+        return res.status(400).json({
+          error: `Cannot revert equipment usage ${usageBefore.code} from '${usageBefore.status}' back to DRAFT.`
+        });
+      }
 
       if (req.body.status === "INVOICE_READY" || req.body.status === "INVOICED" || req.body.status === "APPROVED") {
         if (!hasPermission(role, "fleet", "approve") && !hasPermission(role, "fleet", "edit") && !hasPermission(role, "projects", "edit") && !hasPermission(role, "finance", "approve")) {
@@ -256,46 +287,57 @@ const router = express.Router();
 
       const year = new Date().getFullYear();
 
-      // Generate InvoiceReadyRecord if status changes to INVOICE_READY or APPROVED and is linked to a project
-      if ((req.body.status === "INVOICE_READY" || req.body.status === "APPROVED") && usageBefore.status !== req.body.status && usageBefore.projectId) {
+      // Generate InvoiceReadyRecord idempotently once per EquipmentUsage using deterministic source_key
+      if (
+        (req.body.status === "INVOICE_READY" || req.body.status === "APPROVED") &&
+        !["INVOICE_READY", "APPROVED", "INVOICED"].includes(usageBefore.status) &&
+        usageBefore.projectId
+      ) {
         try {
-          const project = await prisma.project.findUnique({
-            where: { id: usageBefore.projectId },
-            include: { contract: true }
+          const deterministicSourceKey = `FLEET-USAGE-${usage.id}`;
+          const existingIrr = await prisma.invoiceReadyRecord.findFirst({
+            where: { source_key: deterministicSourceKey }
           });
-          if (project && project.contract) {
-            const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-            const irrCode = `IRR-EQ-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-            
-            // Standard 25% commercial markup on heavy machinery rate for client billing
-            const billingAmount = Math.round(((usage.cost * 1.25) + Number.EPSILON) * 100) / 100;
-            const vatAmount = Math.round(((billingAmount * 0.15) + Number.EPSILON) * 100) / 100;
-            const totalAmount = Math.round(((billingAmount + vatAmount) + Number.EPSILON) * 100) / 100;
-
-            await prisma.invoiceReadyRecord.create({
-              data: {
-                code: irrCode,
-                sourceModule: "equipment",
-                sourceType: "fleet_usage",
-                source_module: "EQUIPMENT",
-                source_type: "FLEET_USAGE",
-                clientId: project.contract.clientId,
-                client_id: project.contract.clientId,
-                contractId: project.contractId,
-                contract_id: project.contractId,
-                projectId: project.id,
-                project_id: project.id,
-                description: `Fleet Logistics: Heavy Equipment ${usageBefore.equipment.name} (${usageBefore.equipment.type}) - ${usage.hoursUsed} hrs logged on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
-                amount: billingAmount,
-                billing_amount: billingAmount,
-                total_billable_amount: billingAmount,
-                total_billing: billingAmount,
-                vatAmount,
-                totalAmount,
-                status: "PENDING",
-                createdBy: "SYSTEM"
-              }
+          if (!existingIrr) {
+            const project = await prisma.project.findUnique({
+              where: { id: usageBefore.projectId },
+              include: { contract: true }
             });
+            if (project && project.contract) {
+              const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+              const irrCode = `IRR-EQ-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+              
+              // Standard 25% commercial markup on heavy machinery rate for client billing
+              const billingAmount = Math.round(((usage.cost * 1.25) + Number.EPSILON) * 100) / 100;
+              const vatAmount = Math.round(((billingAmount * 0.15) + Number.EPSILON) * 100) / 100;
+              const totalAmount = Math.round(((billingAmount + vatAmount) + Number.EPSILON) * 100) / 100;
+
+              await prisma.invoiceReadyRecord.create({
+                data: {
+                  code: irrCode,
+                  sourceModule: "equipment",
+                  sourceType: "fleet_usage",
+                  source_module: "EQUIPMENT",
+                  source_type: "FLEET_USAGE",
+                  source_key: deterministicSourceKey,
+                  clientId: project.contract.clientId,
+                  client_id: project.contract.clientId,
+                  contractId: project.contractId,
+                  contract_id: project.contractId,
+                  projectId: project.id,
+                  project_id: project.id,
+                  description: `Fleet Logistics: Heavy Equipment ${usageBefore.equipment.name} (${usageBefore.equipment.type}) - ${usage.hoursUsed} hrs logged on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
+                  amount: billingAmount,
+                  billing_amount: billingAmount,
+                  total_billable_amount: billingAmount,
+                  total_billing: billingAmount,
+                  vatAmount,
+                  totalAmount,
+                  status: "PENDING",
+                  createdBy: "SYSTEM"
+                }
+              });
+            }
           }
         } catch (irrError) {
           console.error("Failed to auto-create InvoiceReadyRecord for Fleet Usage:", irrError);
@@ -307,10 +349,10 @@ const router = express.Router();
         "EquipmentUsage",
         usage.id,
         `Updated fleet usage status to ${usage.status} for equipment ${usageBefore.equipment.name}`,
-        role
+        user || role
       );
 
-      res.json(usage);
+      res.json(maskEntity(usage, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       res.status(500).json({ error: "Failed to update fleet usage" });
@@ -333,7 +375,7 @@ const router = express.Router();
       ...a,
       contractId: a.project?.contractId || null
     }));
-    res.json(formatted);
+    res.json(maskEntity(formatted, role));
   });
 
   router.post("/assignments", async (req, res) => {
@@ -343,8 +385,8 @@ const router = express.Router();
     }
     try {
       const year = new Date().getFullYear();
-      const count = await prisma.equipmentAssignment.count();
-      const code = `EQA-${year}-${String(count + 1).padStart(6, '0')}`;
+      const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+      const code = `EQA-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
       
       const {
         equipmentId,
@@ -356,6 +398,15 @@ const router = express.Router();
         dailyRate,
         status
       } = req.body;
+
+      const eq = await prisma.equipment.findUnique({ where: { id: equipmentId } });
+      if (!eq) return res.status(404).json({ error: "Equipment not found." });
+      if (eq.status === "ASSIGNED" || eq.status === "MAINTENANCE") {
+        return res.status(400).json({
+          error: `Equipment ${eq.code} (${eq.name}) is currently ${eq.status} and cannot be double-booked.`,
+          code: "EQUIPMENT_UNAVAILABLE"
+        });
+      }
 
       const item = await prisma.equipmentAssignment.create({
         data: {
@@ -382,7 +433,7 @@ const router = express.Router();
         contractId: item.project?.contractId || req.body.contractId || null
       };
 
-      res.status(201).json(responseItem);
+      res.status(201).json(maskEntity(responseItem, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create assignment" });
@@ -395,10 +446,15 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied." });
     }
     try {
-      const { status } = req.body;
-      const dataToUpdate = { ...req.body };
-      if (req.body.startDate) dataToUpdate.startDate = new Date(req.body.startDate);
-      if (req.body.endDate) dataToUpdate.endDate = new Date(req.body.endDate);
+      const { status, assignmentType, projectId, clientId, startDate, endDate, dailyRate } = req.body;
+      const dataToUpdate: Record<string, any> = {};
+      if (status !== undefined) dataToUpdate.status = status;
+      if (assignmentType !== undefined) dataToUpdate.assignmentType = assignmentType;
+      if (projectId !== undefined) dataToUpdate.projectId = projectId || null;
+      if (clientId !== undefined) dataToUpdate.clientId = clientId || null;
+      if (startDate !== undefined) dataToUpdate.startDate = new Date(startDate);
+      if (endDate !== undefined) dataToUpdate.endDate = endDate ? new Date(endDate) : null;
+      if (dailyRate !== undefined && dailyRate !== "Restricted") dataToUpdate.dailyRate = parseFloat(dailyRate);
       
       const item = await prisma.equipmentAssignment.update({
         where: { id: req.params.id },
@@ -406,13 +462,22 @@ const router = express.Router();
         include: { equipment: true, project: true, client: true }
       });
 
-      if (status === "RETURNED") {
+      if (status === "RETURNED" || status === "Returned") {
+        const [otherActive, activeMaint] = await Promise.all([
+          prisma.equipmentAssignment.count({
+            where: { equipmentId: item.equipmentId, id: { not: item.id }, status: { in: ["ACTIVE", "Active"] } }
+          }),
+          prisma.equipmentMaintenance.count({
+            where: { equipmentId: item.equipmentId, status: { in: ["IN_PROGRESS", "WAITING_PARTS"] } }
+          })
+        ]);
+        const nextEqStatus = activeMaint > 0 ? "MAINTENANCE" : (otherActive > 0 ? "ASSIGNED" : "AVAILABLE");
         await prisma.equipment.update({
           where: { id: item.equipmentId },
-          data: { status: "AVAILABLE" }
+          data: { status: nextEqStatus }
         });
       }
-      res.json(item);
+      res.json(maskEntity(item, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to update assignment" });
@@ -632,7 +697,7 @@ const router = express.Router();
         updatedAt: r.updatedAt.toISOString()
       }));
 
-      res.json(formatted);
+      res.json(maskEntity(formatted, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to load maintenance records" });
@@ -690,14 +755,14 @@ const router = express.Router();
         }
       });
 
-      res.json({
+      res.json(maskEntity({
         activeWorkOrders,
         inWorkshopCount,
         overduePMSchedules,
         totalMaintenanceSpend,
         criticalBreakdowns,
         completedThisMonth
-      });
+      }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to load maintenance stats" });
@@ -845,8 +910,11 @@ const router = express.Router();
         include: { equipment: true }
       });
 
-      // Update equipment status if requested or if work order is active/in progress
-      if (updateEquipmentStatus || record.status === "IN_PROGRESS" || record.priority === "CRITICAL") {
+      // Update equipment status if requested or if work order is active/in progress (never when created COMPLETED/CANCELLED)
+      if (
+        !["COMPLETED", "CANCELLED"].includes(record.status) &&
+        (updateEquipmentStatus || record.status === "IN_PROGRESS" || record.priority === "CRITICAL")
+      ) {
         await prisma.equipment.update({
           where: { id: equipmentId },
           data: { status: "MAINTENANCE" }
@@ -983,6 +1051,20 @@ const router = express.Router();
       await prisma.equipmentMaintenance.delete({
         where: { id: req.params.id }
       });
+
+      // Restore equipment status if no other active maintenance orders remain
+      const otherActiveMaint = await prisma.equipmentMaintenance.count({
+        where: { equipmentId: record.equipmentId, status: { in: ["IN_PROGRESS", "WAITING_PARTS"] } }
+      });
+      if (otherActiveMaint === 0) {
+        const activeAssign = await prisma.equipmentAssignment.findFirst({
+          where: { equipmentId: record.equipmentId, status: { in: ["ACTIVE", "Active"] } }
+        });
+        await prisma.equipment.update({
+          where: { id: record.equipmentId },
+          data: { status: activeAssign ? "ASSIGNED" : "AVAILABLE" }
+        });
+      }
 
       await logAudit(
         "DELETE",

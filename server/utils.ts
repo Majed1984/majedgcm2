@@ -548,7 +548,16 @@ export const ai = new GoogleGenAI({
     // finance gross totals
     if (shouldMask(role, "finance_totals")) {
       const financeFields = [
-        "value", "amount", "estimatedValue", "totalAmount", "vatAmount", "totalReceivables", "totalPaid", "totalOutstanding",
+        "value", "amount", "estimatedValue", "totalAmount", "vatAmount", "grossAmount",
+        "lineExtensionAmount", "taxAmount", "roundingAmount", "discountAmount",
+        "balance", "totalDebit", "totalCredit", "debit", "credit",
+        "cumulativeWorkVal", "previousWorkVal", "currentWorkVal",
+        "retentionDeducted", "advanceDeducted", "netPayable",
+        "totalCostExVat", "totalSellingExVat", "totalRevenueExVat", "netProfitExVat",
+        "markupPercentage", "grossMarginPercentage", "clientVatAmount", "clientGrandTotalIncVat",
+        "totalVatAmount", "grandTotalInclVat", "costPricePerUnitExVat", "sellingPricePerUnitExVat",
+        "totalIncVat", "allocatedValue",
+        "totalReceivables", "totalPaid", "totalOutstanding",
         "client_regular_rate", "client_overtime_rate", "billing_amount", "total_billable_amount", "total_billing",
         "calculated_billing_amount", "estimated_billing"
       ];
@@ -576,10 +585,11 @@ export const ai = new GoogleGenAI({
       }
     }
     
-    // procurement costs (including SMR line item estimatedCost, totalPrice, subtotal, estMaterials, actMaterials)
+    // procurement costs (including SMR line item estimatedCost, totalPrice, subtotal, estMaterials, actMaterials, 3-way match totals)
     if (shouldMask(role, "procurement_costs")) {
       const procurementFields = [
-        "unitPrice", "actualCost", "estimatedCost", "totalPrice", "subtotal", "estMaterials", "actMaterials"
+        "unitPrice", "actualCost", "estimatedCost", "totalPrice", "subtotal", "estMaterials", "actMaterials",
+        "totalPoAmount", "totalBilledAmount", "expectedPrice", "actualPrice", "varianceAmount"
       ];
       for (const f of procurementFields) {
         if (f in copy) {
@@ -602,7 +612,10 @@ export const ai = new GoogleGenAI({
 
     // fleet rental rates & costs
     if (shouldMask(role, "fleet_rates")) {
-      const fleetFields = ["dailyRate", "cost", "repairCost", "rentalRate"];
+      const fleetFields = [
+        "dailyRate", "dailyCostRate", "dailyRentalRate", "cost", "repairCost", "rentalRate",
+        "partsCost", "laborCost", "totalCost", "totalMaintenanceSpend"
+      ];
       for (const f of fleetFields) {
         if (f in copy) {
           copy[f] = "Restricted";
@@ -870,10 +883,15 @@ export const ProjectUpdateSchema = z.object({
 
 const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
   Project: {
-    "DRAFT": ["ACTIVE", "ON_HOLD", "COMPLETED", "CANCELLED", "DRAFT"],
-    "ACTIVE": ["COMPLETED", "ON_HOLD", "CANCELLED", "ACTIVE"],
-    "ON_HOLD": ["ACTIVE", "COMPLETED", "CANCELLED", "ON_HOLD"],
-    "COMPLETED": ["ACTIVE", "COMPLETED"]
+    "DRAFT": ["PLANNED", "NOT_STARTED", "ACTIVE", "IN_PROGRESS", "ON_HOLD", "COMPLETED", "CANCELLED", "DRAFT"],
+    "PLANNED": ["NOT_STARTED", "ACTIVE", "IN_PROGRESS", "ON_HOLD", "CANCELLED", "PLANNED"],
+    "NOT_STARTED": ["ACTIVE", "IN_PROGRESS", "ON_HOLD", "CANCELLED", "NOT_STARTED"],
+    "ACTIVE": ["IN_PROGRESS", "CLOSING", "COMPLETED", "ON_HOLD", "CANCELLED", "ACTIVE"],
+    "IN_PROGRESS": ["ACTIVE", "CLOSING", "COMPLETED", "ON_HOLD", "CANCELLED", "IN_PROGRESS"],
+    "CLOSING": ["COMPLETED", "ACTIVE", "ON_HOLD", "CLOSING"],
+    "ON_HOLD": ["ACTIVE", "IN_PROGRESS", "CLOSING", "COMPLETED", "CANCELLED", "ON_HOLD"],
+    "COMPLETED": ["COMPLETED"],
+    "CANCELLED": ["CANCELLED"]
   },
   Rfq: {
     "Pending Review": ["Accepted", "Declined", "Assigned", "On Sourcing", "Proposal Preparation", "Pending Review"],
@@ -909,8 +927,18 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
   InvoiceRequest: {
     "PENDING": ["APPROVED", "REJECTED", "PENDING"],
     "APPROVED": ["INVOICED", "REJECTED", "PENDING", "APPROVED"],
-    "REJECTED": ["PENDING", "APPROVED", "REJECTED"],
-    "INVOICED": ["INVOICED"]
+    "REJECTED": ["PENDING", "REJECTED"],
+    "INVOICED": ["INVOICED"],
+    "CANCELLED": ["CANCELLED"]
+  },
+  InvoiceReadyRecord: {
+    "PENDING": ["READY", "INVOICED", "REJECTED", "CANCELLED", "BYPASSED", "PENDING"],
+    "READY": ["INVOICED", "PENDING", "REJECTED", "CANCELLED", "READY"],
+    "PROCESSED": ["INVOICED", "PROCESSED"],
+    "INVOICED": ["INVOICED"],
+    "REJECTED": ["PENDING", "REJECTED"],
+    "CANCELLED": ["CANCELLED"],
+    "BYPASSED": ["BYPASSED"]
   },
   PayrollBatch: {
     "DRAFT": ["APPROVED", "REJECTED", "DRAFT"],
@@ -919,24 +947,27 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "PAID": ["PAID"]
   },
   PurchaseOrder: {
-    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "ORDERED", "ISSUED", "CANCELLED", "DRAFT"],
-    "PENDING_APPROVAL": ["APPROVED", "REJECTED", "DRAFT", "ORDERED", "ISSUED", "CANCELLED", "PENDING_APPROVAL"],
-    "APPROVED": ["ORDERED", "ISSUED", "REJECTED", "DRAFT", "PENDING_APPROVAL", "PARTIALLY_RECEIVED", "GRN_PENDING", "FULLY_RECEIVED", "DELIVERED", "CANCELLED", "APPROVED"],
-    "ISSUED": ["APPROVED", "REJECTED", "ORDERED", "DELIVERED", "PARTIALLY_RECEIVED", "GRN_PENDING", "FULLY_RECEIVED", "CANCELLED", "ISSUED"],
-    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "CANCELLED", "REJECTED"],
-    "ORDERED": ["APPROVED", "REJECTED", "ISSUED", "GRN_PENDING", "FULLY_RECEIVED", "DELIVERED", "PARTIALLY_RECEIVED", "CANCELLED", "ORDERED"],
-    "PARTIALLY_RECEIVED": ["FULLY_RECEIVED", "DELIVERED", "CANCELLED", "PARTIALLY_RECEIVED"],
+    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "ORDERED", "REJECTED", "CANCELLED", "DRAFT"],
+    "PENDING_APPROVAL": ["APPROVED", "REJECTED", "DRAFT", "CANCELLED", "PENDING_APPROVAL"],
+    "APPROVED": ["ORDERED", "ISSUED", "REJECTED", "DRAFT", "PENDING_APPROVAL", "PARTIALLY_RECEIVED", "GRN_PENDING", "CANCELLED", "APPROVED"],
+    "ISSUED": ["ORDERED", "PARTIALLY_RECEIVED", "GRN_PENDING", "FULLY_RECEIVED", "DELIVERED", "CANCELLED", "ISSUED"],
+    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "CANCELLED", "REJECTED"],
+    "ORDERED": ["ISSUED", "GRN_PENDING", "FULLY_RECEIVED", "DELIVERED", "PARTIALLY_RECEIVED", "CANCELLED", "ORDERED"],
+    "PARTIALLY_RECEIVED": ["FULLY_RECEIVED", "DELIVERED", "PARTIALLY_RECEIVED"],
     "GRN_PENDING": ["FULLY_RECEIVED", "DELIVERED", "PARTIALLY_RECEIVED", "CANCELLED", "GRN_PENDING"],
-    "FULLY_RECEIVED": ["DELIVERED", "CANCELLED", "FULLY_RECEIVED"],
-    "DELIVERED": ["FULLY_RECEIVED", "CANCELLED", "DELIVERED"],
-    "CANCELLED": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "CANCELLED"]
+    "FULLY_RECEIVED": ["DELIVERED", "FULLY_RECEIVED"],
+    "DELIVERED": ["FULLY_RECEIVED", "DELIVERED"],
+    "CANCELLED": ["CANCELLED"]
   },
   Contract: {
-    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "DRAFT"],
+    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED", "DRAFT"],
     "PENDING_APPROVAL": ["APPROVED", "ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL"],
-    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "ACTIVE", "REJECTED"],
-    "APPROVED": ["ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL", "APPROVED"],
-    "ACTIVE": ["ACTIVE", "CLOSED", "CANCELLED", "COMPLETED"]
+    "REJECTED": ["DRAFT", "PENDING_APPROVAL", "CANCELLED", "REJECTED"],
+    "APPROVED": ["ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL", "CANCELLED", "APPROVED"],
+    "ACTIVE": ["ACTIVE", "CLOSED", "CANCELLED", "COMPLETED"],
+    "COMPLETED": ["COMPLETED"],
+    "CLOSED": ["CLOSED"],
+    "CANCELLED": ["CANCELLED"]
   },
   EquipmentMaintenance: {
     "SCHEDULED": ["IN_PROGRESS", "WAITING_PARTS", "COMPLETED", "CANCELLED", "SCHEDULED"],
@@ -950,5 +981,5 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
 export function checkTransition(entity: string, currentStatus: string, nextStatus: string): boolean {
   if (currentStatus === nextStatus) return true;
   const allowed = VALID_TRANSITIONS[entity]?.[currentStatus];
-  return allowed ? allowed.includes(nextStatus) : true;
+  return allowed ? allowed.includes(nextStatus) : false;
 }

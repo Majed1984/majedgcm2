@@ -385,16 +385,25 @@ const router = express.Router();
           skill_level: data.skill_level,
           email: data.email,
           phone: data.phone,
+          emergency_contact_name: data.emergency_contact_name ?? null,
+          emergency_contact_phone: data.emergency_contact_phone ?? null,
+          bank_name: data.bank_name ?? null,
+          iban: data.iban ?? null,
+          accommodation_location: data.accommodation_location ?? null,
+          transport_route: data.transport_route ?? null,
+          payroll_eligibility: data.payroll_eligibility !== undefined ? Boolean(data.payroll_eligibility) : true,
+          billing_eligibility: data.billing_eligibility !== undefined ? Boolean(data.billing_eligibility) : true,
           status: data.status || "ACTIVE",
-          base_salary: data.base_salary ? parseFloat(data.base_salary) : 0,
-          hourly_rate: data.hourly_rate ? parseFloat(data.hourly_rate) : 0,
-          overtime_rate: data.overtime_rate ? parseFloat(data.overtime_rate) : 0,
-          housing_allowance: data.housing_allowance ? parseFloat(data.housing_allowance) : 0,
-          transportation_allowance: data.transportation_allowance ? parseFloat(data.transportation_allowance) : 0,
+          base_salary: data.base_salary !== undefined && data.base_salary !== "" ? parseFloat(data.base_salary) : 0,
+          hourly_rate: data.hourly_rate !== undefined && data.hourly_rate !== "" ? parseFloat(data.hourly_rate) : 0,
+          overtime_rate: data.overtime_rate !== undefined && data.overtime_rate !== "" ? parseFloat(data.overtime_rate) : 0,
+          housing_allowance: data.housing_allowance !== undefined && data.housing_allowance !== "" ? parseFloat(data.housing_allowance) : 0,
+          transportation_allowance: data.transportation_allowance !== undefined && data.transportation_allowance !== "" ? parseFloat(data.transportation_allowance) : 0,
+          other_allowances: data.other_allowances !== undefined && data.other_allowances !== "" ? parseFloat(data.other_allowances) : 0,
           notes: data.notes
         }
       });
-      res.status(201).json(newWorker);
+      res.status(201).json(maskEntity(newWorker, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create worker" });
@@ -410,35 +419,49 @@ const router = express.Router();
     }
     try {
       const data = req.body;
-      if (!data.full_name) {
-        data.full_name = `${data.first_name || ""} ${data.last_name || ""}`.trim();
-      }
+      const computedFullName = data.full_name !== undefined
+        ? data.full_name
+        : (data.first_name !== undefined || data.last_name !== undefined
+            ? `${data.first_name || ""} ${data.last_name || ""}`.trim() || undefined
+            : undefined);
+
+      const parseNumField = (v: any) => (v !== undefined && v !== "" && v !== null && v !== "Restricted" ? parseFloat(v) : undefined);
+
       const updated = await prisma.worker.update({
         where: { id: req.params.id },
         data: {
-          first_name: data.first_name,
-          last_name: data.last_name,
-          full_name: data.full_name,
-          nationality: data.nationality,
-          passport_number: data.passport_number,
-          passport_expiry: data.passport_expiry ? new Date(data.passport_expiry) : null,
-          iqama_number: data.iqama_number,
-          iqama_expiry: data.iqama_expiry ? new Date(data.iqama_expiry) : null,
-          date_of_birth: data.date_of_birth ? new Date(data.date_of_birth) : null,
-          gender: data.gender,
-          blood_group: data.blood_group,
-          trade: data.trade,
-          job_title: data.job_title,
-          skill_level: data.skill_level,
-          email: data.email,
-          phone: data.phone,
-          status: data.status,
-          base_salary: data.base_salary ? parseFloat(data.base_salary) : undefined,
-          hourly_rate: data.hourly_rate ? parseFloat(data.hourly_rate) : undefined,
-          overtime_rate: data.overtime_rate ? parseFloat(data.overtime_rate) : undefined,
-          housing_allowance: data.housing_allowance ? parseFloat(data.housing_allowance) : undefined,
-          transportation_allowance: data.transportation_allowance ? parseFloat(data.transportation_allowance) : undefined,
-          notes: data.notes
+          ...(data.first_name !== undefined ? { first_name: data.first_name } : {}),
+          ...(data.last_name !== undefined ? { last_name: data.last_name } : {}),
+          ...(computedFullName !== undefined ? { full_name: computedFullName } : {}),
+          ...(data.nationality !== undefined ? { nationality: data.nationality } : {}),
+          ...(data.passport_number !== undefined ? { passport_number: data.passport_number } : {}),
+          ...(data.passport_expiry !== undefined ? { passport_expiry: data.passport_expiry ? new Date(data.passport_expiry) : null } : {}),
+          ...(data.iqama_number !== undefined ? { iqama_number: data.iqama_number } : {}),
+          ...(data.iqama_expiry !== undefined ? { iqama_expiry: data.iqama_expiry ? new Date(data.iqama_expiry) : null } : {}),
+          ...(data.date_of_birth !== undefined ? { date_of_birth: data.date_of_birth ? new Date(data.date_of_birth) : null } : {}),
+          ...(data.gender !== undefined ? { gender: data.gender } : {}),
+          ...(data.blood_group !== undefined ? { blood_group: data.blood_group } : {}),
+          ...(data.trade !== undefined ? { trade: data.trade } : {}),
+          ...(data.job_title !== undefined ? { job_title: data.job_title } : {}),
+          ...(data.skill_level !== undefined ? { skill_level: data.skill_level } : {}),
+          ...(data.email !== undefined ? { email: data.email } : {}),
+          ...(data.phone !== undefined ? { phone: data.phone } : {}),
+          ...(data.emergency_contact_name !== undefined ? { emergency_contact_name: data.emergency_contact_name } : {}),
+          ...(data.emergency_contact_phone !== undefined ? { emergency_contact_phone: data.emergency_contact_phone } : {}),
+          ...(data.bank_name !== undefined ? { bank_name: data.bank_name } : {}),
+          ...(data.iban !== undefined ? { iban: data.iban } : {}),
+          ...(data.accommodation_location !== undefined ? { accommodation_location: data.accommodation_location } : {}),
+          ...(data.transport_route !== undefined ? { transport_route: data.transport_route } : {}),
+          ...(data.payroll_eligibility !== undefined ? { payroll_eligibility: Boolean(data.payroll_eligibility) } : {}),
+          ...(data.billing_eligibility !== undefined ? { billing_eligibility: Boolean(data.billing_eligibility) } : {}),
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          ...(parseNumField(data.base_salary) !== undefined ? { base_salary: parseNumField(data.base_salary) } : {}),
+          ...(parseNumField(data.hourly_rate) !== undefined ? { hourly_rate: parseNumField(data.hourly_rate) } : {}),
+          ...(parseNumField(data.overtime_rate) !== undefined ? { overtime_rate: parseNumField(data.overtime_rate) } : {}),
+          ...(parseNumField(data.housing_allowance) !== undefined ? { housing_allowance: parseNumField(data.housing_allowance) } : {}),
+          ...(parseNumField(data.transportation_allowance) !== undefined ? { transportation_allowance: parseNumField(data.transportation_allowance) } : {}),
+          ...(parseNumField(data.other_allowances) !== undefined ? { other_allowances: parseNumField(data.other_allowances) } : {}),
+          ...(data.notes !== undefined ? { notes: data.notes } : {})
         }
       });
       res.json(maskEntity(updated, role));
@@ -529,6 +552,12 @@ const router = express.Router();
         data.code = `REQ-${String(count + 1).padStart(4, '0')}`;
       }
       
+      const user = (req as any).user;
+      const requestedInitStatus = data.status || "DRAFT";
+      if (!["DRAFT", "PENDING_APPROVAL"].includes(requestedInitStatus)) {
+        return res.status(400).json({ error: `New manpower requirements must start in DRAFT or PENDING_APPROVAL status.` });
+      }
+
       const newRequirement = await prisma.manpowerRequirement.create({
         data: {
           code: data.code,
@@ -545,8 +574,8 @@ const router = express.Router();
           standard_hours_per_day: data.standard_hours_per_day ? parseFloat(data.standard_hours_per_day) : 8.0,
           standard_days_per_week: data.standard_days_per_week ? parseInt(data.standard_days_per_week) : 6,
           priority: data.priority || "MEDIUM",
-          status: data.status || "DRAFT",
-          requested_by: data.requested_by || "Admin",
+          status: requestedInitStatus,
+          requested_by: user?.email || user?.name || role,
           notes: data.notes
         }
       });
@@ -555,13 +584,15 @@ const router = express.Router();
       if (Array.isArray(data.lines) && data.lines.length > 0) {
         for (let i = 0; i < data.lines.length; i++) {
           const line = data.lines[i];
+          const reqQty = Math.max(1, parseInt(line.required_quantity) || 1);
           await prisma.manpowerRequirementLine.create({
             data: {
               code: `${newRequirement.code}-L${i + 1}`,
               manpower_requirement_id: newRequirement.id,
               trade: line.trade,
               job_title: line.job_title || line.trade,
-              required_quantity: parseInt(line.required_quantity) || 1,
+              required_quantity: reqQty,
+              remaining_quantity: reqQty,
               client_regular_rate: line.client_regular_rate ? parseFloat(line.client_regular_rate) : 0,
               client_overtime_rate: line.client_overtime_rate ? parseFloat(line.client_overtime_rate) : 0,
               start_date: line.start_date ? new Date(line.start_date) : new Date()
@@ -570,7 +601,7 @@ const router = express.Router();
         }
       }
 
-      res.status(201).json(newRequirement);
+      res.status(201).json(maskEntity(newRequirement, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create requirement" });
@@ -580,32 +611,77 @@ const router = express.Router();
 
   router.put("/requirements/:id", async (req, res) => {
 
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "manpower", "edit")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
       const data = req.body;
+      const existing = await prisma.manpowerRequirement.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "Requirement not found" });
+
+      if (data.status && data.status !== existing.status && ["APPROVED", "ACTIVE", "REJECTED"].includes(data.status)) {
+        if (!hasPermission(role, "manpower", "approve")) {
+          return res.status(403).json({ error: "Access denied. Manpower approval authority required for this status transition." });
+        }
+      }
+
       const updated = await prisma.manpowerRequirement.update({
         where: { id: req.params.id },
         data: {
-          client_id: data.client_id,
-          contract_id: data.contract_id,
-          project_id: data.project_id || null,
-          site_location: data.site_location,
-          request_title: data.request_title,
-          request_description: data.request_description,
-          required_start_date: data.required_start_date ? new Date(data.required_start_date) : undefined,
-          expected_end_date: data.expected_end_date ? new Date(data.expected_end_date) : null,
-          shift_type: data.shift_type,
-          standard_hours_per_day: data.standard_hours_per_day ? parseFloat(data.standard_hours_per_day) : undefined,
-          standard_days_per_week: data.standard_days_per_week ? parseInt(data.standard_days_per_week) : undefined,
-          priority: data.priority,
-          status: data.status,
-          notes: data.notes
+          ...(data.client_id !== undefined ? { client_id: data.client_id } : {}),
+          ...(data.contract_id !== undefined ? { contract_id: data.contract_id } : {}),
+          ...(data.project_id !== undefined ? { project_id: data.project_id || null } : {}),
+          ...(data.site_location !== undefined ? { site_location: data.site_location } : {}),
+          ...(data.request_title !== undefined ? { request_title: data.request_title } : {}),
+          ...(data.request_description !== undefined ? { request_description: data.request_description } : {}),
+          ...(data.required_start_date !== undefined ? { required_start_date: data.required_start_date ? new Date(data.required_start_date) : undefined } : {}),
+          ...(data.expected_end_date !== undefined ? { expected_end_date: data.expected_end_date ? new Date(data.expected_end_date) : null } : {}),
+          ...(data.shift_type !== undefined ? { shift_type: data.shift_type } : {}),
+          ...(data.standard_hours_per_day !== undefined ? { standard_hours_per_day: parseFloat(data.standard_hours_per_day) } : {}),
+          ...(data.standard_days_per_week !== undefined ? { standard_days_per_week: parseInt(data.standard_days_per_week) } : {}),
+          ...(data.priority !== undefined ? { priority: data.priority } : {}),
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          ...(data.notes !== undefined ? { notes: data.notes } : {})
         }
       });
-      res.json(updated);
+
+      if (Array.isArray(data.lines) && data.lines.length > 0) {
+        for (let i = 0; i < data.lines.length; i++) {
+          const line = data.lines[i];
+          const reqQty = Math.max(1, parseInt(line.required_quantity) || 1);
+          if (line.id) {
+            await prisma.manpowerRequirementLine.updateMany({
+              where: { id: line.id, manpower_requirement_id: existing.id },
+              data: {
+                trade: line.trade,
+                job_title: line.job_title || line.trade,
+                required_quantity: reqQty,
+                client_regular_rate: line.client_regular_rate !== undefined ? parseFloat(line.client_regular_rate) : undefined,
+                client_overtime_rate: line.client_overtime_rate !== undefined ? parseFloat(line.client_overtime_rate) : undefined,
+                start_date: line.start_date ? new Date(line.start_date) : undefined
+              }
+            });
+          } else {
+            await prisma.manpowerRequirementLine.create({
+              data: {
+                code: `${existing.code}-L${Date.now().toString().slice(-4)}-${i + 1}`,
+                manpower_requirement_id: existing.id,
+                trade: line.trade,
+                job_title: line.job_title || line.trade,
+                required_quantity: reqQty,
+                remaining_quantity: reqQty,
+                client_regular_rate: line.client_regular_rate ? parseFloat(line.client_regular_rate) : 0,
+                client_overtime_rate: line.client_overtime_rate ? parseFloat(line.client_overtime_rate) : 0,
+                start_date: line.start_date ? new Date(line.start_date) : new Date()
+              }
+            });
+          }
+        }
+      }
+
+      res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to update requirement" });
@@ -1415,8 +1491,8 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { status, approved_by, comments, workers } = req.body;
-      const role = (req as any).user?.role as string;
+      const { status, comments, workers } = req.body;
+      const user = (req as any).user;
 
       const ts = await prisma.groupTimesheet.findUnique({
         where: { id: req.params.id },
@@ -1424,12 +1500,18 @@ const router = express.Router();
       });
       if (!ts) return res.status(404).json({ error: "Timesheet not found" });
 
-      const allowedApprovers = ["Admin", "System Admin", "MD / Executive Director", "HR / Payroll", "Manpower Manager", "Manager"];
+      if (ts.status === "PROCESSED" || ts.status === "APPROVED") {
+        return res.status(400).json({
+          error: `Timesheet ${ts.code} is already ${ts.status} and locked against retroactive modification or duplicate approval.`
+        });
+      }
+
+      const allowedApprovers = ["Admin", "System Admin", "MD / Executive Director", "HR / Payroll", "Manpower Manager"];
       if (status === "APPROVED" && !allowedApprovers.includes(role)) {
         return res.status(403).json({ error: "Access denied: Only authorized roles can approve timesheets" });
       }
 
-      // 1. If worker rows are provided for adjustments, update them first
+      // 1. If worker rows are provided for adjustments, verify ownership and non-negative hours
       let final_approved_reg = ts.total_approved_regular_hours;
       let final_approved_ot = ts.total_approved_overtime_hours;
 
@@ -1439,37 +1521,43 @@ const router = express.Router();
         for (const w of workers) {
           const regHrs = parseFloat(w.approved_regular_hours);
           const otHrs = parseFloat(w.approved_overtime_hours);
-          await prisma.groupTimesheetWorker.update({
-            where: { id: w.id },
+          if ((!isNaN(regHrs) && regHrs < 0) || (!isNaN(otHrs) && otHrs < 0)) {
+            return res.status(400).json({ error: "Approved regular and overtime hours cannot be negative." });
+          }
+          const updateRes = await prisma.groupTimesheetWorker.updateMany({
+            where: { id: w.id, group_timesheet_id: ts.id },
             data: {
               approved_regular_hours: isNaN(regHrs) ? 0 : regHrs,
               approved_overtime_hours: isNaN(otHrs) ? 0 : otHrs,
               notes: w.notes || "Adjusted during review"
             }
           });
-          total_reg += isNaN(regHrs) ? 0 : regHrs;
-          total_ot += isNaN(otHrs) ? 0 : otHrs;
+          if (updateRes.count > 0) {
+            total_reg += isNaN(regHrs) ? 0 : regHrs;
+            total_ot += isNaN(otHrs) ? 0 : otHrs;
+          }
         }
         final_approved_reg = total_reg;
         final_approved_ot = total_ot;
       }
+
+      const approverIdentity = user?.email || user?.name || role;
 
       // 2. Perform main Timesheet status/comments update
       const updated = await prisma.groupTimesheet.update({
         where: { id: req.params.id },
         data: {
           status,
-          approved_by: status === 'APPROVED' ? (approved_by || role || 'Manager') : null,
-          approved_at: status === 'APPROVED' ? new Date() : null,
+          approved_by: status === "APPROVED" ? approverIdentity : null,
+          approved_at: status === "APPROVED" ? new Date() : null,
           send_back_comment: comments || null,
           total_approved_regular_hours: final_approved_reg,
           total_approved_overtime_hours: final_approved_ot
         }
       });
 
-      // 3. If approved, trigger automatic creation of PayrollReadyRecord and InvoiceReadyRecord using the adjusted values
+      // 3. If approved, trigger idempotent creation of PayrollReadyRecord and InvoiceReadyRecord
       if (status === "APPROVED") {
-        // Query the refreshed list of workers with the updated/adjusted hours
         const refreshedWorkers = await prisma.groupTimesheetWorker.findMany({
           where: { group_timesheet_id: ts.id },
           include: { worker: true, deployment_group_worker: true }
@@ -1479,49 +1567,47 @@ const router = express.Router();
           const workerObj = workerTs.worker;
           const dgw = workerTs.deployment_group_worker;
 
-          // Compute values with halala rounding
           const roundH = (v: number) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
           const rateRegular = Number(workerObj.hourly_rate || 0);
           const rateOvertime = Number(workerObj.overtime_rate || 0);
           const payAmount = roundH((workerTs.approved_regular_hours * rateRegular) + (workerTs.approved_overtime_hours * rateOvertime));
 
-          // Delete existing payroll ready and invoice ready records if they somehow exist to prevent duplicates
-          await prisma.payrollReadyRecord.deleteMany({
+          const existingPr = await prisma.payrollReadyRecord.findFirst({
             where: { group_timesheet_worker_id: workerTs.id }
           });
-
-          // 1. Payroll Ready
-          const prCode = `PR-${String(await prisma.payrollReadyRecord.count() + 1).padStart(4, '0')}`;
-          await prisma.payrollReadyRecord.create({
-            data: {
-              code: prCode,
-              manpower_requirement_id: ts.manpower_requirement_id,
-              manpower_requirement_line_id: dgw?.manpower_requirement_line_id || null,
-              deployment_group_id: ts.deployment_group_id,
-              group_timesheet_id: ts.id,
-              group_timesheet_worker_id: workerTs.id,
-              assignment_id: dgw?.worker_assignment_id || null,
-              workerAssignmentId: dgw?.worker_assignment_id || null,
-              worker_id: workerTs.worker_id,
-              normal_hours: workerTs.approved_regular_hours,
-              approved_regular_hours: workerTs.approved_regular_hours,
-              overtime_hours: workerTs.approved_overtime_hours,
-              approved_overtime_hours: workerTs.approved_overtime_hours,
-              hourly_cost_rate: rateRegular,
-              hourly_rate: rateRegular,
-              overtime_cost_rate: rateOvertime,
-              total_cost: payAmount,
-              payroll_amount: payAmount,
-              gross_pay_amount: payAmount,
-              status: "PENDING",
-              processing_status: "PENDING",
-              period_start: ts.period_start,
-              period_end: ts.period_end,
-              source_module: "MANPOWER",
-              source_type: "TIMESHEET",
-              source_key: `${ts.code}-${workerObj.code}-PR`
-            }
-          });
+          if (!existingPr) {
+            const prCode = `PR-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+            await prisma.payrollReadyRecord.create({
+              data: {
+                code: prCode,
+                manpower_requirement_id: ts.manpower_requirement_id,
+                manpower_requirement_line_id: dgw?.manpower_requirement_line_id || null,
+                deployment_group_id: ts.deployment_group_id,
+                group_timesheet_id: ts.id,
+                group_timesheet_worker_id: workerTs.id,
+                assignment_id: dgw?.worker_assignment_id || null,
+                workerAssignmentId: dgw?.worker_assignment_id || null,
+                worker_id: workerTs.worker_id,
+                normal_hours: workerTs.approved_regular_hours,
+                approved_regular_hours: workerTs.approved_regular_hours,
+                overtime_hours: workerTs.approved_overtime_hours,
+                approved_overtime_hours: workerTs.approved_overtime_hours,
+                hourly_cost_rate: rateRegular,
+                hourly_rate: rateRegular,
+                overtime_cost_rate: rateOvertime,
+                total_cost: payAmount,
+                payroll_amount: payAmount,
+                gross_pay_amount: payAmount,
+                status: "PENDING",
+                processing_status: "PENDING",
+                period_start: ts.period_start,
+                period_end: ts.period_end,
+                source_module: "MANPOWER",
+                source_type: "TIMESHEET",
+                source_key: `${ts.code}-${workerObj.code}-PR`
+              }
+            });
+          }
 
           // 2. Invoice Ready (Billing to Client)
           const clientRateRegular = Number(dgw?.client_regular_rate || 0);
@@ -1530,50 +1616,48 @@ const router = express.Router();
           const vatAmt = roundH(billingAmount * 0.15);
           const totalAmt = roundH(billingAmount + vatAmt);
 
-          // Delete existing invoice ready records for this worker in this timesheet to prevent duplicates
-          await prisma.invoiceReadyRecord.deleteMany({
-            where: {
-              group_timesheet_id: ts.id,
-              worker_id: workerTs.worker_id
-            }
+          const existingIrr = await prisma.invoiceReadyRecord.findFirst({
+            where: { group_timesheet_id: ts.id, worker_id: workerTs.worker_id }
           });
-
-          const invCode = `INV-RDY-${String(await prisma.invoiceReadyRecord.count() + 1).padStart(4, '0')}`;
-          await prisma.invoiceReadyRecord.create({
-            data: {
-              code: invCode,
-              manpower_requirement_id: ts.manpower_requirement_id,
-              deployment_group_id: ts.deployment_group_id,
-              group_timesheet_id: ts.id,
-              assignment_id: dgw?.worker_assignment_id || null,
-              client_id: ts.client_id,
-              clientId: ts.client_id,
-              contract_id: ts.contract_id,
-              contractId: ts.contract_id,
-              project_id: ts.project_id,
-              projectId: ts.project_id,
-              worker_id: workerTs.worker_id,
-              period_start: ts.period_start,
-              period_end: ts.period_end,
-              total_billable_hours: workerTs.approved_regular_hours + workerTs.approved_overtime_hours,
-              billing_amount: billingAmount,
-              total_billable_amount: billingAmount,
-              total_billing: billingAmount,
-              amount: billingAmount,
-              vatAmount: vatAmt,
-              totalAmount: totalAmt,
-              status: "PENDING",
-              source_module: "MANPOWER",
-              sourceModule: "manpower",
-              source_type: "TIMESHEET",
-              sourceType: "timesheet",
-              source_key: `${ts.code}-${workerObj.code}-INV`
-            }
-          });
+          if (!existingIrr) {
+            const invCode = await generateCode("InvoiceReadyRecord", "manpower");
+            await prisma.invoiceReadyRecord.create({
+              data: {
+                code: invCode,
+                manpower_requirement_id: ts.manpower_requirement_id,
+                deployment_group_id: ts.deployment_group_id,
+                group_timesheet_id: ts.id,
+                assignment_id: dgw?.worker_assignment_id || null,
+                client_id: ts.client_id,
+                clientId: ts.client_id,
+                contract_id: ts.contract_id,
+                contractId: ts.contract_id,
+                project_id: ts.project_id,
+                projectId: ts.project_id,
+                worker_id: workerTs.worker_id,
+                period_start: ts.period_start,
+                period_end: ts.period_end,
+                total_billable_hours: workerTs.approved_regular_hours + workerTs.approved_overtime_hours,
+                billing_amount: billingAmount,
+                total_billable_amount: billingAmount,
+                total_billing: billingAmount,
+                amount: billingAmount,
+                vatAmount: vatAmt,
+                totalAmount: totalAmt,
+                status: "PENDING",
+                source_module: "MANPOWER",
+                sourceModule: "manpower",
+                source_type: "TIMESHEET",
+                sourceType: "timesheet",
+                source_key: `${ts.code}-${workerObj.code}-INV`
+              }
+            });
+          }
         }
       }
 
-      res.json(updated);
+      await logAudit("update", "GroupTimesheet", updated.id, `Timesheet ${updated.code} updated to status ${updated.status}`, user || role);
+      res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to update timesheet" });
@@ -1940,8 +2024,6 @@ const router = express.Router();
       let whereClause: any = { worker_assignment: { manpower_requirement_id: id } };
       if (selectedIds && selectedIds.length > 0) {
         whereClause.id = { in: selectedIds };
-      } else if (action === "MOBILIZE_ELIGIBLE") {
-        whereClause.status = { not: "DEPLOYED" };
       }
 
       let dataToUpdate: any = {};
@@ -1952,22 +2034,31 @@ const router = express.Router();
       if (action === "MARK_MEDICAL") dataToUpdate.medical_clearance_status = "COMPLETED";
       if (action === "MARK_SITE_ACCESS") dataToUpdate.site_access_status = "COMPLETED";
       if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
+        // Capture only not-yet-deployed records BEFORE mutating status so updates & counters are exact and idempotent
+        whereClause.status = { not: "DEPLOYED" };
         dataToUpdate.status = "DEPLOYED";
         dataToUpdate.actual_mobilization_date = new Date();
       }
 
+      const targetMobs = (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE")
+        ? await prisma.mobilizationRecord.findMany({
+            where: whereClause,
+            include: { worker_assignment: true }
+          })
+        : [];
+
+      const updateWhere = (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE")
+        ? { id: { in: targetMobs.map(m => m.id) } }
+        : whereClause;
+
       await prisma.mobilizationRecord.updateMany({
-        where: whereClause,
+        where: updateWhere,
         data: dataToUpdate
       });
 
-      // If mobilized, update worker assignments and requirement counts
+      // If mobilized, update worker assignments and requirement counts once per newly deployed record
       if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
-         const updatedMobs = await prisma.mobilizationRecord.findMany({
-           where: whereClause,
-           include: { worker_assignment: true }
-         });
-         for (const mob of updatedMobs) {
+         for (const mob of targetMobs) {
            if (mob.worker_assignment) {
              await prisma.workerAssignment.update({
                where: { id: mob.worker_assignment.id },
@@ -2105,7 +2196,12 @@ const router = express.Router();
     }
     try {
       const items = await prisma.groupTimesheet.findMany({
-        where: { deployment_group: { manpower_requirement_id: req.params.id } },
+        where: {
+          OR: [
+            { manpower_requirement_id: req.params.id },
+            { deployment_group: { manpower_requirement_id: req.params.id } }
+          ]
+        },
         include: { deployment_group: true }
       });
       res.json({ items: maskEntity(items, role) });
@@ -2632,6 +2728,17 @@ const router = express.Router();
         return res.status(404).json({ error: "Original active worker not found in deployment group" });
       }
 
+      const replacementWorker = await prisma.worker.findUnique({ where: { id: replacement_worker_id } });
+      if (!replacementWorker) {
+        return res.status(404).json({ error: "Replacement worker not found" });
+      }
+      const existingActiveDgw = await prisma.deploymentGroupWorker.findFirst({
+        where: { worker_id: replacement_worker_id, status: "ACTIVE" }
+      });
+      if (existingActiveDgw) {
+        return res.status(400).json({ error: "Replacement worker is already actively deployed in a deployment group." });
+      }
+
       await prisma.deploymentGroupWorker.update({
         where: { id: originalDgw.id },
         data: {
@@ -2642,8 +2749,30 @@ const router = express.Router();
         }
       });
 
-      const replacementWorker = await prisma.worker.findUnique({ where: { id: replacement_worker_id } });
-      const dgwCode = `DGW-${String(await prisma.deploymentGroupWorker.count() + 1).padStart(4, '0')}`;
+      if (originalDgw.worker_assignment_id) {
+        await prisma.workerAssignment.update({
+          where: { id: originalDgw.worker_assignment_id },
+          data: { status: "RELEASED", end_date: new Date() }
+        }).catch(() => {});
+      }
+
+      const dg = await prisma.deploymentGroup.findUnique({ where: { id: dgId } });
+      const newAssignment = await prisma.workerAssignment.create({
+        data: {
+          code: `ASN-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
+          worker_id: replacement_worker_id,
+          manpower_requirement_id: originalDgw.manpower_requirement_id,
+          manpower_requirement_line_id: originalDgw.manpower_requirement_line_id,
+          deployment_group_id: dgId,
+          client_id: dg?.client_id || null,
+          contract_id: dg?.contract_id || null,
+          project_id: dg?.project_id || null,
+          start_date: new Date(),
+          status: "ACTIVE"
+        }
+      });
+
+      const dgwCode = `DGW-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
       
       await prisma.deploymentGroupWorker.create({
         data: {
@@ -2652,15 +2781,15 @@ const router = express.Router();
           worker_id: replacement_worker_id,
           manpower_requirement_id: originalDgw.manpower_requirement_id,
           manpower_requirement_line_id: originalDgw.manpower_requirement_line_id,
-          worker_assignment_id: originalDgw.worker_assignment_id,
-          trade: replacementWorker?.trade || originalDgw.trade,
-          job_title: replacementWorker?.job_title || originalDgw.job_title,
+          worker_assignment_id: newAssignment.id,
+          trade: replacementWorker.trade || originalDgw.trade,
+          job_title: replacementWorker.job_title || originalDgw.job_title,
           client_regular_rate: originalDgw.client_regular_rate,
           client_overtime_rate: originalDgw.client_overtime_rate,
           start_date: new Date(),
           status: "ACTIVE",
           replacement_for_worker_id: originalWorkerId,
-          added_by: "Admin"
+          added_by: (req as any).user?.email || role
         }
       });
 
@@ -2785,9 +2914,10 @@ const router = express.Router();
   });
 
   router.post("/deployment-groups/:id/generate-outputs", async (req, res) => {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "manpower", "edit") && !hasPermission(role, "manpower", "approve")) {
-      return res.status(403).json({ error: "Access denied" });
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "approve")) {
+      return res.status(403).json({ error: "Access denied. Manpower approval authority required to generate payroll and billing outputs." });
     }
     try {
       const dgId = req.params.id;
@@ -2809,11 +2939,26 @@ const router = express.Router();
         return res.status(400).json({ error: "No attendance records found for this deployment group" });
       }
 
-      // 1. Create or retrieve timesheet
-      const count = await prisma.groupTimesheet.count();
-      const code = `TS-${String(count + 1).padStart(4, "0")}`;
       const period_start = new Date(Math.min(...attendances.map(a => new Date(a.work_date).getTime())));
       const period_end = new Date(Math.max(...attendances.map(a => new Date(a.work_date).getTime())));
+
+      const existingOverlap = await prisma.groupTimesheet.findFirst({
+        where: {
+          deployment_group_id: dgId,
+          status: { in: ["APPROVED", "PROCESSED"] },
+          period_start: { lte: period_end },
+          period_end: { gte: period_start }
+        }
+      });
+      if (existingOverlap) {
+        return res.status(409).json({
+          error: `Outputs have already been generated and approved for this period under timesheet ${existingOverlap.code}.`,
+          code: "DUPLICATE_TIMESHEET_OUTPUTS"
+        });
+      }
+
+      // 1. Create timesheet
+      const code = `TS-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
 
       let total_regular_hours = 0;
       let total_overtime_hours = 0;
@@ -2843,7 +2988,7 @@ const router = express.Router();
           period_start,
           period_end,
           status: "APPROVED",
-          approved_by: "Manpower Manager",
+          approved_by: user?.email || user?.name || role,
           approved_at: new Date(),
           worker_count: dg.workers.length,
           total_regular_hours,
@@ -2964,11 +3109,11 @@ const router = express.Router();
         createdInvoiceRecords.push(ir);
       }
 
-      res.status(201).json({
+      res.status(201).json(maskEntity({
         timesheet,
         payrollRecords: createdPayrollRecords,
         invoiceRecords: createdInvoiceRecords
-      });
+      }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to generate outputs", details: e.message });

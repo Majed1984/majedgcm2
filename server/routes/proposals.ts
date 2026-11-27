@@ -247,6 +247,12 @@ export async function validateProposalAwardForContract(
       const proposal = await prisma.proposal.findUnique({ where: { id: req.params.id } });
       if (!proposal) return res.status(404).json({ error: "Proposal not found" });
 
+      if (["WON", "LOST", "SUBMITTED", "CANCELLED"].includes(proposal.status)) {
+        return res.status(400).json({
+          error: `Cannot upload a new final revision for a proposal in '${proposal.status}' status.`
+        });
+      }
+
       const versions = await prisma.proposalVersion.findMany({ where: { proposalId: req.params.id } });
       const revNum = versions.length;
 
@@ -325,6 +331,12 @@ export async function validateProposalAwardForContract(
         include: { approvals: true } 
       });
       if (!proposal) return res.status(404).json({ error: "Proposal not found" });
+
+      if (["REVISION_STAGE", "REVISION", "WON", "LOST", "SUBMITTED", "CANCELLED"].includes(proposal.status)) {
+        return res.status(400).json({
+          error: `Cannot approve or reject a proposal in '${proposal.status}' status. Submit a final revision for approval first.`
+        });
+      }
 
       // R02: Unconditional Separation of Duties — creator cannot approve own proposal (even if executive)
       const firstAudit = await prisma.auditLog.findFirst({
@@ -477,6 +489,12 @@ export async function validateProposalAwardForContract(
       const existing = await prisma.proposal.findUnique({ where: { id: req.params.id } });
       if (!existing) return res.status(404).json({ error: "Proposal not found" });
 
+      if (["WON", "LOST", "CANCELLED"].includes(existing.status)) {
+        return res.status(400).json({
+          error: `Cannot request revision on a proposal in terminal '${existing.status}' status.`
+        });
+      }
+
       const updated = await prisma.$transaction(async (tx) => {
         // Invalidate prior approvals when entering a new revision
         await tx.proposalApproval.deleteMany({
@@ -561,9 +579,30 @@ export async function validateProposalAwardForContract(
       
       let initialValue = parseFloat(req.body.value) || 0;
       const rfqId = req.body.rfqId;
+      const clientId = req.body.clientId;
+
+      if (clientId) {
+        const clientRec = await prisma.client.findUnique({ where: { id: clientId } });
+        if (!clientRec) {
+          return res.status(404).json({ error: "Client not found." });
+        }
+        if (clientRec.status === "ARCHIVED") {
+          return res.status(400).json({ error: "Cannot create a proposal for an archived client." });
+        }
+      }
 
       let linkedTransaction: any = null;
       if (rfqId) {
+        const rfqRec = await prisma.rfq.findUnique({ where: { id: rfqId } });
+        if (!rfqRec) {
+          return res.status(404).json({ error: "Referenced RFQ not found." });
+        }
+        if (rfqRec.status === "Declined") {
+          return res.status(400).json({ error: "Cannot create a proposal for a declined RFQ." });
+        }
+        if (clientId && rfqRec.clientId !== clientId) {
+          return res.status(400).json({ error: "Proposal clientId does not match the referenced RFQ client." });
+        }
         linkedTransaction = await prisma.transactionHeader.findFirst({
           where: { rfqId },
           include: { financialSummary: true }
@@ -634,6 +673,12 @@ export async function validateProposalAwardForContract(
       const clientChanged = req.body.clientId !== undefined && String(req.body.clientId) !== String(original.clientId);
       const commercialModified = valueChanged || titleChanged || clientChanged;
 
+      if (commercialModified && ["WON", "LOST", "SUBMITTED", "CANCELLED"].includes(original.status)) {
+        return res.status(400).json({
+          error: `Commercial terms cannot be edited directly while proposal is in '${original.status}' status.`
+        });
+      }
+
       if (
         commercialModified &&
         requestedStatus &&
@@ -642,6 +687,14 @@ export async function validateProposalAwardForContract(
         return res.status(400).json({
           error: "Cannot modify proposal commercial terms while simultaneously transitioning to an approved, submitted, or awarded state. Commercial changes require fresh approvals."
         });
+      }
+
+      if (requestedStatus && requestedStatus !== original.status && ["REJECTED", "LOST"].includes(requestedStatus)) {
+        if (!hasPermission(role, "proposals", "approve")) {
+          return res.status(403).json({
+            error: `Access denied. Proposal approval authority is required to mark a proposal as ${requestedStatus}.`
+          });
+        }
       }
 
       let awardRef: string | null = null;
@@ -807,30 +860,59 @@ export async function validateProposalAwardForContract(
   });
 
   router.post("/:id/transaction", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "proposals", "create")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const { clientId, subject, transactionType, currency, rfqId } = req.body;
     try {
-      const year = new Date().getFullYear();
-      const count = await prisma.transactionHeader.count();
-      const code = `TRN-${year}-${String(count + 1).padStart(4, '0')}`;
+      const proposal = await prisma.proposal.findUnique({ where: { id: req.params.id } });
+      if (!proposal) return res.status(404).json({ error: "Proposal not found" });
+      if (clientId && clientId !== proposal.clientId) {
+        return res.status(400).json({ error: "Client ID does not match the proposal's client." });
+      }
+      const code = await generateCode("Transaction", "transactions");
       
       const newTransaction = await prisma.transactionHeader.create({
         data: {
-          proposalId: req.params.id,
-          rfqId: rfqId || null,
-          clientId,
-          subject,
+          proposalId: proposal.id,
+          rfqId: rfqId || proposal.rfqId || null,
+          clientId: proposal.clientId,
+          subject: subject || proposal.title,
           transactionType: transactionType || "PROPOSAL",
-          currency: currency || "SR",
+          currency: currency || "SAR",
           code,
           status: "Draft",
-          createdBy: role
-        }
+          createdBy: user?.email || user?.id || role,
+          financialSummary: {
+            create: {
+              currency: currency || "SAR",
+              vatRatePercentage: 15,
+              totalCostExVat: 0,
+              totalRevenueExVat: 0,
+              netProfitExVat: 0,
+              markupPercentage: 0,
+              grossMarginPercentage: 0,
+              clientVatAmount: 0,
+              clientGrandTotalIncVat: 0
+            }
+          },
+          terms: {
+            create: {
+              quoteValidityDays: 30,
+              paymentTerms: "30% Advance Mobilization, 70% Progress IPC within 30 Days of Invoice",
+              deliveryWindowMinDays: 7,
+              deliveryWindowMaxDays: 14,
+              subVendorDeliveryType: "DIRECT_TO_SITE",
+              clientFacingDeliveryMinDays: 7,
+              clientFacingDeliveryMaxDays: 14
+            }
+          }
+        },
+        include: { financialSummary: true, terms: true }
       });
-      res.status(201).json(newTransaction);
+      res.status(201).json(maskEntity(newTransaction, role));
     } catch (e: any) {
       console.error(e);
       res.status(500).json({ error: "Failed to create Proposal transaction" });
@@ -885,6 +967,13 @@ export async function validateProposalAwardForContract(
             status: "DRAFT"
           }
         });
+
+        if (prop.rfqId) {
+          await tx.rfq.update({
+            where: { id: prop.rfqId },
+            data: { status: "Closed Won" }
+          }).catch(() => {});
+        }
 
         await logAudit(
           "convert",

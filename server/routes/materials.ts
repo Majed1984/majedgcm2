@@ -12,13 +12,14 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
   const current = new Promise<void>((resolve) => {
     release = resolve;
   });
-  materialLocks.set(materialId, previous.then(() => current));
+  const chain = previous.then(() => current);
+  materialLocks.set(materialId, chain);
   await previous;
   try {
     return await fn();
   } finally {
     release();
-    if (materialLocks.get(materialId) === current) {
+    if (materialLocks.get(materialId) === chain) {
       materialLocks.delete(materialId);
     }
   }
@@ -76,20 +77,32 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `MAT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
+      const name = String(req.body.name || "").trim();
+      if (!name) {
+        return res.status(400).json({ error: "Material name is required." });
+      }
       const openingQty = parseFloat(req.body.quantity || 0);
+      const parsedMinStock = parseFloat(req.body.minStock ?? 10);
+      const parsedUnitCost = parseFloat(req.body.unitCost || 0);
       if (isNaN(openingQty) || openingQty < 0) {
         return res.status(400).json({ error: "Opening quantity cannot be negative." });
+      }
+      if (isNaN(parsedMinStock) || parsedMinStock < 0) {
+        return res.status(400).json({ error: "Minimum stock threshold cannot be negative." });
+      }
+      if (isNaN(parsedUnitCost) || parsedUnitCost < 0) {
+        return res.status(400).json({ error: "Unit cost cannot be negative." });
       }
 
       const item = await prisma.$transaction(async (tx) => {
         const created = await tx.material.create({
           data: {
             code,
-            name: req.body.name,
+            name,
             description: req.body.description,
             quantity: openingQty,
-            minStock: parseFloat(req.body.minStock || 10),
-            unitCost: parseFloat(req.body.unitCost || 0),
+            minStock: parsedMinStock,
+            unitCost: parsedUnitCost,
             unit: req.body.unit || "PCS",
             status: "ACTIVE"
           }
@@ -271,6 +284,37 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
               createdBy: user?.name || user?.email || role || "Storekeeper"
             }
           });
+
+          // Cross-module project cost handoff when issued to a valid project
+          if (req.body.projectId) {
+            const targetProject = await tx.project.findUnique({ where: { id: String(req.body.projectId) } });
+            if (targetProject) {
+              const issueCost = Math.round(((qty * Number(mat.unitCost || 0)) + Number.EPSILON) * 100) / 100;
+              await tx.projectCost.create({
+                data: {
+                  projectId: targetProject.id,
+                  code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
+                  category: "Materials",
+                  description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
+                  quantity: qty,
+                  unit: mat.unit,
+                  unitCost: Number(mat.unitCost || 0),
+                  estimatedCost: 0,
+                  actualCost: issueCost,
+                  reference: mvt.code,
+                  sourceModule: "MATERIALS",
+                  sourceKey: mvt.id,
+                  notes: mvt.notes || undefined
+                }
+              });
+              if (issueCost > 0) {
+                await tx.project.update({
+                  where: { id: targetProject.id },
+                  data: { actualCost: { increment: issueCost } }
+                });
+              }
+            }
+          }
 
           await logAudit(
             "CREATE",

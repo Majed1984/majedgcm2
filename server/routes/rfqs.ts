@@ -1,7 +1,7 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, isSameActor } from "../utils";
 
 const router = express.Router();
 
@@ -39,25 +39,58 @@ const router = express.Router();
   
 
   router.post("/", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "create")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      if (!req.body.clientId) {
+        return res.status(400).json({ error: "clientId is required" });
+      }
       const client = await prisma.client.findUnique({
         where: { id: req.body.clientId }
       });
-      if (client && client.status === "ARCHIVED") {
+      if (!client) {
+        return res.status(404).json({ error: "Client not found" });
+      }
+      if (client.status === "ARCHIVED") {
         return res.status(400).json({ error: "Cannot create an RFQ for an archived client." });
       }
 
-      const { code: bodyCode, submissionDeadline, sourcingDeadline, ...rest } = req.body;
+      const {
+        code: bodyCode,
+        clientId,
+        type,
+        title,
+        description,
+        requestedScope,
+        priority,
+        submissionDeadline,
+        sourcingDeadline,
+        followUpFrequencyDays,
+        notes,
+        aiAnalysis
+      } = req.body;
+
+      if (req.body.status && req.body.status !== "Pending Review") {
+        return res.status(400).json({ error: `New RFQs must be initialized in 'Pending Review' status.` });
+      }
       const code = bodyCode || (await generateCode("Rfq", "rfqs"));
       
       const rfq = await prisma.rfq.create({
         data: {
-          ...rest,
           code,
+          clientId,
+          type: type || "PROJECT",
+          title: title || "New RFQ",
+          description: description ?? null,
+          requestedScope: requestedScope ?? null,
+          priority: priority || "Medium",
+          status: "Pending Review",
+          followUpFrequencyDays: followUpFrequencyDays !== undefined ? Number(followUpFrequencyDays) : undefined,
+          notes: notes ?? null,
+          aiAnalysis: aiAnalysis ?? null,
           submissionDeadline: submissionDeadline ? new Date(submissionDeadline) : null,
           sourcingDeadline: sourcingDeadline ? new Date(sourcingDeadline) : null
         }
@@ -68,7 +101,7 @@ const router = express.Router();
         "Rfq",
         rfq.id,
         `Created RFQ ${rfq.title} (${code})`,
-        role
+        user || role
       );
       
       res.json(maskEntity(rfq, role));
@@ -82,34 +115,58 @@ const router = express.Router();
 
 
   router.post("/:id/review", async (req, res) => {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "rfqs", "approve")) {
-      return res.status(403).json({ error: "Access denied. Insufficient permissions to review RFQ." });
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "approve")) {
+      return res.status(403).json({ error: "Access denied. RFQ approval permission required to review RFQ." });
     }
     try {
       const { action, reason } = req.body;
-      if (action === "Decline" && !reason) {
+      if (action !== "Accept" && action !== "Decline") {
+        return res.status(400).json({ error: "Invalid review action. Expected 'Accept' or 'Decline'." });
+      }
+      if (action === "Decline" && (!reason || !String(reason).trim())) {
         return res.status(400).json({ error: "Decline reason is required" });
+      }
+
+      const current = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!current) {
+        return res.status(404).json({ error: "RFQ not found" });
+      }
+
+      const nextStatus = action === "Decline" ? "Declined" : "Accepted";
+      if (!checkTransition("Rfq", current.status, nextStatus)) {
+        return res.status(400).json({ error: `Invalid RFQ status transition from '${current.status}' to '${nextStatus}'.` });
+      }
+
+      if (action === "Accept") {
+        const firstLog = await prisma.auditLog.findFirst({
+          where: { entity: "Rfq", entityId: current.id, action: { in: ["create", "CREATE"] } },
+          orderBy: { createdAt: "asc" }
+        });
+        if (firstLog && isSameActor(firstLog.details, user, role)) {
+          return res.status(403).json({ error: "Separation of duties: Requester cannot accept their own RFQ." });
+        }
       }
       
       const rfq = await prisma.rfq.update({
         where: { id: req.params.id },
         data: {
-          status: action === "Decline" ? "Declined" : "Accepted",
+          status: nextStatus,
           declineReason: action === "Decline" ? reason : null,
-          declinedBy: action === "Decline" ? role : null,
+          declinedBy: action === "Decline" ? (user?.email || role) : null,
           declinedAt: action === "Decline" ? new Date() : null,
         }
       });
       
-      await logAudit("update", "Rfq", rfq.id, `RFQ ${action === 'Decline' ? 'Declined' : 'Accepted'}`, role);
+      await logAudit("update", "Rfq", rfq.id, `RFQ ${action === 'Decline' ? 'Declined' : 'Accepted'}`, user || role);
       if (action === "Decline") {
         await sendNotification("Admin", "RFQ Declined", `RFQ ${rfq.code} was declined`);
         await sendNotification("MD / Executive Director", "RFQ Declined", `RFQ ${rfq.code} was declined`);
       } else {
         await sendNotification("Team", "RFQ Accepted", `RFQ ${rfq.code} was accepted`);
       }
-      res.json(rfq);
+      res.json(maskEntity(rfq, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to review RFQ" });
     }
@@ -117,11 +174,17 @@ const router = express.Router();
 
 
   router.post("/:id/assign", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "edit")) {
       return res.status(403).json({ error: "Access denied. Insufficient permissions to assign RFQ." });
     }
     try {
+      const current = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!current) return res.status(404).json({ error: "RFQ not found" });
+      if (!checkTransition("Rfq", current.status, "Assigned")) {
+        return res.status(400).json({ error: `Cannot assign RFQ in '${current.status}' status.` });
+      }
       const { assignedTeamId, assignedUserIds, assignmentNotes, sourcingDeadline, priority } = req.body;
       const rfq = await prisma.rfq.update({
         where: { id: req.params.id },
@@ -132,13 +195,13 @@ const router = express.Router();
           assignmentNotes,
           sourcingDeadline: sourcingDeadline ? new Date(sourcingDeadline) : null,
           priority: priority || "Medium",
-          assignedBy: role,
+          assignedBy: user?.email || role,
           assignedAt: new Date()
         }
       });
-      await logAudit("update", "Rfq", rfq.id, `RFQ Assigned`, role);
+      await logAudit("update", "Rfq", rfq.id, `RFQ Assigned`, user || role);
       await sendNotification("Team", "RFQ Assigned", `You have been assigned to RFQ ${rfq.code}`);
-      res.json(rfq);
+      res.json(maskEntity(rfq, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to assign RFQ" });
     }
@@ -146,18 +209,24 @@ const router = express.Router();
 
 
   router.post("/:id/start-sourcing", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "edit")) {
       return res.status(403).json({ error: "Access denied. Insufficient permissions to start sourcing for RFQ." });
     }
     try {
+      const current = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!current) return res.status(404).json({ error: "RFQ not found" });
+      if (!checkTransition("Rfq", current.status, "On Sourcing")) {
+        return res.status(400).json({ error: `Cannot start sourcing for RFQ in '${current.status}' status.` });
+      }
       const rfq = await prisma.rfq.update({
         where: { id: req.params.id },
         data: { status: "On Sourcing" }
       });
-      await logAudit("update", "Rfq", rfq.id, `RFQ Sourcing Started`, role);
+      await logAudit("update", "Rfq", rfq.id, `RFQ Sourcing Started`, user || role);
       await sendNotification("Team", "Sourcing Started", `Sourcing started for RFQ ${rfq.code}`);
-      res.json(rfq);
+      res.json(maskEntity(rfq, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to start sourcing" });
     }
@@ -165,33 +234,50 @@ const router = express.Router();
 
 
   router.post("/:id/create-proposal", async (req, res) => {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "proposals", "create") && !hasPermission(role, "rfqs", "edit")) {
-      return res.status(403).json({ error: "Access denied. Insufficient permissions to create proposal from RFQ." });
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "proposals", "create")) {
+      return res.status(403).json({ error: "Access denied. Proposal creation permission required." });
     }
     try {
       const rfq = await prisma.rfq.findUnique({ where: { id: req.params.id } });
-      if (!rfq || rfq.status === "Declined") return res.status(400).json({ error: "Cannot create proposal" });
+      if (!rfq) return res.status(404).json({ error: "RFQ not found" });
 
-      await prisma.rfq.update({
-        where: { id: req.params.id },
-        data: { status: "Proposal Preparation" }
+      const eligibleStatuses = ["Accepted", "Assigned", "On Sourcing", "Proposal Preparation"];
+      if (!eligibleStatuses.includes(rfq.status)) {
+        return res.status(400).json({
+          error: `Cannot create proposal from RFQ in '${rfq.status}' status. RFQ must be accepted or in sourcing first.`
+        });
+      }
+
+      const linkedTx = await prisma.transactionHeader.findFirst({
+        where: { rfqId: rfq.id },
+        include: { financialSummary: true },
+        orderBy: { createdAt: "desc" }
+      });
+      const initialValue = Number(linkedTx?.financialSummary?.totalRevenueExVat || 0);
+
+      const proposal = await prisma.$transaction(async (tx) => {
+        await tx.rfq.update({
+          where: { id: req.params.id },
+          data: { status: "Proposal Preparation" }
+        });
+
+        const code = await generateCode("Proposal", "proposals", undefined, tx);
+        return tx.proposal.create({
+          data: {
+            code,
+            rfqId: rfq.id,
+            clientId: rfq.clientId,
+            title: rfq.title,
+            value: initialValue,
+            status: "DRAFT"
+          }
+        });
       });
 
-      const nextSeq = await prisma.proposal.count() + 1;
-      const code = `PROP-${new Date().getFullYear()}-${String(nextSeq).padStart(6, '0')}`;
-      const proposal = await prisma.proposal.create({
-        data: {
-          code,
-          rfqId: rfq.id,
-          clientId: rfq.clientId,
-          title: rfq.title,
-          value: 0,
-          status: "DRAFT"
-        }
-      });
-      await logAudit("create", "Proposal", proposal.id, `Created proposal from RFQ`, role);
-      res.json(proposal);
+      await logAudit("create", "Proposal", proposal.id, `Created proposal from RFQ ${rfq.code}`, user || role);
+      res.json(maskEntity(proposal, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to create proposal" });
     }
@@ -240,7 +326,8 @@ const router = express.Router();
   // --- Proposal Workflow Endpoints ---
 
   router.put("/:id", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "edit")) {
       return res.status(403).json({ error: "Access denied" });
     }
@@ -250,20 +337,19 @@ const router = express.Router();
 
       const requestedStatus = req.body.status;
       if (requestedStatus && requestedStatus !== rfq.status) {
-        if (requestedStatus === "ACCEPTED" || requestedStatus === "APPROVED") {
-          // Check: requester cannot approve own request
-          const auditLogs = await prisma.auditLog.findMany({
-            where: { entity: "Rfq", entityId: rfq.id },
-            orderBy: { createdAt: "asc" },
-            take: 1
-          });
-          const firstLog = auditLogs[0];
-          let creatorRole = "";
-          if (firstLog && firstLog.details) {
-            const match = firstLog.details.match(/\[User: (.*?)\]/);
-            if (match) creatorRole = match[1];
+        const normalizedReq = String(requestedStatus).toUpperCase();
+        if (normalizedReq === "ACCEPTED" || normalizedReq === "APPROVED" || normalizedReq === "DECLINED") {
+          if (!hasPermission(role, "rfqs", "approve")) {
+            return res.status(403).json({ error: "Access denied. RFQ approval permission required for this status transition." });
           }
-          if (creatorRole && creatorRole === role) {
+        }
+        if (normalizedReq === "ACCEPTED" || normalizedReq === "APPROVED") {
+          // Check: requester cannot approve own request
+          const firstLog = await prisma.auditLog.findFirst({
+            where: { entity: "Rfq", entityId: rfq.id, action: { in: ["create", "CREATE"] } },
+            orderBy: { createdAt: "asc" }
+          });
+          if (firstLog && isSameActor(firstLog.details, user, role)) {
             return res.status(403).json({ error: "Requester cannot approve their own RFQ request." });
           }
         }
@@ -277,11 +363,13 @@ const router = express.Router();
         return res.status(400).json({ error: "Invalid status transition" });
       }
       
+      const canApprove = hasPermission(role, "rfqs", "approve");
       const allowedRfqFields = [
         "type", "title", "description", "requestedScope", "priority", "submissionDeadline",
         "status", "declineReason", "declinedBy", "declinedAt", "assignedTeamId", "assignedUserIds",
         "assignmentNotes", "assignedBy", "assignedAt", "sourcingDeadline", "aiAnalysis",
-        "revisionCount", "followUpFrequencyDays", "adminApproved", "teamLeadApproved", "notes", "clientId"
+        "revisionCount", "followUpFrequencyDays", "notes", "clientId",
+        ...(canApprove ? ["adminApproved", "teamLeadApproved"] : [])
       ];
       const updateData: any = {};
       for (const key of allowedRfqFields) {
@@ -304,7 +392,7 @@ const router = express.Router();
         "Rfq",
         updated.id,
         `Updated RFQ ${updated.title} status to ${updated.status}`,
-        role
+        user || role
       );
       
       res.json(maskEntity(updated, role));
@@ -516,30 +604,59 @@ Generate your response in standard JSON format matching this schema:
   });
 
   router.post("/:id/transaction", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "create")) {
       return res.status(403).json({ error: "Access denied" });
     }
 
     const { clientId, subject, transactionType, currency } = req.body;
     try {
-      const year = new Date().getFullYear();
-      const count = await prisma.transactionHeader.count();
-      const code = `TRN-${year}-${String(count + 1).padStart(4, '0')}`;
+      const rfq = await prisma.rfq.findUnique({ where: { id: req.params.id } });
+      if (!rfq) return res.status(404).json({ error: "RFQ not found" });
+      if (clientId && clientId !== rfq.clientId) {
+        return res.status(400).json({ error: "Client ID does not match the RFQ's client." });
+      }
+      const code = await generateCode("Transaction", "transactions");
 
       const newTransaction = await prisma.transactionHeader.create({
         data: {
-          rfqId: req.params.id,
-          clientId,
-          subject,
+          rfqId: rfq.id,
+          clientId: rfq.clientId,
+          subject: subject || rfq.title,
           transactionType: transactionType || "RFQ",
-          currency: currency || "SR",
+          currency: currency || "SAR",
           code,
           status: "Draft",
-          createdBy: role
-        }
+          createdBy: user?.email || user?.id || role,
+          financialSummary: {
+            create: {
+              currency: currency || "SAR",
+              vatRatePercentage: 15,
+              totalCostExVat: 0,
+              totalRevenueExVat: 0,
+              netProfitExVat: 0,
+              markupPercentage: 0,
+              grossMarginPercentage: 0,
+              clientVatAmount: 0,
+              clientGrandTotalIncVat: 0
+            }
+          },
+          terms: {
+            create: {
+              quoteValidityDays: 30,
+              paymentTerms: "30% Advance Mobilization, 70% Progress IPC within 30 Days of Invoice",
+              deliveryWindowMinDays: 7,
+              deliveryWindowMaxDays: 14,
+              subVendorDeliveryType: "DIRECT_TO_SITE",
+              clientFacingDeliveryMinDays: 7,
+              clientFacingDeliveryMaxDays: 14
+            }
+          }
+        },
+        include: { financialSummary: true, terms: true }
       });
-      res.status(201).json(newTransaction);
+      res.status(201).json(maskEntity(newTransaction, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create RFQ transaction" });

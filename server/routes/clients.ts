@@ -65,7 +65,24 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { name, type, email, phone, vatNumber, crNumber, ignoreDuplicates } = req.body;
+      const {
+        name,
+        type,
+        email,
+        phone,
+        vatNumber,
+        crNumber,
+        street,
+        buildingNumber,
+        city,
+        postalZone,
+        country,
+        ignoreDuplicates
+      } = req.body;
+
+      if (!name || String(name).trim() === "") {
+        return res.status(400).json({ error: "Client name is required" });
+      }
 
       if (!ignoreDuplicates) {
         let duplicateCheck = null;
@@ -90,19 +107,28 @@ const router = express.Router();
         }
       }
 
-      const clientType = req.body.type || "CLIENT";
+      const allowedTypes = ["CLIENT", "VENDOR", "BOTH", "Corporate", "Government", "Individual"];
+      const clientType = type || "CLIENT";
+      if (!allowedTypes.includes(clientType)) {
+        return res.status(400).json({ error: `Invalid client type '${clientType}'.` });
+      }
       const codeRecordType = clientType === "VENDOR" ? "Vendor" : "Client";
       const code = req.body.code || (await generateCode(codeRecordType, "crm"));
       
       const client = await prisma.client.create({
         data: {
           code,
-          name,
+          name: String(name).trim(),
           type: clientType,
           email,
           phone,
           vatNumber,
           crNumber,
+          street: street ?? undefined,
+          buildingNumber: buildingNumber ?? undefined,
+          city: city ?? undefined,
+          postalZone: postalZone ?? undefined,
+          country: country ?? undefined,
           status: "ACTIVE"
         }
       });
@@ -150,7 +176,30 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { name, type, email, phone, vatNumber, crNumber, status, ignoreDuplicates } = req.body;
+      const {
+        name,
+        type,
+        email,
+        phone,
+        vatNumber,
+        crNumber,
+        street,
+        buildingNumber,
+        city,
+        postalZone,
+        country,
+        status,
+        ignoreDuplicates
+      } = req.body;
+
+      const allowedStatuses = ["ACTIVE", "INACTIVE", "ARCHIVED"];
+      if (status !== undefined && !allowedStatuses.includes(status)) {
+        return res.status(400).json({ error: `Invalid client status '${status}'. Allowed: ${allowedStatuses.join(", ")}.` });
+      }
+      const allowedTypes = ["CLIENT", "VENDOR", "BOTH", "Corporate", "Government", "Individual"];
+      if (type !== undefined && !allowedTypes.includes(type)) {
+        return res.status(400).json({ error: `Invalid client type '${type}'.` });
+      }
 
       if (!ignoreDuplicates) {
         let duplicateCheck = null;
@@ -178,7 +227,20 @@ const router = express.Router();
 
       const client = await prisma.client.update({
         where: { id: req.params.id },
-        data: { name, type, email, phone, vatNumber, crNumber, status }
+        data: {
+          ...(name !== undefined ? { name } : {}),
+          ...(type !== undefined ? { type } : {}),
+          ...(email !== undefined ? { email } : {}),
+          ...(phone !== undefined ? { phone } : {}),
+          ...(vatNumber !== undefined ? { vatNumber } : {}),
+          ...(crNumber !== undefined ? { crNumber } : {}),
+          ...(street !== undefined ? { street } : {}),
+          ...(buildingNumber !== undefined ? { buildingNumber } : {}),
+          ...(city !== undefined ? { city } : {}),
+          ...(postalZone !== undefined ? { postalZone } : {}),
+          ...(country !== undefined ? { country } : {}),
+          ...(status !== undefined ? { status } : {})
+        }
       });
       
       await logAudit(
@@ -204,6 +266,13 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const targetClient = await prisma.client.findUnique({ where: { id: req.params.id } });
+      if (!targetClient) {
+        return res.status(404).json({ error: "Client not found" });
+      }
+      if (targetClient.status === "ARCHIVED") {
+        return res.status(400).json({ error: "Cannot add contacts to an archived client." });
+      }
       const contact = await prisma.contact.create({
         data: {
           clientId: req.params.id,
