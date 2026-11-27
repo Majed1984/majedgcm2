@@ -1,0 +1,213 @@
+import { apiFetch } from "../../lib/apiFetch";
+import React, { useState, useEffect } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { 
+  FileText, Users, Clock, CheckCircle2, ChevronRight, AlertCircle, 
+  UserPlus, AlertTriangle, FileCheck, CheckCircle, ExternalLink, Activity,
+  Truck, CalendarClock, Calculator, ArrowUpRight
+} from "lucide-react";
+import { format } from "date-fns";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts';
+
+export default function Dashboard() {
+  const navigate = useNavigate();
+  const [stats, setStats] = useState<any>(null);
+  const [recentRequirements, setRecentRequirements] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+
+  useEffect(() => {
+    const fetchDashboardData = async () => {
+      try {
+        const res = await apiFetch('/api/manpower/dashboard', {
+          headers: { "x-user-role": activeRole }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setStats(data.stats);
+          setRecentRequirements(data.recentRequirements || []);
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchDashboardData();
+  }, [activeRole]);
+
+  if (loading || !stats) {
+    return <div className="p-12 text-center text-slate-500">Loading manpower dashboard...</div>;
+  }
+
+  const fulfillmentData = [
+    { name: 'Required', workers: stats.totalRequired },
+    { name: 'Assigned', workers: stats.totalAssigned },
+    { name: 'Mobilized', workers: stats.totalMobilized },
+    { name: 'Active', workers: stats.totalActive },
+  ];
+
+  return (
+    <div className="space-y-6">
+      
+      {/* Requirement Lifecycle KPIs */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Requirement Intake & Lifecycle</h3>
+          <p className="text-[11px] text-slate-500 mt-0.5 font-medium">Pipeline stages for client requisitions from initial intake to closeout.</p>
+        </div>
+        <Link to="/manpower/requirements" className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1">
+          Open Requirements Directory <ChevronRight size={13} />
+        </Link>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <KPICard title="Open" value={stats.openRequirements ?? 0} to="/manpower/requirements" />
+        <KPICard title="Pending Review" value={stats.pendingApproval ?? 0} to="/manpower/requirements" />
+        <KPICard title="Approved" value={stats.approvedRequirements ?? 0} to="/manpower/requirements" />
+        <KPICard title="In Staffing" value={stats.inStaffing ?? 0} to="/manpower/workers" />
+        <KPICard title="Mobilizing" value={stats.mobilizing ?? 0} to="/manpower/mobilization" />
+        <KPICard title="Active On Site" value={stats.activeRequirements ?? 0} to="/manpower/assignments" />
+        <KPICard title="Closing" value={stats.closing ?? 0} to="/manpower/group-timesheets" />
+        <KPICard title="Completed" value={stats.completed ?? 0} to="/manpower/requirements" />
+      </div>
+
+      {/* Worker KPIs */}
+      <div className="flex items-center justify-between mt-6">
+        <div>
+          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Workforce Fulfilment & Readiness</h3>
+          <p className="text-[11px] text-slate-500 mt-0.5 font-medium">Active headcounts across Yanbu & Western Province operations.</p>
+        </div>
+        <Link to="/manpower/workers" className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1">
+          Worker Directory <ChevronRight size={13} />
+        </Link>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <KPICard title="Total Required" value={stats.totalRequired ?? 0} icon={<Users size={16}/>} to="/manpower/requirements" />
+        <KPICard title="Total Assigned" value={stats.totalAssigned ?? 0} icon={<UserPlus size={16}/>} to="/manpower/assignments" />
+        <KPICard title="Mobilized" value={stats.totalMobilized ?? 0} icon={<CheckCircle size={16}/>} to="/manpower/mobilization" />
+        <KPICard title="Active On Duty" value={stats.totalActive ?? 0} icon={<Activity size={16}/>} to="/manpower/workers" />
+        <KPICard title="Remaining Vacancies" value={stats.remainingVacancies ?? 0} icon={<AlertCircle size={16}/>} to="/manpower/requirements" />
+      </div>
+
+      {/* Operations & Finance KPIs */}
+      <div className="flex items-center justify-between mt-6">
+        <div>
+          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Attendance, Payroll & Invoicing Hub</h3>
+          <p className="text-[11px] text-slate-500 mt-0.5 font-medium">Compliance milestones for timesheet auditing, WPS export, and client billing.</p>
+        </div>
+        <Link to="/manpower/payroll-ready" className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1">
+          Payroll Hub <ChevronRight size={13} />
+        </Link>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        <KPICard title="Timesheets Pending" value={stats.timesheetsPending ?? 0} to="/manpower/group-timesheets" />
+        <KPICard title="Timesheets Approved" value={stats.timesheetsApproved ?? 0} to="/manpower/group-timesheets" />
+        <KPICard title="Payroll Ready" value={stats.payrollReadyCount ?? 0} to="/manpower/payroll-ready" />
+        <KPICard title="Invoice Ready" value={`SAR ${Number(stats.invoiceReadyValue || 0).toLocaleString()}`} to="/manpower/payroll-ready" />
+        <KPICard title="Mobilization Issues" value={stats.mobilizationIssues ?? 0} to="/manpower/mobilization" />
+        <KPICard title="Document Alerts" value={stats.documentAlerts ?? 0} to="/manpower/workers" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+          <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-6">Worker Fulfilment Pipeline</h3>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={fulfillmentData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} />
+                <YAxis axisLine={false} tickLine={false} />
+                <RechartsTooltip cursor={{fill: '#f8fafc'}} />
+                <Bar dataKey="workers" fill="#4f46e5" radius={[4, 4, 0, 0]} maxBarSize={50} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+          <div className="flex justify-between items-center mb-6">
+            <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Recent Requirements</h3>
+            <Link to="/manpower/requirements" className="text-sm font-bold text-indigo-600 flex items-center gap-1">
+              View All <ChevronRight size={14} />
+            </Link>
+          </div>
+          <div className="space-y-4">
+            {recentRequirements.map(req => (
+              <div key={req.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 hover:bg-slate-50 border border-slate-100 rounded-xl transition-colors">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="font-mono font-bold text-slate-800 text-xs">{req.code}</p>
+                    <span className="text-[10px] font-bold px-2 py-0.5 bg-slate-100 text-slate-700 rounded-full">{req.status}</span>
+                  </div>
+                  <p className="text-xs font-semibold text-slate-600 mt-0.5 truncate">{req.client?.name || "Client Requisition"}</p>
+                </div>
+                
+                {/* Direct Step Quick-Links */}
+                <div className="flex items-center gap-1 shrink-0 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+                  <Link 
+                    to={`/manpower/requirements/${req.id}`} 
+                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    title="View Requisition Overview"
+                  >
+                    Overview
+                  </Link>
+                  <Link 
+                    to={`/manpower/requirements/${req.id}/matching`} 
+                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    title="Candidate Worker Matching"
+                  >
+                    Match Workers
+                  </Link>
+                  <Link 
+                    to="/manpower/mobilization" 
+                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    title="Site Mobilization & Gate Passes"
+                  >
+                    Mobilization
+                  </Link>
+                  <Link 
+                    to="/manpower/group-timesheets" 
+                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    title="Group Timesheets & Attendance"
+                  >
+                    Timesheets
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function KPICard({ 
+  title, 
+  value, 
+  icon, 
+  to 
+}: { 
+  title: string; 
+  value: string | number; 
+  icon?: React.ReactNode; 
+  color?: string;
+  to?: string;
+}) {
+  const navigate = useNavigate();
+  return (
+    <div 
+      onClick={() => to && navigate(to)}
+      className={`bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs flex flex-col justify-between transition-all ${
+        to ? 'cursor-pointer hover:shadow-xs hover:-translate-y-0.5 hover:border-indigo-400' : ''
+      }`}
+    >
+      <div className="flex justify-between items-start mb-1.5">
+        <h4 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{title}</h4>
+        {icon && <div className="text-slate-400">{icon}</div>}
+      </div>
+      <p className="text-xl font-black text-slate-800 font-mono tabular-nums">{value}</p>
+    </div>
+  );
+}
