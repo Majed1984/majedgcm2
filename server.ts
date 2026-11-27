@@ -1,10 +1,11 @@
-import { getPreviewDbRecoveryState } from "./server/init-env";
+import { getPreviewDbRecoveryState, resolvePreviewModePolicy } from "./server/init-env";
 import { resolveServerListenConfig, ServerCliConfigError } from "./server/lib/server-cli";
 import "dotenv/config";
 import "express-async-errors";
 import express from "express";
 import path from "path";
 import fs from "fs";
+import { spawn, ChildProcess } from "child_process";
 import rateLimit from "express-rate-limit";
 import { prisma, notificationsRouter, authenticateToken, startConsumedTokenCleanupScheduler, stopConsumedTokenCleanupScheduler } from "./server/utils";
 import rbacRouter from "./server/routes/rbac";
@@ -308,6 +309,70 @@ async function checkPendingPostgresMigrations(): Promise<{
   }
 }
 
+let demoSeedDispatched = false;
+let activeDemoSeedChild: ChildProcess | null = null;
+
+async function triggerDemoSeedIfEmpty(): Promise<void> {
+  if (demoSeedDispatched || process.env.VITEST || process.env.AUTO_SEED === "false") {
+    return;
+  }
+  const previewPolicy = resolvePreviewModePolicy(process.env);
+  const isDev = process.env.NODE_ENV !== "production";
+  const isAiStudioHostedPreview = previewPolicy.active && previewPolicy.mode === "hosted-preview";
+  if (!isDev && !isAiStudioHostedPreview) {
+    return;
+  }
+
+  try {
+    const clientCount = await prisma.client.count();
+    if (clientCount > 0) {
+      return;
+    }
+
+    demoSeedDispatched = true;
+    const bundledSeedPath = path.join(process.cwd(), "dist", "seed.cjs");
+    const tsSeedPath = path.join(process.cwd(), "prisma", "seed.ts");
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+
+    let cmd: string | null = null;
+    let args: string[] = [];
+    if (fs.existsSync(bundledSeedPath)) {
+      cmd = process.execPath;
+      args = [bundledSeedPath];
+    } else if (fs.existsSync(tsxBin) && fs.existsSync(tsSeedPath)) {
+      cmd = tsxBin;
+      args = [tsSeedPath];
+    }
+
+    if (!cmd) {
+      console.warn("[AUTO-SEED] No runnable seed entrypoint found (dist/seed.cjs or tsx prisma/seed.ts).");
+      return;
+    }
+
+    console.log(`[AUTO-SEED] Empty database detected (${isAiStudioHostedPreview ? "AI Studio Hosted Preview" : "Development"}). Seeding all ERP modules in background...`);
+    const child = spawn(cmd, args, {
+      cwd: process.cwd(),
+      env: { ...process.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    activeDemoSeedChild = child;
+    child.on("exit", (code) => {
+      activeDemoSeedChild = null;
+      if (code === 0) {
+        console.log("[AUTO-SEED] All ERP modules seeded successfully.");
+      } else if (code !== null) {
+        console.warn(`[AUTO-SEED] Demo seed exited with code ${code}.`);
+      }
+    });
+    child.on("error", (err) => {
+      activeDemoSeedChild = null;
+      console.warn("[AUTO-SEED] Failed to spawn seed process:", err?.message || err);
+    });
+  } catch (err: any) {
+    console.warn("[AUTO-SEED] Auto-seed check skipped:", err?.message || err);
+  }
+}
+
 async function initializeServerServices(): Promise<void> {
   await AccountingAutomationService.ensureChartOfAccounts();
   if (process.env.NODE_ENV !== "production") {
@@ -316,6 +381,7 @@ async function initializeServerServices(): Promise<void> {
   startConsumedTokenCleanupScheduler();
   isServerInitialized = true;
   startupInitError = null;
+  void triggerDemoSeedIfEmpty();
 }
 
 export async function checkReadiness(): Promise<{
@@ -642,6 +708,9 @@ async function startServer() {
     isShuttingDown = true;
     console.log(`\n[SHUTDOWN] Received ${signal}. Initiating graceful termination...`);
     stopConsumedTokenCleanupScheduler();
+    if (activeDemoSeedChild && activeDemoSeedChild.exitCode === null) {
+      activeDemoSeedChild.kill("SIGTERM");
+    }
 
     // Stop accepting new connections
     server.close(async () => {

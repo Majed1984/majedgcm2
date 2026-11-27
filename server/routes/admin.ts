@@ -3,6 +3,8 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import fs from "fs";
 import path from "path";
+import { execFileSync } from "child_process";
+import { isEphemeralPreviewMode } from "../init-env";
 import { prisma, hasPermission, logAudit, getSystemSettings, updateSystemSettings, revokeUserSession, restoreUserSession, ROLES } from "../utils";
 import { zatcaProvider, decodeZatcaTlvQrCode } from "../lib/zatcaProvider";
 import {
@@ -1063,6 +1065,38 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       error: "Failed to prune simulation records",
       message: err.message || "Unknown error during pruning"
     });
+  }
+});
+
+router.post("/reseed", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "admin", "edit")) {
+    return res.status(403).json({ error: "Access denied: Admin privileges required." });
+  }
+  if (process.env.NODE_ENV === "production" && !isEphemeralPreviewMode(process.env)) {
+    return res.status(403).json({
+      error: "Demo database reseeding is strictly forbidden in production.",
+      code: "SEED_FORBIDDEN_IN_PRODUCTION",
+    });
+  }
+  try {
+    const bundledSeedPath = path.join(process.cwd(), "dist", "seed.cjs");
+    const tsSeedPath = path.join(process.cwd(), "prisma", "seed.ts");
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+
+    if (fs.existsSync(bundledSeedPath)) {
+      execFileSync(process.execPath, [bundledSeedPath], { cwd: process.cwd(), env: { ...process.env }, stdio: "pipe" });
+    } else if (fs.existsSync(tsxBin) && fs.existsSync(tsSeedPath)) {
+      execFileSync(tsxBin, [tsSeedPath], { cwd: process.cwd(), env: { ...process.env }, stdio: "pipe" });
+    } else {
+      return res.status(404).json({ error: "Seed runner not found." });
+    }
+
+    await logAudit("DATABASE_RESEED", "SystemConfig", "global", "Full ERP demo database reseed executed via Admin API.", role);
+    res.json({ success: true, message: "All ERP modules seeded successfully." });
+  } catch (err: any) {
+    console.error("Reseed error:", err);
+    res.status(500).json({ error: "Failed to reseed database", message: err?.message || String(err) });
   }
 });
 
