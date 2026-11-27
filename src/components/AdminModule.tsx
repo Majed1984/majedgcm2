@@ -35,6 +35,7 @@ export default function AdminModule() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
+  const [reseeding, setReseeding] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   
@@ -557,6 +558,33 @@ export default function AdminModule() {
             </>
           ) : (
             <>
+              <ActionButton
+                variant="outline"
+                icon={Database}
+                loading={reseeding}
+                disabled={reseeding}
+                onClick={async () => {
+                  setFormError(null);
+                  setFormSuccess(null);
+                  setReseeding(true);
+                  try {
+                    const res = await axios.post("/api/admin/reseed", {}, { headers: { "x-user-role": activeRole } });
+                    const c = res.data?.counts;
+                    setFormSuccess(
+                      c
+                        ? `Database seeded successfully: ${c.clients} clients, ${c.contracts} contracts, ${c.projects} projects, ${c.workers} workers, ${c.equipment} fleet assets, ${c.invoices} invoices.`
+                        : "All ERP modules seeded successfully."
+                    );
+                    await handleRefresh();
+                  } catch (err: any) {
+                    setFormError(err.response?.data?.error || "Failed to seed demo database.");
+                  } finally {
+                    setReseeding(false);
+                  }
+                }}
+              >
+                {reseeding ? "Seeding Modules..." : "Seed All Demo Modules"}
+              </ActionButton>
               <ActionButton
                 variant="outline"
                 icon={RefreshCw}

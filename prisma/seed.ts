@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import { PrismaClient, Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
@@ -8,12 +9,27 @@ function resolveSeedDatasourceUrl(): string | undefined {
   if (/^(postgres|postgresql):\/\//i.test(raw)) return raw;
   const withoutScheme = raw.replace(/^file:/i, "").replace(/^sqlite:\/\//i, "");
   const cleanPath = withoutScheme.split("?")[0].trim();
-  const absPath =
-    !cleanPath || cleanPath === "./dev.db" || cleanPath === "dev.db" || cleanPath === "./prisma/dev.db" || cleanPath === "prisma/dev.db"
-      ? path.resolve(process.cwd(), "prisma", "dev.db")
-      : path.isAbsolute(cleanPath)
-        ? cleanPath
-        : path.resolve(process.cwd(), cleanPath);
+
+  const prismaDevDb = path.resolve(process.cwd(), "prisma", "dev.db");
+  const rootDevDb = path.resolve(process.cwd(), "dev.db");
+
+  let absPath: string;
+  if (
+    !cleanPath ||
+    cleanPath === "./dev.db" ||
+    cleanPath === "dev.db" ||
+    cleanPath === "./prisma/dev.db" ||
+    cleanPath === "prisma/dev.db"
+  ) {
+    absPath = !fs.existsSync(prismaDevDb) && fs.existsSync(rootDevDb) ? rootDevDb : prismaDevDb;
+  } else if (path.isAbsolute(cleanPath)) {
+    absPath = cleanPath;
+  } else {
+    const cwdCandidate = path.resolve(process.cwd(), cleanPath);
+    const prismaCandidate = path.resolve(process.cwd(), "prisma", cleanPath);
+    absPath = !fs.existsSync(cwdCandidate) && fs.existsSync(prismaCandidate) ? prismaCandidate : cwdCandidate;
+  }
+
   return `file:${absPath}?connection_limit=1`;
 }
 
@@ -72,8 +88,8 @@ async function main() {
 
   // Configure SQLite WAL mode & busy timeout for safety
   try {
+    await prisma.$queryRawUnsafe('PRAGMA busy_timeout = 15000;');
     await prisma.$queryRawUnsafe('PRAGMA journal_mode = WAL;');
-    await prisma.$queryRawUnsafe('PRAGMA busy_timeout = 5000;');
     await prisma.$queryRawUnsafe('PRAGMA synchronous = NORMAL;');
   } catch (e) {
     console.warn("Could not set SQLite pragmas in seed:", e);

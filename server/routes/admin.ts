@@ -1088,12 +1088,27 @@ router.post("/reseed", async (req, res) => {
       execFileSync(process.execPath, [bundledSeedPath], { cwd: process.cwd(), env: { ...process.env }, stdio: "pipe" });
     } else if (fs.existsSync(tsxBin) && fs.existsSync(tsSeedPath)) {
       execFileSync(tsxBin, [tsSeedPath], { cwd: process.cwd(), env: { ...process.env }, stdio: "pipe" });
+    } else if (fs.existsSync(tsSeedPath)) {
+      execFileSync("npx", ["tsx", tsSeedPath], { cwd: process.cwd(), env: { ...process.env }, stdio: "pipe" });
     } else {
       return res.status(404).json({ error: "Seed runner not found." });
     }
 
+    const [clients, projects, contracts, invoices, workers, equipment] = await Promise.all([
+      prisma.client.count(),
+      prisma.project.count(),
+      prisma.contract.count(),
+      prisma.financeInvoice.count(),
+      prisma.worker.count(),
+      prisma.equipment.count(),
+    ]);
+
     await logAudit("DATABASE_RESEED", "SystemConfig", "global", "Full ERP demo database reseed executed via Admin API.", role);
-    res.json({ success: true, message: "All ERP modules seeded successfully." });
+    res.json({
+      success: true,
+      message: "All ERP modules seeded successfully.",
+      counts: { clients, projects, contracts, invoices, workers, equipment },
+    });
   } catch (err: any) {
     console.error("Reseed error:", err);
     res.status(500).json({ error: "Failed to reseed database", message: err?.message || String(err) });

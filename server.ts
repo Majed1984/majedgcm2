@@ -324,8 +324,12 @@ async function triggerDemoSeedIfEmpty(): Promise<void> {
   }
 
   try {
-    const clientCount = await prisma.client.count();
-    if (clientCount > 0) {
+    const [clientCount, maintenanceCount] = await Promise.all([
+      prisma.client.count(),
+      prisma.equipmentMaintenance.count().catch(() => 0),
+    ]);
+    const needsSeed = clientCount === 0 || (isDev && maintenanceCount === 0);
+    if (!needsSeed) {
       return;
     }
 
@@ -342,32 +346,51 @@ async function triggerDemoSeedIfEmpty(): Promise<void> {
     } else if (fs.existsSync(tsxBin) && fs.existsSync(tsSeedPath)) {
       cmd = tsxBin;
       args = [tsSeedPath];
+    } else if (fs.existsSync(tsSeedPath)) {
+      cmd = "npx";
+      args = ["tsx", tsSeedPath];
     }
 
     if (!cmd) {
-      console.warn("[AUTO-SEED] No runnable seed entrypoint found (dist/seed.cjs or tsx prisma/seed.ts).");
+      console.warn("[AUTO-SEED] No runnable seed entrypoint found (dist/seed.cjs or prisma/seed.ts).");
       return;
     }
 
-    console.log(`[AUTO-SEED] Empty database detected (${isAiStudioHostedPreview ? "AI Studio Hosted Preview" : "Development"}). Seeding all ERP modules in background...`);
+    console.log(`[AUTO-SEED] Unseeded database detected (${isAiStudioHostedPreview ? "AI Studio Hosted Preview" : "Development"}, clients=${clientCount}, maintenance=${maintenanceCount}). Seeding all ERP modules...`);
     const child = spawn(cmd, args, {
       cwd: process.cwd(),
       env: { ...process.env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     activeDemoSeedChild = child;
-    child.on("exit", (code) => {
-      activeDemoSeedChild = null;
-      if (code === 0) {
-        console.log("[AUTO-SEED] All ERP modules seeded successfully.");
-      } else if (code !== null) {
-        console.warn(`[AUTO-SEED] Demo seed exited with code ${code}.`);
-      }
+    child.stdout?.on("data", (d) => process.stdout.write(`[AUTO-SEED] ${d}`));
+    child.stderr?.on("data", (d) => process.stderr.write(`[AUTO-SEED ERR] ${d}`));
+
+    const completion = new Promise<void>((resolve) => {
+      child.on("exit", (code) => {
+        activeDemoSeedChild = null;
+        if (code === 0) {
+          console.log("[AUTO-SEED] All ERP modules seeded successfully.");
+        } else if (code !== null) {
+          console.warn(`[AUTO-SEED] Demo seed exited with code ${code}.`);
+        }
+        resolve();
+      });
+      child.on("error", (err) => {
+        activeDemoSeedChild = null;
+        console.warn("[AUTO-SEED] Failed to spawn seed process:", err?.message || err);
+        resolve();
+      });
     });
-    child.on("error", (err) => {
-      activeDemoSeedChild = null;
-      console.warn("[AUTO-SEED] Failed to spawn seed process:", err?.message || err);
-    });
+
+    // In local/AI Studio dev mode, wait up to 20s so first page load immediately displays seeded records.
+    // In Cloud Run hosted-preview, keep non-blocking so /health responds immediately.
+    if (isDev) {
+      await Promise.race([
+        completion,
+        new Promise<void>((resolve) => setTimeout(resolve, 20000).unref()),
+      ]);
+    }
   } catch (err: any) {
     console.warn("[AUTO-SEED] Auto-seed check skipped:", err?.message || err);
   }
@@ -381,7 +404,7 @@ async function initializeServerServices(): Promise<void> {
   startConsumedTokenCleanupScheduler();
   isServerInitialized = true;
   startupInitError = null;
-  void triggerDemoSeedIfEmpty();
+  await triggerDemoSeedIfEmpty();
 }
 
 export async function checkReadiness(): Promise<{
