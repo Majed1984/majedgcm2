@@ -406,23 +406,73 @@ router.put("/:id/milestones/:msId", async (req, res) => {
     }
 
     if (req.body.weight !== undefined) {
+      const parsedWeight = parseFloat(req.body.weight);
+      if (Number.isNaN(parsedWeight) || parsedWeight < 0 || parsedWeight > 100) {
+        return res.status(400).json({ error: "Milestone weight must be between 0 and 100." });
+      }
       const otherMs = await prisma.milestone.findMany({
         where: { projectId: req.params.id, NOT: { id: req.params.msId } }
       });
-      const totalWeight = otherMs.reduce((sum, m) => sum + (m.weight || 0), 0) + (parseFloat(req.body.weight) || 0);
+      const totalWeight = otherMs.reduce((sum, m) => sum + (m.weight || 0), 0) + parsedWeight;
       if (totalWeight > 100) {
         return res.status(400).json({ error: `Validation Blocked: The sum of milestone weights (${totalWeight.toFixed(1)}%) cannot exceed 100% per project.` });
       }
     }
 
-    const updateData = { ...req.body };
-    delete updateData.projectId;
-    delete updateData.id;
+    if (req.body.progress !== undefined) {
+      const parsedProgress = parseFloat(req.body.progress);
+      if (Number.isNaN(parsedProgress) || parsedProgress < 0 || parsedProgress > 100) {
+        return res.status(400).json({ error: "Milestone progress must be between 0 and 100." });
+      }
+    }
+
+    const canApprove = hasPermission(role, "projects", "approve");
+    const allowedMsFields = new Set([
+      "name",
+      "description",
+      "estimatedValue",
+      "estimatedCost",
+      "weight",
+      "billingMethod",
+      "plannedStartDate",
+      "plannedEndDate",
+      "actualStartDate",
+      "actualEndDate",
+      "progress",
+      "status",
+    ]);
+    const approverOnlyMsFields = new Set(["approvedProgress", "approvalStatus"]);
+    const updateData: Record<string, any> = {};
+    for (const [k, v] of Object.entries(req.body || {})) {
+      if (allowedMsFields.has(k) || (canApprove && approverOnlyMsFields.has(k))) {
+        if (["weight", "progress", "approvedProgress", "estimatedValue", "estimatedCost"].includes(k)) {
+          const n = parseFloat(v as any);
+          if (!Number.isNaN(n)) updateData[k] = n;
+        } else {
+          updateData[k] = v;
+        }
+      }
+    }
+    if (!canApprove && updateData.status === "APPROVED") {
+      delete updateData.status;
+    }
 
     const ms = await prisma.milestone.update({
       where: { id: req.params.msId },
       data: updateData
     });
+
+    // Roll up parent project progress whenever milestone progress or weight changes
+    const allMilestones = await prisma.milestone.findMany({ where: { projectId: req.params.id } });
+    let projProgress = 0;
+    allMilestones.forEach(m => {
+      projProgress += (m.progress || 0) * (m.weight || 0) / 100;
+    });
+    await prisma.project.update({
+      where: { id: req.params.id },
+      data: { progress: Math.min(100, Math.max(0, Math.round(projProgress * 100) / 100)) }
+    });
+
     await logAudit("edit", "Milestone", ms.id, `Updated Milestone ${ms.name} on project ${req.params.id}`, user || role);
     res.json(maskEntity(ms, role));
   } catch (error) {
@@ -491,18 +541,76 @@ router.put("/:id/milestones/:msId/stages/:stgId", async (req, res) => {
     }
 
     if (req.body.weight !== undefined) {
+      const parsedWeight = parseFloat(req.body.weight);
+      if (Number.isNaN(parsedWeight) || parsedWeight < 0 || parsedWeight > 100) {
+        return res.status(400).json({ error: "Stage weight must be between 0 and 100." });
+      }
       const otherStages = await prisma.stage.findMany({
         where: { milestoneId: req.params.msId, NOT: { id: req.params.stgId } }
       });
-      const totalWeight = otherStages.reduce((sum, s) => sum + (s.weight || 0), 0) + (parseFloat(req.body.weight) || 0);
+      const totalWeight = otherStages.reduce((sum, s) => sum + (s.weight || 0), 0) + parsedWeight;
       if (totalWeight > 100) {
         return res.status(400).json({ error: `Validation Blocked: The sum of stage weights (${totalWeight.toFixed(1)}%) cannot exceed 100% per milestone.` });
       }
     }
 
-    const updateData = { ...req.body };
-    delete updateData.milestoneId;
-    delete updateData.id;
+    if (req.body.progress !== undefined) {
+      const parsedProgress = parseFloat(req.body.progress);
+      if (Number.isNaN(parsedProgress) || parsedProgress < 0 || parsedProgress > 100) {
+        return res.status(400).json({ error: "Stage progress must be between 0 and 100." });
+      }
+    }
+
+    const canApprove = hasPermission(role, "projects", "approve");
+    const allowedStageFields = new Set([
+      "name",
+      "description",
+      "estimatedValue",
+      "progress",
+      "weight",
+      "status",
+      "approvalRequirement",
+      "plannedStartDate",
+      "plannedEndDate",
+      "actualStartDate",
+      "actualEndDate",
+      "estMaterials",
+      "estManpower",
+      "estEquipment",
+      "estSubcontractor",
+      "estTransportation",
+      "estOverhead",
+      "estOtherCosts",
+    ]);
+    const approverOnlyStageFields = new Set(["approvedProgress", "billingEligibility"]);
+    const numericStageFields = new Set([
+      "estimatedValue",
+      "progress",
+      "weight",
+      "approvedProgress",
+      "estMaterials",
+      "estManpower",
+      "estEquipment",
+      "estSubcontractor",
+      "estTransportation",
+      "estOverhead",
+      "estOtherCosts",
+    ]);
+
+    const updateData: Record<string, any> = {};
+    for (const [k, v] of Object.entries(req.body || {})) {
+      if (allowedStageFields.has(k) || (canApprove && approverOnlyStageFields.has(k))) {
+        if (numericStageFields.has(k)) {
+          const n = parseFloat(v as any);
+          if (!Number.isNaN(n)) updateData[k] = n;
+        } else {
+          updateData[k] = v;
+        }
+      }
+    }
+    if (!canApprove && updateData.status === "APPROVED") {
+      delete updateData.status;
+    }
 
     const stg = await prisma.stage.update({
       where: { id: req.params.stgId },

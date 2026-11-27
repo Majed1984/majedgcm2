@@ -68,6 +68,7 @@ export default function TreasuryGovernanceModule() {
   const [budgetForm, setBudgetForm] = useState({ fiscalYearId: "", accountId: "", annualAmount: "500000", notes: "" });
   const [taxForm, setTaxForm] = useState({ code: "WHT-5", name: "Withholding Tax 5% (Technical Services)", taxType: "WHT", rate: "0.05", zatcaCategory: "", glAccountCode: "2050" });
   const [cblForm, setCblForm] = useState({ contractId: "", entryType: "IPC_PROGRESS", amount: "100000", retentionPct: "10", progressPct: "25", notes: "" });
+  const [codSettleFees, setCodSettleFees] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -104,22 +105,22 @@ export default function TreasuryGovernanceModule() {
       setContractLedger(Array.isArray(cblRes.data) ? cblRes.data : []);
       setContracts(conList);
 
-      if (bankList.length > 0 && !reconForm.bankAccountId) {
-        setReconForm((f) => ({ ...f, bankAccountId: bankList[0].id }));
-        setPdcForm((f) => ({ ...f, bankAccountId: bankList[0].id }));
+      if (bankList.length > 0) {
+        setReconForm((f) => (f.bankAccountId ? f : { ...f, bankAccountId: bankList[0].id }));
+        setPdcForm((f) => (f.bankAccountId ? f : { ...f, bankAccountId: bankList[0].id }));
       }
-      if (fyList.length > 0 && !budgetForm.fiscalYearId) {
-        setBudgetForm((f) => ({ ...f, fiscalYearId: fyList[0].id }));
+      if (fyList.length > 0) {
+        setBudgetForm((f) => (f.fiscalYearId ? f : { ...f, fiscalYearId: fyList[0].id }));
       }
-      if (conList.length > 0 && !cblForm.contractId) {
-        setCblForm((f) => ({ ...f, contractId: conList[0].id }));
+      if (conList.length > 0) {
+        setCblForm((f) => (f.contractId ? f : { ...f, contractId: conList[0].id }));
       }
     } catch (e: any) {
       setError(e.response?.data?.error || "Failed to load Treasury & Fiscal Governance data.");
     } finally {
       setLoading(false);
     }
-  }, [reconForm.bankAccountId, budgetForm.fiscalYearId, cblForm.contractId]);
+  }, []);
 
   useEffect(() => {
     loadAll();
@@ -421,7 +422,33 @@ export default function TreasuryGovernanceModule() {
                           <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/cod/${c.id}/collect`, {}); return `COD ${c.code} collected (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-blue-600 text-white rounded-lg text-[10px] font-bold cursor-pointer">Mark Collected</button>
                         )}
                         {c.status === "COLLECTED_BY_COURIER" && (
-                          <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/cod/${c.id}/settle`, { bankAccountId: banks[0]?.id, courierFee: 25 }); return `COD ${c.code} settled to bank (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-emerald-600 text-white rounded-lg text-[10px] font-bold cursor-pointer">Settle to Bank</button>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="Fee SAR"
+                              title="Courier Fee (SAR)"
+                              value={codSettleFees[c.id] ?? "0"}
+                              onChange={(e) => setCodSettleFees((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                              className="w-20 px-1.5 py-1 border rounded-lg text-[10px] font-mono bg-white"
+                            />
+                            <button
+                              onClick={() =>
+                                handleAction(async () => {
+                                  const fee = Math.max(0, Number(codSettleFees[c.id] ?? 0) || 0);
+                                  const r = await axios.put(`/api/treasury/cod/${c.id}/settle`, {
+                                    bankAccountId: banks[0]?.id,
+                                    courierFee: fee,
+                                  });
+                                  return `COD ${c.code} settled to bank (${r.data.journalEntry?.code}).`;
+                                })
+                              }
+                              className="px-2 py-1 bg-emerald-600 text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                            >
+                              Settle to Bank
+                            </button>
+                          </div>
                         )}
                         <StatusBadge status={c.status} variant={c.status === "SETTLED_TO_BANK" ? "success" : "warning"} />
                       </div>

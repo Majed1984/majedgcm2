@@ -1358,6 +1358,9 @@ const router = express.Router();
           worker: w.worker,
           regular_hours: w.regular_hours,
           overtime_hours: w.overtime_hours,
+          approved_regular_hours: w.approved_regular_hours,
+          approved_overtime_hours: w.approved_overtime_hours,
+          notes: w.notes ?? null,
           calculated_cost_amount: (w.approved_regular_hours * rateRegular) + (w.approved_overtime_hours * rateOvertime),
           calculated_billing_amount: (w.approved_regular_hours * clientRateRegular) + (w.approved_overtime_hours * clientRateOvertime)
         };
@@ -3171,11 +3174,11 @@ const router = express.Router();
       const { record_ids } = req.body;
       if (!Array.isArray(record_ids)) return res.status(400).json({ error: "Invalid record list" });
 
-      await prisma.payrollReadyRecord.updateMany({
-        where: { id: { in: record_ids } },
-        data: { status: "PROCESSED", processing_status: "PROCESSED" }
+      const updated = await prisma.payrollReadyRecord.updateMany({
+        where: { id: { in: record_ids }, status: "PENDING" },
+        data: { status: "READY", processing_status: "READY" }
       });
-      res.json({ success: true, message: `${record_ids.length} payroll records processed successfully.` });
+      res.json({ success: true, updatedCount: updated.count, message: `${updated.count} payroll records queued as READY for HR WPS batch creation.` });
     } catch (e) {
       res.status(500).json({ error: "Failed to process payroll ready records" });
     }
@@ -3243,11 +3246,11 @@ const router = express.Router();
       const { record_ids } = req.body;
       if (!Array.isArray(record_ids)) return res.status(400).json({ error: "Invalid record list" });
 
-      await prisma.invoiceReadyRecord.updateMany({
-        where: { id: { in: record_ids } },
-        data: { status: "PROCESSED" }
+      const updated = await prisma.invoiceReadyRecord.updateMany({
+        where: { id: { in: record_ids }, status: "PENDING" },
+        data: { status: "READY" }
       });
-      res.json({ success: true, message: `${record_ids.length} invoice records processed successfully.` });
+      res.json({ success: true, updatedCount: updated.count, message: `${updated.count} invoice records queued as READY for Finance ZATCA billing.` });
     } catch (e) {
       res.status(500).json({ error: "Failed to process invoice ready records" });
     }

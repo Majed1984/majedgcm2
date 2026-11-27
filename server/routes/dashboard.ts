@@ -371,8 +371,9 @@ const router = express.Router();
           status: {
             in: [
               "Pending Review", "Accepted", "Assigned", "On Sourcing",
-              "Proposal Preparation", "INTERNAL_APPROVAL_PENDING",
-              "READY_FOR_SUBMISSION", "SUBMITTED"
+              "Proposal Preparation", "Internal Approval Pending",
+              "Ready for Submission", "Submitted", "Proposal Submitted",
+              "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED"
             ]
           }
         }
@@ -854,8 +855,9 @@ const router = express.Router();
           status: {
             in: [
               "Pending Review", "Accepted", "Assigned", "On Sourcing",
-              "Proposal Preparation", "INTERNAL_APPROVAL_PENDING",
-              "READY_FOR_SUBMISSION", "SUBMITTED"
+              "Proposal Preparation", "Internal Approval Pending",
+              "Ready for Submission", "Submitted", "Proposal Submitted",
+              "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED"
             ]
           }
         }

@@ -49,6 +49,58 @@ async function ensureDefaultWarehouse(tx: any) {
   return wh;
 }
 
+async function checkCustomerCreditLimit(
+  db: any,
+  client: { id: string; creditLimit?: number | null },
+  additionalOrderGross: number,
+  excludeOrderId?: string
+): Promise<{ ok: boolean; creditLimit: number; currentExposure: number; projectedExposure: number }> {
+  const limit = Number(client.creditLimit || 0);
+  if (limit <= 0) {
+    return { ok: true, creditLimit: 0, currentExposure: 0, projectedExposure: additionalOrderGross };
+  }
+
+  const [unpaidInvoices, openOrders] = await Promise.all([
+    db.financeInvoice.findMany({
+      where: { clientId: client.id, isIssued: true, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
+      include: { payments: true },
+    }),
+    db.salesOrder.findMany({
+      where: {
+        clientId: client.id,
+        status: { in: ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"] },
+        ...(excludeOrderId ? { id: { not: excludeOrderId } } : {}),
+      },
+    }),
+  ]);
+
+  let openAr = 0;
+  for (const inv of unpaidInvoices) {
+    const gross = inv.grossAmount ?? roundHalala(inv.amount * 1.15);
+    const paid = inv.payments.reduce((pSum: number, p: any) => pSum + Number(p.amount || 0), 0);
+    const remaining = Math.max(0, gross - paid);
+    if (inv.invoiceTypeCode === "381") {
+      openAr = roundHalala(openAr - remaining);
+    } else {
+      openAr = roundHalala(openAr + remaining);
+    }
+  }
+  openAr = Math.max(0, openAr);
+
+  const unbilledOrders = openOrders.reduce(
+    (sum: number, o: any) => sum + Math.max(0, Number(o.grossTotal || 0) - Number(o.invoicedAmount || 0)),
+    0
+  );
+  const currentExposure = roundHalala(openAr + unbilledOrders);
+  const projectedExposure = roundHalala(currentExposure + additionalOrderGross);
+  return {
+    ok: projectedExposure <= limit,
+    creditLimit: limit,
+    currentExposure,
+    projectedExposure,
+  };
+}
+
 // ============================================================================
 // 1. UNIFIED PRODUCT & SERVICE CATALOGUE + EFFECTIVE PRICE RESOLUTION
 // ============================================================================
@@ -347,29 +399,14 @@ router.post("/orders", async (req, res) => {
 
     // Enforce Customer Credit Limit (if creditLimit > 0)
     if (client.creditLimit && client.creditLimit > 0 && !(overrideCreditLimit && hasPermission(role, "finance", "approve"))) {
-      const [unpaidInvoices, openOrders] = await Promise.all([
-        prisma.financeInvoice.findMany({
-          where: { clientId: client.id, isIssued: true, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
-          include: { payments: true },
-        }),
-        prisma.salesOrder.findMany({
-          where: { clientId: client.id, status: { in: ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"] } },
-        }),
-      ]);
-      const openAr = unpaidInvoices.reduce((sum, inv) => {
-        const gross = inv.grossAmount ?? roundHalala(inv.amount * 1.15);
-        const paid = inv.payments.reduce((pSum, p) => pSum + Number(p.amount || 0), 0);
-        return sum + Math.max(0, gross - paid);
-      }, 0);
-      const unbilledOrders = openOrders.reduce((sum, o) => sum + Math.max(0, o.grossTotal - o.invoicedAmount), 0);
-      const projectedExposure = roundHalala(openAr + unbilledOrders + grossTotal);
-      if (projectedExposure > client.creditLimit) {
+      const creditCheck = await checkCustomerCreditLimit(prisma, client, grossTotal);
+      if (!creditCheck.ok) {
         return res.status(409).json({
-          error: `Customer credit limit exceeded. Limit: SAR ${client.creditLimit.toFixed(2)}, Current Exposure: SAR ${(openAr + unbilledOrders).toFixed(2)}, Order Total: SAR ${grossTotal.toFixed(2)}, Projected: SAR ${projectedExposure.toFixed(2)}.`,
+          error: `Customer credit limit exceeded. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Current Exposure: SAR ${creditCheck.currentExposure.toFixed(2)}, Order Total: SAR ${grossTotal.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`,
           code: "CREDIT_LIMIT_EXCEEDED",
-          creditLimit: client.creditLimit,
-          currentExposure: roundHalala(openAr + unbilledOrders),
-          projectedExposure,
+          creditLimit: creditCheck.creditLimit,
+          currentExposure: creditCheck.currentExposure,
+          projectedExposure: creditCheck.projectedExposure,
         });
       }
     }
@@ -518,10 +555,12 @@ router.put("/orders/:id/confirm", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
+    const overrideCreditLimit = Boolean(req.body?.overrideCreditLimit);
+
     const updated = await withSerializableTransaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
         where: { id: req.params.id },
-        include: { items: { include: { material: true } } },
+        include: { client: true, items: { include: { material: true } } },
       });
       if (!order) {
         const err: any = new Error("Sales Order not found.");
@@ -534,17 +573,30 @@ router.put("/orders/:id/confirm", async (req, res) => {
         throw err;
       }
 
+      if (order.client?.creditLimit && order.client.creditLimit > 0 && !(overrideCreditLimit && hasPermission(role, "finance", "approve"))) {
+        const creditCheck = await checkCustomerCreditLimit(tx, order.client, order.grossTotal, order.id);
+        if (!creditCheck.ok) {
+          const err: any = new Error(
+            `Customer credit limit exceeded on confirmation. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Current Exposure: SAR ${creditCheck.currentExposure.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`
+          );
+          err.httpStatus = 409;
+          err.code = "CREDIT_LIMIT_EXCEEDED";
+          throw err;
+        }
+      }
+
       const wh = order.warehouseId
         ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
         : await ensureDefaultWarehouse(tx);
 
-      // Reserve warehouse stock for physical PRODUCT items
+      // Reserve warehouse stock for physical PRODUCT items (no phantom cloning across warehouses)
       for (const item of order.items) {
         if (item.materialId && item.material?.itemType === "PRODUCT" && wh) {
           const existingStock = await tx.warehouseStock.findUnique({
             where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
           });
-          const currentQty = existingStock ? existingStock.quantity : item.material.quantity;
+          const otherStocksCount = existingStock ? 1 : await tx.warehouseStock.count({ where: { materialId: item.materialId } });
+          const currentQty = existingStock ? existingStock.quantity : (otherStocksCount === 0 ? item.material.quantity : 0);
           const currentReserved = existingStock ? existingStock.reservedQuantity : 0;
           const available = currentQty - currentReserved;
           if (available < item.quantity) {
@@ -560,7 +612,7 @@ router.put("/orders/:id/confirm", async (req, res) => {
             create: {
               warehouseId: wh.id,
               materialId: item.materialId,
-              quantity: item.material.quantity,
+              quantity: currentQty,
               reservedQuantity: item.quantity,
               avgUnitCost: item.material.unitCost,
             },
@@ -580,7 +632,84 @@ router.put("/orders/:id/confirm", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to confirm Sales Order" });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to confirm Sales Order", code: e.code });
+  }
+});
+
+// Cancel Sales Order & Release Reserved Warehouse Stock
+router.post("/orders/:id/cancel", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const reason = String(req.body?.reason || "Cancelled by user").trim();
+    const cancelled = await withSerializableTransaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id: req.params.id },
+        include: {
+          items: { include: { material: true } },
+          deliveryNotes: true,
+          invoices: true,
+        },
+      });
+      if (!order) {
+        const err: any = new Error("Sales Order not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (order.status === "CANCELLED") {
+        const err: any = new Error(`Sales Order ${order.code} is already CANCELLED.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+      if (order.deliveryNotes.some((dn) => dn.status === "DELIVERED" || dn.status === "INVOICED")) {
+        const err: any = new Error(`Cannot cancel Sales Order ${order.code}: goods have already been delivered.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+      if (order.invoices.some((inv) => inv.status !== "CANCELLED")) {
+        const err: any = new Error(`Cannot cancel Sales Order ${order.code}: active invoices exist.`);
+        err.httpStatus = 409;
+        throw err;
+      }
+
+      if (order.status === "CONFIRMED" && order.warehouseId) {
+        for (const item of order.items) {
+          if (item.materialId && item.material?.itemType === "PRODUCT") {
+            const ws = await tx.warehouseStock.findUnique({
+              where: { warehouseId_materialId: { warehouseId: order.warehouseId, materialId: item.materialId } },
+            });
+            if (ws) {
+              const releaseQty = Math.max(0, roundHalala(item.quantity - item.deliveredQuantity));
+              const nextReserved = Math.max(0, roundHalala(ws.reservedQuantity - releaseQty));
+              await tx.warehouseStock.update({
+                where: { id: ws.id },
+                data: { reservedQuantity: nextReserved },
+              });
+            }
+          }
+        }
+      }
+
+      const updatedOrder = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          status: "CANCELLED",
+          notes: order.notes ? `${order.notes} | Cancelled: ${reason}` : `Cancelled: ${reason}`,
+        },
+        include: { client: true, items: { include: { material: true } }, warehouse: true },
+      });
+
+      await logAudit("UPDATE", "SalesOrder", order.id, `Cancelled Sales Order ${order.code} and released stock reservations. Reason: ${reason}`, user || role, tx);
+      return updatedOrder;
+    });
+
+    res.json(maskEntity(cancelled, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to cancel Sales Order" });
   }
 });
 
@@ -709,9 +838,12 @@ router.post("/delivery-notes", async (req, res) => {
   }
 });
 
-async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, role: string) {
+async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, role: string, dispatchDate?: Date) {
+  const entryDate = dispatchDate && !Number.isNaN(dispatchDate.getTime()) ? dispatchDate : new Date();
   const jvCode = await AccountingAutomationService.generateJvCode("JV-COGS");
   return withSerializableTransaction(async (tx) => {
+    await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
     const dn = await tx.deliveryNote.findUnique({
       where: { id: deliveryNoteId },
       include: {
@@ -739,7 +871,8 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
         const ws = await tx.warehouseStock.findUnique({
           where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
         });
-        const currentQty = ws ? ws.quantity : item.material.quantity;
+        const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: item.materialId } });
+        const currentQty = ws ? ws.quantity : (otherStocksCount === 0 ? item.material.quantity : 0);
         if (currentQty < item.quantity) {
           const err: any = new Error(
             `Insufficient warehouse stock to dispatch ${item.material.code}. On hand: ${currentQty}, Dispatching: ${item.quantity}.`
@@ -762,7 +895,7 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
           create: {
             warehouseId: wh.id,
             materialId: item.materialId,
-            quantity: Math.max(0, item.material.quantity - item.quantity),
+            quantity: Math.max(0, currentQty - item.quantity),
             reservedQuantity: 0,
             avgUnitCost: unitCost,
           },
@@ -814,7 +947,7 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
         journalEntry = await tx.journalEntry.create({
           data: {
             code: jvCode,
-            entryDate: new Date(),
+            entryDate,
             description: `Cost of Goods Sold (COGS) for Delivery Note ${dn.code} (SO ${dn.salesOrder.code})`,
             referenceType: "DELIVERY_NOTE",
             referenceId: dn.id,
@@ -835,13 +968,15 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
       }
     }
 
-    // Recompute SalesOrder fulfillment status
-    const refreshedOrderItems = await tx.salesOrderItem.findMany({ where: { salesOrderId: dn.salesOrderId } });
-    const allDelivered = refreshedOrderItems.every((it) => it.deliveredQuantity >= it.quantity - 0.0001);
-    await tx.salesOrder.update({
-      where: { id: dn.salesOrderId },
-      data: { status: allDelivered ? "DELIVERED" : "PARTIALLY_DELIVERED" },
-    });
+    // Recompute SalesOrder fulfillment status (never regress an already-INVOICED order)
+    if (dn.salesOrder.status !== "INVOICED") {
+      const refreshedOrderItems = await tx.salesOrderItem.findMany({ where: { salesOrderId: dn.salesOrderId } });
+      const allDelivered = refreshedOrderItems.every((it) => it.deliveredQuantity >= it.quantity - 0.0001);
+      await tx.salesOrder.update({
+        where: { id: dn.salesOrderId },
+        data: { status: allDelivered ? "DELIVERED" : "PARTIALLY_DELIVERED" },
+      });
+    }
 
     const updatedDn = await tx.deliveryNote.update({
       where: { id: dn.id },
@@ -873,7 +1008,8 @@ router.post("/delivery-notes/:id/dispatch", async (req, res) => {
     if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "materials", "edit")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const result = await dispatchDeliveryNoteAtomic(req.params.id, user, role);
+    const dispatchDate = req.body?.dispatchDate || req.body?.entryDate ? new Date(req.body.dispatchDate || req.body.entryDate) : undefined;
+    const result = await dispatchDeliveryNoteAtomic(req.params.id, user, role, dispatchDate);
     res.json(maskEntity(result, role));
   } catch (e: any) {
     res.status(e.httpStatus || 500).json({ error: e.message || "Failed to dispatch Delivery Note" });
@@ -896,7 +1032,7 @@ router.post("/orders/:id/generate-invoice", async (req, res) => {
       return res.status(400).json({ error: "partialPercentage must be between 1 and 100." });
     }
 
-    const invCode = await generateCode("Invoice", "finance");
+    const invCode = await generateCode("FinanceInvoice", "finance");
     const invoiceSubtype = req.body?.classification === "SIMPLIFIED_B2C" ? "0200000" : "0100000";
 
     const invoice = await withSerializableTransaction(async (tx) => {
@@ -1015,7 +1151,7 @@ router.post("/delivery-notes/:id/generate-invoice", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const invCode = await generateCode("Invoice", "finance");
+    const invCode = await generateCode("FinanceInvoice", "finance");
     const invoiceSubtype = req.body?.classification === "SIMPLIFIED_B2C" ? "0200000" : "0100000";
 
     const invoice = await withSerializableTransaction(async (tx) => {
@@ -1042,11 +1178,27 @@ router.post("/delivery-notes/:id/generate-invoice", async (req, res) => {
         err.httpStatus = 409;
         throw err;
       }
+      const remainingOrderGross = roundHalala(dn.salesOrder.grossTotal - dn.salesOrder.invoicedAmount);
+      if (remainingOrderGross <= 0.01) {
+        const err: any = new Error(`Sales Order ${dn.salesOrder.code} has already been fully invoiced; cannot double-invoice via Delivery Note ${dn.code}.`);
+        err.httpStatus = 409;
+        throw err;
+      }
 
       let netAmount = 0;
       let vatAmount = 0;
       const lines = dn.items.map((it, idx) => {
         const soItem = it.salesOrderItem;
+        if (soItem) {
+          const remainingQty = Math.max(0, roundHalala(soItem.quantity - soItem.invoicedQuantity));
+          if (it.quantity > remainingQty + 0.0001) {
+            const err: any = new Error(
+              `Double-invoicing blocked for '${soItem.description}': Delivery Note quantity (${it.quantity}) exceeds remaining uninvoiced SO quantity (${remainingQty}).`
+            );
+            err.httpStatus = 409;
+            throw err;
+          }
+        }
         const unitPrice = soItem ? roundHalala(soItem.lineTotal / soItem.quantity) : roundHalala(it.unitCost * 1.25);
         const lineExt = roundHalala(unitPrice * it.quantity);
         const taxCategoryCode = soItem?.taxCategoryCode || "S";

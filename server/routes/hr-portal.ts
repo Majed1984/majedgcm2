@@ -448,10 +448,17 @@ router.post("/loans", async (req, res) => {
       return res.status(400).json({ error: "workerId, positive principalAmount, and positive monthlyInstallment are required." });
     }
 
+    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    if (Number.isNaN(entryDate.getTime())) {
+      return res.status(400).json({ error: "Invalid entryDate provided." });
+    }
+
     const code = await generateCode("WorkerLoan", "hr");
     const jvCode = await AccountingAutomationService.generateJvCode("JV-LOAN");
 
     const result = await withSerializableTransaction(async (tx) => {
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
       const worker = await tx.worker.findUnique({ where: { id: String(workerId) } });
       if (!worker) {
         const err: any = new Error("Worker not found.");
@@ -483,7 +490,7 @@ router.post("/loans", async (req, res) => {
         journalEntry = await tx.journalEntry.create({
           data: {
             code: jvCode,
-            entryDate: new Date(),
+            entryDate,
             description: `Employee ${loan.loanType} ${loan.code} issued to ${worker.full_name}`,
             referenceType: "WORKER_LOAN",
             referenceId: loan.id,

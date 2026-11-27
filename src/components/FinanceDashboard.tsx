@@ -189,11 +189,27 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   // Is value masked for the active role?
   const isCostMasked = shouldMask(activeRole, "finance_totals");
 
-  // Calculations
+  // Calculations (using Gross Inc. VAT and subtracting Type 381 Credit Notes)
+  const getInvoiceGross = (inv: any) => {
+    if (inv.grossAmount !== undefined && inv.grossAmount !== null && Number.isFinite(Number(inv.grossAmount))) {
+      return Number(inv.grossAmount);
+    }
+    const net = Number(inv.amount || 0);
+    const vat = inv.vatAmount !== undefined && inv.vatAmount !== null && Number.isFinite(Number(inv.vatAmount))
+      ? Number(inv.vatAmount)
+      : net * 0.15;
+    return net + vat;
+  };
   const issuedInvoices = invoices.filter(inv => inv.isIssued && inv.status !== "CANCELLED");
-  const totalReceivables = issuedInvoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+  const totalReceivables = Math.max(
+    0,
+    issuedInvoices.reduce((sum, inv) => {
+      const gross = getInvoiceGross(inv);
+      return inv.invoiceTypeCode === "381" ? sum - gross : sum + gross;
+    }, 0)
+  );
   const totalPaid = issuedInvoices
-    .filter(inv => inv.status === "PAID" || inv.status === "PARTIAL")
+    .filter(inv => inv.invoiceTypeCode !== "381" && (inv.status === "PAID" || inv.status === "PARTIAL"))
     .reduce((sum, inv) => {
       const invoicePaid = inv.payments?.reduce((pSum: number, p: any) => pSum + (Number(p.amount) || 0), 0) || 0;
       return sum + invoicePaid;
@@ -201,8 +217,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   
   const accountsReceivable = Math.max(0, totalReceivables - totalPaid);
   const draftInvoicesCount = invoices.filter(inv => !inv.isIssued && inv.status !== "CANCELLED").length;
-  const overdueInvoices = invoices.filter(inv => inv.status === "OVERDUE");
-  const overdueAmount = overdueInvoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+  const overdueInvoices = invoices.filter(inv => inv.status === "OVERDUE" && inv.invoiceTypeCode !== "381");
+  const overdueAmount = overdueInvoices.reduce((sum, inv) => {
+    const gross = getInvoiceGross(inv);
+    const paid = inv.payments?.reduce((pSum: number, p: any) => pSum + (Number(p.amount) || 0), 0) || 0;
+    return sum + Math.max(0, gross - paid);
+  }, 0);
 
   // Accounts Receivable Aging Analysis
   const arAging = useMemo(() => {
@@ -216,10 +236,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
     const now = Date.now();
     for (const inv of issuedInvoices) {
-      if (inv.status === "PAID") continue;
+      if (inv.status === "PAID" || inv.invoiceTypeCode === "381") continue;
       const invDate = new Date(inv.createdAt).getTime();
       const diffDays = Math.floor((now - invDate) / (1000 * 60 * 60 * 24));
-      const amount = Number(inv.amount || 0);
+      const gross = getInvoiceGross(inv);
+      const paid = inv.payments?.reduce((pSum: number, p: any) => pSum + (Number(p.amount) || 0), 0) || 0;
+      const amount = Math.max(0, gross - paid);
 
       if (diffDays <= 30) {
         buckets.current += amount;
@@ -611,7 +633,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {invoices.slice(0, 5).map(inv => {
-                    const gross = Number(inv.amount || 0) * 1.15;
+                    const gross = getInvoiceGross(inv);
                     return (
                       <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="p-3.5 font-mono font-bold text-brand-purple">

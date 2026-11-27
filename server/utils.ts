@@ -521,8 +521,18 @@ export const ai = new GoogleGenAI({
 
   notificationsRouter.post("/:id/read", async (req: any, res: any) => {
     try {
+      const role = (req as any).user?.role as string;
+      const existing = await prisma.notification.findUnique({
+        where: { id: req.params.id }
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Notification not found" });
+      }
+      if (existing.role !== role && !hasPermission(role, "admin", "edit")) {
+        return res.status(403).json({ error: "Access denied: cannot dismiss notifications belonging to another role." });
+      }
       await prisma.notification.update({
-        where: { id: req.params.id },
+        where: { id: existing.id },
         data: { isRead: true }
       });
       res.json({ success: true });
@@ -559,7 +569,17 @@ export const ai = new GoogleGenAI({
         "totalIncVat", "allocatedValue",
         "totalReceivables", "totalPaid", "totalOutstanding",
         "client_regular_rate", "client_overtime_rate", "billing_amount", "total_billable_amount", "total_billing",
-        "calculated_billing_amount", "estimated_billing"
+        "calculated_billing_amount", "estimated_billing",
+        // Wave 1-5 financial statement, sales, POS & treasury fields
+        "netIncome", "totalRevenue", "totalExpenses", "totalAssets", "totalLiabilities", "totalEquity",
+        "outputVat", "inputVat", "netVatPayable", "grossTotal", "vatTotal", "discountTotal",
+        "invoicedAmount", "commissionAmount", "changeDue", "refundedAmount",
+        "openingCash", "expectedCash", "countedCash", "cashVariance",
+        "totalCashSales", "totalCardSales", "totalTransferSales", "totalRefunds",
+        "currentBalance", "openingBalance", "statementBalance", "bookBalance", "difference",
+        "advanceAmount", "advanceRecovered", "certifiedAmount", "retentionHeld", "retentionReleased",
+        "netPayableAmount", "budgetAmount", "actualAmount", "fxGainLoss", "baseAmount", "foreignAmount",
+        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit"
       ];
       for (const f of financeFields) {
         if (f in copy) {
@@ -573,10 +593,13 @@ export const ai = new GoogleGenAI({
       const payrollFields = [
         "hourly_rate", "overtime_rate", "salary", "paymentAmount", "base_salary",
         "housing_allowance", "transportation_allowance", "other_allowances",
-        "hourlyRate", "overtimeRate", "baseSalary", "housingAllowance", "transportationAllowance", "otherAllowances",
+        "hourlyRate", "overtimeRate", "baseSalary", "housingAllowance", "transportationAllowance", "transportAllowance", "otherAllowances",
         "basicSalary", "overtimeSalary", "allowances", "deductions", "netSalary",
         "worker_regular_cost_rate", "worker_overtime_cost_rate", "hourly_cost_rate", "overtime_cost_rate",
-        "calculated_cost_amount", "total_cost", "payroll_amount",
+        "calculated_cost_amount", "total_cost", "payroll_amount", "gross_pay_amount",
+        "gosiEmployee", "gosiEmployer", "eosbAccrual", "eosbAmount", "loanDeduction",
+        "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
+        "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
         "iban", "bank_account", "passport_number"
       ];
       for (const f of payrollFields) {
@@ -586,12 +609,22 @@ export const ai = new GoogleGenAI({
       }
     }
     
-    // procurement costs (including SMR line item estimatedCost, totalPrice, subtotal, estMaterials, actMaterials, 3-way match totals)
+    // procurement & inventory costs (avoid self-masking Sales Manager on Sales Orders/Price Lists)
     if (shouldMask(role, "procurement_costs")) {
       const procurementFields = [
-        "unitPrice", "actualCost", "estimatedCost", "totalPrice", "subtotal", "estMaterials", "actMaterials",
-        "totalPoAmount", "totalBilledAmount", "expectedPrice", "actualPrice", "varianceAmount"
+        "actualCost", "estimatedCost", "totalPrice", "estMaterials", "actMaterials",
+        "totalPoAmount", "totalBilledAmount", "expectedPrice", "actualPrice", "varianceAmount",
+        "unitCost", "avgUnitCost", "wacUnitCost", "totalCogs", "totalValue", "totalValuation", "valuation", "varianceValue"
       ];
+      const isProcurementObject =
+        "poId" in copy ||
+        "poItemId" in copy ||
+        "vendorBillId" in copy ||
+        "supplierName" in copy ||
+        "requisitionId" in copy;
+      if (shouldMask(role, "finance_totals") || isProcurementObject) {
+        procurementFields.push("unitPrice", "subtotal");
+      }
       for (const f of procurementFields) {
         if (f in copy) {
           copy[f] = "Restricted";

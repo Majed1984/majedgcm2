@@ -313,6 +313,22 @@ const router = express.Router();
         }
       }
 
+      await AccountingAutomationService.assertAccountingPeriodOpen(new Date());
+
+      let defaultWh = await prisma.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
+      if (!defaultWh) defaultWh = await prisma.warehouse.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } });
+      if (!defaultWh) {
+        defaultWh = await prisma.warehouse.create({
+          data: {
+            code: "WH-MAIN",
+            name: "Main Yanbu Central Warehouse",
+            location: "Yanbu Industrial City, KSA",
+            isDefault: true,
+            isActive: true,
+          },
+        });
+      }
+
       const grn = await prisma.grn.create({
         data: {
           code,
@@ -375,12 +391,36 @@ const router = express.Router();
                   data: { quantity: { increment: recQty } }
                 });
 
+                const existingWs = await prisma.warehouseStock.findUnique({
+                  where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } }
+                });
+                const otherWsCount = existingWs ? 1 : await prisma.warehouseStock.count({ where: { materialId: mat.id } });
+                const prevWhQty = existingWs ? existingWs.quantity : (otherWsCount === 0 ? mat.quantity : 0);
+                const poUnitCost = Number(item.unitPrice || mat.unitCost || 0);
+                const newWhQty = prevWhQty + recQty;
+                const newWac = newWhQty > 0
+                  ? Math.round((((prevWhQty * Number(existingWs?.avgUnitCost ?? mat.unitCost ?? 0)) + (recQty * poUnitCost)) / newWhQty) * 100) / 100
+                  : poUnitCost;
+                await prisma.warehouseStock.upsert({
+                  where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } },
+                  update: { quantity: newWhQty, avgUnitCost: newWac },
+                  create: {
+                    warehouseId: defaultWh.id,
+                    materialId: mat.id,
+                    quantity: newWhQty,
+                    reservedQuantity: 0,
+                    avgUnitCost: newWac,
+                  }
+                });
+
                 await prisma.materialMovement.create({
                   data: {
                     code: `MM-GRN-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
                     materialId: mat.id,
+                    warehouseId: defaultWh.id,
                     type: "RECEIVE",
                     quantity: recQty,
+                    unitCost: poUnitCost,
                     reference: grn.code,
                     notes: `Goods receipt note from PO ${po.code}${deliveryNote ? ` (DN: ${deliveryNote})` : ""}`,
                     createdBy: receivedBy || role || "Storekeeper"
@@ -435,12 +475,36 @@ const router = express.Router();
                 data: { quantity: { increment: recQty } }
               });
 
+              const existingWs = await prisma.warehouseStock.findUnique({
+                where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } }
+              });
+              const otherWsCount = existingWs ? 1 : await prisma.warehouseStock.count({ where: { materialId: mat.id } });
+              const prevWhQty = existingWs ? existingWs.quantity : (otherWsCount === 0 ? mat.quantity : 0);
+              const poUnitCost = Number(item.unitPrice || mat.unitCost || 0);
+              const newWhQty = prevWhQty + recQty;
+              const newWac = newWhQty > 0
+                ? Math.round((((prevWhQty * Number(existingWs?.avgUnitCost ?? mat.unitCost ?? 0)) + (recQty * poUnitCost)) / newWhQty) * 100) / 100
+                : poUnitCost;
+              await prisma.warehouseStock.upsert({
+                where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } },
+                update: { quantity: newWhQty, avgUnitCost: newWac },
+                create: {
+                  warehouseId: defaultWh.id,
+                  materialId: mat.id,
+                  quantity: newWhQty,
+                  reservedQuantity: 0,
+                  avgUnitCost: newWac,
+                }
+              });
+
               await prisma.materialMovement.create({
                 data: {
                   code: `MM-GRN-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
                   materialId: mat.id,
+                  warehouseId: defaultWh.id,
                   type: "RECEIVE",
                   quantity: recQty,
+                  unitCost: poUnitCost,
                   reference: grn.code,
                   notes: `Goods receipt note from PO ${po.code}${deliveryNote ? ` (DN: ${deliveryNote})` : ""}`,
                   createdBy: receivedBy || role || "Storekeeper"
@@ -504,6 +568,9 @@ const router = express.Router();
 
       res.status(201).json(maskEntity({ ...grn, journalEntry, poStatus: nextStatus }, role));
     } catch (e: any) {
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+      }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to log GRN and receive materials", details: e.message });
     }

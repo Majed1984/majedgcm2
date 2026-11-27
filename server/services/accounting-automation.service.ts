@@ -452,12 +452,14 @@ export class AccountingAutomationService {
     ]);
 
     const jvCode = await this.generateJvCode("JV-GRN");
+    const entryDate = new Date();
 
     const journalEntry = await prisma.$transaction(async (tx) => {
+      await this.assertAccountingPeriodOpen(entryDate, tx);
       const entry = await tx.journalEntry.create({
         data: {
           code: jvCode,
-          entryDate: new Date(),
+          entryDate,
           description: `Automated Goods Receipt accrual for GRN ${grn.code} (PO ${grn.po.code})`,
           referenceType: "GRN",
           referenceId: grn.id,
@@ -606,11 +608,13 @@ export class AccountingAutomationService {
     }
 
     const jvCode = await this.generateJvCode("JV-INV", db);
+    const entryDate = new Date();
+    await this.assertAccountingPeriodOpen(entryDate, db);
 
     const journalEntry = await db.journalEntry.create({
       data: {
         code: jvCode,
-        entryDate: new Date(),
+        entryDate,
         description: `Automated revenue recognition & ZATCA Phase 2 VAT accrual for Customer Invoice ${invoice.code} (${invoice.client?.name || "Client"})`,
         referenceType: "INVOICE",
         referenceId: invoice.id,
@@ -805,11 +809,13 @@ export class AccountingAutomationService {
     }
 
     const jvCode = await this.generateJvCode("JV-PAY", db);
+    const entryDate = new Date();
+    await this.assertAccountingPeriodOpen(entryDate, db);
 
     const journalEntry = await db.journalEntry.create({
       data: {
         code: jvCode,
-        entryDate: new Date(),
+        entryDate,
         description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
         referenceType: "PAYROLL_BATCH",
         referenceId: batch.id,
@@ -993,10 +999,12 @@ export class AccountingAutomationService {
     }
 
     const jvCode = await this.generateJvCode("JV-PAC", db);
+    const entryDate = new Date();
+    await this.assertAccountingPeriodOpen(entryDate, db);
     const journalEntry = await db.journalEntry.create({
       data: {
         code: jvCode,
-        entryDate: new Date(),
+        entryDate,
         description: `Stage 1 Payroll Accrual (Salaries, GOSI, EOSB & Loan Recovery) for Batch ${batch.code}`,
         referenceType: "PAYROLL_ACCRUAL",
         referenceId: batch.id,

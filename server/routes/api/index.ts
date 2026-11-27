@@ -362,13 +362,21 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
         throw err;
       }
 
+      const paymentDate = req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date();
+      if (Number.isNaN(paymentDate.getTime())) {
+        const err: any = new Error("Invalid paymentDate provided.");
+        err.httpStatus = 400;
+        throw err;
+      }
+      await AccountingAutomationService.assertAccountingPeriodOpen(paymentDate, tx);
+
       const paymentRef = String(req.body?.reference || "").trim() || `WIRE-${bill.code}`;
       const jvCode = `JV-AP-${bill.code}-${Date.now().toString().slice(-4)}`;
 
       const journalEntry = await tx.journalEntry.create({
         data: {
           code: jvCode,
-          entryDate: req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date(),
+          entryDate: paymentDate,
           description: `AP settlement for Vendor Bill ${bill.code} (${bill.supplierName}) — Ref: ${paymentRef}`,
           referenceType: "VENDOR_BILL_PAYMENT",
           referenceId: bill.id,

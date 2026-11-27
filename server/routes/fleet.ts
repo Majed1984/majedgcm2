@@ -1081,5 +1081,60 @@ const router = express.Router();
     }
   });
 
+  // Update equipment asset master record (placed after static subroutes to avoid path shadowing)
+  router.put("/:id", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "fleet", "edit")) {
+      return res.status(403).json({ error: "Access denied: Role cannot edit fleet equipment." });
+    }
+    try {
+      const existing = await prisma.equipment.findUnique({ where: { id: req.params.id } });
+      if (!existing) {
+        return res.status(404).json({ error: "Equipment asset not found" });
+      }
+
+      const data: Record<string, any> = {};
+      if (req.body.name !== undefined && String(req.body.name).trim()) {
+        data.name = String(req.body.name).trim();
+      }
+      if (req.body.type !== undefined && String(req.body.type).trim()) {
+        data.type = String(req.body.type).trim();
+      }
+      if (req.body.dailyRate !== undefined && req.body.dailyRate !== "") {
+        const parsedRate = parseFloat(req.body.dailyRate);
+        if (Number.isNaN(parsedRate) || parsedRate < 0) {
+          return res.status(400).json({ error: "dailyRate must be a non-negative number." });
+        }
+        data.dailyRate = parsedRate;
+      }
+      if (req.body.status !== undefined) {
+        const normalizedStatus = String(req.body.status).trim().toUpperCase();
+        if (!["AVAILABLE", "ASSIGNED", "MAINTENANCE", "OUT_OF_SERVICE"].includes(normalizedStatus)) {
+          return res.status(400).json({ error: `Invalid equipment status: ${req.body.status}` });
+        }
+        data.status = normalizedStatus;
+      }
+
+      const updated = await prisma.equipment.update({
+        where: { id: existing.id },
+        data,
+      });
+
+      await logAudit(
+        "UPDATE",
+        "Equipment",
+        updated.id,
+        `Updated heavy equipment ${updated.name} (${updated.code})`,
+        user || role
+      );
+
+      res.json(maskEntity(updated, role));
+    } catch (e: any) {
+      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      res.status(500).json({ error: "Failed to update fleet equipment" });
+    }
+  });
+
 export default router;
 

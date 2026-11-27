@@ -64,7 +64,7 @@ export default function PayrollReadyList() {
   }, [searchTerm]);
 
   const toggleSelectAll = () => {
-    const pendingRecords = records.filter(r => r.processing_status === 'PENDING' || !r.processing_status);
+    const pendingRecords = records.filter(r => (r.status || r.processing_status || 'PENDING') === 'PENDING');
     if (selectedIds.size === pendingRecords.length && pendingRecords.length > 0) {
       setSelectedIds(new Set());
     } else {
@@ -114,9 +114,12 @@ export default function PayrollReadyList() {
 
   const stats = useMemo(() => {
     const total = totalItems || records.length;
-    const pending = records.filter(r => r.processing_status === 'PENDING' || !r.processing_status).length;
-    const processed = records.filter(r => r.processing_status === 'PROCESSED' || r.status === 'PROCESSED').length;
-    const totalCost = records.reduce((acc, r) => acc + (Number(r.total_cost || r.amount || 0)), 0);
+    const pending = records.filter(r => (r.status || r.processing_status || 'PENDING') === 'PENDING').length;
+    const processed = records.filter(r => ['READY', 'PROCESSED', 'PAID'].includes(r.status || r.processing_status)).length;
+    const totalCost = records.reduce((acc, r) => {
+      const val = Number(r.total_cost ?? r.payroll_amount ?? r.gross_pay_amount ?? r.amount ?? 0);
+      return acc + (Number.isFinite(val) ? val : 0);
+    }, 0);
     return { total, pending, processed, totalCost };
   }, [records, totalItems]);
 
@@ -197,7 +200,7 @@ export default function PayrollReadyList() {
               <tr>
                 <th className="py-3 px-4 w-10">
                   <button onClick={toggleSelectAll} className="text-slate-400 hover:text-slate-600">
-                    {selectedIds.size > 0 && selectedIds.size === records.filter(r => r.processing_status === 'PENDING' || !r.processing_status).length ? (
+                    {selectedIds.size > 0 && selectedIds.size === records.filter(r => (r.status || r.processing_status || 'PENDING') === 'PENDING').length ? (
                       <CheckSquare className="w-4 h-4 text-purple-700" />
                     ) : (
                       <Square className="w-4 h-4" />
@@ -232,9 +235,18 @@ export default function PayrollReadyList() {
               ) : (
                 records.map((r) => {
                   const isSelected = selectedIds.has(r.id);
-                  const isPending = r.processing_status === 'PENDING' || !r.processing_status;
-                  const workerName = r.worker_name || `${r.worker?.first_name || ''} ${r.worker?.last_name || ''}`.trim() || 'Tradesperson';
-                  const workerCode = r.worker_code || r.worker?.worker_code || 'WRK-ID';
+                  const rowStatus = r.status || r.processing_status || "PENDING";
+                  const isPending = rowStatus === "PENDING";
+                  const workerName = r.worker_name || r.worker?.full_name || `${r.worker?.first_name || ''} ${r.worker?.last_name || ''}`.trim() || 'Tradesperson';
+                  const workerCode = r.worker_code || r.worker?.code || r.worker?.worker_code || 'WRK-ID';
+                  const workerTrade = r.trade || r.worker?.trade || "General";
+                  const regHours = Number(r.approved_regular_hours ?? r.normal_hours ?? 0);
+                  const otHours = Number(r.approved_overtime_hours ?? r.overtime_hours ?? 0);
+                  const totalHrs = (Number.isFinite(regHours) ? regHours : 0) + (Number.isFinite(otHours) ? otHours : 0);
+                  const rawPay = r.total_cost ?? r.payroll_amount ?? r.gross_pay_amount ?? r.amount;
+                  const payDisplay = maskRates || (typeof rawPay === "string" && rawPay.toLowerCase().includes("restricted"))
+                    ? "*** SAR"
+                    : `SAR ${(Number.isFinite(Number(rawPay)) ? Number(rawPay) : 0).toFixed(2)}`;
 
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
@@ -256,19 +268,19 @@ export default function PayrollReadyList() {
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-800">{workerName}</div>
-                        <div className="font-mono text-[11px] text-purple-600">{workerCode} • {r.trade || "General"}</div>
+                        <div className="font-mono text-[11px] text-purple-600">{workerCode} • {workerTrade}</div>
                       </td>
                       <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
                         {formatSafe(r.period_start || r.start_date, "dd MMM")} – {formatSafe(r.period_end || r.end_date, "dd MMM yyyy")}
                       </td>
                       <td className="py-3 px-4 text-center font-mono font-medium text-slate-800">
-                        {Number(r.hours || r.total_hours || 0).toFixed(1)} hrs
+                        {totalHrs.toFixed(1)} hrs
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
-                        {maskRates ? "*** SAR" : `SAR ${Number(r.total_cost || r.amount || 0).toFixed(2)}`}
+                        {payDisplay}
                       </td>
                       <td className="py-3 px-4">
-                        <StatusBadge status={r.processing_status || "PENDING"} />
+                        <StatusBadge status={rowStatus} />
                       </td>
                     </tr>
                   );

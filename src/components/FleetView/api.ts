@@ -56,7 +56,14 @@ const mapUsageToFrontend = (u: any): FleetUsageLog => ({
   date: u.date ? new Date(u.date).toISOString().split('T')[0] : '',
   engineHours: u.hoursUsed,
   operatorName: u.operatorName || '',
-  status: u.status === 'DRAFT' ? 'Draft' : u.status === 'INVOICE_READY' ? 'Approved' : 'Submitted'
+  status:
+    u.status === 'DRAFT'
+      ? 'Draft'
+      : u.status === 'INVOICED'
+      ? 'Invoiced'
+      : u.status === 'INVOICE_READY' || u.status === 'APPROVED'
+      ? 'Approved'
+      : 'Submitted'
 });
 
 const mapUsageToBackend = (u: FleetUsageLog, assignments: FleetAssignment[]): any => {
@@ -75,7 +82,6 @@ const mapUsageToBackend = (u: FleetUsageLog, assignments: FleetAssignment[]): an
     projectId: projectId,
     date: u.date,
     hoursUsed: u.engineHours,
-    rate: 50.0,
     operatorName: u.operatorName || null,
     status: u.status === 'Approved' ? 'INVOICE_READY' : 'DRAFT'
   };

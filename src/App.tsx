@@ -95,28 +95,44 @@ const ENTERPRISE_ROLES = [
   "Viewer"
 ];
 
-const ERP_QUICK_MODULES = [
+const ERP_QUICK_MODULES: Array<{
+  name: string;
+  path: string;
+  category: string;
+  module: string;
+  modules?: string[];
+  executiveOnly?: boolean;
+  keywords: string[];
+}> = [
+  { name: "Executive Dashboard", path: "/dashboard/executive", category: "Overview", module: "dashboard", executiveOnly: true, keywords: ["executive", "dashboard", "kpi", "overview", "cfo", "md"] },
+  { name: "My Dashboard", path: "/dashboard/my", category: "Overview", module: "dashboard", keywords: ["my dashboard", "home", "tasks", "alerts"] },
   { name: "Clients & CRM", path: "/clients?type=CLIENT", category: "CRM", module: "crm", keywords: ["client", "customer", "partner", "crm"] },
   { name: "Vendors & Suppliers", path: "/clients?type=VENDOR", category: "CRM", module: "crm", keywords: ["vendor", "supplier", "subcontractor"] },
   { name: "Enquiries & RFQs", path: "/rfqs", category: "Enquiries", module: "rfqs", keywords: ["rfq", "enquiry", "inquiry", "sourcing", "leads"] },
   { name: "Proposals Matrix", path: "/proposals", category: "Commercial", module: "proposals", keywords: ["proposal", "bid", "tender", "commercial"] },
   { name: "Enterprise Quotes", path: "/transactions", category: "Commercial", module: "transactions", keywords: ["quote", "quotation", "transaction", "pricing", "boq"] },
   { name: "Contracts & Scope", path: "/contracts", category: "Commercial", module: "contracts", keywords: ["contract", "agreement", "scope", "routing"] },
+  { name: "Sales Orders & Delivery", path: "/sales", category: "Commercial", module: "rfqs", modules: ["rfqs", "finance"], keywords: ["sales", "order", "delivery note", "dn", "price list", "commission"] },
+  { name: "Point of Sale (POS)", path: "/pos", category: "Commercial", module: "finance", modules: ["finance", "rfqs"], keywords: ["pos", "point of sale", "cashier", "receipt", "b2c", "mada", "shift"] },
   { name: "Projects Control", path: "/projects", category: "Operations", module: "projects", keywords: ["project", "site", "wbs", "milestone", "cost"] },
   { name: "Manpower Logistics", path: "/manpower", category: "Operations", module: "manpower", keywords: ["manpower", "worker", "mobilization", "timesheet", "deployment"] },
   { name: "Heavy Fleet Logistics", path: "/fleet", category: "Operations", module: "fleet", keywords: ["fleet", "machinery", "equipment", "fuel", "maintenance"] },
   { name: "Log Equipment Usage", path: "/fleet?tab=usage&action=log", category: "Operations", module: "fleet", keywords: ["log", "usage", "fleet", "hours", "equipment"] },
   { name: "Procurement & POs", path: "/procurement", category: "Supply Chain", module: "procurement", keywords: ["procurement", "po", "purchase order", "grn", "matching"] },
   { name: "Materials & Stock", path: "/materials", category: "Supply Chain", module: "materials", keywords: ["material", "stock", "warehouse", "inventory"] },
-  { name: "Payroll & Compensation", path: "/payroll", category: "Finance", module: "payroll", keywords: ["payroll", "salary", "compensation", "wps", "batch"] },
+  { name: "Warehouses & Valuation", path: "/inventory", category: "Supply Chain", module: "materials", modules: ["materials", "finance", "rfqs"], keywords: ["warehouse", "inventory", "transfer", "cycle count", "wac", "valuation"] },
+  { name: "Payroll & Compensation", path: "/payroll", category: "Finance", module: "payroll", keywords: ["payroll", "salary", "compensation", "wps", "batch", "gosi", "eosb"] },
+  { name: "HR & Employee Portal", path: "/hr-portal", category: "HR", module: "dashboard", keywords: ["hr", "portal", "leave", "loan", "advance", "eosb", "payslip", "self service"] },
   { name: "Billing Requests", path: "/invoice-requests", category: "Finance", module: "finance", keywords: ["billing", "invoice request", "claim", "milestone claim"] },
   { name: "Finance & ZATCA Invoices", path: "/finance", category: "Finance", module: "finance", keywords: ["finance", "invoice", "vat", "zatca", "tax", "journal", "general ledger"] },
+  { name: "Treasury & Fiscal Governance", path: "/treasury", category: "Finance", module: "finance", keywords: ["treasury", "bank", "pdc", "cheque", "cod", "fx", "currency", "fiscal", "budget", "tax"] },
+  { name: "ZATCA EGS Compliance", path: "/admin/zatca", category: "Compliance", module: "admin", keywords: ["zatca", "egs", "csid", "fatoora", "clearance", "compliance"] },
   { name: "Scope Documents", path: "/documents", category: "System", module: "documents", keywords: ["document", "file", "attachment", "drawing"] },
   { name: "Executive Reports", path: "/reports", category: "System", module: "reports", keywords: ["report", "analytics", "kpi", "export"] },
   { name: "SOCPA Audit Trail", path: "/audit", category: "System", module: "admin", keywords: ["audit", "log", "trail", "socpa", "compliance"] },
   { name: "Master Admin Console", path: "/admin", category: "System", module: "admin", keywords: ["admin", "users", "settings", "roles", "backup"] },
   { name: "Pipeline Simulator & UAT", path: "/admin/simulator", category: "System", module: "admin", keywords: ["simulator", "pipeline", "uat", "test", "lifecycle", "simulation", "e2e", "yanbu"] },
-  { name: "ERP AI Copilot", path: "/ai-copilot", category: "System", module: "reports", keywords: ["ai", "copilot", "assistant", "advisor"] }
+  { name: "ERP AI Copilot", path: "/ai-copilot", category: "System", module: "ai", keywords: ["ai", "copilot", "assistant", "advisor"] }
 ];
 
 
@@ -150,8 +166,8 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.proposals", "Proposals Matrix"), path: "/proposals", icon: FileCode2, module: "proposals" },
         { name: t("nav.contracts", "Contracts & Scope"), path: "/contracts", icon: Briefcase, module: "contracts" },
         { name: t("nav.transactions", "Enterprise Quotes"), path: "/transactions", icon: Receipt, module: "transactions" },
-        { name: t("nav.sales_orders", "Sales Orders & Delivery"), path: "/sales", icon: ShoppingBag, module: "rfqs" },
-        { name: t("nav.pos", "Point of Sale (POS)"), path: "/pos", icon: CreditCard, module: "finance" },
+        { name: t("nav.sales_orders", "Sales Orders & Delivery"), path: "/sales", icon: ShoppingBag, module: "rfqs", modules: ["rfqs", "finance"] },
+        { name: t("nav.pos", "Point of Sale (POS)"), path: "/pos", icon: CreditCard, module: "finance", modules: ["finance", "rfqs"] },
       ]
     },
     {
@@ -162,7 +178,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.fleet", "Heavy Fleet Logistics"), path: "/fleet", icon: Truck, module: "fleet" },
         { name: t("nav.procurement", "Procurement POs"), path: "/procurement", icon: ShoppingBag, module: "procurement" },
         { name: t("nav.materials", "Materials & Stock"), path: "/materials", icon: Package, module: "materials" },
-        { name: t("nav.inventory_hub", "Warehouses & Valuation"), path: "/inventory", icon: Building2, module: "materials" },
+        { name: t("nav.inventory_hub", "Warehouses & Valuation"), path: "/inventory", icon: Building2, module: "materials", modules: ["materials", "finance", "rfqs"] },
       ]
     },
     {
@@ -183,7 +199,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.reports", "System Reports"), path: "/reports", icon: History, module: "reports" },
         { name: t("nav.admin", "Master Admin Console"), path: "/admin", icon: Settings, module: "admin" },
         { name: "SOCPA Audit Trail", path: "/audit", icon: History, module: "admin" },
-        { name: t("nav.ai_copilot", "ERP AI Copilot"), path: "/ai-copilot", icon: Bot, module: "reports" },
+        { name: t("nav.ai_copilot", "ERP AI Copilot"), path: "/ai-copilot", icon: Bot, module: "ai" },
       ]
     }
   ];
@@ -191,7 +207,11 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
   const navGroups = rawNavGroups
     .map(group => ({
       ...group,
-      items: group.items.filter(item => hasPermission(role, item.module, "read"))
+      items: group.items.filter((item: any) =>
+        Array.isArray(item.modules)
+          ? item.modules.some((mod: string) => hasPermission(role, mod, "read"))
+          : hasPermission(role, item.module, "read")
+      )
     }))
     .filter(group => group.items.length > 0);
 
@@ -354,7 +374,11 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
   const filteredModules = searchQuery.trim() === "" 
     ? [] 
     : ERP_QUICK_MODULES.filter(m => {
-        if (!hasPermission(role, m.module, "read")) return false;
+        if (m.executiveOnly && !canAccessExecutiveDashboard(role)) return false;
+        const allowed = Array.isArray(m.modules)
+          ? m.modules.some(mod => hasPermission(role, mod, "read"))
+          : hasPermission(role, m.module, "read");
+        if (!allowed) return false;
         const q = searchQuery.toLowerCase();
         return m.name.toLowerCase().includes(q) || 
                m.category.toLowerCase().includes(q) || 
@@ -768,9 +792,30 @@ export default function App() {
             <Route path="transactions/:id" element={<ProtectedRoute module="transactions" role={role}><TransactionDetail /></ProtectedRoute>} />
 
             {/* Wave 2 & 3: Sales Orders, Inventory Hub & Point of Sale (POS) */}
-            <Route path="sales" element={<ProtectedRoute module="rfqs" role={role}><SalesOrdersModule /></ProtectedRoute>} />
-            <Route path="inventory" element={<ProtectedRoute module="materials" role={role}><InventoryHubModule /></ProtectedRoute>} />
-            <Route path="pos" element={<ProtectedRoute module="finance" role={role}><PosModule /></ProtectedRoute>} />
+            <Route
+              path="sales"
+              element={
+                <ProtectedRoute module="sales" role={role} allow={hasPermission(role, "rfqs", "view") || hasPermission(role, "finance", "view")}>
+                  <SalesOrdersModule />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="inventory"
+              element={
+                <ProtectedRoute module="inventory" role={role} allow={hasPermission(role, "materials", "view") || hasPermission(role, "finance", "view") || hasPermission(role, "rfqs", "view")}>
+                  <InventoryHubModule />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="pos"
+              element={
+                <ProtectedRoute module="pos" role={role} allow={hasPermission(role, "finance", "view") || hasPermission(role, "rfqs", "view")}>
+                  <PosModule />
+                </ProtectedRoute>
+              }
+            />
             
             {/* Contracts Module */}
             <Route path="contracts" element={<ProtectedRoute module="contracts" role={role}><ContractsList /></ProtectedRoute>} />
@@ -809,7 +854,7 @@ export default function App() {
             <Route path="admin" element={<ProtectedRoute module="admin" role={role}><AdminModule /></ProtectedRoute>} />
             <Route path="admin/*" element={<ProtectedRoute module="admin" role={role}><AdminModule /></ProtectedRoute>} />
             <Route path="simulator" element={<ProtectedRoute module="admin" role={role}><AdminModule /></ProtectedRoute>} />
-            <Route path="ai-copilot" element={<ProtectedRoute module="reports" role={role}><AiCopilotModule /></ProtectedRoute>} />
+            <Route path="ai-copilot" element={<ProtectedRoute module="ai" role={role}><AiCopilotModule /></ProtectedRoute>} />
             <Route path="audit" element={<ProtectedRoute module="admin" role={role}><AuditLogs /></ProtectedRoute>} />
    
             {/* Finance & Invoices Module */}

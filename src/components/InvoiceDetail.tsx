@@ -331,10 +331,19 @@ export default function InvoiceDetail() {
     );
   }
 
-  const totalPaid = invoice.payments?.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0) || 0;
-  const netAmount = Number(invoice.amount || 0);
-  const vatAmount = netAmount * 0.15;
-  const totalWithVat = netAmount + vatAmount;
+  const totalPaid = invoice.payments?.reduce((sum: number, p: any) => {
+    const amt = Number(p.amount);
+    return sum + (Number.isFinite(amt) ? amt : 0);
+  }, 0) || 0;
+  const netAmount = Number.isFinite(Number(invoice.amount)) ? Number(invoice.amount) : 0;
+  const vatAmount =
+    invoice.vatAmount !== undefined && invoice.vatAmount !== null && Number.isFinite(Number(invoice.vatAmount))
+      ? Number(invoice.vatAmount)
+      : netAmount * 0.15;
+  const totalWithVat =
+    invoice.grossAmount !== undefined && invoice.grossAmount !== null && Number.isFinite(Number(invoice.grossAmount))
+      ? Number(invoice.grossAmount)
+      : netAmount + vatAmount;
   const balanceDue = Math.max(0, totalWithVat - totalPaid);
 
   const activeWorkflowStep = invoice.status === "DRAFT" ? "draft" :
@@ -855,11 +864,19 @@ export default function InvoiceDetail() {
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {Array.isArray(invoice.lines) && invoice.lines.length > 0 ? (
                     invoice.lines.map((ln: any, idx: number) => {
-                      const qty = Number(ln.quantity || 1);
-                      const unit = Number(ln.unitPrice || 0);
-                      const lineNet = Number(ln.lineExtensionAmount ?? (qty * unit));
-                      const lineVat = Number(ln.vatAmount ?? (lineNet * Number(ln.vatRate ?? 0.15)));
-                      const lineGross = Number(ln.grossAmount ?? (lineNet + lineVat));
+                      const qty = Number.isFinite(Number(ln.quantity)) ? Number(ln.quantity) : 1;
+                      const unit = Number.isFinite(Number(ln.unitPrice)) ? Number(ln.unitPrice) : 0;
+                      const lineNet = Number.isFinite(Number(ln.lineExtensionAmount)) ? Number(ln.lineExtensionAmount) : (qty * unit);
+                      const lineVat = Number.isFinite(Number(ln.taxAmount))
+                        ? Number(ln.taxAmount)
+                        : Number.isFinite(Number(ln.vatAmount))
+                        ? Number(ln.vatAmount)
+                        : (lineNet * (Number.isFinite(Number(ln.vatRate)) ? Number(ln.vatRate) : 0.15));
+                      const lineGross = Number.isFinite(Number(ln.roundingAmount))
+                        ? Number(ln.roundingAmount)
+                        : Number.isFinite(Number(ln.grossAmount))
+                        ? Number(ln.grossAmount)
+                        : (lineNet + lineVat);
                       return (
                         <tr key={ln.id || idx} className="hover:bg-slate-50/70 transition-colors">
                           <td className="p-3.5 font-bold text-slate-800">

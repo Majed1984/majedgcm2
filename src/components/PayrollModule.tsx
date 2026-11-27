@@ -1400,29 +1400,40 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
   }
 
   // Construct SIF Format Strings in accordance with Saudi MHRSD / SAMA Specifications
+  const sifActiveRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const isSifSalaryMasked = shouldMask(sifActiveRole, "payroll_salaries");
   const now = new Date();
   const fileDate = format(now, "yyyy-MM-dd");
   const fileTime = format(now, "HH:mm:ss");
   const employerCr = "2050012345";
   const bankCode = "RIBL";
-  const totalSalaries = Number(batch.totalAmount || 0).toFixed(2);
+  const totalSalaries = isSifSalaryMasked ? "[RESTRICTED]" : Number(batch.totalAmount || 0).toFixed(2);
   const employeeCount = (batch.payslips || []).length;
 
   const headerRecord = `SCR|${employerCr}|${bankCode}|${fileDate}|${fileTime}|${totalSalaries}|${employeeCount}|SAR`;
 
   const employeeRecords = (batch.payslips || []).map((ps: any) => {
     const worker = ps.worker;
-    const iqamaNumber = worker?.iqama_number || worker?.passport_number || "2000000001";
+    const iqamaNumber = worker?.iqama_number || "MISSING_IQAMA";
     const empName = worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`.trim();
-    const empBankCode = detectBankCode(worker?.iban);
-    const iban = (worker?.iban && worker.iban.trim().length > 10) ? worker.iban.trim() : "SA0380000000608010167519";
+    const empBankCode = isSifSalaryMasked ? "****" : detectBankCode(worker?.iban);
+    const iban = isSifSalaryMasked
+      ? "[RESTRICTED]"
+      : (worker?.iban && worker.iban.trim().length > 10) ? worker.iban.trim() : "MISSING_IBAN";
     
-    const basicSalary = Number(ps.basicSalary || 0).toFixed(2);
-    const housingAllowance = Number(worker?.housing_allowance || 0).toFixed(2);
-    const otherEarnings = Number((Number(ps.overtimeSalary || 0) + Number(ps.allowances || 0))).toFixed(2);
-    const deductions = Number(ps.deductions || 0).toFixed(2);
+    if (isSifSalaryMasked) {
+      return `SDR|${iqamaNumber}|${empName}|${empBankCode}|${iban}|[RESTRICTED]|[RESTRICTED]|[RESTRICTED]|[RESTRICTED]`;
+    }
 
-    return `SDR|${iqamaNumber}|${empName}|${empBankCode}|${iban}|${basicSalary}|${housingAllowance}|${otherEarnings}|${deductions}`;
+    const basicVal = Number(ps.basicSalary || 0);
+    const totalAllowancesVal = Number(ps.allowances || 0);
+    const rawHousingVal = Number(worker?.housing_allowance || 0);
+    const housingVal = Math.min(rawHousingVal, totalAllowancesVal);
+    const otherAllowancesVal = Math.max(0, totalAllowancesVal - housingVal);
+    const otherEarningsVal = Number(ps.overtimeSalary || 0) + otherAllowancesVal;
+    const deductionsVal = Number(ps.deductions || 0);
+
+    return `SDR|${iqamaNumber}|${empName}|${empBankCode}|${iban}|${basicVal.toFixed(2)}|${housingVal.toFixed(2)}|${otherEarningsVal.toFixed(2)}|${deductionsVal.toFixed(2)}`;
   });
 
   const fullSifContent = [headerRecord, ...employeeRecords].join("\n");

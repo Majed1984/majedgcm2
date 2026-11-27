@@ -62,7 +62,7 @@ export default function InvoiceReadyList() {
   }, [searchTerm]);
 
   const toggleSelectAll = () => {
-    const pendingRecords = records.filter(r => r.processing_status === 'PENDING' || !r.processing_status);
+    const pendingRecords = records.filter(r => (r.status || r.processing_status || 'PENDING') === 'PENDING');
     if (selectedIds.size === pendingRecords.length && pendingRecords.length > 0) {
       setSelectedIds(new Set());
     } else {
@@ -112,9 +112,12 @@ export default function InvoiceReadyList() {
 
   const stats = useMemo(() => {
     const total = totalItems || records.length;
-    const pending = records.filter(r => r.processing_status === 'PENDING' || !r.processing_status).length;
-    const processed = records.filter(r => r.processing_status === 'PROCESSED' || r.status === 'PROCESSED').length;
-    const totalRevenue = records.reduce((acc, r) => acc + (Number(r.total_billable || r.amount || 0)), 0);
+    const pending = records.filter(r => (r.status || r.processing_status || 'PENDING') === 'PENDING').length;
+    const processed = records.filter(r => ['READY', 'PROCESSED', 'INVOICED'].includes(r.status || r.processing_status)).length;
+    const totalRevenue = records.reduce((acc, r) => {
+      const val = Number(r.total_billable_amount ?? r.billing_amount ?? r.total_billable ?? r.amount ?? 0);
+      return acc + (Number.isFinite(val) ? val : 0);
+    }, 0);
     return { total, pending, processed, totalRevenue };
   }, [records, totalItems]);
 
@@ -195,7 +198,7 @@ export default function InvoiceReadyList() {
               <tr>
                 <th className="py-3 px-4 w-10">
                   <button onClick={toggleSelectAll} className="text-slate-400 hover:text-slate-600">
-                    {selectedIds.size > 0 && selectedIds.size === records.filter(r => r.processing_status === 'PENDING' || !r.processing_status).length ? (
+                    {selectedIds.size > 0 && selectedIds.size === records.filter(r => (r.status || r.processing_status || 'PENDING') === 'PENDING').length ? (
                       <CheckSquare className="w-4 h-4 text-purple-700" />
                     ) : (
                       <Square className="w-4 h-4" />
@@ -230,7 +233,13 @@ export default function InvoiceReadyList() {
               ) : (
                 records.map((r) => {
                   const isSelected = selectedIds.has(r.id);
-                  const isPending = r.processing_status === 'PENDING' || !r.processing_status;
+                  const rowStatus = r.status || r.processing_status || "PENDING";
+                  const isPending = rowStatus === "PENDING";
+                  const hoursVal = Number(r.total_billable_hours ?? r.hours ?? r.total_hours ?? 0);
+                  const rawBillable = r.total_billable_amount ?? r.billing_amount ?? r.total_billable ?? r.amount;
+                  const billableDisplay = typeof rawBillable === "string" && rawBillable.toLowerCase().includes("restricted")
+                    ? "Restricted"
+                    : `SAR ${(Number.isFinite(Number(rawBillable)) ? Number(rawBillable) : 0).toFixed(2)}`;
 
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
@@ -255,19 +264,21 @@ export default function InvoiceReadyList() {
                           <Building2 className="w-3.5 h-3.5 text-slate-400" />
                           {r.client_name || (typeof r.client === "object" ? r.client?.name : r.client) || "Client Entity"}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono">{r.project_name || "Contract Project"}</div>
+                        <div className="text-[11px] text-slate-500 font-mono">
+                          {r.project_name || r.deployment_group?.name || r.worker?.full_name || "Contract Project"}
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
                         {formatSafe(r.period_start || r.start_date, "dd MMM")} – {formatSafe(r.period_end || r.end_date, "dd MMM yyyy")}
                       </td>
                       <td className="py-3 px-4 text-center font-mono font-medium text-slate-800">
-                        {Number(r.hours || r.total_hours || 0).toFixed(1)} hrs
+                        {(Number.isFinite(hoursVal) ? hoursVal : 0).toFixed(1)} hrs
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
-                        SAR {Number(r.total_billable || r.amount || 0).toFixed(2)}
+                        {billableDisplay}
                       </td>
                       <td className="py-3 px-4">
-                        <StatusBadge status={r.processing_status || "PENDING"} />
+                        <StatusBadge status={rowStatus} />
                       </td>
                     </tr>
                   );

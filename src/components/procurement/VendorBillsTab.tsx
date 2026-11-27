@@ -32,6 +32,26 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
   const [selectedPoId, setSelectedPoId] = useState("");
   const [vendorBillNo, setVendorBillNo] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+
+  const handlePayBill = async (bill: any) => {
+    setError(null);
+    setSuccess(null);
+    setPayingBillId(bill.id);
+    try {
+      const res = await axios.post(`/api/procurement/vendor-bills/${bill.id}/pay`, {
+        reference: `WIRE-${bill.vendorBillNo || bill.code}`,
+      });
+      setSuccess(
+        `Vendor Bill ${bill.code} (${bill.supplierName}) settled for SAR ${Number(bill.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}. GL Entry: ${res.data?.journalEntry?.code || "Posted"} (Dr 2010 AP / Cr 1010 Cash).`
+      );
+      await fetchBills();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to settle vendor bill.");
+    } finally {
+      setPayingBillId(null);
+    }
+  };
 
   // Bill Line Items
   const [billItems, setBillItems] = useState<Array<{ poItemId: string; description: string; quantityBilled: number; unitPrice: number; authorizedPrice: number; receivedQty: number }>>([]);
@@ -120,6 +140,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
         await fetchBills();
       } else {
         setError(`3-Way Matching Discrepancy Flagged: ${match.discrepancies.length} tolerance discrepancy detected.`);
+        await fetchBills();
       }
     } catch (err: any) {
       setError(err.response?.data?.error || err.response?.data?.details || "Failed to process vendor bill.");
@@ -460,7 +481,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                         <td className="p-3.5">
                           <StatusBadge
                             status={b.status}
-                            variant={b.status === "APPROVED" ? "success" : "error"}
+                            variant={b.status === "APPROVED" || b.status === "PAID" ? "success" : "error"}
                           />
                         </td>
                         <td className="p-3.5 text-right">
@@ -473,6 +494,19 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                               <span>{isExpanded ? "Hide Breakdown" : "Discrepancy Card"}</span>
                               {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                             </button>
+                          ) : b.status === "APPROVED" ? (
+                            <button
+                              onClick={() => handlePayBill(b)}
+                              disabled={payingBillId === b.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                            >
+                              <DollarSign size={12} />
+                              <span>{payingBillId === b.id ? "Paying..." : "Pay Vendor Bill"}</span>
+                            </button>
+                          ) : b.status === "PAID" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 font-mono">
+                              <CheckCircle2 size={12} /> Settled (PAID)
+                            </span>
                           ) : (
                             <span className="text-[11px] text-slate-400 font-mono">Matched</span>
                           )}

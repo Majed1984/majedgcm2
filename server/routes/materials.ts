@@ -6,6 +6,90 @@ const router = express.Router();
 const VALID_MOVEMENT_TYPES = new Set(["RECEIVE", "ISSUE"]);
 const materialLocks = new Map<string, Promise<any>>();
 
+async function ensureDefaultWarehouse(tx: any) {
+  let wh = await tx.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
+  if (!wh) wh = await tx.warehouse.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } });
+  if (!wh) {
+    wh = await tx.warehouse.create({
+      data: {
+        code: "WH-MAIN",
+        name: "Main Yanbu Central Warehouse",
+        location: "Yanbu Industrial City, KSA",
+        isDefault: true,
+        isActive: true,
+      },
+    });
+  }
+  return wh;
+}
+
+async function syncWarehouseStock(
+  tx: any,
+  materialId: string,
+  delta: number,
+  unitCost: number,
+  priorMaterialQty: number,
+  preferredWarehouseId?: string | null
+) {
+  const wh = preferredWarehouseId
+    ? await tx.warehouse.findUnique({ where: { id: preferredWarehouseId } })
+    : await ensureDefaultWarehouse(tx);
+  if (!wh) return null;
+
+  const existingWs = await tx.warehouseStock.findUnique({
+    where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
+  });
+
+  if (delta > 0) {
+    const otherStocksCount = existingWs ? 1 : await tx.warehouseStock.count({ where: { materialId } });
+    const baseQty = existingWs ? existingWs.quantity : (otherStocksCount === 0 ? priorMaterialQty : 0);
+    await tx.warehouseStock.upsert({
+      where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
+      update: { quantity: { increment: delta } },
+      create: {
+        warehouseId: wh.id,
+        materialId,
+        quantity: baseQty + delta,
+        reservedQuantity: 0,
+        avgUnitCost: unitCost,
+      },
+    });
+  } else if (delta < 0) {
+    const issueQty = Math.abs(delta);
+    const allStocks = await tx.warehouseStock.findMany({ where: { materialId }, orderBy: { quantity: "desc" } });
+    if (allStocks.length === 0) {
+      await tx.warehouseStock.create({
+        data: {
+          warehouseId: wh.id,
+          materialId,
+          quantity: Math.max(0, priorMaterialQty - issueQty),
+          reservedQuantity: 0,
+          avgUnitCost: unitCost,
+        },
+      });
+    } else {
+      let remaining = issueQty;
+      const ordered = existingWs
+        ? [existingWs, ...allStocks.filter((s: any) => s.id !== existingWs.id)]
+        : allStocks;
+      for (const st of ordered) {
+        if (remaining <= 0) break;
+        const available = Math.max(0, st.quantity - st.reservedQuantity);
+        const take = Math.min(available, remaining);
+        if (take > 0) {
+          await tx.warehouseStock.update({
+            where: { id: st.id },
+            data: { quantity: { decrement: take } },
+          });
+          remaining -= take;
+        }
+      }
+    }
+  }
+
+  return wh;
+}
+
 async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Promise<T> {
   const previous = materialLocks.get(materialId) || Promise.resolve();
   let release!: () => void;
@@ -108,14 +192,29 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
           }
         });
 
+        const wh = await ensureDefaultWarehouse(tx);
+        await tx.warehouseStock.upsert({
+          where: { warehouseId_materialId: { warehouseId: wh.id, materialId: created.id } },
+          update: { quantity: openingQty, avgUnitCost: parsedUnitCost },
+          create: {
+            warehouseId: wh.id,
+            materialId: created.id,
+            quantity: openingQty,
+            reservedQuantity: 0,
+            avgUnitCost: parsedUnitCost,
+          },
+        });
+
         if (openingQty > 0) {
           const mvtCode = `MVT-${year}-${Date.now().toString().slice(-6)}-INIT`;
           await tx.materialMovement.create({
             data: {
               code: mvtCode,
               materialId: created.id,
+              warehouseId: wh.id,
               type: "RECEIVE",
               quantity: openingQty,
+              unitCost: parsedUnitCost,
               reference: "OPENING_BALANCE",
               notes: "Opening Stock Inventory Balance",
               createdBy: user?.name || user?.email || role || "Admin"
@@ -188,12 +287,23 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
           const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
           const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
+          const wh = await syncWarehouseStock(
+            tx,
+            matId,
+            qty,
+            Number(mat.unitCost || 0),
+            mat.quantity,
+            req.body.warehouseId || null
+          );
+
           const mvt = await tx.materialMovement.create({
             data: {
               code,
               materialId: matId,
+              warehouseId: wh?.id || null,
               type: "RECEIVE",
               quantity: qty,
+              unitCost: Number(mat.unitCost || 0),
               reference: req.body.reference || null,
               notes: req.body.notes || "Stock Intake",
               createdBy: user?.name || user?.email || role || "Storekeeper"
@@ -251,6 +361,21 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             throw err;
           }
 
+          // Respect reserved warehouse stock before issuing
+          const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
+          const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
+          const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
+          if (unreservedAvailable < qty) {
+            const err: any = new Error(
+              totalReserved > 0
+                ? `Insufficient unreserved stock. On hand: ${mat.quantity}, Reserved for Sales Orders: ${totalReserved}, Available: ${unreservedAvailable}.`
+                : `Insufficient stock. Current quantity: ${mat.quantity} units.`
+            );
+            err.httpStatus = 400;
+            err.code = "INSUFFICIENT_STOCK";
+            throw err;
+          }
+
           // Atomic conditional decrement: only succeeds if quantity >= qty
           const updated = await tx.material.updateMany({
             where: {
@@ -269,6 +394,15 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             throw err;
           }
 
+          const wh = await syncWarehouseStock(
+            tx,
+            matId,
+            -qty,
+            Number(mat.unitCost || 0),
+            mat.quantity,
+            req.body.warehouseId || null
+          );
+
           const year = new Date().getFullYear();
           const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
           const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
@@ -277,8 +411,10 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             data: {
               code,
               materialId: matId,
+              warehouseId: wh?.id || null,
               type: "ISSUE",
               quantity: qty,
+              unitCost: Number(mat.unitCost || 0),
               reference: req.body.reference || req.body.projectId || null,
               notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Issuance"),
               createdBy: user?.name || user?.email || role || "Storekeeper"
@@ -370,7 +506,22 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             throw err;
           }
 
+          let wh: any = null;
           if (type === "ISSUE") {
+            const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
+            const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
+            const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
+            if (unreservedAvailable < qty) {
+              const err: any = new Error(
+                totalReserved > 0
+                  ? `Insufficient unreserved stock. On hand: ${mat.quantity}, Reserved for Sales Orders: ${totalReserved}, Available: ${unreservedAvailable}.`
+                  : `Insufficient stock. Current quantity: ${mat.quantity} units.`
+              );
+              err.httpStatus = 400;
+              err.code = "INSUFFICIENT_STOCK";
+              throw err;
+            }
+
             const updated = await tx.material.updateMany({
               where: {
                 id: matId,
@@ -387,6 +538,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
               err.code = "INSUFFICIENT_STOCK";
               throw err;
             }
+            wh = await syncWarehouseStock(tx, matId, -qty, Number(mat.unitCost || 0), mat.quantity, req.body.warehouseId || null);
           } else {
             await tx.material.update({
               where: { id: matId },
@@ -394,6 +546,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
                 quantity: { increment: qty }
               }
             });
+            wh = await syncWarehouseStock(tx, matId, qty, Number(mat.unitCost || 0), mat.quantity, req.body.warehouseId || null);
           }
 
           const year = new Date().getFullYear();
@@ -404,8 +557,10 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             data: {
               code,
               materialId: matId,
+              warehouseId: wh?.id || null,
               type,
               quantity: qty,
+              unitCost: Number(mat.unitCost || 0),
               reference: req.body.reference || req.body.projectId || null,
               notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Movement"),
               createdBy: user?.name || user?.email || role || "Storekeeper"

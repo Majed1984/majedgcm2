@@ -81,11 +81,32 @@ router.get("/sessions/active", async (req, res) => {
     if (!hasPermission(role, "finance", "view") && !hasPermission(role, "rfqs", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const active = await prisma.posSession.findFirst({
-      where: { status: "OPEN" },
+    const allowAnyCashier =
+      req.query.all === "true" && (hasPermission(role, "finance", "approve") || hasPermission(role, "admin", "view"));
+    const where: any = { status: "OPEN" };
+    if (!allowAnyCashier && user?.id) {
+      where.cashierUserId = user.id;
+    }
+    if (req.query.warehouseId) {
+      where.warehouseId = String(req.query.warehouseId);
+    }
+    let active = await prisma.posSession.findFirst({
+      where,
       include: { warehouse: true, _count: { select: { sales: true } } },
       orderBy: { openedAt: "desc" },
     });
+    if (!active && !allowAnyCashier && user?.name) {
+      active = await prisma.posSession.findFirst({
+        where: {
+          status: "OPEN",
+          cashierUserId: null,
+          cashierName: user.name,
+          ...(req.query.warehouseId ? { warehouseId: String(req.query.warehouseId) } : {}),
+        },
+        include: { warehouse: true, _count: { select: { sales: true } } },
+        orderBy: { openedAt: "desc" },
+      });
+    }
     res.json(active ? maskEntity(active, role) : null);
   } catch (e: any) {
     res.status(500).json({ error: "Failed to fetch active POS session", message: e.message });
@@ -268,10 +289,17 @@ router.post("/sales", async (req, res) => {
       };
     });
 
+    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    if (Number.isNaN(entryDate.getTime())) {
+      return res.status(400).json({ error: "Invalid entryDate provided." });
+    }
+
     const totalPaid = roundHalala(cleanPayments.reduce((s, p) => s + p.amount, 0));
 
     // Step 1: Atomic DB Checkout (Inventory Deduction + Simplified Invoice + Sales GL + COGS GL + Session Counters)
     const txResult = await withSerializableTransaction(async (tx) => {
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
       const session = await tx.posSession.findUnique({
         where: { id: sessionId },
         include: { warehouse: true },
@@ -327,9 +355,12 @@ router.post("/sales", async (req, res) => {
           const ws = await tx.warehouseStock.findUnique({
             where: { warehouseId_materialId: { warehouseId: session.warehouseId, materialId: mat.id } },
           });
-          const onHand = ws ? ws.quantity : mat.quantity;
-          if (onHand < qty) {
-            const err: any = new Error(`Insufficient stock for ${mat.code} (${mat.name}) in ${session.warehouse.code}. On hand: ${onHand}, Requested: ${qty}.`);
+          const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: mat.id } });
+          const onHand = ws ? ws.quantity : (otherStocksCount === 0 ? mat.quantity : 0);
+          const reserved = ws ? ws.reservedQuantity : 0;
+          const available = onHand - reserved;
+          if (available < qty) {
+            const err: any = new Error(`Insufficient stock for ${mat.code} (${mat.name}) in ${session.warehouse.code}. Available: ${available}, Requested: ${qty}.`);
             err.httpStatus = 409;
             throw err;
           }
@@ -342,7 +373,7 @@ router.post("/sales", async (req, res) => {
             create: {
               warehouseId: session.warehouseId,
               materialId: mat.id,
-              quantity: Math.max(0, mat.quantity - qty),
+              quantity: Math.max(0, onHand - qty),
               reservedQuantity: 0,
               avgUnitCost: unitCost,
             },
@@ -448,7 +479,7 @@ router.post("/sales", async (req, res) => {
         salesJv = await tx.journalEntry.create({
           data: {
             code: saleJvCode,
-            entryDate: new Date(),
+            entryDate,
             description: `POS Retail Sale ${saleCode} (${invCode}) — ${customerName || client.name}`,
             referenceType: "POS_SALE",
             referenceId: saleCode,
@@ -475,7 +506,7 @@ router.post("/sales", async (req, res) => {
         cogsJv = await tx.journalEntry.create({
           data: {
             code: cogsJvCode,
-            entryDate: new Date(),
+            entryDate,
             description: `POS Inventory COGS for ${saleCode}`,
             referenceType: "POS_COGS",
             referenceId: saleCode,
@@ -663,15 +694,23 @@ router.post("/sales/:id/refund", async (req, res) => {
       return res.status(400).json({ error: "A refund/return reason is required for ZATCA Credit Note (381) compliance." });
     }
 
+    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    if (Number.isNaN(entryDate.getTime())) {
+      return res.status(400).json({ error: "Invalid entryDate provided." });
+    }
+    const requestedRefundMethod = req.body?.refundMethod ? String(req.body.refundMethod).trim().toUpperCase() : null;
+
     const settings = await getSystemSettings();
     const cnCode = `POS-CN-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     const revJvCode = await AccountingAutomationService.generateJvCode("JV-POS-REF");
     const cogsRevCode = await AccountingAutomationService.generateJvCode("JV-POS-RSTK");
 
     const txOut = await withSerializableTransaction(async (tx) => {
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
       const sale = await tx.posSale.findUnique({
         where: { id: req.params.id },
-        include: { items: { include: { material: true } }, invoice: true, session: true },
+        include: { items: { include: { material: true } }, payments: true, invoice: true, session: true },
       });
       if (!sale) {
         const err: any = new Error("POS sale not found.");
@@ -786,7 +825,7 @@ router.post("/sales/:id/refund", async (req, res) => {
         refundJv = await tx.journalEntry.create({
           data: {
             code: revJvCode,
-            entryDate: new Date(),
+            entryDate,
             description: `POS Refund / Return ${cnCode} for ${sale.code}: ${reason}`,
             referenceType: "POS_REFUND",
             referenceId: cnCode,
@@ -812,7 +851,7 @@ router.post("/sales/:id/refund", async (req, res) => {
         await tx.journalEntry.create({
           data: {
             code: cogsRevCode,
-            entryDate: new Date(),
+            entryDate,
             description: `POS Return Restock Inventory Reversal for ${cnCode}`,
             referenceType: "POS_RESTOCK",
             referenceId: cnCode,
@@ -842,13 +881,51 @@ router.post("/sales/:id/refund", async (req, res) => {
         include: { items: true, payments: true, invoice: true, refundCreditNote: true },
       });
 
-      await tx.posSession.update({
-        where: { id: sale.sessionId },
-        data: {
-          totalRefunds: { increment: refundGross },
-          expectedCash: { decrement: refundGross },
-        },
-      });
+      // Compute cash drawer refund impact:
+      // - Pure non-cash sales (CARD/MADA/BANK_TRANSFER) default to 0 drawer cash impact
+      // - Explicit refundMethod ("CARD"/"MADA"/"BANK_TRANSFER"/"ORIGINAL"/"CASH") controls cash drawer payout
+      // - Never mutate expectedCash on an already-CLOSED shift; apply drawer cash payouts to an OPEN shift instead
+      const rawCashTendered = roundHalala(
+        (sale.payments || []).filter((p) => p.paymentMethod === "CASH").reduce((s, p) => s + Number(p.amount || 0), 0)
+      );
+      const originalNetCash = roundHalala(Math.max(0, rawCashTendered - Number(sale.changeDue || 0)));
+      let cashRefundFromDrawer = 0;
+      if (requestedRefundMethod === "CASH") {
+        cashRefundFromDrawer = refundGross;
+      } else if (requestedRefundMethod === "ORIGINAL") {
+        cashRefundFromDrawer = Math.min(refundGross, originalNetCash);
+      } else if (requestedRefundMethod && ["CARD", "MADA", "BANK_TRANSFER", "APPLE_PAY"].includes(requestedRefundMethod)) {
+        cashRefundFromDrawer = 0;
+      } else {
+        cashRefundFromDrawer = rawCashTendered > 0 ? refundGross : 0;
+      }
+
+      if (sale.session?.status === "OPEN") {
+        await tx.posSession.update({
+          where: { id: sale.sessionId },
+          data: {
+            totalRefunds: { increment: refundGross },
+            ...(cashRefundFromDrawer > 0 ? { expectedCash: { decrement: cashRefundFromDrawer } } : {}),
+          },
+        });
+      } else if (cashRefundFromDrawer > 0) {
+        const currentOpenSession = await tx.posSession.findFirst({
+          where: {
+            status: "OPEN",
+            ...(user?.id ? { cashierUserId: user.id } : { warehouseId: sale.warehouseId }),
+          },
+          orderBy: { openedAt: "desc" },
+        });
+        if (currentOpenSession) {
+          await tx.posSession.update({
+            where: { id: currentOpenSession.id },
+            data: {
+              totalRefunds: { increment: refundGross },
+              expectedCash: { decrement: cashRefundFromDrawer },
+            },
+          });
+        }
+      }
 
       await logAudit("UPDATE", "PosSale", sale.id, `Refunded POS Sale ${sale.code} via Credit Note ${cnCode} (SAR ${refundGross.toFixed(2)}). Reason: ${reason}`, user || role, tx);
       return { sale: updatedSale, creditNote, refundJv, originalInvCode: sale.invoice?.code };
@@ -1147,7 +1224,7 @@ router.get("/reports/daily", async (req, res) => {
     });
 
     const byDate: Record<string, { date: string; transactions: number; grossSales: number; refunds: number; netSales: number; vatCollected: number; cogs: number }> = {};
-    const byPaymentMethod: Record<string, { method: string; count: number; totalAmount: number }> = {};
+    const byPaymentMethod: Record<string, { method: string; count: number; totalAmount: number; refundedAmount: number; netAmount: number }> = {};
     const byCashier: Record<string, { cashier: string; transactions: number; grossSales: number; refunds: number; netSales: number }> = {};
 
     let totalGross = 0;
@@ -1156,6 +1233,7 @@ router.get("/reports/daily", async (req, res) => {
     let totalCogs = 0;
 
     for (const s of sales) {
+      const isRefunded = s.status === "REFUNDED" || s.status === "VOIDED";
       const dayKey = new Date(s.createdAt).toISOString().slice(0, 10);
       if (!byDate[dayKey]) {
         byDate[dayKey] = { date: dayKey, transactions: 0, grossSales: 0, refunds: 0, netSales: 0, vatCollected: 0, cogs: 0 };
@@ -1164,8 +1242,8 @@ router.get("/reports/daily", async (req, res) => {
       byDate[dayKey].grossSales = roundHalala(byDate[dayKey].grossSales + s.grossTotal);
       byDate[dayKey].refunds = roundHalala(byDate[dayKey].refunds + s.refundedAmount);
       byDate[dayKey].netSales = roundHalala(byDate[dayKey].grossSales - byDate[dayKey].refunds);
-      byDate[dayKey].vatCollected = roundHalala(byDate[dayKey].vatCollected + (s.status === "REFUNDED" ? 0 : s.vatTotal));
-      byDate[dayKey].cogs = roundHalala(byDate[dayKey].cogs + (s.status === "REFUNDED" ? 0 : s.totalCogs));
+      byDate[dayKey].vatCollected = roundHalala(byDate[dayKey].vatCollected + (isRefunded ? 0 : s.vatTotal));
+      byDate[dayKey].cogs = roundHalala(byDate[dayKey].cogs + (isRefunded ? 0 : s.totalCogs));
 
       const cKey = s.cashierName || "Cashier";
       if (!byCashier[cKey]) {
@@ -1176,18 +1254,32 @@ router.get("/reports/daily", async (req, res) => {
       byCashier[cKey].refunds = roundHalala(byCashier[cKey].refunds + s.refundedAmount);
       byCashier[cKey].netSales = roundHalala(byCashier[cKey].grossSales - byCashier[cKey].refunds);
 
+      // Subtract changeDue at most once across cash payment rows per sale
+      let remainingChange = Number(s.changeDue || 0);
       for (const p of s.payments) {
         const mKey = p.paymentMethod;
-        if (!byPaymentMethod[mKey]) byPaymentMethod[mKey] = { method: mKey, count: 0, totalAmount: 0 };
+        if (!byPaymentMethod[mKey]) {
+          byPaymentMethod[mKey] = { method: mKey, count: 0, totalAmount: 0, refundedAmount: 0, netAmount: 0 };
+        }
+        let effectiveAmt = Number(p.amount || 0);
+        if (mKey === "CASH" && remainingChange > 0) {
+          const deduct = Math.min(effectiveAmt, remainingChange);
+          effectiveAmt = roundHalala(effectiveAmt - deduct);
+          remainingChange = roundHalala(remainingChange - deduct);
+        }
         byPaymentMethod[mKey].count += 1;
-        const effectiveAmt = mKey === "CASH" ? Math.max(0, roundHalala(p.amount - s.changeDue)) : p.amount;
         byPaymentMethod[mKey].totalAmount = roundHalala(byPaymentMethod[mKey].totalAmount + effectiveAmt);
+        if (isRefunded) {
+          byPaymentMethod[mKey].refundedAmount = roundHalala(byPaymentMethod[mKey].refundedAmount + effectiveAmt);
+        } else {
+          byPaymentMethod[mKey].netAmount = roundHalala(byPaymentMethod[mKey].netAmount + effectiveAmt);
+        }
       }
 
       totalGross = roundHalala(totalGross + s.grossTotal);
       totalRefunds = roundHalala(totalRefunds + s.refundedAmount);
-      totalVat = roundHalala(totalVat + (s.status === "REFUNDED" ? 0 : s.vatTotal));
-      totalCogs = roundHalala(totalCogs + (s.status === "REFUNDED" ? 0 : s.totalCogs));
+      totalVat = roundHalala(totalVat + (isRefunded ? 0 : s.vatTotal));
+      totalCogs = roundHalala(totalCogs + (isRefunded ? 0 : s.totalCogs));
     }
 
     res.json(

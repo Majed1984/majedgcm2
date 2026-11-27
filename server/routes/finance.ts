@@ -1645,7 +1645,15 @@ router.post("/invoices/:id/payments", async (req, res) => {
         throw err;
       }
 
-      const year = new Date().getFullYear();
+      const paymentDate = req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date();
+      if (Number.isNaN(paymentDate.getTime())) {
+        const err: any = new Error("Invalid paymentDate provided.");
+        err.httpStatus = 400;
+        throw err;
+      }
+      await AccountingAutomationService.assertAccountingPeriodOpen(paymentDate, tx);
+
+      const year = paymentDate.getFullYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `PAYM-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -1654,6 +1662,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
           code,
           invoiceId: inv.id,
           amount: paymentAmount,
+          paymentDate,
         },
       });
 
@@ -1670,7 +1679,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
       const paymentJournalEntry = await tx.journalEntry.create({
         data: {
           code: jvCode,
-          entryDate: new Date(),
+          entryDate: paymentDate,
           description: `Cash collection & receivable settlement for payment ${payment.code} on invoice ${inv.code}`,
           referenceType: "PAYMENT",
           referenceId: payment.id,

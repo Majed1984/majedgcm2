@@ -1,5 +1,5 @@
 import express from "express";
-import { prisma, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit, canAccessExecutiveDashboard } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateReportHtml, ReportPdfTemplateData } from "../lib/templates/reportPdfTemplate";
 import { sanitizeAuditLogsForRole } from "./audit";
@@ -844,7 +844,11 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         })),
       };
     } else if (reportType === "executive") {
+      if (!canAccessExecutiveDashboard(role)) {
+        return res.status(403).json({ error: "Access denied: Executive summary report requires executive clearance." });
+      }
       const maskFinance = shouldMask(role, "finance_totals");
+      const maskProcurement = shouldMask(role, "procurement_costs");
       const [projectsCount, activeWorkers, fleetCount, invoices, pos] = await Promise.all([
         prisma.project.count(),
         prisma.worker.count({ where: { status: "ACTIVE" } }),
@@ -875,7 +879,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
           { domain: "Manpower Logistics", metric: "Active Workforce Roster", value: String(activeWorkers), status: "LIVE" },
           { domain: "Heavy Fleet", metric: "Registered Fleet Units", value: String(fleetCount), status: "LIVE" },
           { domain: "Finance & Billing", metric: "Issued Customer Invoices", value: `${invoices.length} (${maskFinance ? "Restricted" : `SAR ${invoicedTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`})`, status: "LIVE" },
-          { domain: "Procurement", metric: "Active Purchase Orders", value: `${pos.length} (${maskFinance ? "Restricted" : `SAR ${poTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`})`, status: "LIVE" },
+          { domain: "Procurement", metric: "Active Purchase Orders", value: `${pos.length} (${maskProcurement ? "Restricted" : `SAR ${poTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`})`, status: "LIVE" },
         ],
       };
     } else {

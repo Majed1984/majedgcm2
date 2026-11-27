@@ -15,8 +15,12 @@ import {
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
 
-const formatSAR = (n: number | string | null | undefined) =>
-  `SAR ${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const formatSAR = (n: number | string | null | undefined) => {
+  if (typeof n === "string" && n.toLowerCase().includes("restricted")) return "SAR [RESTRICTED]";
+  const num = Number(n ?? 0);
+  if (!Number.isFinite(num)) return "SAR [RESTRICTED]";
+  return `SAR ${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
 
 export default function InventoryHubModule() {
   const [activeTab, setActiveTab] = useState<"stock" | "transfers" | "adjustments" | "cycle">("stock");

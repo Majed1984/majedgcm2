@@ -117,7 +117,9 @@ router.get("/stock", async (req, res) => {
       const reservedQty = matStocks.reduce((s, st) => s + Number(st.reservedQuantity || 0), 0);
       const onHandQty = warehouseId ? warehouseTotal : (matStocks.length > 0 ? warehouseTotal : Number(m.quantity || 0));
       const availableQty = roundHalala(Math.max(0, onHandQty - reservedQty));
-      const wacCost = matStocks.length > 0 && matStocks[0].avgUnitCost > 0 ? matStocks[0].avgUnitCost : m.unitCost;
+      const valuedUnits = matStocks.reduce((s, st) => s + (Number(st.quantity || 0) > 0 && Number(st.avgUnitCost || 0) > 0 ? Number(st.quantity) : 0), 0);
+      const weightedCostSum = matStocks.reduce((s, st) => s + (Number(st.quantity || 0) > 0 && Number(st.avgUnitCost || 0) > 0 ? Number(st.quantity) * Number(st.avgUnitCost) : 0), 0);
+      const wacCost = valuedUnits > 0 ? roundHalala(weightedCostSum / valuedUnits) : m.unitCost;
       const valuation = roundHalala(onHandQty * wacCost);
       return {
         ...m,
@@ -351,10 +353,17 @@ router.post("/adjustments", async (req, res) => {
       return res.status(400).json({ error: `Adjustment type ${type} must have a negative quantityDelta.` });
     }
 
+    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    if (Number.isNaN(entryDate.getTime())) {
+      return res.status(400).json({ error: "Invalid entryDate provided." });
+    }
+
     const adjCode = await generateCode("StockAdjustment", "materials");
     const jvCode = await AccountingAutomationService.generateJvCode("JV-ADJ");
 
     const result = await withSerializableTransaction(async (tx) => {
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
       const material = await tx.material.findUnique({ where: { id: materialId } });
       if (!material) {
         const err: any = new Error("Material not found.");
@@ -374,7 +383,8 @@ router.post("/adjustments", async (req, res) => {
       const existingWs = await tx.warehouseStock.findUnique({
         where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
       });
-      const currentWhQty = existingWs ? existingWs.quantity : material.quantity;
+      const otherStocksCount = existingWs ? 1 : await tx.warehouseStock.count({ where: { materialId } });
+      const currentWhQty = existingWs ? existingWs.quantity : (otherStocksCount === 0 ? material.quantity : 0);
       if (currentWhQty + delta < 0) {
         const err: any = new Error(`Adjustment would make stock negative (current: ${currentWhQty}, delta: ${delta}).`);
         err.httpStatus = 409;
@@ -415,7 +425,7 @@ router.post("/adjustments", async (req, res) => {
           journalEntry = await tx.journalEntry.create({
             data: {
               code: jvCode,
-              entryDate: new Date(),
+              entryDate,
               description: `Inventory Stock Adjustment ${adjCode} (${type}): ${reason}`,
               referenceType: "STOCK_ADJUSTMENT",
               referenceId: adjCode,
@@ -437,16 +447,19 @@ router.post("/adjustments", async (req, res) => {
             include: { lines: { include: { account: true } } },
           });
 
+          const offsetIsDebit = ["ASSET", "EXPENSE"].includes(offsetAcc.type);
           if (isIncrease) {
             await tx.account.update({ where: { id: invAcc.id }, data: { balance: { increment: totalValue } } });
-            const offsetIsDebit = ["ASSET", "EXPENSE"].includes(offsetAcc.type);
             await tx.account.update({
               where: { id: offsetAcc.id },
               data: { balance: offsetIsDebit ? { decrement: totalValue } : { increment: totalValue } },
             });
           } else {
             await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalValue } } });
-            await tx.account.update({ where: { id: offsetAcc.id }, data: { balance: { increment: totalValue } } });
+            await tx.account.update({
+              where: { id: offsetAcc.id },
+              data: { balance: offsetIsDebit ? { increment: totalValue } : { decrement: totalValue } },
+            });
           }
         }
       }
@@ -534,7 +547,8 @@ router.post("/cycle-counts", async (req, res) => {
         const ws = await tx.warehouseStock.findUnique({
           where: { warehouseId_materialId: { warehouseId, materialId: mat.id } },
         });
-        const systemQty = ws ? ws.quantity : mat.quantity;
+        const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: mat.id } });
+        const systemQty = ws ? ws.quantity : (otherStocksCount === 0 ? mat.quantity : 0);
         const countedQty = Number(raw.countedQty ?? 0);
         const varianceQty = roundHalala(countedQty - systemQty);
         const unitCost = roundHalala(ws?.avgUnitCost || mat.unitCost);
@@ -575,8 +589,15 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
+    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    if (Number.isNaN(entryDate.getTime())) {
+      return res.status(400).json({ error: "Invalid entryDate provided." });
+    }
+
     const jvCode = await AccountingAutomationService.generateJvCode("JV-CC");
     const reconciled = await withSerializableTransaction(async (tx) => {
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
       const cc = await tx.cycleCount.findUnique({
         where: { id: req.params.id },
         include: { items: { include: { material: true } }, warehouse: true },
@@ -624,7 +645,7 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
           await tx.journalEntry.create({
             data: {
               code: jvCode,
-              entryDate: new Date(),
+              entryDate,
               description: `Cycle Count ${cc.code} Inventory Reconciliation Variance (${cc.warehouse.code})`,
               referenceType: "CYCLE_COUNT",
               referenceId: cc.id,
