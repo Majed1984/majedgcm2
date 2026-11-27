@@ -48,12 +48,93 @@ export default function DeploymentGroupDetail() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  // Substitutions
+  // Substitutions, Add Worker & Crew Transfer
   const [substituteTargetWorkerId, setSubstituteTargetWorkerId] = useState<string | null>(null);
   const [substituteSelectedWorkerId, setSubstituteSelectedWorkerId] = useState("");
   const [substitutionReason, setSubstitutionReason] = useState("");
+  const [showAddWorker, setShowAddWorker] = useState(false);
+  const [addWorkerId, setAddWorkerId] = useState("");
+  const [transferWorkerId, setTransferWorkerId] = useState<string | null>(null);
+  const [transferTargetGroupId, setTransferTargetGroupId] = useState("");
+  const [allGroups, setAllGroups] = useState<any[]>([]);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+
+  useEffect(() => {
+    apiFetch("/api/manpower/deployment-groups?pageSize=100", { headers: { "x-user-role": activeRole } })
+      .then(r => r.ok ? r.json() : { items: [] })
+      .then(d => setAllGroups(d.items || []))
+      .catch(() => {});
+  }, [activeRole]);
+
+  const handleAddWorkerToCrew = async () => {
+    if (!addWorkerId) return;
+    setActionLoading(true);
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      const res = await apiFetch(`/api/manpower/deployment-groups/${id}/workers/bulk-add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-role": activeRole },
+        body: JSON.stringify({ worker_ids: [addWorkerId] }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add worker to crew.");
+      setSuccessMessage("Worker added to crew roster and mobilization clearance initiated.");
+      setShowAddWorker(false);
+      setAddWorkerId("");
+      fetchDetails();
+    } catch (err: any) {
+      setErrorMessage(err.message || "Failed to add worker.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReleaseWorker = async (workerId: string) => {
+    setActionLoading(true);
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      const res = await apiFetch(`/api/manpower/deployment-groups/${id}/workers/bulk-remove`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-role": activeRole },
+        body: JSON.stringify({ worker_ids: [workerId], reason: "Released from crew roster" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to release worker.");
+      setSuccessMessage("Worker released from crew roster and returned to available pool.");
+      fetchDetails();
+    } catch (err: any) {
+      setErrorMessage(err.message || "Failed to release worker.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleTransferWorker = async () => {
+    if (!transferWorkerId || !transferTargetGroupId) return;
+    setActionLoading(true);
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      const res = await apiFetch(`/api/manpower/deployment-groups/${id}/workers/${transferWorkerId}/transfer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-role": activeRole },
+        body: JSON.stringify({ target_deployment_group_id: transferTargetGroupId, reason: "Operational site transfer" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to transfer worker.");
+      setSuccessMessage(`Worker transferred to crew ${data.targetGroupCode || "target"} with new mobilization gate.`);
+      setTransferWorkerId(null);
+      setTransferTargetGroupId("");
+      fetchDetails();
+    } catch (err: any) {
+      setErrorMessage(err.message || "Failed to transfer worker.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const fetchDetails = () => {
     setLoading(true);
@@ -167,41 +248,46 @@ export default function DeploymentGroupDetail() {
     return [
       {
         id: 'formation',
+        label: '1. Group Formation',
         title: 'Step 1: Group Formation',
         description: 'Requisition & Supervisor',
-        status: 'completed',
-        href: '/manpower/deployments'
+        state: 'completed',
+        href: '/manpower/deployment-groups'
       },
       {
         id: 'roster',
+        label: '2. Roster Assignment',
         title: 'Step 2: Roster Assignment',
         description: `${group?.workers?.length || 0} Workers Assigned`,
-        status: hasWorkers ? (isDispatched || isDemobilized ? 'completed' : 'current') : 'current'
+        state: hasWorkers ? (isDispatched || isDemobilized ? 'completed' : 'current') : 'current'
       },
       {
         id: 'logistics',
+        label: '3. Logistics & Clearance',
         title: 'Step 3: Logistics & Transport',
-        description: hasVehicle ? 'Vehicle Allocated' : 'Awaiting Transport',
-        status: hasVehicle ? (isDispatched || isDemobilized ? 'completed' : 'upcoming') : 'upcoming'
+        description: hasVehicle ? 'Vehicle Allocated' : 'Site Mobilization',
+        state: isDispatched || isDemobilized ? 'completed' : 'upcoming'
       },
       {
         id: 'dispatch',
+        label: '4. Dispatch & On-Site',
         title: 'Step 4: Dispatch & Site Gate',
-        description: isDispatched ? 'Active On-Site' : (isDemobilized ? 'Dispatched' : 'Pending Gate Pass'),
-        status: isDispatched ? 'current' : (isDemobilized ? 'completed' : 'upcoming')
+        description: isDispatched ? 'Active On-Site' : (isDemobilized ? 'Dispatched' : 'Pending Dispatch'),
+        state: isDispatched ? 'current' : (isDemobilized ? 'completed' : 'upcoming')
       },
       {
         id: 'demobilization',
+        label: '5. Demobilization',
         title: 'Step 5: Shift Demobilization',
         description: isDemobilized ? 'Demobilized / Closed' : 'Scheduled Release',
-        status: isDemobilized ? 'completed' : 'upcoming'
+        state: isDemobilized ? 'completed' : 'upcoming'
       }
     ];
   }, [group]);
 
   if (loading) {
     return (
-      <div className="w-full min-h-screen bg-slate-50 flex flex-col items-center justify-center p-12">
+      <div className="w-full min-h-[300px] flex flex-col items-center justify-center p-12">
         <div className="w-8 h-8 border-4 border-purple-200 border-t-purple-700 rounded-full animate-spin mb-3"></div>
         <p className="text-xs text-slate-500 font-medium">Loading deployment group dossier...</p>
       </div>
@@ -210,7 +296,7 @@ export default function DeploymentGroupDetail() {
 
   if (!group) {
     return (
-      <div className="w-full min-h-screen bg-slate-50 p-6 flex items-center justify-center">
+      <div className="w-full p-6 flex items-center justify-center">
         <div className="bg-white p-8 rounded-xl border border-slate-200 text-center max-w-md shadow-sm">
           <AlertCircle className="w-12 h-12 text-rose-500 mx-auto mb-3" />
           <h2 className="text-lg font-bold text-slate-800">Deployment Group Not Found</h2>
@@ -220,7 +306,7 @@ export default function DeploymentGroupDetail() {
           <ActionButton
             label="Return to Deployment Groups"
             variant="secondary"
-            onClick={() => navigate("/manpower/deployments")}
+            onClick={() => navigate("/manpower/deployment-groups")}
           />
         </div>
       </div>
@@ -232,9 +318,15 @@ export default function DeploymentGroupDetail() {
   const groupStatus = String(group.status || 'DRAFT').toUpperCase();
   const isDispatched = ['ACTIVE', 'DISPATCHED', 'ON_SITE', 'MOBILIZED'].includes(groupStatus);
   const isDemobilized = ['COMPLETED', 'DEMOBILIZED', 'RELEASED'].includes(groupStatus);
+  const supervisorDisplay = group.supervisorName || group.supervisor_id || group.supervisor || "Unassigned";
+  const clientDisplay = group.manpower_requirement?.client?.name || group.clientName || group.client || group.projectName || "Contract Site";
+  const siteDisplay = group.site_location || group.siteName || group.worksite || group.location || "Central Worksite";
+  const shiftDisplay = group.shift_type ? `${group.shift_type} (${group.standard_hours_per_day || 8}h)` : (group.shift || "Day Shift (8h)");
+  const startDateVal = group.start_date || group.startDate;
+  const reqIdVal = group.manpower_requirement_id || group.requirementId;
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Messages */}
       {errorMessage && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2">
@@ -255,7 +347,7 @@ export default function DeploymentGroupDetail() {
           <div className="space-y-1">
             <PageBreadcrumb items={[
               { label: "Logistics & Resources", href: "/manpower" },
-              { label: "Deployment Groups", href: "/manpower/deployments" },
+              { label: "Crews & Mobilization", href: "/manpower/deployment-groups" },
               { label: code }
             ]} />
             <div className="flex items-center gap-3">
@@ -274,12 +366,23 @@ export default function DeploymentGroupDetail() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              to="/manpower/deployments"
+              to="/manpower/deployment-groups"
               className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center gap-1.5"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to List
             </Link>
+
+            {!isDemobilized && (
+              <button
+                type="button"
+                onClick={() => setShowAddWorker(v => !v)}
+                className="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 transition-colors flex items-center gap-1.5"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Add Worker
+              </button>
+            )}
 
             {/* Status transition actions */}
             {!isDispatched && !isDemobilized && (
@@ -293,17 +396,25 @@ export default function DeploymentGroupDetail() {
             )}
 
             {isDispatched && !isDemobilized && (
-              <ActionButton
-                label={actionLoading ? "Demobilizing..." : "Demobilize Crew"}
-                icon={CheckCircle2}
-                variant="secondary"
-                onClick={() => handleStatusTransition("demobilize")}
-                disabled={actionLoading}
-              />
+              <>
+                <ActionButton
+                  label="Pause Crew"
+                  variant="outline"
+                  onClick={() => handleStatusTransition("pause")}
+                  disabled={actionLoading}
+                />
+                <ActionButton
+                  label={actionLoading ? "Demobilizing..." : "Demobilize Crew"}
+                  icon={CheckCircle2}
+                  variant="secondary"
+                  onClick={() => handleStatusTransition("demobilize")}
+                  disabled={actionLoading}
+                />
+              </>
             )}
 
             <Link
-              to={`/manpower/deployments/${id}/edit`}
+              to={`/manpower/deployment-groups/${id}/edit`}
               className="px-3 py-1.5 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors flex items-center gap-1.5 border border-purple-200"
             >
               Edit Parameters
@@ -311,19 +422,76 @@ export default function DeploymentGroupDetail() {
           </div>
         </div>
 
+        {/* Inline Add Worker from Pool Panel */}
+        {showAddWorker && (
+          <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-xl flex flex-col sm:flex-row items-center gap-3">
+            <select
+              value={addWorkerId}
+              onChange={(e) => setAddWorkerId(e.target.value)}
+              className="flex-1 px-3 py-2 text-xs bg-white border border-indigo-300 rounded-lg"
+            >
+              <option value="">-- Select Available Worker to Add to Crew --</option>
+              {allWorkers
+                .filter((w: any) => !workerList.some((m: any) => m.status === "ACTIVE" && (m.worker_id === w.id || m.worker?.id === w.id)))
+                .map((w: any) => (
+                  <option key={w.id} value={w.id}>
+                    {w.full_name} ({w.code} • {w.trade || "General"})
+                  </option>
+                ))}
+            </select>
+            <button
+              type="button"
+              disabled={actionLoading || !addWorkerId}
+              onClick={handleAddWorkerToCrew}
+              className="px-4 py-2 text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50"
+            >
+              Add to Crew
+            </button>
+          </div>
+        )}
+
+        {/* Inline Transfer Worker Panel */}
+        {transferWorkerId && (
+          <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex flex-col sm:flex-row items-center gap-3">
+            <span className="text-xs font-bold text-blue-900">Transfer Worker to Crew:</span>
+            <select
+              value={transferTargetGroupId}
+              onChange={(e) => setTransferTargetGroupId(e.target.value)}
+              className="flex-1 px-3 py-2 text-xs bg-white border border-blue-300 rounded-lg"
+            >
+              <option value="">-- Select Target Crew --</option>
+              {allGroups.filter((g: any) => g.id !== id).map((g: any) => (
+                <option key={g.id} value={g.id}>{g.code} - {g.name}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={actionLoading || !transferTargetGroupId}
+              onClick={handleTransferWorker}
+              className="px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            >
+              Confirm Transfer
+            </button>
+            <button
+              type="button"
+              onClick={() => { setTransferWorkerId(null); setTransferTargetGroupId(""); }}
+              className="px-3 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
         {/* Crew Metadata Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-slate-100 text-xs">
           <div>
             <span className="text-slate-400 block text-[11px]">Crew Supervisor</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <UserCheck className="w-3.5 h-3.5 text-slate-500" />
-              {group.supervisorName || group.supervisor || "Unassigned"}
+              {supervisorDisplay}
             </div>
-            {group.supervisorPhone && (
-              <span className="text-[11px] text-slate-500 font-mono flex items-center gap-1">
-                <Phone className="w-3 h-3" />
-                {group.supervisorPhone}
-              </span>
+            {group.coordinator_id && (
+              <span className="text-[11px] text-slate-500">HSE: {group.coordinator_id}</span>
             )}
           </div>
 
@@ -331,11 +499,11 @@ export default function DeploymentGroupDetail() {
             <span className="text-slate-400 block text-[11px]">Client & Worksite</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <Building2 className="w-3.5 h-3.5 text-slate-500" />
-              {group.clientName || group.client || group.projectName || "Contract Site"}
+              {clientDisplay}
             </div>
             <span className="text-[11px] text-slate-500 flex items-center gap-1">
               <MapPin className="w-3 h-3" />
-              {group.siteName || group.worksite || group.location || "Central Worksite"}
+              {siteDisplay}
             </span>
           </div>
 
@@ -343,24 +511,24 @@ export default function DeploymentGroupDetail() {
             <span className="text-slate-400 block text-[11px]">Shift & Hours</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <Clock className="w-3.5 h-3.5 text-slate-500" />
-              {group.shift || "Day Shift (10 Hours)"}
+              {shiftDisplay}
             </div>
-            {group.startDate && (
+            {startDateVal && (
               <span className="text-[11px] text-slate-500">
-                Deploy: {formatSafe(group.startDate, 'dd MMM yyyy')}
+                Deploy: {formatSafe(startDateVal, 'dd MMM yyyy')}
               </span>
             )}
           </div>
 
           <div>
-            <span className="text-slate-400 block text-[11px]">Logistics / Transport</span>
+            <span className="text-slate-400 block text-[11px]">Source Requisition / Logistics</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <Car className="w-3.5 h-3.5 text-slate-500" />
-              {group.vehiclePlate || group.vehicleId || group.transportMode || "Self-Transit"}
+              {group.manpower_requirement?.code || group.vehiclePlate || "Site Mobilization"}
             </div>
-            {group.driverName && (
-              <span className="text-[11px] text-slate-500">
-                Driver: {group.driverName}
+            {group.manpower_requirement?.contract?.code && (
+              <span className="text-[11px] text-slate-500 font-mono">
+                Contract: {group.manpower_requirement.contract.code}
               </span>
             )}
           </div>
@@ -526,7 +694,7 @@ export default function DeploymentGroupDetail() {
                       description="Match candidates against the requisition requirements or assign individual workers to form this operational crew."
                       action={
                         <Link
-                          to={group.requirementId ? `/manpower/requirements/${group.requirementId}/match` : "/manpower/requirements"}
+                          to={reqIdVal ? `/manpower/requirements/${reqIdVal}/matching` : "/manpower/requirements"}
                           className="px-3 py-1.5 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg shadow-sm"
                         >
                           Match Candidates
@@ -587,22 +755,43 @@ export default function DeploymentGroupDetail() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSubstituteTargetWorkerId(targetId);
-                              setSubstituteSelectedWorkerId("");
-                              setSubstitutionReason("");
-                            }}
-                            className="text-xs font-semibold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded border border-amber-200 transition-colors flex items-center gap-1"
-                          >
-                            <RefreshCw className="w-3 h-3" />
-                            Substitute
-                          </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          {member.status === "ACTIVE" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSubstituteTargetWorkerId(targetId);
+                                  setSubstituteSelectedWorkerId("");
+                                  setSubstitutionReason("");
+                                }}
+                                className="text-[11px] font-semibold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded border border-amber-200 transition-colors flex items-center gap-1"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                Replace
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTransferWorkerId(targetId)}
+                                className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded border border-blue-200 transition-colors flex items-center gap-1"
+                              >
+                                <ArrowRight className="w-3 h-3" />
+                                Transfer
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleReleaseWorker(targetId)}
+                                className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-2 py-1 rounded border border-rose-200 transition-colors flex items-center gap-1"
+                              >
+                                <UserX className="w-3 h-3" />
+                                Release
+                              </button>
+                            </>
+                          )}
                           <Link
                             to={`/manpower/workers/${worker.id}`}
-                            className="text-xs font-semibold text-slate-600 hover:text-purple-700 px-2 py-1 rounded hover:bg-slate-100 transition-colors"
+                            className="text-[11px] font-semibold text-slate-600 hover:text-purple-700 px-2 py-1 rounded hover:bg-slate-100 transition-colors"
                           >
                             Dossier
                           </Link>

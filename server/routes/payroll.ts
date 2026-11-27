@@ -697,13 +697,30 @@ const router = express.Router();
           const allowanceEligible = data.member?.allowanceEligible !== false;
           const isFreelancer = employmentType === "FREELANCER" || employmentType === "CONTRACTOR";
 
-          const rate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
+          const rawHourlyRate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
+          const rawBaseSalary = Number(data.member?.base_salary?.toString() || "0") || 0;
+          const effectiveHourlyRate =
+            rawHourlyRate > 0
+              ? rawHourlyRate
+              : rawBaseSalary > 0
+                ? roundHalala(rawBaseSalary / 176)
+                : 0;
           const rawOtRate = Number(data.member?.overtime_rate?.toString() || "0") || 0;
-          const overtimeRate = rawOtRate > 0 ? rawOtRate : rate * 1.5;
+          const overtimeRate =
+            rawOtRate > 0
+              ? rawOtRate
+              : rawHourlyRate > 0
+                ? roundHalala(rawHourlyRate * 1.5)
+                : rawBaseSalary > 0
+                  ? roundHalala((rawBaseSalary / 240) * 1.5)
+                  : 0;
 
           const regHours = roundHalala(data.regularHours);
           const otHours = roundHalala(data.overtimeHours);
-          const basic = roundHalala(regHours * rate);
+          const basic =
+            rawHourlyRate === 0 && rawBaseSalary > 0 && regHours >= 176
+              ? roundHalala(rawBaseSalary)
+              : roundHalala(regHours * effectiveHourlyRate);
           const ot = roundHalala(otHours * overtimeRate);
 
           const rawHousing = Number(data.member?.housing_allowance?.toString() || "0") || 0;

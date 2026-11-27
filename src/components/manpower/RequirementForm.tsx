@@ -25,6 +25,7 @@ import {
 } from "../SharedComponents";
 
 interface LineItem {
+  id?: string;
   trade: string;
   required_quantity: number;
   client_regular_rate: string;
@@ -143,9 +144,24 @@ export default function RequirementForm() {
         if (!isEdit) {
           const params = new URLSearchParams(window.location.search);
           const queryContractId = params.get("contractId");
-          const targetContract = queryContractId ? contractsArr.find((c: any) => c.id === queryContractId) : null;
+          const queryProjectId = params.get("projectId");
+          const targetProject = queryProjectId ? projectsArr.find((p: any) => p.id === queryProjectId) : null;
+          const targetContract = queryContractId
+            ? contractsArr.find((c: any) => c.id === queryContractId)
+            : targetProject?.contractId
+            ? contractsArr.find((c: any) => c.id === targetProject.contractId)
+            : null;
 
-          if (targetContract) {
+          if (targetProject) {
+            setFormData((prev) => ({
+              ...prev,
+              project_id: targetProject.id,
+              contract_id: targetContract?.id || targetProject.contractId || contractsArr.find((c: any) => c.clientId === targetProject.clientId)?.id || "",
+              client_id: targetProject.clientId || targetContract?.clientId || (clientsArr[0]?.id || ""),
+              site_location: targetProject.location || targetProject.site || prev.site_location,
+              request_title: `Manpower Allocation for ${targetProject.title || targetProject.code}`
+            }));
+          } else if (targetContract) {
             setFormData((prev) => ({
               ...prev,
               contract_id: targetContract.id,
@@ -192,6 +208,7 @@ export default function RequirementForm() {
           if (data.lines && data.lines.length > 0) {
             setLines(
               data.lines.map((l: any) => ({
+                id: l.id,
                 trade: l.trade || COMMON_TRADES[0],
                 required_quantity: l.required_quantity || 1,
                 client_regular_rate: String(l.client_regular_rate || 0),
@@ -419,15 +436,16 @@ export default function RequirementForm() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Linked Commercial Contract
+                Linked Commercial Contract <span className="text-rose-500">*</span>
               </label>
               <select
                 name="contract_id"
+                required
                 value={formData.contract_id}
                 onChange={handleChange}
                 className={inputClass}
               >
-                <option value="">-- Direct Engagement (No Contract Link) --</option>
+                <option value="">-- Select Commercial Contract --</option>
                 {contracts
                   .filter((c) => !formData.client_id || c.clientId === formData.client_id)
                   .map((c) => (
@@ -693,6 +711,7 @@ export default function RequirementForm() {
         {/* Action Buttons */}
         <div className="flex items-center justify-end gap-3 pt-3">
           <ActionButton
+            type="button"
             icon={ArrowLeft}
             variant="outline"
             onClick={() => navigate(isEdit && id ? `/manpower/requirements/${id}` : "/manpower/requirements")}
@@ -700,6 +719,7 @@ export default function RequirementForm() {
             Cancel
           </ActionButton>
           <ActionButton
+            type="submit"
             icon={Save}
             variant="primary"
             loading={saving}

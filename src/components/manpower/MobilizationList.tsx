@@ -29,6 +29,7 @@ interface MobilizationRecord {
   id: string;
   code: string;
   worker?: {
+    code?: string;
     first_name?: string;
     last_name?: string;
     worker_code?: string;
@@ -184,7 +185,11 @@ export default function MobilizationList() {
   const totalPages = Math.max(1, Math.ceil((totalItems || records.length) / pageSize));
 
   const renderCheckpointBadge = (label: string, st?: string) => {
-    const isApproved = st === "APPROVED" || st === "ISSUED" || st === "CLEARED" || st === "READY";
+    const norm = String(st || "PENDING").toUpperCase();
+    const isApproved = [
+      "APPROVED", "ISSUED", "CLEARED", "READY", "COMPLETED",
+      "PASSED", "WAIVED", "ARRIVED", "ALLOCATED", "CHECKED_IN", "DEPLOYED"
+    ].includes(norm);
     return (
       <span
         title={`${label}: ${st || 'PENDING'}`}
@@ -200,7 +205,7 @@ export default function MobilizationList() {
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
         <div className="space-y-1">
@@ -222,7 +227,7 @@ export default function MobilizationList() {
             label="View Deployment Crews"
             icon={Users}
             variant="secondary"
-            onClick={() => navigate("/manpower/deployments")}
+            onClick={() => navigate("/manpower/deployment-groups")}
           />
           <ActionButton
             label="+ Match & Mobilize"
@@ -528,7 +533,7 @@ export default function MobilizationList() {
                           {rec.worker?.first_name} {rec.worker?.last_name}
                         </div>
                         <div className="text-[11px] text-purple-600 font-mono">
-                          {rec.worker?.worker_code || "WRK-ID"} • {rec.worker?.trade || "General Trade"}
+                          {rec.worker?.code || rec.worker?.worker_code || "WRK-ID"} • {rec.worker?.trade || "General Trade"}
                         </div>
                       </td>
                       <td className="py-3 px-4">

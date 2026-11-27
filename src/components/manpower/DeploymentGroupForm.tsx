@@ -235,15 +235,16 @@ export default function DeploymentGroupForm() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Source Manpower Demand Requisition
+                Source Manpower Demand Requisition <span className="text-rose-500">*</span>
               </label>
               <select
                 name="manpower_requirement_id"
+                required
                 value={formData.manpower_requirement_id}
                 onChange={(e) => handleRequirementSelect(e.target.value)}
                 className={inputClass}
               >
-                <option value="">-- General Site Pool (No Requisition Link) --</option>
+                <option value="">-- Select Manpower Requisition --</option>
                 {requirements.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.code} - {r.request_title} ({r.client?.name || "Client"})
@@ -431,6 +432,7 @@ export default function DeploymentGroupForm() {
         {/* Action Buttons */}
         <div className="flex items-center justify-end gap-3 pt-3">
           <ActionButton
+            type="button"
             icon={ArrowLeft}
             variant="outline"
             onClick={() => navigate(isEdit && id ? `/manpower/deployment-groups/${id}` : "/manpower/deployment-groups")}
@@ -438,6 +440,7 @@ export default function DeploymentGroupForm() {
             Cancel
           </ActionButton>
           <ActionButton
+            type="submit"
             icon={Save}
             variant="primary"
             loading={saving}

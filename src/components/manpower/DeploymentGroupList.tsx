@@ -259,15 +259,25 @@ export default function DeploymentGroupList() {
                 </tr>
               ) : (
                 filteredGroups.map((group) => {
-                  const workerCount = group.workerCount || (Array.isArray(group.workers) ? group.workers.length : (Array.isArray(group.roster) ? group.roster.length : (group.totalWorkers || 0)));
+                  const activeWorkersList = Array.isArray(group.workers)
+                    ? group.workers.filter((w: any) => !w.status || w.status === "ACTIVE")
+                    : [];
+                  const workerCount = group.workerCount || activeWorkersList.length || (Array.isArray(group.roster) ? group.roster.length : (group.totalWorkers || 0));
                   const code = group.groupCode || group.code || `DG-${group.id?.substring?.(0, 6) || group.id}`;
                   const groupId = group.id;
+                  const supervisorDisplay = group.supervisorName || group.supervisor_id || group.supervisor || "Unassigned";
+                  const clientDisplay = group.manpower_requirement?.client?.name || group.clientName || group.client || group.projectName || "Direct Site Contract";
+                  const siteDisplay = group.site_location || group.siteName || group.worksite || group.location || "Central Worksite";
+                  const shiftDisplay = group.shift_type
+                    ? `${group.shift_type} (${group.standard_hours_per_day || 8}h)`
+                    : (group.shift || "DAY (8h)");
+                  const startDateVal = group.start_date || group.startDate;
 
                   return (
                     <tr key={group.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-4 font-mono font-medium text-purple-700">
                         <Link 
-                          to={`/manpower/deployments/${groupId}`} 
+                          to={`/manpower/deployment-groups/${groupId}`} 
                           className="hover:underline flex items-center gap-1.5"
                         >
                           <Users className="w-3.5 h-3.5 text-purple-600" />
@@ -279,50 +289,44 @@ export default function DeploymentGroupList() {
                           {group.name || group.groupName || "Standard Crew Group"}
                         </div>
                         <div className="text-[11px] text-slate-500 line-clamp-1">
-                          {group.tradeScope || group.tradeCategory || group.description || "General Construction Scope"}
+                          {group.manpower_requirement?.request_title || group.tradeScope || group.notes || "Operational Crew Scope"}
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5 text-slate-800 font-medium">
                           <UserCheck className="w-3.5 h-3.5 text-slate-400" />
-                          {group.supervisorName || group.supervisor || "Unassigned"}
+                          {supervisorDisplay}
                         </div>
-                        {group.supervisorPhone && (
-                          <div className="text-[11px] text-slate-400 flex items-center gap-1 font-mono">
-                            <Phone className="w-3 h-3" />
-                            {group.supervisorPhone}
+                        {group.coordinator_id && (
+                          <div className="text-[11px] text-slate-400">
+                            HSE: {group.coordinator_id}
                           </div>
                         )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5 text-slate-700">
                           <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{group.clientName || group.client || group.projectName || "Direct Site Contract"}</span>
+                          <span>{clientDisplay}</span>
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          {group.siteName || group.worksite || group.location || "Central Worksite"}
+                          {siteDisplay}
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700">
-                          {group.shift || "Day Shift (10h)"}
+                          {shiftDisplay}
                         </span>
-                        {group.startDate && (
+                        {startDateVal && (
                           <div className="text-[11px] text-slate-400 mt-0.5">
-                            From: {formatSafe(group.startDate, 'dd MMM yyyy')}
+                            From: {formatSafe(startDateVal, 'dd MMM yyyy')}
                           </div>
                         )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1 text-slate-700 font-mono text-[11px]">
                           <Car className="w-3.5 h-3.5 text-slate-400" />
-                          {group.vehiclePlate || group.vehicleId || group.transportMode || "Self-Transit"}
+                          {group.vehiclePlate || group.transportMode || (group.manpower_requirement?.code ? `Req ${group.manpower_requirement.code}` : "Site Pool")}
                         </div>
-                        {group.driverName && (
-                          <div className="text-[10px] text-slate-400">
-                            Driver: {group.driverName}
-                          </div>
-                        )}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
@@ -336,7 +340,7 @@ export default function DeploymentGroupList() {
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <Link
-                            to={`/manpower/deployments/${groupId}`}
+                            to={`/manpower/deployment-groups/${groupId}`}
                             className="p-1.5 text-slate-500 hover:text-purple-700 hover:bg-purple-50 rounded transition-colors"
                             title="View Crew Dossier"
                           >

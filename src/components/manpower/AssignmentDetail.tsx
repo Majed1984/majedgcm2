@@ -32,28 +32,30 @@ export default function AssignmentDetail() {
   const [assignment, setAssignment] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
   const maskRates = shouldMask(activeRole, "payroll_salaries");
 
   useEffect(() => {
+    if (!id) return;
     setLoading(true);
-    apiFetch("/api/manpower/assignments", {
+    apiFetch(`/api/manpower/assignments/${id}`, {
       headers: { "x-user-role": activeRole }
     })
-      .then((res) => res.json())
-      .then((data: any) => {
-        const list = Array.isArray(data) ? data : (data?.items || []);
-        const found = list.find((asg: any) => asg.id === id);
-        if (found) {
-          setAssignment(found);
-        } else {
-          setError("Requested Worker Assignment record was not found.");
+      .then(async (res) => {
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || "Requested Worker Assignment record was not found.");
         }
+        return res.json();
+      })
+      .then((data: any) => {
+        setAssignment(data);
+        setError("");
         setLoading(false);
       })
       .catch((err) => {
         console.error(err);
-        setError("Failed to fetch assignment details.");
+        setError(err?.message || "Failed to fetch assignment details.");
         setLoading(false);
       });
   }, [id, activeRole]);
@@ -85,11 +87,15 @@ export default function AssignmentDetail() {
 
   const worker = assignment.worker || {};
   const group = assignment.deployment_group || {};
+  const reqLine = assignment.manpower_requirement_line || {};
   const code = assignment.code || `ASG-${assignment.id?.substring(0, 6)}`;
   const workerName = `${worker.first_name || ''} ${worker.last_name || ''}`.trim() || worker.full_name || "Assigned Worker";
+  const regularRate = reqLine.client_regular_rate ?? assignment.regular_rate ?? worker.hourly_rate ?? 0;
+  const overtimeRate = reqLine.client_overtime_rate ?? assignment.overtime_rate ?? worker.overtime_rate ?? 0;
+  const shiftsLogged = Array.isArray(assignment.attendances) ? assignment.attendances.length : (assignment.shiftsLogged || 0);
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Header Dossier Card */}
       <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -142,7 +148,7 @@ export default function AssignmentDetail() {
               {workerName}
             </div>
             <span className="text-[11px] text-purple-600 font-mono">
-              {worker.worker_code || "WRK-ID"}
+              {worker.code || worker.worker_code || "WRK-ID"}
             </span>
           </div>
 
@@ -150,11 +156,17 @@ export default function AssignmentDetail() {
             <span className="text-slate-400 block text-[11px]">Deployment Crew</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <Users className="w-3.5 h-3.5 text-slate-500" />
-              {group.name || group.code || "Operational Crew"}
+              {group.id ? (
+                <Link to={`/manpower/deployment-groups/${group.id}`} className="text-purple-700 hover:underline">
+                  {group.name || group.code || "Operational Crew"}
+                </Link>
+              ) : (
+                <span>{group.name || group.code || "Operational Crew"}</span>
+              )}
             </div>
             <span className="text-[11px] text-slate-500 flex items-center gap-1">
               <MapPin className="w-3 h-3" />
-              {group.site_location || "Central Worksite"}
+              {group.site_location || assignment.manpower_requirement?.site_location || "Central Worksite"}
             </span>
           </div>
 
@@ -165,7 +177,7 @@ export default function AssignmentDetail() {
               {assignment.start_date ? formatSafe(assignment.start_date, "dd MMM yyyy") : "Immediate"}
             </div>
             <span className="text-[11px] text-slate-400">
-              Shift: {group.shift || "Day Shift (10h)"}
+              Shift: {group.shift_type || group.shift || "DAY"}
             </span>
           </div>
 
@@ -173,15 +185,15 @@ export default function AssignmentDetail() {
             <span className="text-slate-400 block text-[11px]">Billable Rate</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <DollarSign className="w-3.5 h-3.5 text-slate-500" />
-              {maskRates ? (
+              {maskRates || regularRate === "***" ? (
                 <span className="text-slate-400 italic font-sans">*** SAR/hr</span>
               ) : (
-                <span>SAR {Number(assignment.regular_rate || 0).toFixed(2)}/hr</span>
+                <span>SAR {Number(regularRate || 0).toFixed(2)}/hr</span>
               )}
             </div>
-            {!maskRates && (
+            {!maskRates && overtimeRate !== "***" && (
               <span className="text-[11px] text-slate-400 font-mono">
-                OT: SAR {Number(assignment.overtime_rate || 0).toFixed(2)}/hr
+                OT: SAR {Number(overtimeRate || 0).toFixed(2)}/hr
               </span>
             )}
           </div>
@@ -204,7 +216,7 @@ export default function AssignmentDetail() {
         />
         <SummaryCard
           title="Logged Shifts"
-          value={assignment.shiftsLogged || 0}
+          value={shiftsLogged}
           icon={Clock}
           color="blue"
         />

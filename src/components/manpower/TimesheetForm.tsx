@@ -284,7 +284,9 @@ export default function TimesheetForm() {
                 <tbody className="divide-y divide-slate-200 bg-white">
                   {previewData.map((row: any, idx: number) => (
                     <tr key={idx} className="hover:bg-slate-50/80">
-                      <td className="py-2.5 px-4 font-semibold text-slate-800">{row.full_name || row.worker_name}</td>
+                      <td className="py-2.5 px-4 font-semibold text-slate-800">
+                        {row.worker?.full_name || `${row.worker?.first_name || ""} ${row.worker?.last_name || ""}`.trim() || row.full_name || row.worker_name || "Craftsman"}
+                      </td>
                       <td className="py-2.5 px-4 text-slate-600">{row.trade || "General"}</td>
                       <td className="py-2.5 px-4 text-center font-mono">{Number(row.regular_hours || 0).toFixed(1)}</td>
                       <td className="py-2.5 px-4 text-center font-mono text-amber-700">{Number(row.overtime_hours || 0).toFixed(1)}</td>

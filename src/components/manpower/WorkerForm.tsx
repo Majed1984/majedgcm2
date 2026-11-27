@@ -54,6 +54,10 @@ export default function WorkerForm() {
     transportation_allowance: "300",
     bank_name: "Al Rajhi Bank",
     iban: "SA0380000000608010167519",
+    employmentType: "EMPLOYEE",
+    isSaudiNational: false,
+    allowanceEligible: true,
+    hireDate: "",
     notes: "",
   });
 
@@ -105,6 +109,10 @@ export default function WorkerForm() {
             transportation_allowance: String(data.transportation_allowance || "0"),
             bank_name: data.bank_name || "Al Rajhi Bank",
             iban: data.iban || "",
+            employmentType: data.employmentType || "EMPLOYEE",
+            isSaudiNational: Boolean(data.isSaudiNational),
+            allowanceEligible: data.allowanceEligible !== false,
+            hireDate: formatDate(data.hireDate),
             notes: data.notes || "",
           });
           setLoading(false);
@@ -619,12 +627,66 @@ export default function WorkerForm() {
                 className={`${inputClass} font-mono uppercase`}
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Employment Classification (KSA Labor Law)
+              </label>
+              <select
+                name="employmentType"
+                value={formData.employmentType}
+                onChange={handleChange}
+                className={inputClass}
+              >
+                <option value="EMPLOYEE">Direct Employee (GOSI + EOSB)</option>
+                <option value="CONTRACTOR">External Contractor (No EOSB)</option>
+                <option value="FREELANCER">Freelancer (Task / Hourly)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Hire / Joining Date (EOSB Basis)
+              </label>
+              <input
+                type="date"
+                name="hireDate"
+                value={formData.hireDate}
+                onChange={handleChange}
+                className={inputClass}
+              />
+            </div>
+
+            <div className="flex items-center gap-3 pt-5">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formData.isSaudiNational)}
+                  onChange={(e) => setFormData({ ...formData, isSaudiNational: e.target.checked })}
+                  className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Saudi National (GOSI 9.75% / 11.75%)</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-3 pt-5">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formData.allowanceEligible)}
+                  onChange={(e) => setFormData({ ...formData, allowanceEligible: e.target.checked })}
+                  className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Eligible for Housing/Transport Allowances</span>
+              </label>
+            </div>
           </div>
         </div>
 
         {/* Action Buttons */}
         <div className="flex items-center justify-end gap-3 pt-3">
           <ActionButton
+            type="button"
             icon={ArrowLeft}
             variant="outline"
             onClick={() => navigate(isEdit && id ? `/manpower/workers/${id}` : "/manpower/workers")}
@@ -632,6 +694,7 @@ export default function WorkerForm() {
             Cancel
           </ActionButton>
           <ActionButton
+            type="submit"
             icon={Save}
             variant="primary"
             loading={saving}

@@ -13,20 +13,34 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [stats, setStats] = useState<any>(null);
   const [recentRequirements, setRecentRequirements] = useState<any[]>([]);
+  const [actionItems, setActionItems] = useState<{
+    unfulfilledRequirements: any[];
+    pendingTimesheets: any[];
+    expiringWorkerDocuments: any[];
+  }>({ unfulfilledRequirements: [], pendingTimesheets: [], expiringWorkerDocuments: [] });
   const [loading, setLoading] = useState(true);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
 
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
-        const res = await apiFetch('/api/manpower/dashboard', {
-          headers: { "x-user-role": activeRole }
-        });
-        if (res.ok) {
-          const data = await res.json();
+        const [dashRes, actRes] = await Promise.all([
+          apiFetch('/api/manpower/dashboard', { headers: { "x-user-role": activeRole } }),
+          apiFetch('/api/manpower/dashboard/action-items', { headers: { "x-user-role": activeRole } }),
+        ]);
+        if (dashRes.ok) {
+          const data = await dashRes.json();
           setStats(data.stats);
           setRecentRequirements(data.recentRequirements || []);
+        }
+        if (actRes.ok) {
+          const act = await actRes.json();
+          setActionItems({
+            unfulfilledRequirements: act.unfulfilledRequirements || [],
+            pendingTimesheets: act.pendingTimesheets || [],
+            expiringWorkerDocuments: act.expiringWorkerDocuments || [],
+          });
         }
       } catch (e) {
         console.error(e);
@@ -104,10 +118,95 @@ export default function Dashboard() {
         <KPICard title="Timesheets Pending" value={stats.timesheetsPending ?? 0} to="/manpower/group-timesheets" />
         <KPICard title="Timesheets Approved" value={stats.timesheetsApproved ?? 0} to="/manpower/group-timesheets" />
         <KPICard title="Payroll Ready" value={stats.payrollReadyCount ?? 0} to="/manpower/payroll-ready" />
-        <KPICard title="Invoice Ready" value={`SAR ${Number(stats.invoiceReadyValue || 0).toLocaleString()}`} to="/manpower/payroll-ready" />
+        <KPICard
+          title="Invoice Ready"
+          value={
+            typeof stats.invoiceReadyValue === "string" && stats.invoiceReadyValue.toLowerCase().includes("restricted")
+              ? "SAR [RESTRICTED]"
+              : `SAR ${(Number.isFinite(Number(stats.invoiceReadyValue)) ? Number(stats.invoiceReadyValue) : 0).toLocaleString()}`
+          }
+          to="/manpower/analytics"
+        />
         <KPICard title="Mobilization Issues" value={stats.mobilizationIssues ?? 0} to="/manpower/mobilization" />
-        <KPICard title="Document Alerts" value={stats.documentAlerts ?? 0} to="/manpower/workers" />
+        <KPICard title="Document Alerts" value={stats.documentAlerts ?? actionItems.expiringWorkerDocuments.length ?? 0} to="/manpower/workers" />
       </div>
+
+      {/* Live KSA Compliance Expiry Radar & Operational Action Items */}
+      {(actionItems.expiringWorkerDocuments.length > 0 || actionItems.unfulfilledRequirements.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+          <div className="bg-white border border-rose-200/80 rounded-xl p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle size={16} className="text-rose-600" />
+                <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                  KSA Compliance & Document Expiry Radar ({actionItems.expiringWorkerDocuments.length})
+                </h3>
+              </div>
+              <Link to="/manpower/workers" className="text-[11px] font-bold text-indigo-600 hover:underline">
+                Workforce Pool
+              </Link>
+            </div>
+            {actionItems.expiringWorkerDocuments.length === 0 ? (
+              <p className="text-xs text-slate-500">All active workers hold valid Iqama & Passport documents.</p>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {actionItems.expiringWorkerDocuments.slice(0, 8).map((doc: any, idx: number) => (
+                  <Link
+                    key={`${doc.workerId}-${doc.documentType}-${idx}`}
+                    to={`/manpower/workers/${doc.workerId}`}
+                    className="flex items-center justify-between p-2.5 rounded-lg border border-slate-100 hover:bg-rose-50/40 text-xs transition-colors"
+                  >
+                    <div>
+                      <div className="font-bold text-slate-800">{doc.workerName} <span className="font-mono text-slate-400">({doc.workerCode})</span></div>
+                      <div className="text-[11px] text-slate-500">{doc.documentType}: <span className="font-mono">{doc.documentNumber || "—"}</span></div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      doc.isExpired ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"
+                    }`}>
+                      {doc.isExpired ? `EXPIRED (${Math.abs(doc.daysRemaining)}d ago)` : `${doc.daysRemaining}d left`}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-amber-200/80 rounded-xl p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <UserPlus size={16} className="text-amber-600" />
+                <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                  Unfulfilled Demand Lines ({actionItems.unfulfilledRequirements.length})
+                </h3>
+              </div>
+              <Link to="/manpower/requirements" className="text-[11px] font-bold text-indigo-600 hover:underline">
+                All Requisitions
+              </Link>
+            </div>
+            {actionItems.unfulfilledRequirements.length === 0 ? (
+              <p className="text-xs text-slate-500">All open manpower requirements are 100% staffed.</p>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {actionItems.unfulfilledRequirements.slice(0, 8).map((item: any) => (
+                  <Link
+                    key={item.id}
+                    to={`/manpower/requirements/${item.requirementId}/matching`}
+                    className="flex items-center justify-between p-2.5 rounded-lg border border-slate-100 hover:bg-amber-50/40 text-xs transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800 truncate">{item.requirementCode} • {item.trade}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{item.clientName}</div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">
+                      Need {item.neededQuantity} / {item.requiredQuantity}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
         <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">

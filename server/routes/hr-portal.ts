@@ -659,7 +659,7 @@ router.get("/gosi-report", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const workers = await prisma.worker.findMany({
-      where: { status: "ACTIVE" },
+      where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } },
       orderBy: { code: "asc" },
     });
 

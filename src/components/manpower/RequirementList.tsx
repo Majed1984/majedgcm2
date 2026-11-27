@@ -236,7 +236,12 @@ export default function RequirementList() {
               <tbody className="divide-y divide-slate-100">
                 {requirements.map((r) => {
                   const requiredCount = (r.lines || []).reduce((acc: number, l: any) => acc + (Number(l.required_quantity ?? l.required_headcount) || 0), 0);
-                  const mobilizedCount = Array.isArray(r.assignments) ? r.assignments.length : 0;
+                  const lineAssigned = (r.lines || []).reduce((acc: number, l: any) => acc + (Number(l.assigned_quantity) || 0), 0);
+                  const activeAsgCount = Array.isArray(r.assignments)
+                    ? r.assignments.filter((a: any) => !["RELEASED", "CANCELLED", "COMPLETED"].includes(String(a.status || "").toUpperCase())).length
+                    : 0;
+                  const mobilizedCount = Math.max(lineAssigned, activeAsgCount);
+                  const fillPct = requiredCount > 0 ? Math.min(100, Math.round((mobilizedCount / requiredCount) * 100)) : 0;
 
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/80 transition-colors group">
@@ -284,8 +289,8 @@ export default function RequirementList() {
                           </span>
                           <span className="text-[10px] text-slate-400">required</span>
                           {mobilizedCount > 0 && (
-                            <span className="font-mono text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-100">
-                              {mobilizedCount} assigned
+                            <span className="font-mono text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">
+                              {mobilizedCount} assigned ({fillPct}%)
                             </span>
                           )}
                         </div>

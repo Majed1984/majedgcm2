@@ -238,6 +238,20 @@ router.get("/:id", async (req, res) => {
         },
         audits: {
           orderBy: { createdAt: 'desc' }
+        },
+        ManpowerRequirement: {
+          include: {
+            lines: true,
+            deployment_groups: {
+              include: {
+                workers: {
+                  where: { status: "ACTIVE" },
+                  include: { worker: { select: { id: true, code: true, full_name: true, trade: true, status: true } } }
+                }
+              }
+            }
+          },
+          orderBy: { created_at: "desc" }
         }
       }
     });

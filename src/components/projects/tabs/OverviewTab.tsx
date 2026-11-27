@@ -1,4 +1,5 @@
-import { HardHat, Building2, Briefcase, Calendar, MapPin, DollarSign, Activity, FileText, CheckCircle2, User } from "lucide-react";
+import { Link } from "react-router-dom";
+import { HardHat, Building2, Briefcase, Calendar, MapPin, DollarSign, Activity, FileText, CheckCircle2, User, Users, Plus } from "lucide-react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { StatusBadge } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
@@ -183,6 +184,81 @@ export default function OverviewTab({ project }: { project: any }) {
             <span className="text-[10px] text-slate-400 mt-0.5 block">Recorded expenditures to date</span>
           </div>
         </div>
+      </div>
+
+      {/* Deployed Manpower & Crews Card */}
+      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <Users size={16} className="text-brand-purple" />
+            <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">
+              Deployed Manpower & Site Crews
+            </h3>
+          </div>
+          <Link
+            to={`/manpower/requirements/new?projectId=${project.id}${project.contractId ? `&contractId=${project.contractId}` : ""}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-purple text-white text-xs font-bold hover:opacity-90 transition-opacity"
+          >
+            <Plus size={14} />
+            Raise Manpower Requisition
+          </Link>
+        </div>
+
+        {Array.isArray(project.ManpowerRequirement) && project.ManpowerRequirement.length > 0 ? (
+          <div className="space-y-3">
+            {project.ManpowerRequirement.map((req: any) => {
+              const requiredHeadcount = (req.lines || []).reduce((acc: number, l: any) => acc + (Number(l.required_quantity) || 0), 0);
+              const crews = Array.isArray(req.deployment_groups) ? req.deployment_groups : [];
+              const activeWorkers = crews.reduce((acc: number, g: any) => acc + (Array.isArray(g.workers) ? g.workers.length : 0), 0);
+              return (
+                <div key={req.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/manpower/requirements/${req.id}`}
+                        className="font-mono text-xs font-bold text-brand-purple hover:underline"
+                      >
+                        {req.code}
+                      </Link>
+                      <StatusBadge status={req.status || "DRAFT"} />
+                    </div>
+                    <p className="text-xs font-bold text-slate-800 mt-1">{req.request_title}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {crews.length} active crew{crews.length === 1 ? "" : "s"} • {activeWorkers} / {requiredHeadcount} deployed headcount
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {crews.slice(0, 2).map((g: any) => (
+                      <Link
+                        key={g.id}
+                        to={`/manpower/deployment-groups/${g.id}`}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:border-brand-purple hover:text-brand-purple transition-colors"
+                      >
+                        {g.code || g.name} ({g.workers?.length || 0})
+                      </Link>
+                    ))}
+                    <Link
+                      to={`/manpower/requirements/${req.id}`}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 text-brand-purple text-[11px] font-bold hover:bg-indigo-100 transition-colors"
+                    >
+                      Open Demand
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500 flex items-center justify-between gap-3">
+            <span>No manpower requisitions or site crews are linked to this project yet.</span>
+            <Link
+              to={`/manpower/requirements/new?projectId=${project.id}${project.contractId ? `&contractId=${project.contractId}` : ""}`}
+              className="text-brand-purple font-bold hover:underline shrink-0"
+            >
+              Create first demand →
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* Scope Narrative & Description */}

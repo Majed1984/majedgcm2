@@ -194,10 +194,20 @@ export default function RequirementDetail() {
     activeTab === "DOCUMENTS" ? "documents" : "overview";
 
   const totalHeadcountRequired = (req.lines || []).reduce((sum: number, l: any) => sum + (Number(l.required_quantity ?? l.required_headcount ?? 0)), 0);
-  const totalHeadcountMobilized = Array.isArray(req.assignments) ? req.assignments.length : 0;
+  const activeCrewWorkers = (req.deployment_groups || []).reduce(
+    (sum: number, g: any) => sum + ((g.workers || []).filter((w: any) => w.status === "ACTIVE").length),
+    0
+  );
+  const activeAssignments = Array.isArray(req.assignments)
+    ? req.assignments.filter((a: any) => ["RESERVED", "ACTIVE", "MOBILIZED", "DEPLOYED"].includes(a.status)).length
+    : 0;
+  const lineAssigned = (req.lines || []).reduce((sum: number, l: any) => sum + Number(l.assigned_quantity || 0), 0);
+  const totalHeadcountMobilized = Math.max(activeAssignments, activeCrewWorkers, lineAssigned, Number(fulfilment?.totalActive || 0));
   const fulfillmentPercentage = totalHeadcountRequired > 0 
     ? Math.min(100, Math.round((totalHeadcountMobilized / totalHeadcountRequired) * 100)) 
     : 0;
+
+  const canApproveReq = ["Admin", "System Admin", "MD / Executive Director", "HR / Payroll", "Manpower Manager"].includes(activeRole);
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
@@ -259,8 +269,86 @@ export default function RequirementDetail() {
           >
             Match Workers
           </ActionButton>
+          {req.status === "DRAFT" && (
+            <ActionButton
+              icon={Send}
+              variant="primary"
+              loading={actionLoading}
+              onClick={() => handleAction("submit")}
+            >
+              Submit for Approval
+            </ActionButton>
+          )}
+          {req.status === "PENDING_APPROVAL" && canApproveReq && (
+            <>
+              <ActionButton
+                icon={CheckCircle2}
+                variant="primary"
+                loading={actionLoading}
+                onClick={() => handleAction("approve")}
+              >
+                Approve Demand
+              </ActionButton>
+              <ActionButton
+                icon={XCircle}
+                variant="outline"
+                onClick={() => { setShowRejectForm(v => !v); setShowCancelForm(false); }}
+              >
+                Reject
+              </ActionButton>
+            </>
+          )}
+          {!["COMPLETED", "CANCELLED"].includes(req.status) && canApproveReq && (
+            <ActionButton
+              icon={Ban}
+              variant="outline"
+              onClick={() => { setShowCancelForm(v => !v); setShowRejectForm(false); }}
+            >
+              Cancel Demand
+            </ActionButton>
+          )}
         </div>
       </div>
+
+      {/* Inline Reject / Cancel Reason Panels */}
+      {showRejectForm && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex flex-col sm:flex-row gap-3 items-center">
+          <input
+            type="text"
+            value={rejectionReason}
+            onChange={(e) => setRejectionReason(e.target.value)}
+            placeholder="Mandatory rejection reason..."
+            className="flex-1 px-3 py-2 text-xs bg-white border border-rose-300 rounded-lg focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={actionLoading || !rejectionReason.trim()}
+            onClick={() => handleAction("reject", { rejection_reason: rejectionReason.trim() })}
+            className="px-4 py-2 bg-rose-600 text-white text-xs font-bold rounded-lg disabled:opacity-50"
+          >
+            Confirm Rejection
+          </button>
+        </div>
+      )}
+      {showCancelForm && (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row gap-3 items-center">
+          <input
+            type="text"
+            value={cancellationReason}
+            onChange={(e) => setCancellationReason(e.target.value)}
+            placeholder="Mandatory cancellation reason..."
+            className="flex-1 px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={actionLoading || !cancellationReason.trim()}
+            onClick={() => handleAction("cancel", { cancellation_reason: cancellationReason.trim() })}
+            className="px-4 py-2 bg-amber-600 text-white text-xs font-bold rounded-lg disabled:opacity-50"
+          >
+            Confirm Cancellation
+          </button>
+        </div>
+      )}
 
       {/* Messages */}
       {errorMessage && (

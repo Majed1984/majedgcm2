@@ -75,9 +75,10 @@ export default function AttendanceList() {
 
   const stats = useMemo(() => {
     const total = totalItems || attendance.length;
-    const present = attendance.filter(a => (a.status || 'PRESENT') === 'PRESENT').length;
-    const late = attendance.filter(a => a.status === 'LATE').length;
-    const absent = attendance.filter(a => a.status === 'ABSENT').length;
+    const getStatus = (a: any) => String(a.attendance_status || a.status || 'PRESENT').toUpperCase();
+    const present = attendance.filter(a => getStatus(a) === 'PRESENT').length;
+    const late = attendance.filter(a => getStatus(a) === 'LATE').length;
+    const absent = attendance.filter(a => ['ABSENT', 'ON_LEAVE', 'SICK'].includes(getStatus(a))).length;
     return { total, present, late, absent };
   }, [attendance, totalItems]);
 
@@ -89,7 +90,7 @@ export default function AttendanceList() {
       const groupName = (item.deployment_group?.name || item.deployment_group?.code || '').toLowerCase();
       const matchesSearch = !q || workerName.includes(q) || workerCode.includes(q) || groupName.includes(q);
 
-      const st = (item.status || 'PRESENT').toUpperCase();
+      const st = String(item.attendance_status || item.status || 'PRESENT').toUpperCase();
       let matchesStatus = true;
       if (statusFilter !== 'ALL') {
         matchesStatus = st === statusFilter;
@@ -101,7 +102,7 @@ export default function AttendanceList() {
   const totalPages = Math.max(1, Math.ceil((totalItems || filteredAttendance.length) / pageSize));
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
         <div className="space-y-1">
@@ -266,10 +267,10 @@ export default function AttendanceList() {
                         {Number(item.overtime_hours || 0).toFixed(1)} hrs
                       </td>
                       <td className="py-3 px-4">
-                        <StatusBadge status={item.status || "PRESENT"} />
+                        <StatusBadge status={item.attendance_status || item.status || "PRESENT"} />
                       </td>
                       <td className="py-3 px-4 text-slate-500 text-[11px]">
-                        {item.remarks || item.notes || "Supervised muster sign-off recorded."}
+                        {item.supervisor_notes || item.remarks || item.notes || "Supervised muster sign-off recorded."}
                       </td>
                     </tr>
                   );

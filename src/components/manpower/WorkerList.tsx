@@ -231,8 +231,10 @@ export default function WorkerList() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {workers.map((w) => {
-                  const currentPlacement = w.assignments?.find((a: any) => a.status === "ACTIVE");
-                  const placementLabel = currentPlacement?.deployment_group?.name || currentPlacement?.requirement?.request_title || "Available / Standby";
+                  const currentPlacement = w.assignments?.find((a: any) =>
+                    ["ACTIVE", "MOBILIZED", "DEPLOYED", "RESERVED"].includes(a.status)
+                  );
+                  const placementLabel = currentPlacement?.deployment_group?.name || currentPlacement?.deployment_group?.code || "Available / Standby";
 
                   return (
                     <tr key={w.id} className="hover:bg-slate-50/80 transition-colors group">

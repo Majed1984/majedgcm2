@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../../lib/apiFetch";
 import { formatSafe } from "../../lib/dateUtils";
+import { hasPermission } from "../../lib/erp-engines";
 import { 
   PageBreadcrumb, 
   WorkflowStepper, 
@@ -44,15 +45,24 @@ export default function TimesheetDetail() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
-  const canApproveOrEdit = [
-    "Admin",
-    "System Admin",
-    "MD / Executive Director",
-    "HR / Payroll",
-    "Manpower Manager",
-    "Manager"
-  ].includes(activeRole);
+  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const canApproveOrEdit = hasPermission(activeRole, "manpower", "approve");
+
+  const handlePrintSignOffPdf = async () => {
+    try {
+      const resourcePath = `/api/manpower/group-timesheets/${id}/print-pdf`;
+      const tokenRes = await apiFetch("/api/auth/download-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resourcePath }),
+      });
+      if (!tokenRes.ok) throw new Error("Failed to authorize PDF download");
+      const { downloadToken } = await tokenRes.json();
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(downloadToken)}`, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to open Client Sign-Off Timesheet PDF.");
+    }
+  };
 
   const [isEditing, setIsEditing] = useState(false);
   const [editableLines, setEditableLines] = useState<any[]>([]);
@@ -233,36 +243,40 @@ export default function TimesheetDetail() {
     return [
       {
         id: 'muster',
+        label: '1. Muster Compilation',
         title: 'Step 1: Muster Compilation',
         description: 'Daily Attendance Aggregation',
-        status: 'completed',
+        state: 'completed',
         href: '/manpower/attendance'
       },
       {
         id: 'submission',
+        label: '2. Submission',
         title: 'Step 2: Timesheet Submission',
         description: 'Supervisor Hours Endorsed',
-        status: 'completed'
+        state: 'completed'
       },
       {
         id: 'review',
+        label: '3. Verification Gate',
         title: 'Step 3: Verification Gate',
         description: isApproved ? 'Executive Approved' : (isPending ? 'Under Audit' : 'Draft Prepared'),
-        status: isApproved ? 'completed' : 'current'
+        state: isApproved ? 'completed' : 'current'
       },
       {
         id: 'processing',
+        label: '4. Payroll & ZATCA',
         title: 'Step 4: Payroll & ZATCA Invoicing',
-        description: isApproved ? 'Available in Processing Hub' : 'Awaiting Gate Approval',
-        status: isApproved ? 'current' : 'upcoming',
-        href: isApproved ? '/manpower/payroll-ready' : undefined
+        description: isApproved ? 'Available in Analytics & Hub' : 'Awaiting Gate Approval',
+        state: isApproved ? 'current' : 'upcoming',
+        href: isApproved ? '/manpower/analytics' : undefined
       }
     ];
   }, [ts]);
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] space-y-3 p-12 bg-slate-50">
+      <div className="flex flex-col items-center justify-center min-h-[300px] space-y-3 p-12">
         <div className="w-8 h-8 border-4 border-purple-200 border-t-purple-700 rounded-full animate-spin"></div>
         <p className="text-slate-500 font-medium text-xs">Loading group timesheet dossier...</p>
       </div>
@@ -271,7 +285,7 @@ export default function TimesheetDetail() {
 
   if (!ts) {
     return (
-      <div className="w-full min-h-screen bg-slate-50 p-6 flex items-center justify-center">
+      <div className="w-full p-6 flex items-center justify-center">
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center max-w-md shadow-sm">
           <p className="font-bold text-slate-800 text-sm mb-2">Timesheet Not Found</p>
           <p className="text-xs text-slate-500 mb-6">The requested timesheet dossier does not exist.</p>
@@ -294,7 +308,7 @@ export default function TimesheetDetail() {
   const totHours = regHours + otHours;
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Messages */}
       {errorMessage && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2">
@@ -381,12 +395,21 @@ export default function TimesheetDetail() {
               </>
             )}
 
+            <button
+              type="button"
+              onClick={handlePrintSignOffPdf}
+              className="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Client Sign-Off PDF
+            </button>
+
             {status === "APPROVED" && (
               <Link
-                to="/manpower/payroll-ready"
+                to="/manpower/analytics"
                 className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors flex items-center gap-1.5"
               >
-                Go to Processing Hub
+                Billing & Margin Hub
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             )}

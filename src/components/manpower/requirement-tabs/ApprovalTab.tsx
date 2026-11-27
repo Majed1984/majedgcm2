@@ -16,8 +16,10 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
       const res = await apiFetch(`/api/manpower/requirements/${requirementId}/timesheets`);
       if (res.ok) {
         const data = await res.json();
-        // Filter those pending approval or submitted
-        const pending = (data.items || []).filter((ts: any) => ts.status === 'PENDING_APPROVAL' || ts.status === 'SUBMITTED');
+        // Filter all pending / reviewable timesheet statuses
+        const pending = (data.items || []).filter((ts: any) =>
+          ["PENDING_VERIFICATION", "PENDING_APPROVAL", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED", "DRAFT"].includes(ts.status)
+        );
         setPendingTimesheets(pending);
       }
     } catch (e) {
@@ -29,10 +31,22 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
 
   const handleApprove = async (id: string, status: 'APPROVED' | 'REJECTED' | 'DRAFT') => {
     try {
-      await apiFetch(`/api/manpower/group-timesheets/${id}/approve`, {
+      const endpoint =
+        status === "APPROVED"
+          ? `/api/manpower/group-timesheets/${id}/approve`
+          : `/api/manpower/group-timesheets/${id}`;
+      await apiFetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, comments: "Processed via Requirement Workspace" })
+        body: JSON.stringify({
+          status,
+          comments:
+            status === "APPROVED"
+              ? "Approved via Requirement Workspace"
+              : status === "REJECTED"
+                ? "Rejected via Requirement Workspace"
+                : "Sent back to Draft for correction"
+        })
       });
       fetchPending();
     } catch (err) {

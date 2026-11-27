@@ -399,6 +399,7 @@ export default function MatchWorkers() {
           </div>
           <div className="flex items-center gap-3">
             <ActionButton
+              type="button"
               icon={ArrowLeft}
               variant="outline"
               onClick={() => navigate(`/manpower/requirements/${req.id}`)}
@@ -406,6 +407,7 @@ export default function MatchWorkers() {
               Cancel
             </ActionButton>
             <ActionButton
+              type="submit"
               icon={UserPlus}
               variant="primary"
               loading={saving}

@@ -896,11 +896,11 @@ const router = express.Router();
       });
 
       const totalWorkers = await prisma.worker.count();
-      const activeWorkers = await prisma.worker.count({ where: { status: "ACTIVE" } });
-      const activeWorkerAssignmentsCount = await prisma.workerAssignment.count({ where: { status: "ACTIVE" } });
-      const pendingTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: "SUBMITTED" } });
+      const activeWorkers = await prisma.worker.count({ where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } } });
+      const activeWorkerAssignmentsCount = await prisma.workerAssignment.count({ where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } } });
+      const pendingTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: { in: ["PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED"] } } });
       const approvedTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: "APPROVED" } });
-      const payrollReadyTimesheetsCount = await prisma.payrollReadyRecord.count({ where: { status: "PENDING" } });
+      const payrollReadyTimesheetsCount = await prisma.payrollReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } });
       const pendingPayrollBatchesCount = await prisma.payrollBatch.count({ where: { status: "DRAFT" } });
       const pendingPayslipsCount = await prisma.payslip.count({ where: { status: { not: "PAID" } } });
       const latestPayrollBatch = await prisma.payrollBatch.findFirst({
@@ -921,22 +921,21 @@ const router = express.Router();
       );
 
       const startOfYear = new Date(new Date().getFullYear(), 0, 1);
-      const [advancesAgg, deductionsAgg] = await Promise.all([
-        (prisma as any).workerAdvance?.aggregate
-          ? (prisma as any).workerAdvance.aggregate({
-              where: { createdAt: { gte: startOfYear } },
-              _sum: { amount: true }
-            })
-          : Promise.resolve({ _sum: { amount: 0 } }),
-        (prisma as any).workerDeduction?.aggregate
-          ? (prisma as any).workerDeduction.aggregate({
-              where: { createdAt: { gte: startOfYear } },
-              _sum: { amount: true }
-            })
-          : Promise.resolve({ _sum: { amount: 0 } }),
+      const [loansAgg, penaltiesAgg] = await Promise.all([
+        prisma.workerLoan.aggregate({
+          where: { createdAt: { gte: startOfYear } },
+          _sum: { principalAmount: true }
+        }),
+        prisma.payrollAdjustment.aggregate({
+          where: {
+            createdAt: { gte: startOfYear },
+            adjustmentType: { in: ["PENALTY", "DEDUCTION"] }
+          },
+          _sum: { amount: true }
+        }),
       ]);
-      const advancesYtdRaw = roundHalala(advancesAgg._sum?.amount || 0);
-      const deductionsYtdRaw = roundHalala(deductionsAgg._sum?.amount || 0);
+      const advancesYtdRaw = roundHalala(loansAgg._sum?.principalAmount || 0);
+      const deductionsYtdRaw = roundHalala(penaltiesAgg._sum?.amount || 0);
 
       const totalAssets = await prisma.equipment.count();
       const availableAssets = await prisma.equipment.count({ where: { status: "AVAILABLE" } });
