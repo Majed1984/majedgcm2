@@ -1767,7 +1767,7 @@ router.get("/accounts", async (req, res) => {
       include: {
         lines: {
           where: {
-            journalEntry: { status: "POSTED" },
+            journalEntry: { status: { in: ["POSTED", "REVERSED"] } },
           },
         },
       },
@@ -2070,11 +2070,19 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
         err.httpStatus = 409;
         throw err;
       }
+      if (["REVERSAL", "FISCAL_CLOSE"].includes(String(original.referenceType || "").toUpperCase())) {
+        const err: any = new Error(`Journal Entry ${original.code} (${original.referenceType}) cannot be reversed directly.`);
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      const reversalDate = new Date();
+      await AccountingAutomationService.assertAccountingPeriodOpen(reversalDate, tx);
 
       const contraEntry = await tx.journalEntry.create({
         data: {
           code: revCode,
-          entryDate: new Date(),
+          entryDate: reversalDate,
           description: `Reversal of ${original.code}: ${reason}`,
           referenceType: "REVERSAL",
           referenceId: original.id,
@@ -2135,7 +2143,7 @@ function parseStatementDateRange(query: any): { startDate: Date | null; endDate:
   const startDate = query.startDate ? new Date(String(query.startDate)) : null;
   const endDate = query.endDate ? new Date(String(query.endDate)) : null;
   if (endDate && !Number.isNaN(endDate.getTime())) {
-    endDate.setHours(23, 59, 59, 999);
+    endDate.setUTCHours(23, 59, 59, 999);
   }
   return {
     startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : null,
@@ -2160,7 +2168,7 @@ router.get("/statements/trial-balance", async (req, res) => {
         lines: {
           where: {
             journalEntry: {
-              status: "POSTED",
+              status: { in: ["POSTED", "REVERSED"] },
               ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
             },
           },
@@ -2242,7 +2250,8 @@ router.get("/statements/profit-loss", async (req, res) => {
         lines: {
           where: {
             journalEntry: {
-              status: "POSTED",
+              status: { in: ["POSTED", "REVERSED"] },
+              referenceType: { not: "FISCAL_CLOSE" },
               ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
             },
           },
@@ -2318,7 +2327,7 @@ router.get("/statements/balance-sheet", async (req, res) => {
         lines: {
           where: {
             journalEntry: {
-              status: "POSTED",
+              status: { in: ["POSTED", "REVERSED"] },
               ...(endDate ? { entryDate: { lte: endDate } } : {}),
             },
           },
@@ -2405,7 +2414,7 @@ router.get("/statements/cash-flow", async (req, res) => {
           where: {
             accountId: { in: cashIds },
             journalEntry: {
-              status: "POSTED",
+              status: { in: ["POSTED", "REVERSED"] },
               ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
             },
           },
@@ -2487,19 +2496,36 @@ router.get("/statements/vat-return", async (req, res) => {
       prisma.vendorBill.findMany({
         where: {
           status: { in: ["APPROVED", "PAID"] },
-          ...(Object.keys(dateFilter).length > 0 ? { billDate: dateFilter } : {}),
+          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
         },
       }),
       prisma.account.findMany({
         include: {
-          lines: { where: { journalEntry: { status: "POSTED" } } },
+          lines: {
+            where: {
+              journalEntry: {
+                status: { in: ["POSTED", "REVERSED"] },
+                ...(Object.keys(dateFilter).length > 0 ? { entryDate: dateFilter } : {}),
+              },
+            },
+          },
         },
       }),
     ]);
 
-    const standardRatedSales = roundHalala(issuedInvoices.reduce((s, inv) => s + Number(inv.amount || 0), 0));
+    // Credit Notes (ZATCA Type 381) reduce taxable sales and Output VAT; Invoices (388) and Debit Notes (383) increase them.
+    const standardRatedSales = roundHalala(
+      issuedInvoices.reduce((s, inv) => {
+        const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
+        return s + sign * Number(inv.amount || 0);
+      }, 0)
+    );
     const outputVat = roundHalala(
-      issuedInvoices.reduce((s, inv) => s + Number(inv.vatAmount ?? roundHalala(Number(inv.amount || 0) * 0.15)), 0)
+      issuedInvoices.reduce((s, inv) => {
+        const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
+        const vat = Number(inv.vatAmount ?? roundHalala(Number(inv.amount || 0) * 0.15));
+        return s + sign * vat;
+      }, 0)
     );
 
     const standardRatedPurchases = roundHalala(approvedBills.reduce((s, b) => s + Number(b.subtotal || 0), 0));

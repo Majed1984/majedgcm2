@@ -1039,7 +1039,7 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
           lines: {
             where: {
               journalEntry: {
-                status: "POSTED",
+                status: { in: ["POSTED", "REVERSED"] },
                 entryDate: { gte: fy.startDate, lte: fy.endDate },
               },
             },
@@ -1080,9 +1080,11 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
       let closingJv: any = null;
 
       if (closingLines.length > 0) {
-        const reAcc = await tx.account.findUnique({ where: { code: "3010" } });
+        const reAcc =
+          (await tx.account.findUnique({ where: { code: "3020" } })) ||
+          (await tx.account.findUnique({ where: { code: "3010" } }));
         if (!reAcc) {
-          const err: any = new Error("GL_ACCOUNT_MISSING: Account 3010 (Retained Earnings) is required for fiscal year closing.");
+          const err: any = new Error("GL_ACCOUNT_MISSING: Account 3020 (Retained Earnings) is required for fiscal year closing.");
           err.httpStatus = 500;
           throw err;
         }
@@ -1212,7 +1214,7 @@ router.get("/budgets/variance", async (req, res) => {
             lines: {
               where: {
                 journalEntry: {
-                  status: "POSTED",
+                  status: { in: ["POSTED", "REVERSED"] },
                   referenceType: { not: "FISCAL_CLOSE" },
                   entryDate: { gte: fy.startDate, lte: fy.endDate },
                 },

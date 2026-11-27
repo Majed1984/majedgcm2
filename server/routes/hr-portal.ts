@@ -4,11 +4,14 @@ import {
   prisma,
   generateCode,
   hasPermission,
+  shouldMask,
   maskEntity,
   logAudit,
   roundHalala,
   withSerializableTransaction,
+  ROLES,
 } from "../utils";
+import { normalizeRole } from "../../src/lib/erp-engines";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import {
   calculateSaudiGosi,
@@ -56,23 +59,37 @@ router.get("/portal/me", async (req, res) => {
       },
     });
 
-    // If Admin/HR inspects the portal with ?workerId=..., allow viewing that employee dossier
+    // If Admin/HR with unmasked payroll clearance inspects the portal with ?workerId=..., allow viewing that employee dossier
     const requestedWorkerId = req.query.workerId ? String(req.query.workerId) : null;
-    if (requestedWorkerId && (hasPermission(user.role, "payroll", "view") || hasPermission(user.role, "manpower", "view"))) {
-      worker = await prisma.worker.findUnique({
-        where: { id: requestedWorkerId },
-        include: {
-          hrContracts: { orderBy: { startDate: "desc" } },
-          leaveRequests: { orderBy: { createdAt: "desc" }, take: 20 },
-          loans: { orderBy: { createdAt: "desc" }, take: 20 },
-          Payslip: {
-            include: { batch: { select: { code: true, name: true, status: true, createdAt: true } } },
-            orderBy: { createdAt: "desc" },
-            take: 24,
+    const canInspectAnyWorker =
+      hasPermission(user.role, "admin", "view") ||
+      (hasPermission(user.role, "payroll", "view") && !shouldMask(user.role, "payroll_salaries"));
+
+    let inspectingOtherWorker = false;
+    if (requestedWorkerId) {
+      const isOwnRequest = Boolean(worker && worker.id === requestedWorkerId);
+      if (!isOwnRequest) {
+        if (!canInspectAnyWorker) {
+          return res.status(403).json({
+            error: "Access denied: HR/Payroll salary clearance is required to inspect another employee's portal dossier.",
+          });
+        }
+        inspectingOtherWorker = true;
+        worker = await prisma.worker.findUnique({
+          where: { id: requestedWorkerId },
+          include: {
+            hrContracts: { orderBy: { startDate: "desc" } },
+            leaveRequests: { orderBy: { createdAt: "desc" }, take: 20 },
+            loans: { orderBy: { createdAt: "desc" }, take: 20 },
+            Payslip: {
+              include: { batch: { select: { code: true, name: true, status: true, createdAt: true } } },
+              orderBy: { createdAt: "desc" },
+              take: 24,
+            },
+            payrollAdjustments: { orderBy: { createdAt: "desc" }, take: 20 },
           },
-          payrollAdjustments: { orderBy: { createdAt: "desc" }, take: 20 },
-        },
-      });
+        });
+      }
     }
 
     if (!worker) {
@@ -109,13 +126,14 @@ router.get("/portal/me", async (req, res) => {
       ? Math.ceil((new Date(worker.iqama_expiry).getTime() - Date.now()) / (24 * 60 * 60 * 1000))
       : null;
 
-    res.json({
+    const dossierPayload = {
       linked: true,
       worker,
       iqamaDaysRemaining,
       gosi,
       eosb,
-    });
+    };
+    res.json(inspectingOtherWorker ? maskEntity(dossierPayload, user.role) : dossierPayload);
   } catch (e: any) {
     res.status(500).json({ error: "Failed to load Employee Portal dossier", message: e.message });
   }
@@ -133,6 +151,23 @@ router.post("/portal/provision-account", async (req, res) => {
     const { workerId, email, password, portalRole } = req.body;
     if (!workerId || !email) {
       return res.status(400).json({ error: "workerId and email are required." });
+    }
+
+    // Strict role validation & privilege-escalation guard
+    const rawPortalRole = String(portalRole || "Viewer").trim();
+    const canonicalPortalRole = normalizeRole(rawPortalRole);
+    const isExactCanonicalRole = (ROLES as readonly string[]).includes(rawPortalRole) || rawPortalRole === canonicalPortalRole;
+    if (!isExactCanonicalRole || !(ROLES as readonly string[]).includes(canonicalPortalRole)) {
+      return res.status(400).json({
+        error: `Invalid portalRole '${rawPortalRole}'. Allowed employee portal roles: Viewer, Supervisor.`,
+      });
+    }
+    const SAFE_EMPLOYEE_PORTAL_ROLES = new Set(["Viewer", "Supervisor"]);
+    const isAdminCaller = hasPermission(role, "admin", "edit");
+    if (!SAFE_EMPLOYEE_PORTAL_ROLES.has(canonicalPortalRole) && !isAdminCaller) {
+      return res.status(403).json({
+        error: `Privilege escalation blocked: HR/Payroll may only provision Viewer or Supervisor portal accounts (requested '${canonicalPortalRole}').`,
+      });
     }
 
     const emailCheck = validateCanonicalEmail(String(email));
@@ -165,7 +200,7 @@ router.post("/portal/provision-account", async (req, res) => {
         data: {
           email: emailCheck.normalizedEmail,
           name: worker.full_name,
-          role: String(portalRole || "Viewer"),
+          role: canonicalPortalRole,
           passwordHash,
           isActive: true,
         },
@@ -272,6 +307,21 @@ router.post("/leaves", async (req, res) => {
 
     const worker = await prisma.worker.findUnique({ where: { id: resolvedWorkerId } });
     if (!worker) return res.status(404).json({ error: "Worker not found." });
+
+    // Prevent IDOR: non-HR/Admin callers may only submit leave requests for their own linked worker profile
+    const isSelfWorker = Boolean(
+      (worker.userId && worker.userId === user?.id) ||
+        (worker.email && user?.email && worker.email.toLowerCase() === String(user.email).toLowerCase())
+    );
+    const canSubmitForOthers =
+      hasPermission(role, "payroll", "edit") ||
+      hasPermission(role, "manpower", "edit") ||
+      hasPermission(role, "admin", "edit");
+    if (!isSelfWorker && !canSubmitForOthers) {
+      return res.status(403).json({
+        error: "Access denied: you may only submit leave requests for your own employee profile.",
+      });
+    }
 
     const monthlyTotal = roundHalala(
       Number(worker.base_salary || 0) +
@@ -490,8 +540,8 @@ router.post("/adjustments", async (req, res) => {
     const { workerId, adjustmentType, amount, reason } = req.body;
     const type = String(adjustmentType || "PENALTY").toUpperCase();
     const amt = roundHalala(Number(amount || 0));
-    if (!workerId || !["PENALTY", "DEDUCTION", "BONUS", "LEAVE_ENCASHMENT"].includes(type) || amt <= 0 || !String(reason || "").trim()) {
-      return res.status(400).json({ error: "workerId, valid adjustmentType (PENALTY/DEDUCTION/BONUS/LEAVE_ENCASHMENT), positive amount, and reason are required." });
+    if (!workerId || !["PENALTY", "DEDUCTION", "BONUS", "LEAVE_ENCASHMENT", "LEAVE_SALARY"].includes(type) || amt <= 0 || !String(reason || "").trim()) {
+      return res.status(400).json({ error: "workerId, valid adjustmentType (PENALTY/DEDUCTION/BONUS/LEAVE_ENCASHMENT/LEAVE_SALARY), positive amount, and reason are required." });
     }
 
     const code = await generateCode("PayrollAdj", "hr");

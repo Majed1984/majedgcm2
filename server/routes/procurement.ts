@@ -534,7 +534,7 @@ const router = express.Router();
       }
 
       const priorApprovedBills = await prisma.vendorBill.findMany({
-        where: { poId: po.id, status: "APPROVED" },
+        where: { poId: po.id, status: { in: ["APPROVED", "PAID"] } },
         include: { billItems: true }
       });
       const historicalBilledItems: { poItemId: string; quantityBilled: number }[] = [];

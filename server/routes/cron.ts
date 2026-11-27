@@ -245,9 +245,24 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
         const vatAmount = inv.vatAmount !== null && inv.vatAmount !== undefined ? roundHalala(inv.vatAmount) : roundHalala(baseAmount * vatRate);
         const grossAmount = inv.grossAmount !== null && inv.grossAmount !== undefined ? roundHalala(inv.grossAmount) : roundHalala(baseAmount + vatAmount);
 
-        const result = await zatcaProvider.submitInvoiceForClearance({
+        const isB2cSimplified = String(inv.invoiceSubtype || "0100000") === "0200000";
+        const prevInv = await prisma.financeInvoice.findFirst({
+          where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: inv.id } },
+          orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+          select: { zatcaInvoiceHash: true },
+        });
+        const rawTypeCode = String(inv.invoiceTypeCode || "388");
+        const safeTypeCode: "388" | "381" | "383" = rawTypeCode === "381" ? "381" : rawTypeCode === "383" ? "383" : "388";
+        const safeSubtype: "0100000" | "0200000" = isB2cSimplified ? "0200000" : "0100000";
+        const commonPayload = {
           id: inv.id,
           code: inv.code,
+          uuid: inv.zatcaUuid || undefined,
+          icv: inv.icv || undefined,
+          previousInvoiceHash: inv.zatcaPreviousInvoiceHash || prevInv?.zatcaInvoiceHash || undefined,
+          invoiceTypeCode: safeTypeCode,
+          invoiceSubtype: safeSubtype,
+          adjustmentReason: inv.adjustmentReason || undefined,
           clientId: inv.clientId,
           amount: baseAmount,
           vatAmount,
@@ -264,7 +279,21 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
           clientBuildingNumber: inv.client?.buildingNumber || "",
           clientCity: inv.client?.city || "",
           clientPostalZone: inv.client?.postalZone || "",
-        });
+          lines: inv.lines.map((l) => ({
+            id: String(l.lineNumber),
+            name: l.name,
+            quantity: l.quantity,
+            unitCode: l.unitCode,
+            unitPrice: l.unitPrice,
+            taxCategoryCode: l.taxCategoryCode,
+            vatRate: l.vatRate,
+            exemptionReasonCode: l.taxExemptionReasonCode || undefined,
+            exemptionReasonText: l.taxExemptionReason || undefined,
+          })),
+        };
+        const result = isB2cSimplified
+          ? await zatcaProvider.submitInvoiceForReporting({ ...commonPayload, strictValidation: false })
+          : await zatcaProvider.submitInvoiceForClearance(commonPayload);
 
         if (result.status === "CLEARED" || result.status === "REPORTED") {
           await prisma.financeInvoice.update({

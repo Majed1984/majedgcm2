@@ -262,13 +262,12 @@ export default function ProposalDetail() {
           <button
             onClick={async () => {
               try {
-                const tokenRes = await axios.post("/api/auth/download-token", {
-                  scope: `/api/proposals/${proposal.id}/pdf`
-                });
+                const resourcePath = `/api/proposals/${proposal.id}/pdf`;
+                const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                 const scopedToken = tokenRes.data.downloadToken;
-                window.open(`/api/proposals/${proposal.id}/pdf?token=${encodeURIComponent(scopedToken)}`, "_blank");
-              } catch (e) {
-                window.open(`/api/proposals/${proposal.id}/pdf`, "_blank");
+                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+              } catch (e: any) {
+                setFormError(e?.response?.data?.error || "Failed to generate secure proposal PDF link.");
               }
             }}
             className="px-3 py-2 bg-indigo-50 border border-indigo-200 text-brand-purple hover:bg-indigo-100 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs cursor-pointer"

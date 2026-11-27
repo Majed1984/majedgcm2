@@ -504,6 +504,12 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
     if (!hasPermission(role, "admin", "edit") && role !== "Finance Manager" && role !== "MD / Executive Director") {
       return res.status(403).json({ error: "Access denied" });
     }
+    if (!zatcaProvider.isSimulationMode()) {
+      return res.status(403).json({
+        error: "Simulated ZATCA clearance is disabled when ZATCA_ENV=production. Use live invoice issuance instead.",
+        code: "SIMULATION_FORBIDDEN_IN_PRODUCTION",
+      });
+    }
 
     let inv = await prisma.financeInvoice.findFirst({
       where: {
@@ -621,6 +627,12 @@ router.post("/simulate-pipeline", async (req, res) => {
   const role = (req as any).user?.role as string;
   if (!hasPermission(role, "admin", "edit")) {
     return res.status(403).json({ error: "Access denied. Administrative or Executive permissions required." });
+  }
+  if (process.env.NODE_ENV === "production" && !isEphemeralPreviewMode(process.env)) {
+    return res.status(403).json({
+      error: "Pipeline simulation is strictly forbidden in production.",
+      code: "SIMULATION_FORBIDDEN_IN_PRODUCTION",
+    });
   }
 
   const runId = Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -965,15 +977,26 @@ router.post("/simulate-pipeline", async (req, res) => {
  * Prunes all records created by the simulation run matching :runId in safe referential order
  */
 router.delete("/simulate-pipeline/:runId", async (req, res) => {
-  const role = (req as any).user?.role as string;
+  const actor = (req as any).user;
+  const role = actor?.role as string;
   if (!hasPermission(role, "admin", "edit")) {
     return res.status(403).json({ error: "Access denied. Administrative permissions required." });
   }
-
-  const { runId } = req.params;
-  if (!runId || runId.length < 3) {
-    return res.status(400).json({ error: "Invalid runId provided." });
+  if (process.env.NODE_ENV === "production" && !isEphemeralPreviewMode(process.env)) {
+    return res.status(403).json({
+      error: "Simulation pruning is strictly forbidden in production.",
+      code: "SIMULATION_FORBIDDEN_IN_PRODUCTION",
+    });
   }
+
+  const rawRunId = String(req.params.runId || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{6}$/.test(rawRunId)) {
+    return res.status(400).json({
+      error: "Invalid runId provided. Expected an exact 6-character simulation run ID.",
+      code: "INVALID_SIMULATION_RUN_ID",
+    });
+  }
+  const runId = `-SIM-${rawRunId}`;
 
   try {
     // 1. Delete payments associated with the simulation invoices
@@ -1095,28 +1118,19 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       where: { code: { contains: runId } }
     });
 
-    // 12. Delete audit logs referencing this simulation run
-    await prisma.auditLog.deleteMany({
-      where: {
-        OR: [
-          { details: { contains: runId } },
-          { code: { contains: runId } }
-        ]
-      }
-    });
-
+    // SOCPA Compliance: AuditLog records are immutable and are never deleted.
     await logAudit(
       "SIMULATION_PIPELINE_PRUNED",
       "FullLifecycle",
-      runId,
-      `Successfully pruned all generated records for simulation Run ID ${runId}`,
-      role
+      rawRunId,
+      `Successfully pruned all generated records for simulation Run ID ${rawRunId} (${runId})`,
+      actor || role
     );
 
     res.json({
       success: true,
-      prunedRunId: runId,
-      message: `Simulation records for Run ID ${runId} have been pruned.`
+      prunedRunId: rawRunId,
+      message: `Simulation records for Run ID ${rawRunId} have been pruned.`
     });
   } catch (err: any) {
     console.error("Simulation pruning error:", err);

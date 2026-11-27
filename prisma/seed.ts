@@ -1646,7 +1646,7 @@ async function main() {
     { code: "1300", name: "Materials & Spare Parts Inventory", nameAr: "مخزون المواد وقطع الغيار", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 920000 },
     { code: "1500", name: "Heavy Fleet, Machinery & Plant Equipment", nameAr: "أسطول المعدات والآليات الثقيلة", type: "ASSET", category: "NON_CURRENT", currency: "SAR", balance: 6500000 },
     { code: "2010", name: "Accounts Payable (Trade Vendors)", nameAr: "الموردون والذمم الدائنة التجارية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 1120000 },
-    { code: "2020", name: "Accrued Salaries & End of Service Benefits", nameAr: "مستحقات الرواتب ومكافأة نهاية الخدمة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 640000 },
+    { code: "2020", name: "GRN Accrual & Unbilled Payables", nameAr: "مستحقات استلام المواد وفواتير الموردين غير المصدرة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 640000 },
     { code: "2050", name: "VAT Output Tax Payable (ZATCA)", nameAr: "ضريبة القيمة المضافة المستحقة لهيئة الزكاة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 371739 },
     { code: "2060", name: "Accrued Salaries Payable (WPS)", nameAr: "رواتب وأجور مستحقة الدفع", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 0 },
     { code: "2070", name: "GOSI Social Insurance Contributions Payable", nameAr: "مستحقات المؤسسة العامة للتأمينات الاجتماعية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 42500 },

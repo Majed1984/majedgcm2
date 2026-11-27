@@ -262,6 +262,18 @@ export default function InvoiceDetail() {
     }
   };
 
+  const handleDownloadUblXml = async () => {
+    if (!invoice?.id) return;
+    try {
+      const resourcePath = `/api/finance/invoices/${invoice.id}/ubl-xml`;
+      const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+      const scopedToken = tokenRes.data.downloadToken;
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+    } catch (err: any) {
+      setError(err?.response?.data?.error || "Failed to generate secure UBL XML download link.");
+    }
+  };
+
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentAmount || Number(paymentAmount) <= 0) {
@@ -379,16 +391,14 @@ export default function InvoiceDetail() {
           </ActionButton>
 
           {/* Download UBL 2.1 XML */}
-          <a
-            href={`/api/finance/invoices/${invoice.id}/ubl-xml`}
-            download={`ZATCA_${invoice.code}.xml`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs"
+          <button
+            type="button"
+            onClick={handleDownloadUblXml}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs cursor-pointer"
             title="Download compliant UBL 2.1 Tax Invoice XML (388)"
           >
             <Download size={14} className="text-emerald-600" /> Download UBL XML
-          </a>
+          </button>
 
           {/* Inspect UBL 2.1 XML Modal Trigger */}
           <button
@@ -787,15 +797,13 @@ export default function InvoiceDetail() {
                 {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
                 {copied ? "Copied!" : "Copy XML"}
               </button>
-              <a
-                href={`/api/finance/invoices/${invoice.id}/ubl-xml`}
-                download={`ZATCA_${invoice.code}.xml`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={handleDownloadUblXml}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors shadow-2xs cursor-pointer"
               >
                 <Download size={14} /> Download File
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowXmlModal(false)}
@@ -1027,15 +1035,13 @@ export default function InvoiceDetail() {
               >
                 <Eye size={13} className="text-brand-purple" /> Inspect XML
               </button>
-              <a
-                href={`/api/finance/invoices/${invoice.id}/ubl-xml`}
-                download={`ZATCA_${invoice.code}.xml`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors shadow-2xs"
+              <button
+                type="button"
+                onClick={handleDownloadUblXml}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors shadow-2xs cursor-pointer"
               >
                 <Download size={13} /> Download
-              </a>
+              </button>
             </div>
           </div>
 

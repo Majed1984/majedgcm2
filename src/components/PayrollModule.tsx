@@ -1326,13 +1326,12 @@ function BatchDetails({
                       <button
                         onClick={async () => {
                           try {
-                            const tokenRes = await axios.post("/api/auth/download-token", {
-                              scope: `/api/payroll/payslips/${ps.id}/pdf`
-                            });
+                            const resourcePath = `/api/payroll/payslips/${ps.id}/pdf`;
+                            const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                             const scopedToken = tokenRes.data.downloadToken;
-                            window.open(`/api/payroll/payslips/${ps.id}/pdf?token=${encodeURIComponent(scopedToken)}`, "_blank");
-                          } catch (e) {
-                            window.open(`/api/payroll/payslips/${ps.id}/pdf`, "_blank");
+                            window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+                          } catch (e: any) {
+                            setErrorMsg(e?.response?.data?.error || "Failed to generate secure payslip download link.");
                           }
                         }}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-200 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all shadow-xs cursor-pointer"

@@ -13,7 +13,7 @@ import {
   escapeHtml,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
-import { zatcaProvider } from "../lib/zatcaProvider";
+import { zatcaProvider, ZATCA_GENESIS_PIH } from "../lib/zatcaProvider";
 
 const router = express.Router();
 
@@ -854,13 +854,21 @@ router.post("/sales/:id/refund", async (req, res) => {
       return { sale: updatedSale, creditNote, refundJv, originalInvCode: sale.invoice?.code };
     });
 
-    // Report ZATCA Simplified Credit Note (381 / 0200000)
+    // Report ZATCA Simplified Credit Note (381 / 0200000) preserving PIH hash chain
     try {
+      const prevInv = await prisma.financeInvoice.findFirst({
+        where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: txOut.creditNote.id } },
+        orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+        select: { zatcaInvoiceHash: true },
+      });
+      const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
+
       const zRes = await zatcaProvider.submitInvoiceForReporting({
         id: txOut.creditNote.id,
         code: txOut.creditNote.code,
         uuid: txOut.creditNote.zatcaUuid || crypto.randomUUID(),
         icv: txOut.creditNote.icv || 1,
+        previousInvoiceHash: prevHash,
         invoiceTypeCode: "381",
         invoiceSubtype: "0200000",
         billingReferenceId: txOut.originalInvCode || undefined,
@@ -890,6 +898,7 @@ router.post("/sales/:id/refund", async (req, res) => {
         where: { id: txOut.creditNote.id },
         data: {
           zatcaInvoiceHash: zRes.invoiceHash,
+          zatcaPreviousInvoiceHash: zRes.previousInvoiceHash || prevHash,
           zatcaQrCode: zRes.qrCode,
           zatcaSignedXml: zRes.clearedInvoiceXml || null,
           zatcaClearanceStatus: zRes.status === "REPORTED" || zRes.status === "CLEARED" ? "REPORTED" : "REJECTED",
@@ -897,7 +906,7 @@ router.post("/sales/:id/refund", async (req, res) => {
         },
       });
     } catch {
-      // Non-blocking fallback
+      // Non-blocking fallback — stays PENDING for /b2c-queue/sync retry
     }
 
     res.json(maskEntity({ sale: txOut.sale, creditNote: txOut.creditNote, refundJournalEntry: txOut.refundJv }, role));
@@ -1035,12 +1044,20 @@ router.post("/b2c-queue/sync", async (req, res) => {
     for (const sale of queuedSales) {
       if (!sale.invoice) continue;
       try {
+        const prevInv = await prisma.financeInvoice.findFirst({
+          where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: sale.invoice.id } },
+          orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+          select: { zatcaInvoiceHash: true },
+        });
+        const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
+
         const resZ = await zatcaProvider.submitInvoiceForReporting({
           id: sale.invoice.id,
           code: sale.invoice.code,
           uuid: sale.invoice.zatcaUuid || crypto.randomUUID(),
           icv: sale.invoice.icv || 1,
-          invoiceTypeCode: "388",
+          previousInvoiceHash: prevHash,
+          invoiceTypeCode: (sale.invoice.invoiceTypeCode === "381" ? "381" : sale.invoice.invoiceTypeCode === "383" ? "383" : "388"),
           invoiceSubtype: "0200000",
           clientId: sale.invoice.clientId,
           amount: sale.invoice.amount,
@@ -1068,6 +1085,7 @@ router.post("/b2c-queue/sync", async (req, res) => {
           where: { id: sale.invoice.id },
           data: {
             zatcaInvoiceHash: resZ.invoiceHash,
+            zatcaPreviousInvoiceHash: resZ.previousInvoiceHash || prevHash,
             zatcaQrCode: resZ.qrCode,
             zatcaSignedXml: resZ.clearedInvoiceXml || null,
             zatcaClearanceStatus: ok ? "REPORTED" : "REJECTED",

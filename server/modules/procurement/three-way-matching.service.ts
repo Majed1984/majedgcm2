@@ -479,9 +479,9 @@ export class ThreeWayMatchingService {
         }
       }
 
-      // Fetch historical approved bills on this PO
+      // Fetch historical approved AND paid bills on this PO (never drop PAID bills from cumulative 3-way match history!)
       const priorApprovedBills = await tx.vendorBill.findMany({
-        where: { poId: po.id, status: "APPROVED" },
+        where: { poId: po.id, status: { in: ["APPROVED", "PAID"] } },
         include: { billItems: true },
       });
       const historicalBilledItems: { poItemId: string; quantityBilled: number }[] = [];
@@ -561,13 +561,35 @@ export class ThreeWayMatchingService {
           throw simErr;
         }
 
+        const postingDate = new Date();
+        await AccountingAutomationService.assertAccountingPeriodOpen(postingDate, tx);
+
+        const grnAccrualAcc = await tx.account.findUnique({ where: { code: "2020" } });
         const expenseAcc = await tx.account.findUnique({ where: { code: "5010" } });
         const vatInputAcc = await tx.account.findUnique({ where: { code: "1050" } });
         const apAcc = await tx.account.findUnique({ where: { code: "2010" } });
 
-        if (!expenseAcc || !apAcc || !expenseAcc.isActive || !apAcc.isActive) {
+        // Check if this PO has a posted GRN accrual journal crediting 2020; if so, clear 2020 instead of double-expensing to 5010!
+        const poGrns = await tx.grn.findMany({ where: { poId: po.id }, select: { id: true } });
+        const grnIds = poGrns.map((g: any) => g.id);
+        const existingGrnAccrualJv =
+          grnIds.length > 0 && grnAccrualAcc && grnAccrualAcc.isActive
+            ? await tx.journalEntry.findFirst({
+                where: {
+                  referenceType: "GRN",
+                  referenceId: { in: grnIds },
+                  status: "POSTED",
+                  lines: { some: { accountId: grnAccrualAcc.id, credit: { gt: 0 } } },
+                },
+                select: { id: true },
+              })
+            : null;
+
+        const debitTargetAcc = existingGrnAccrualJv && grnAccrualAcc ? grnAccrualAcc : expenseAcc;
+
+        if (!debitTargetAcc || !apAcc || !debitTargetAcc.isActive || !apAcc.isActive) {
           const glErr: any = new Error(
-            "GL_ACCOUNT_MISSING: Required SOCPA General Ledger accounts (5010 Project Cost/Expense, 2010 Trade Accounts Payable) are missing or inactive. Vendor bill approval rolled back."
+            "GL_ACCOUNT_MISSING: Required SOCPA General Ledger accounts (2020 GRN Accrual / 5010 Project Cost, 2010 Trade Accounts Payable) are missing or inactive. Vendor bill approval rolled back."
           );
           glErr.statusCode = 500;
           glErr.code = "GL_ACCOUNT_MISSING";
@@ -575,15 +597,17 @@ export class ThreeWayMatchingService {
         }
 
         const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
-        const debitExpenseAmt = useVatInput ? subtotal : totalAmount;
+        const debitBaseAmt = useVatInput ? subtotal : totalAmount;
         const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
 
         const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
           {
-            accountId: expenseAcc.id,
-            debit: debitExpenseAmt,
+            accountId: debitTargetAcc.id,
+            debit: debitBaseAmt,
             credit: 0,
-            description: `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
+            description: existingGrnAccrualJv
+              ? `Clear GRN Accrual / Unbilled Payables (2020) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`
+              : `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
           },
         ];
 
@@ -606,7 +630,7 @@ export class ThreeWayMatchingService {
         journalEntry = await tx.journalEntry.create({
           data: {
             code: jvCode,
-            entryDate: new Date(),
+            entryDate: postingDate,
             description: `3-Way Matched Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
             referenceType: "VENDOR_BILL",
             referenceId: createdBill.id,
@@ -620,9 +644,13 @@ export class ThreeWayMatchingService {
           include: { lines: true },
         });
 
+        // Respect normal balance sign: 2020 is LIABILITY (debit decreases balance); 5010 is EXPENSE (debit increases balance)
+        const isDebitNormalTarget = debitTargetAcc.type === "ASSET" || debitTargetAcc.type === "EXPENSE";
         await tx.account.update({
-          where: { id: expenseAcc.id },
-          data: { balance: { increment: debitExpenseAmt } },
+          where: { id: debitTargetAcc.id },
+          data: {
+            balance: isDebitNormalTarget ? { increment: debitBaseAmt } : { decrement: debitBaseAmt },
+          },
         });
         if (useVatInput && vatInputAcc) {
           await tx.account.update({

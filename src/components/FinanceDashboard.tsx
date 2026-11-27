@@ -951,13 +951,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             <button
                               onClick={async () => {
                                 try {
-                                  const tokenRes = await axios.post("/api/auth/download-token", {
-                                    scope: `/api/finance/invoices/${inv.id}/pdf`
-                                  });
+                                  const resourcePath = `/api/finance/invoices/${inv.id}/pdf`;
+                                  const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                                   const scopedToken = tokenRes.data.downloadToken;
-                                  window.open(`/api/finance/invoices/${inv.id}/pdf?token=${encodeURIComponent(scopedToken)}`, "_blank");
-                                } catch (e) {
-                                  window.open(`/api/finance/invoices/${inv.id}/pdf`, "_blank");
+                                  window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+                                } catch (e: any) {
+                                  setError(e?.response?.data?.error || "Failed to generate secure invoice PDF link.");
                                 }
                               }}
                               className="p-1.5 text-slate-500 hover:text-brand-purple hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"

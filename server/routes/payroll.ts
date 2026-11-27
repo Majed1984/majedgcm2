@@ -1190,7 +1190,16 @@ const router = express.Router();
           });
         }
 
-        // Release compiled timesheet sources on REJECTED so timesheets are not permanently deadlocked
+        // Release compiled timesheet sources, worker loan deductions & payroll adjustments on REJECTED
+        if ((requestedStatus === "REJECTED" || requestedStatus === "DRAFT") && (batch as any).accrualJournalEntryId) {
+          const err: any = new Error(
+            `Cannot revert or reject Payroll Batch ${batch.code}: Stage 1 Payroll Accrual GL has already been posted. Reverse the accrual journal entry first.`
+          );
+          err.httpStatus = 409;
+          err.code = "PAYROLL_ACCRUAL_ALREADY_POSTED";
+          throw err;
+        }
+
         if (requestedStatus === "REJECTED" && batch.status !== "REJECTED") {
           const sources = await tx.payrollBatchSource.findMany({
             where: { payrollBatchId: batch.id },
@@ -1206,9 +1215,46 @@ const router = express.Router();
               data: { status: "APPROVED" },
             });
             await tx.payrollReadyRecord.updateMany({
-              where: { group_timesheet_id: { in: tsIds }, status: "PROCESSED" },
-              data: { status: "PENDING", processing_status: "PENDING" },
+              where: {
+                OR: [
+                  { payroll_batch_id: batch.id },
+                  { group_timesheet_id: { in: tsIds }, status: "PROCESSED" },
+                ],
+              },
+              data: { status: "PENDING", processing_status: "PENDING", payroll_batch_id: null },
             });
+          }
+
+          // Restore pending payroll adjustments previously consumed by this rejected batch
+          await tx.payrollAdjustment.updateMany({
+            where: { payrollBatchId: batch.id },
+            data: { status: "PENDING", payrollBatchId: null },
+          });
+
+          // Roll back worker loan installment recoveries applied when compiling this rejected batch
+          for (const ps of batch.payslips || []) {
+            let toRestore = roundHalala(Number((ps as any).loanDeduction || 0));
+            if (toRestore <= 0) continue;
+            const workerLoans = await tx.workerLoan.findMany({
+              where: { workerId: ps.workerId, recoveredAmount: { gt: 0 } },
+              orderBy: { updatedAt: "desc" },
+            });
+            for (const ln of workerLoans) {
+              if (toRestore <= 0) break;
+              const restoreHere = roundHalala(Math.min(toRestore, Number(ln.recoveredAmount || 0)));
+              if (restoreHere <= 0) continue;
+              const nextRecovered = roundHalala(Math.max(0, Number(ln.recoveredAmount || 0) - restoreHere));
+              const nextRemaining = roundHalala(Math.min(Number(ln.principalAmount || 0), Number(ln.remainingBalance || 0) + restoreHere));
+              await tx.workerLoan.update({
+                where: { id: ln.id },
+                data: {
+                  recoveredAmount: nextRecovered,
+                  remainingBalance: nextRemaining,
+                  status: nextRemaining > 0 ? "ACTIVE" : "RECOVERED",
+                },
+              });
+              toRestore = roundHalala(toRestore - restoreHere);
+            }
           }
         }
 

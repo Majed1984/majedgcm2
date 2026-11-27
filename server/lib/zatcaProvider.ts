@@ -539,7 +539,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     });
 
     const xmlBase64 = Buffer.from(signedUblXml, "utf-8").toString("base64");
-    const invoiceHash = crypto.createHash("sha256").update(signedUblXml, "utf-8").digest("base64");
+    // ZATCA Phase 2 canonical invoice hash is the SHA-256 of the unsigned UBL XML (matching QR Tag 6 & ECDSA signature)
+    const invoiceHash = unsignedHashBuffer.toString("base64");
 
     if (isSimulation) {
       return {
@@ -723,6 +724,10 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       vatAmount: vatAmountStr,
       totalWithVat,
       invoiceSubtype: "0200000",
+      invoiceTypeCode: invoice.invoiceTypeCode || "388",
+      icv: invoice.icv,
+      billingReferenceId: invoice.billingReferenceId,
+      adjustmentReason: invoice.adjustmentReason,
       previousInvoiceHash: previousHash,
       lines: effectiveLines,
     });
@@ -759,6 +764,10 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
       vatAmount: vatAmountStr,
       totalWithVat,
       invoiceSubtype: "0200000",
+      invoiceTypeCode: invoice.invoiceTypeCode || "388",
+      icv: invoice.icv,
+      billingReferenceId: invoice.billingReferenceId,
+      adjustmentReason: invoice.adjustmentReason,
       previousInvoiceHash: previousHash,
       qrCodeBase64: qrCode,
       signatureValue: cryptoStamp.signatureBase64,
@@ -767,7 +776,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     });
 
     const xmlBase64 = Buffer.from(signedUblXml, "utf-8").toString("base64");
-    const invoiceHash = crypto.createHash("sha256").update(signedUblXml, "utf-8").digest("base64");
+    // ZATCA Phase 2 canonical invoice hash is the SHA-256 of the unsigned UBL XML (matching QR Tag 6 & ECDSA signature)
+    const invoiceHash = unsignedHashBuffer.toString("base64");
 
     if (isSimulation) {
       return {

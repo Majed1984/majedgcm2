@@ -114,6 +114,13 @@ export class AccountingAutomationService {
         category: "CURRENT_ASSETS",
       },
       {
+        code: "1500",
+        name: "Heavy Fleet, Machinery & Plant Equipment",
+        nameAr: "أسطول المعدات والآليات الثقيلة",
+        type: "ASSET",
+        category: "NON_CURRENT",
+      },
+      {
         code: "2010",
         name: "Accounts Payable / GRNI Clearing",
         nameAr: "الموردون والذمم الدائنة / حساب وسيط استلام البضائع",
@@ -171,8 +178,15 @@ export class AccountingAutomationService {
       },
       {
         code: "3010",
-        name: "Retained Earnings & Capital",
-        nameAr: "الأرباح المبقاة ورأس المال",
+        name: "Share Capital",
+        nameAr: "رأس المال المدفوع",
+        type: "EQUITY",
+        category: "EQUITY",
+      },
+      {
+        code: "3020",
+        name: "Retained Earnings",
+        nameAr: "الأرباح المبقاة والاحتياطيات",
         type: "EQUITY",
         category: "EQUITY",
       },
@@ -196,6 +210,13 @@ export class AccountingAutomationService {
         nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
         type: "EXPENSE",
         category: "COGS",
+      },
+      {
+        code: "6010",
+        name: "General & Administrative Expenses (OPEX)",
+        nameAr: "المصروفات العمومية والإدارية (OPEX)",
+        type: "EXPENSE",
+        category: "OPEX",
       },
       {
         code: "6050",

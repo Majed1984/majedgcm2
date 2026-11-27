@@ -591,7 +591,7 @@ export default function TreasuryGovernanceModule() {
                             })}
                             className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold hover:bg-rose-700 cursor-pointer"
                           >
-                            Run Year-End Closing (Retained Earnings 3010)
+                            Run Year-End Closing (Retained Earnings 3020)
                           </button>
                         )}
                       </div>

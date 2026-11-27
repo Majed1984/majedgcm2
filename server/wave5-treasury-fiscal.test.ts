@@ -338,7 +338,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(expRow.actual).toBe(20000);
     expect(expRow.status).toBe("OVER_BUDGET");
 
-    // E. Run SOCPA Year-End Fiscal Closing -> transfers Net Income 30,000 into 3010 Retained Earnings & locks all 12 periods
+    // E. Run SOCPA Year-End Fiscal Closing -> transfers Net Income 30,000 into 3020 Retained Earnings & locks all 12 periods
     const closeRes = await fetch(`${baseUrl}/treasury/fiscal-years/${fy.id}/close`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
@@ -349,7 +349,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(closed.summary.totalRevenue).toBe(50000);
     expect(closed.summary.totalExpense).toBe(20000);
     expect(closed.summary.netIncome).toBe(30000);
-    expect(closed.closingJournalEntry.lines.some((l: any) => l.account.code === "3010" && l.credit === 30000)).toBe(true);
+    expect(closed.closingJournalEntry.lines.some((l: any) => l.account.code === "3020" && l.credit === 30000)).toBe(true);
     expect(closed.fiscalYear.periods.every((p: any) => p.isLocked === true)).toBe(true);
 
     // Subsequent posting into any month of closed FY must be blocked with 423

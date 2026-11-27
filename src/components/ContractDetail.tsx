@@ -282,13 +282,12 @@ export default function ContractDetail() {
           <button
             onClick={async () => {
               try {
-                const tokenRes = await axios.post("/api/auth/download-token", {
-                  scope: `/api/contracts/${contract.id}/pdf`
-                });
+                const resourcePath = `/api/contracts/${contract.id}/pdf`;
+                const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                 const scopedToken = tokenRes.data.downloadToken;
-                window.open(`/api/contracts/${contract.id}/pdf?token=${encodeURIComponent(scopedToken)}`, "_blank");
-              } catch (e) {
-                window.open(`/api/contracts/${contract.id}/pdf`, "_blank");
+                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+              } catch (e: any) {
+                setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
               }
             }}
             className="p-2 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors shadow-xs cursor-pointer"

@@ -21,6 +21,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { formatSafe } from "../lib/dateUtils";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
 import {
   PageBreadcrumb,
   SummaryCardGrid,
@@ -41,8 +42,11 @@ const formatSAR = (val: unknown) => {
 };
 
 export default function HrPortalModule() {
-  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
-  const isHrOrAdmin = ["Admin", "CEO", "HR", "Payroll", "Finance", "Operations", "ProjectManager"].includes(currentRole);
+  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const isHrOrAdmin =
+    hasPermission(currentRole, "admin", "view") ||
+    (hasPermission(currentRole, "payroll", "view") && !shouldMask(currentRole, "payroll_salaries")) ||
+    hasPermission(currentRole, "manpower", "edit");
 
   const [activeTab, setActiveTab] = useState<TabId>("PORTAL");
   const [loading, setLoading] = useState(true);
@@ -166,13 +170,12 @@ export default function HrPortalModule() {
 
   const handleDownloadPayslipPdf = async (payslipId: string) => {
     try {
-      const tokenRes = await axios.post("/api/auth/download-token", {
-        scope: `/api/payroll/payslips/${payslipId}/pdf`,
-      });
+      const resourcePath = `/api/payroll/payslips/${payslipId}/pdf`;
+      const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
       const scopedToken = tokenRes.data.downloadToken;
-      window.open(`/api/payroll/payslips/${payslipId}/pdf?token=${encodeURIComponent(scopedToken)}`, "_blank");
-    } catch {
-      window.open(`/api/payroll/payslips/${payslipId}/pdf`, "_blank");
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to generate secure payslip download link.");
     }
   };
 
@@ -1074,7 +1077,7 @@ export default function HrPortalModule() {
                       className="px-3 py-2 text-xs border border-brand-border rounded-lg bg-white"
                     >
                       <option value="Viewer">Employee Self-Service (Viewer)</option>
-                      <option value="SiteSupervisor">Site Supervisor</option>
+                      <option value="Supervisor">Site Supervisor</option>
                     </select>
                   </div>
                   <ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">
