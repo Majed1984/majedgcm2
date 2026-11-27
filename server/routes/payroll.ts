@@ -9,19 +9,23 @@ import { prisma, generateCode, hasPermission, validateApprover, shouldMask, mask
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 
 const router = express.Router();
 
   router.get(["/payslips/:id/pdf", "/items/:id/pdf"], async (req, res) => {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
-      return res.status(403).json({ error: "Access denied. Requires salary/payroll clearance to export payslip PDF." });
-    }
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    const hasPayrollClearance = hasPermission(role, "payroll", "view") && !shouldMask(role, "payroll_salaries");
     try {
       const payslip = await prisma.payslip.findUnique({
         where: { id: req.params.id },
         include: { worker: true, batch: true }
       });
+      const isSelfOwner = Boolean(actor?.id && payslip?.worker?.userId && payslip.worker.userId === actor.id);
+      if (!hasPayrollClearance && !isSelfOwner) {
+        return res.status(403).json({ error: "Access denied. Requires salary/payroll clearance or payslip ownership to export payslip PDF." });
+      }
       if (!payslip) return res.status(404).json({ error: "Payslip not found" });
 
       const html = generatePayslipHtml({ payslip });
@@ -659,21 +663,40 @@ const router = express.Router();
           throw err;
         }
 
-        // 4. Compute payslip figures using existing wage/allowance conventions with halala rounding.
+        // 4. Compute statutory Saudi GOSI, EOSB, Employee vs Freelancer allowances, active loans & pending adjustments.
         let totalAmount = 0;
+        let totalGosiEmployee = 0;
+        let totalGosiEmployer = 0;
+        let totalEosbAccrual = 0;
+
         const payslipDataList: Array<{
           workerId: string;
+          employmentType: string;
           regularHours: number;
           overtimeHours: number;
           basicSalary: number;
           overtimeSalary: number;
           allowances: number;
+          leaveSalary: number;
+          gosiBase: number;
+          gosiEmployee: number;
+          gosiEmployer: number;
+          eosbAccrual: number;
+          loanDeduction: number;
+          penaltyDeduction: number;
+          deductions: number;
           netSalary: number;
           workerName: string;
+          loanUpdates: Array<{ loanId: string; installment: number; nextRemaining: number; nextRecovered: number }>;
+          adjustmentIds: string[];
         }> = [];
 
         for (const [workerId, data] of workerEntries) {
           const workerName = data.member?.full_name || "Unknown Worker";
+          const employmentType = String(data.member?.employmentType || "EMPLOYEE").trim().toUpperCase();
+          const allowanceEligible = data.member?.allowanceEligible !== false;
+          const isFreelancer = employmentType === "FREELANCER" || employmentType === "CONTRACTOR";
+
           const rate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
           const rawOtRate = Number(data.member?.overtime_rate?.toString() || "0") || 0;
           const overtimeRate = rawOtRate > 0 ? rawOtRate : rate * 1.5;
@@ -682,23 +705,116 @@ const router = express.Router();
           const otHours = roundHalala(data.overtimeHours);
           const basic = roundHalala(regHours * rate);
           const ot = roundHalala(otHours * overtimeRate);
-          const allowances = roundHalala(
-            (Number(data.member?.housing_allowance?.toString() || "0") || 0) +
-              (Number(data.member?.transportation_allowance?.toString() || "0") || 0) +
-              (Number(data.member?.other_allowances?.toString() || "0") || 0)
-          );
-          const net = roundHalala(basic + ot + allowances);
+
+          const rawHousing = Number(data.member?.housing_allowance?.toString() || "0") || 0;
+          const rawTransport = Number(data.member?.transportation_allowance?.toString() || "0") || 0;
+          const rawOther = Number(data.member?.other_allowances?.toString() || "0") || 0;
+          const baseAllowances =
+            isFreelancer && !allowanceEligible
+              ? 0
+              : roundHalala(rawHousing + rawTransport + rawOther);
+          const gosiHousing = isFreelancer && !allowanceEligible ? 0 : rawHousing;
+
+          // Saudi GOSI (9.75% Saudi employee / 11.75% Saudi employer, 2% Expat employer hazard, 0% Freelancer)
+          const gosi = calculateSaudiGosi({
+            employmentType,
+            isSaudiNational: data.member?.isSaudiNational,
+            nationality: data.member?.nationality,
+            basicSalary: basic,
+            housingAllowance: gosiHousing,
+          });
+
+          // Monthly EOSB provision (Saudi Labor Law Art. 84/85)
+          const eosb = calculateSaudiEosb({
+            employmentType,
+            hireDate: data.member?.hireDate || data.member?.createdAt,
+            monthlyWageBase: roundHalala(basic + baseAllowances),
+          });
+
+          // Pending payroll adjustments (penalties, deductions, bonuses, leave salary/encashment)
+          const pendingAdjustments = await tx.payrollAdjustment.findMany({
+            where: { workerId, status: "PENDING" },
+            orderBy: { createdAt: "asc" },
+          });
+
+          let leaveSalary = 0;
+          let bonusAdditions = 0;
+          let penaltyDeduction = 0;
+          const appliedAdjustmentIds: string[] = [];
+
+          for (const adj of pendingAdjustments) {
+            const adjAmt = roundHalala(Math.max(0, Number(adj.amount || 0)));
+            if (adjAmt <= 0) continue;
+            const adjType = String(adj.adjustmentType || "").toUpperCase();
+            if (adjType === "PENALTY" || adjType === "DEDUCTION") {
+              penaltyDeduction = roundHalala(penaltyDeduction + adjAmt);
+            } else if (adjType === "LEAVE_SALARY" || adjType === "LEAVE_ENCASHMENT") {
+              leaveSalary = roundHalala(leaveSalary + adjAmt);
+            } else {
+              bonusAdditions = roundHalala(bonusAdditions + adjAmt);
+            }
+            appliedAdjustmentIds.push(adj.id);
+          }
+
+          const allowances = roundHalala(baseAllowances + bonusAdditions);
+          const grossEarnings = roundHalala(basic + ot + allowances + leaveSalary);
+
+          // Automatic active WorkerLoan installment recovery (bounded so net never goes negative)
+          const activeLoans = await tx.workerLoan.findMany({
+            where: { workerId, status: "ACTIVE", remainingBalance: { gt: 0 } },
+            orderBy: { createdAt: "asc" },
+          });
+
+          let loanDeduction = 0;
+          const loanUpdates: Array<{ loanId: string; installment: number; nextRemaining: number; nextRecovered: number }> = [];
+          const availableAfterStatutory = Math.max(0, roundHalala(grossEarnings - gosi.gosiEmployee - penaltyDeduction));
+
+          for (const loan of activeLoans) {
+            const headroom = roundHalala(Math.max(0, availableAfterStatutory - loanDeduction));
+            if (headroom <= 0) break;
+            const plannedInstallment = Math.min(
+              roundHalala(Number(loan.monthlyInstallment || 0)),
+              roundHalala(Number(loan.remainingBalance || 0))
+            );
+            const actualRecovery = roundHalala(Math.min(plannedInstallment, headroom));
+            if (actualRecovery <= 0) continue;
+            loanDeduction = roundHalala(loanDeduction + actualRecovery);
+            loanUpdates.push({
+              loanId: loan.id,
+              installment: actualRecovery,
+              nextRecovered: roundHalala(Number(loan.recoveredAmount || 0) + actualRecovery),
+              nextRemaining: roundHalala(Math.max(0, Number(loan.remainingBalance || 0) - actualRecovery)),
+            });
+          }
+
+          const totalDeductions = roundHalala(gosi.gosiEmployee + loanDeduction + penaltyDeduction);
+          const net = roundHalala(Math.max(0, grossEarnings - totalDeductions));
 
           totalAmount = roundHalala(totalAmount + net);
+          totalGosiEmployee = roundHalala(totalGosiEmployee + gosi.gosiEmployee);
+          totalGosiEmployer = roundHalala(totalGosiEmployer + gosi.gosiEmployer);
+          totalEosbAccrual = roundHalala(totalEosbAccrual + eosb.monthlyAccrualProvision);
+
           payslipDataList.push({
             workerId,
+            employmentType,
             regularHours: regHours,
             overtimeHours: otHours,
             basicSalary: basic,
             overtimeSalary: ot,
             allowances,
+            leaveSalary,
+            gosiBase: gosi.gosiBase,
+            gosiEmployee: gosi.gosiEmployee,
+            gosiEmployer: gosi.gosiEmployer,
+            eosbAccrual: eosb.monthlyAccrualProvision,
+            loanDeduction,
+            penaltyDeduction,
+            deductions: totalDeductions,
             netSalary: net,
             workerName,
+            loanUpdates,
+            adjustmentIds: appliedAdjustmentIds,
           });
         }
 
@@ -738,6 +854,9 @@ const router = express.Router();
             name: batchName,
             status: "DRAFT",
             totalAmount,
+            totalGosiEmployee,
+            totalGosiEmployer,
+            totalEosbAccrual,
             createdBy: actorLabel,
           },
         });
@@ -776,17 +895,48 @@ const router = express.Router();
               code: generated.code,
               batchId: batch.id,
               workerId: ps.workerId,
+              employmentType: ps.employmentType,
               regularHours: ps.regularHours,
               overtimeHours: ps.overtimeHours,
               basicSalary: ps.basicSalary,
               overtimeSalary: ps.overtimeSalary,
               allowances: ps.allowances,
-              deductions: 0,
+              leaveSalary: ps.leaveSalary,
+              gosiBase: ps.gosiBase,
+              gosiEmployee: ps.gosiEmployee,
+              gosiEmployer: ps.gosiEmployer,
+              eosbAccrual: ps.eosbAccrual,
+              loanDeduction: ps.loanDeduction,
+              penaltyDeduction: ps.penaltyDeduction,
+              deductions: ps.deductions,
               netSalary: ps.netSalary,
               status: "PENDING",
             },
           });
           createdPayslips.push(createdSlip);
+
+          // Update recovered loan balances atomically inside tx
+          for (const lu of ps.loanUpdates) {
+            await tx.workerLoan.update({
+              where: { id: lu.loanId },
+              data: {
+                recoveredAmount: lu.nextRecovered,
+                remainingBalance: lu.nextRemaining,
+                status: lu.nextRemaining <= 0 ? "RECOVERED" : "ACTIVE",
+              },
+            });
+          }
+
+          // Mark pending payroll adjustments as APPLIED to this batch
+          if (ps.adjustmentIds.length > 0) {
+            await tx.payrollAdjustment.updateMany({
+              where: { id: { in: ps.adjustmentIds } },
+              data: {
+                status: "APPLIED",
+                payrollBatchId: batch.id,
+              },
+            });
+          }
         }
 
         // 9. Update corresponding PayrollReadyRecords with PROCESSED state and batch provenance.
@@ -1072,10 +1222,17 @@ const router = express.Router();
               code: batch.code,
               name: requestedName || batch.name,
               totalAmount: batch.totalAmount,
+              accrualJournalEntryId: (batch as any).accrualJournalEntryId || null,
             },
             performedBy: actor || role,
             txClient: tx,
           });
+          if (journalEntry?.id) {
+            await tx.payrollBatch.update({
+              where: { id: batch.id },
+              data: { paymentJournalEntryId: journalEntry.id },
+            });
+          }
         }
 
         const updatedBatch =
@@ -1145,6 +1302,85 @@ const router = express.Router();
         error: "Failed to update payroll batch.",
         ...(e?.code ? { code: e.code } : {}),
       });
+    }
+  });
+
+  // --- Stage 1 Payroll Accrual GL Posting (Dr 5010 / Cr 2060 Accrued Salaries, Cr 2070 GOSI, Cr 2080 EOSB, Cr 1250 Loans) ---
+  router.post("/batches/:id/accrue", async (req, res) => {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!hasPermission(role, "payroll", "approve")) {
+      return res.status(403).json({
+        error: "Access denied: payroll approval permission is required to post payroll accrual GL.",
+      });
+    }
+
+    const batchId = req.params.id;
+    try {
+      const result = await withSerializableTransaction(async (tx) => {
+        const batch = await tx.payrollBatch.findUnique({
+          where: { id: batchId },
+          include: { payslips: true },
+        });
+        if (!batch) {
+          const err: any = new Error("Payroll batch not found.");
+          err.httpStatus = 404;
+          err.code = "PAYROLL_BATCH_NOT_FOUND";
+          throw err;
+        }
+        if (batch.status !== "APPROVED") {
+          const err: any = new Error(
+            `Payroll accrual requires an APPROVED payroll batch (current status: ${batch.status}).`
+          );
+          err.httpStatus = 400;
+          err.code = "INVALID_STATUS_FOR_ACCRUAL";
+          throw err;
+        }
+        if (batch.accrualJournalEntryId) {
+          const err: any = new Error(`Payroll batch ${batch.code} already has a posted accrual journal.`);
+          err.httpStatus = 409;
+          err.code = "PAYROLL_ACCRUAL_ALREADY_POSTED";
+          throw err;
+        }
+
+        const journalEntry = await AccountingAutomationService.postPayrollAccrual({
+          batch: {
+            id: batch.id,
+            code: batch.code,
+            name: batch.name,
+            totalAmount: batch.totalAmount,
+            totalGosiEmployee: batch.totalGosiEmployee,
+            totalGosiEmployer: batch.totalGosiEmployer,
+            totalEosbAccrual: batch.totalEosbAccrual,
+          },
+          payslips: batch.payslips,
+          performedBy: actor || role,
+          txClient: tx,
+        });
+
+        const updatedBatch = await tx.payrollBatch.update({
+          where: { id: batch.id },
+          data: { accrualJournalEntryId: journalEntry.id },
+        });
+
+        return { batch: updatedBatch, journalEntry };
+      });
+
+      return res.status(201).json({
+        ...result.batch,
+        accrualJournalEntryId: result.journalEntry.id,
+        accrualJournalEntryCode: result.journalEntry.code,
+        journalEntry: result.journalEntry,
+      });
+    } catch (e: any) {
+      if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
+        return res.status(e.httpStatus).json({
+          error: e.message,
+          ...(e.code ? { code: e.code } : {}),
+        });
+      }
+      console.error("[Payroll] Accrual GL posting failed:", e);
+      return res.status(500).json({ error: e.message || "Failed to post payroll accrual GL." });
     }
   });
 
@@ -1238,7 +1474,7 @@ const router = express.Router();
         // Housing allowance is already included inside payslip.allowances during compilation; never double-count!
         const housingNum = roundHalala(Math.min(Number(worker?.housing_allowance || 0), totalAllowancesNum));
         const nonHousingAllowances = roundHalala(Math.max(0, totalAllowancesNum - housingNum));
-        const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances);
+        const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances + Number(ps.leaveSalary || 0));
         const deductionsNum = roundHalala(Number(ps.deductions || 0));
         const rowNet = roundHalala(basicNum + housingNum + otherEarningsNum - deductionsNum);
         reconciledTotal = roundHalala(reconciledTotal + rowNet);

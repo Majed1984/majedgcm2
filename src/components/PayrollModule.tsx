@@ -987,6 +987,19 @@ function BatchDetails({
     }
   };
 
+  const handleAccrueBatch = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await axios.post(`/api/payroll/batches/${id}/accrue`);
+      const jvCode = res.data?.accrualJournalEntryCode || res.data?.journalEntry?.code;
+      setSuccessMsg(`Stage 1 Payroll Accrual posted to GL${jvCode ? ` (${jvCode})` : ""} — Dr 5010 / Cr 2060 Salaries Payable, 2070 GOSI, 2080 EOSB, 1250 Loans.`);
+      fetchBatch();
+    } catch (err: any) {
+      setErrorMsg(err.response?.data?.error || "Failed to post payroll accrual GL.");
+    }
+  };
+
   const handleDisburseBatch = async (method: string) => {
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -1143,6 +1156,20 @@ function BatchDetails({
 
           {batch.status === "APPROVED" && (
             <>
+              {!batch.accrualJournalEntryId ? (
+                <ActionButton
+                  variant="outline"
+                  icon={FileCheck}
+                  onClick={handleAccrueBatch}
+                  className="border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                >
+                  Post Accrual GL (Stage 1)
+                </ActionButton>
+              ) : (
+                <div className="px-3 py-2 bg-indigo-50 text-indigo-700 font-bold text-xs rounded-lg flex items-center gap-1.5 border border-indigo-200">
+                  <ShieldCheck size={14} /> Accrual GL Posted
+                </div>
+              )}
               <ActionButton
                 variant="primary"
                 onClick={() => handleDisburseBatch("WPS")}
@@ -1277,7 +1304,18 @@ function BatchDetails({
                     </td>
 
                     <td className="p-3.5 font-mono tabular-nums text-red-600">
-                      {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(ps.deductions || 0))}
+                      {isCostMasked ? "SAR [RESTRICTED]" : (
+                        <div>
+                          <div>{formatSAR(Number(ps.deductions || 0))}</div>
+                          {(Number(ps.gosiEmployee || 0) > 0 || Number(ps.loanDeduction || 0) > 0 || Number(ps.penaltyDeduction || 0) > 0) && (
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              {Number(ps.gosiEmployee || 0) > 0 ? `GOSI ${Number(ps.gosiEmployee).toFixed(0)} ` : ""}
+                              {Number(ps.loanDeduction || 0) > 0 ? `Loan ${Number(ps.loanDeduction).toFixed(0)} ` : ""}
+                              {Number(ps.penaltyDeduction || 0) > 0 ? `Pen ${Number(ps.penaltyDeduction).toFixed(0)}` : ""}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="p-3.5 font-mono font-extrabold tabular-nums text-emerald-700">

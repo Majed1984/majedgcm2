@@ -8,7 +8,7 @@ import {
   History, DollarSign, Clock, Bot, Send, Loader2, ArrowRight,
   Truck, ShoppingBag, ShieldCheck, Search, Bell, Settings, Package, FileCode, FolderOpen,
   AlertTriangle, CheckCircle2, XCircle, AlertCircle, TrendingUp, BarChart3, Check, FileSpreadsheet, Menu, X,
-  Building2, UserCog, Banknote, Receipt, Globe, LogOut, ChevronRight, CreditCard
+  Building2, UserCog, Banknote, Receipt, Globe, LogOut, ChevronRight, CreditCard, UserCheck
 } from "lucide-react";
 import clsx from "clsx";
 import axios from "axios";
@@ -56,6 +56,7 @@ const FleetModule = React.lazy(() => import("./components/FleetModule"));
 const ProcurementModule = React.lazy(() => import("./components/ProcurementModule"));
 
 const PayrollModule = React.lazy(() => import("./components/PayrollModule"));
+const HrPortalModule = React.lazy(() => import("./components/HrPortalModule"));
 const MaterialsModule = React.lazy(() => import("./components/MaterialsModule"));
 const SalesOrdersModule = React.lazy(() => import("./components/SalesOrdersModule"));
 const InventoryHubModule = React.lazy(() => import("./components/InventoryHubModule"));
@@ -167,6 +168,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
       label: t("nav.finance", "Finance & Compliance"),
       items: [
         { name: t("nav.payroll", "Payroll & Comp"), path: "/payroll", icon: Banknote, module: "payroll" },
+        { name: t("nav.hr_portal", "HR & Employee Portal"), path: "/hr-portal", icon: UserCheck, module: "dashboard" },
         { name: t("nav.finance_invoices", "Finance & Invoices"), path: "/finance", icon: DollarSign, module: "finance" },
         { name: "Billing Requests", path: "/invoice-requests", icon: Receipt, module: "finance" },
         { name: t("nav.zatca", "ZATCA EGS Compliance"), path: "/admin/zatca", icon: ShieldCheck, module: "admin" },
@@ -788,6 +790,8 @@ export default function App() {
             <Route path="manpower/*" element={<ProtectedRoute module="manpower" role={role}><ManpowerModule /></ProtectedRoute>} />
             <Route path="payroll" element={<ProtectedRoute module="payroll" role={role}><PayrollModule /></ProtectedRoute>} />
             <Route path="payroll/*" element={<ProtectedRoute module="payroll" role={role}><PayrollModule /></ProtectedRoute>} />
+            <Route path="hr-portal" element={<HrPortalModule />} />
+            <Route path="hr-portal/*" element={<HrPortalModule />} />
             <Route path="fleet" element={<ProtectedRoute module="fleet" role={role}><FleetModule /></ProtectedRoute>} />
             <Route path="fleet/*" element={<ProtectedRoute module="fleet" role={role}><FleetModule /></ProtectedRoute>} />
             <Route path="procurement" element={<ProtectedRoute module="procurement" role={role}><ProcurementModule /></ProtectedRoute>} />

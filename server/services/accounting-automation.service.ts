@@ -24,7 +24,28 @@ export interface PayrollDisbursementPostingParams {
     code: string;
     name: string;
     totalAmount: number;
+    accrualJournalEntryId?: string | null;
   };
+  performedBy?: AuditUserActor;
+  txClient: any;
+}
+
+export interface PayrollAccrualPostingParams {
+  batch: {
+    id: string;
+    code: string;
+    name: string;
+    totalAmount: number;
+    totalGosiEmployee?: number;
+    totalGosiEmployer?: number;
+    totalEosbAccrual?: number;
+  };
+  payslips: Array<{
+    loanDeduction?: number | null;
+    gosiEmployee?: number | null;
+    gosiEmployer?: number | null;
+    eosbAccrual?: number | null;
+  }>;
   performedBy?: AuditUserActor;
   txClient: any;
 }
@@ -58,6 +79,13 @@ export class AccountingAutomationService {
         category: "CURRENT_ASSETS",
       },
       {
+        code: "1250",
+        name: "Employee Loans & Salary Advances Receivable",
+        nameAr: "سلف وقروض الموظفين",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
         code: "1300",
         name: "Inventory & Materials In-Transit",
         nameAr: "المخزون والمواد في الطريق",
@@ -84,6 +112,27 @@ export class AccountingAutomationService {
         nameAr: "ضريبة القيمة المضافة المستحقة لهيئة الزكاة",
         type: "LIABILITY",
         category: "CURRENT_LIABILITIES",
+      },
+      {
+        code: "2060",
+        name: "Accrued Salaries Payable (WPS)",
+        nameAr: "رواتب وأجور مستحقة الدفع",
+        type: "LIABILITY",
+        category: "CURRENT_LIABILITIES",
+      },
+      {
+        code: "2070",
+        name: "GOSI Social Insurance Contributions Payable",
+        nameAr: "مستحقات المؤسسة العامة للتأمينات الاجتماعية",
+        type: "LIABILITY",
+        category: "CURRENT_LIABILITIES",
+      },
+      {
+        code: "2080",
+        name: "End of Service Benefits (EOSB) Provision",
+        nameAr: "مخصص مكافأة نهاية الخدمة",
+        type: "LIABILITY",
+        category: "NON_CURRENT_LIABILITIES",
       },
       {
         code: "3010",
@@ -552,33 +601,48 @@ export class AccountingAutomationService {
       throw err;
     }
 
-    // Resolve required active debit (Labor/Salaries Expense) and credit (Cash/Bank) accounts
-    let debitAccount = await db.account.findUnique({ where: { code: "5010" } });
-    if (debitAccount) {
-      if (!debitAccount.isActive) {
+    // Resolve required active debit account:
+    // - If Stage 1 Payroll Accrual was already posted (`batch.accrualJournalEntryId`), settle liability `2060` (Accrued Salaries Payable).
+    // - Otherwise preserve direct expense debit `5010`/`5020` for single-step disbursement compatibility.
+    let debitAccount: any = null;
+    if (batch.accrualJournalEntryId) {
+      debitAccount = await db.account.findUnique({ where: { code: "2060" } });
+      if (!debitAccount || !debitAccount.isActive) {
         const err: any = new Error(
-          "GL_ACCOUNT_INACTIVE: SOCPA account 5010 (Direct Operating & Labor Costs) is inactive. Payroll disbursement rolled back."
+          "GL_ACCOUNT_MISSING: SOCPA account 2060 (Accrued Salaries Payable) is missing or inactive. Payroll disbursement rolled back."
         );
         err.httpStatus = 500;
         err.code = "GL_ACCOUNT_MISSING";
         throw err;
       }
     } else {
-      debitAccount = await db.account.findUnique({ where: { code: "5020" } });
+      debitAccount = await db.account.findUnique({ where: { code: "5010" } });
       if (debitAccount) {
         if (!debitAccount.isActive) {
           const err: any = new Error(
-            "GL_ACCOUNT_INACTIVE: SOCPA account 5020 (Salaries & Wages Expense) is inactive. Payroll disbursement rolled back."
+            "GL_ACCOUNT_INACTIVE: SOCPA account 5010 (Direct Operating & Labor Costs) is inactive. Payroll disbursement rolled back."
           );
           err.httpStatus = 500;
           err.code = "GL_ACCOUNT_MISSING";
           throw err;
         }
       } else {
-        debitAccount = await db.account.findFirst({
-          where: { type: "EXPENSE", isActive: true },
-          orderBy: { code: "asc" },
-        });
+        debitAccount = await db.account.findUnique({ where: { code: "5020" } });
+        if (debitAccount) {
+          if (!debitAccount.isActive) {
+            const err: any = new Error(
+              "GL_ACCOUNT_INACTIVE: SOCPA account 5020 (Salaries & Wages Expense) is inactive. Payroll disbursement rolled back."
+            );
+            err.httpStatus = 500;
+            err.code = "GL_ACCOUNT_MISSING";
+            throw err;
+          }
+        } else {
+          debitAccount = await db.account.findFirst({
+            where: { type: "EXPENSE", isActive: true },
+            orderBy: { code: "asc" },
+          });
+        }
       }
     }
 
@@ -675,6 +739,183 @@ export class AccountingAutomationService {
       "JournalEntry",
       journalEntry.id,
       `Posted automated GL journal ${journalEntry.code} for Payroll Batch ${batch.code}: SAR ${postAmount.toFixed(2)} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
+      performedBy,
+      db
+    );
+
+    return journalEntry;
+  }
+
+  /**
+   * Stage 1 Payroll Accrual GL Posting (SOCPA / IFRS):
+   * - Dr 5010 (Direct Labor / Payroll & Statutory Expense) = Net Payable + GOSI (Employee + Employer) + EOSB Provision + Loan Recovery
+   * - Cr 2060 (Accrued Salaries Payable - WPS) = Net Payable
+   * - Cr 2070 (GOSI Social Insurance Contributions Payable) = GOSI Employee + GOSI Employer
+   * - Cr 2080 (EOSB Provision Liability) = Monthly EOSB Accrual
+   * - Cr 1250 (Employee Loans & Salary Advances Receivable) = Loan Recovery
+   */
+  public static async postPayrollAccrual(params: PayrollAccrualPostingParams) {
+    const { batch, payslips, performedBy = "Finance", txClient } = params;
+    const db = txClient;
+    if (!db) {
+      throw new Error("postPayrollAccrual must be executed inside an active database transaction.");
+    }
+
+    const existingAccrual = await db.journalEntry.findUnique({
+      where: {
+        referenceType_referenceId: {
+          referenceType: "PAYROLL_ACCRUAL",
+          referenceId: batch.id,
+        },
+      },
+      include: { lines: { include: { account: true } } },
+    });
+    if (existingAccrual) {
+      const err: any = new Error(
+        `Payroll batch ${batch.code} already has a posted accrual journal (${existingAccrual.code}).`
+      );
+      err.httpStatus = 409;
+      err.code = "PAYROLL_ACCRUAL_ALREADY_POSTED";
+      throw err;
+    }
+
+    await this.ensureChartOfAccounts(db);
+
+    const netPayable = roundHalala(Number(batch.totalAmount || 0));
+    const totalGosiEmployee = roundHalala(
+      batch.totalGosiEmployee !== undefined
+        ? Number(batch.totalGosiEmployee || 0)
+        : payslips.reduce((sum, p) => sum + Number(p.gosiEmployee || 0), 0)
+    );
+    const totalGosiEmployer = roundHalala(
+      batch.totalGosiEmployer !== undefined
+        ? Number(batch.totalGosiEmployer || 0)
+        : payslips.reduce((sum, p) => sum + Number(p.gosiEmployer || 0), 0)
+    );
+    const totalGosi = roundHalala(totalGosiEmployee + totalGosiEmployer);
+    const totalEosb = roundHalala(
+      batch.totalEosbAccrual !== undefined
+        ? Number(batch.totalEosbAccrual || 0)
+        : payslips.reduce((sum, p) => sum + Number(p.eosbAccrual || 0), 0)
+    );
+    const totalLoanRecovery = roundHalala(
+      payslips.reduce((sum, p) => sum + Number(p.loanDeduction || 0), 0)
+    );
+
+    const totalExpenseDebit = roundHalala(netPayable + totalGosi + totalEosb + totalLoanRecovery);
+    if (totalExpenseDebit <= 0) {
+      const err: any = new Error(`Cannot post payroll accrual for ${batch.code}: total amount is 0.`);
+      err.httpStatus = 400;
+      err.code = "ZERO_ACCRUAL_AMOUNT";
+      throw err;
+    }
+
+    const [expenseAcc, accruedSalAcc, gosiPayableAcc, eosbProvisionAcc, loanRecvAcc] = await Promise.all([
+      db.account.findUnique({ where: { code: "5010" } }),
+      db.account.findUnique({ where: { code: "2060" } }),
+      db.account.findUnique({ where: { code: "2070" } }),
+      db.account.findUnique({ where: { code: "2080" } }),
+      db.account.findUnique({ where: { code: "1250" } }),
+    ]);
+
+    if (!expenseAcc || !accruedSalAcc || !gosiPayableAcc || !eosbProvisionAcc || !loanRecvAcc) {
+      const err: any = new Error(
+        "GL_ACCOUNT_MISSING: Required SOCPA payroll accrual accounts (5010, 2060, 2070, 2080, 1250) are missing."
+      );
+      err.httpStatus = 500;
+      err.code = "GL_ACCOUNT_MISSING";
+      throw err;
+    }
+
+    const linesToCreate: Array<{ account: any; debit: number; credit: number; description: string }> = [
+      {
+        account: expenseAcc,
+        debit: totalExpenseDebit,
+        credit: 0,
+        description: `Payroll Expense, GOSI & EOSB Accrual for Batch ${batch.code}`,
+      },
+    ];
+
+    if (netPayable > 0) {
+      linesToCreate.push({
+        account: accruedSalAcc,
+        debit: 0,
+        credit: netPayable,
+        description: `Accrued Net Salaries Payable (WPS) for Batch ${batch.code}`,
+      });
+    }
+    if (totalGosi > 0) {
+      linesToCreate.push({
+        account: gosiPayableAcc,
+        debit: 0,
+        credit: totalGosi,
+        description: `GOSI Payable (Emp: SAR ${totalGosiEmployee.toFixed(2)}, Empr: SAR ${totalGosiEmployer.toFixed(2)}) for Batch ${batch.code}`,
+      });
+    }
+    if (totalEosb > 0) {
+      linesToCreate.push({
+        account: eosbProvisionAcc,
+        debit: 0,
+        credit: totalEosb,
+        description: `Monthly Saudi Labor Law EOSB Provision for Batch ${batch.code}`,
+      });
+    }
+    if (totalLoanRecovery > 0) {
+      linesToCreate.push({
+        account: loanRecvAcc,
+        debit: 0,
+        credit: totalLoanRecovery,
+        description: `Employee Loan Installment Recovery for Batch ${batch.code}`,
+      });
+    }
+
+    const totalDebit = roundHalala(linesToCreate.reduce((s, l) => s + l.debit, 0));
+    const totalCredit = roundHalala(linesToCreate.reduce((s, l) => s + l.credit, 0));
+    if (Math.abs(totalDebit - totalCredit) >= 0.001) {
+      throw new Error(`Unbalanced Payroll Accrual JV: Debit ${totalDebit} !== Credit ${totalCredit}`);
+    }
+
+    const jvCode = await this.generateJvCode("JV-PAC", db);
+    const journalEntry = await db.journalEntry.create({
+      data: {
+        code: jvCode,
+        entryDate: new Date(),
+        description: `Stage 1 Payroll Accrual (Salaries, GOSI, EOSB & Loan Recovery) for Batch ${batch.code}`,
+        referenceType: "PAYROLL_ACCRUAL",
+        referenceId: batch.id,
+        status: "POSTED",
+        totalDebit,
+        totalCredit,
+        lines: {
+          create: linesToCreate.map((l) => ({
+            accountId: l.account.id,
+            debit: l.debit,
+            credit: l.credit,
+            description: l.description,
+          })),
+        },
+      },
+      include: { lines: { include: { account: true } } },
+    });
+
+    for (const line of linesToCreate) {
+      const isDebitNormal = line.account.type === "ASSET" || line.account.type === "EXPENSE";
+      const delta = roundHalala(isDebitNormal ? line.debit - line.credit : line.credit - line.debit);
+      if (delta !== 0) {
+        await db.account.update({
+          where: { id: line.account.id },
+          data: {
+            balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) },
+          },
+        });
+      }
+    }
+
+    await logAudit(
+      "CREATE",
+      "JournalEntry",
+      journalEntry.id,
+      `Posted Stage 1 Payroll Accrual JV ${journalEntry.code} for Batch ${batch.code}: Total Expense SAR ${totalExpenseDebit.toFixed(2)} (Net Payable SAR ${netPayable.toFixed(2)}, GOSI SAR ${totalGosi.toFixed(2)}, EOSB SAR ${totalEosb.toFixed(2)}, Loan Recovery SAR ${totalLoanRecovery.toFixed(2)})`,
       performedBy,
       db
     );

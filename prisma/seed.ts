@@ -98,6 +98,10 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.employeeContract.deleteMany(),
+    prisma.payrollAdjustment.deleteMany(),
+    prisma.workerLoan.deleteMany(),
+    prisma.leaveRequest.deleteMany(),
     prisma.posPayment.deleteMany(),
     prisma.posSaleItem.deleteMany(),
     prisma.posSale.deleteMany(),
@@ -1621,11 +1625,15 @@ async function main() {
   const accountsData = [
     { code: "1010", name: "Cash and Bank Balances", nameAr: "النقد وما في حكمه لدى البنوك", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 1450000 },
     { code: "1200", name: "Accounts Receivable (Trade Debtors)", nameAr: "العملاء والذمم المدينة التجارية", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 2850000 },
+    { code: "1250", name: "Employee Loans & Salary Advances Receivable", nameAr: "سلف وقروض الموظفين", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 15000 },
     { code: "1300", name: "Materials & Spare Parts Inventory", nameAr: "مخزون المواد وقطع الغيار", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 920000 },
     { code: "1500", name: "Heavy Fleet, Machinery & Plant Equipment", nameAr: "أسطول المعدات والآليات الثقيلة", type: "ASSET", category: "NON_CURRENT", currency: "SAR", balance: 6500000 },
     { code: "2010", name: "Accounts Payable (Trade Vendors)", nameAr: "الموردون والذمم الدائنة التجارية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 1120000 },
     { code: "2020", name: "Accrued Salaries & End of Service Benefits", nameAr: "مستحقات الرواتب ومكافأة نهاية الخدمة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 640000 },
     { code: "2050", name: "VAT Output Tax Payable (ZATCA)", nameAr: "ضريبة القيمة المضافة المستحقة لهيئة الزكاة", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 371739 },
+    { code: "2060", name: "Accrued Salaries Payable (WPS)", nameAr: "رواتب وأجور مستحقة الدفع", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 0 },
+    { code: "2070", name: "GOSI Social Insurance Contributions Payable", nameAr: "مستحقات المؤسسة العامة للتأمينات الاجتماعية", type: "LIABILITY", category: "CURRENT_LIABILITIES", currency: "SAR", balance: 42500 },
+    { code: "2080", name: "End of Service Benefits (EOSB) Provision", nameAr: "مخصص مكافأة نهاية الخدمة", type: "LIABILITY", category: "NON_CURRENT_LIABILITIES", currency: "SAR", balance: 185000 },
     { code: "3010", name: "Share Capital", nameAr: "رأس المال المدفوع", type: "EQUITY", category: "EQUITY", currency: "SAR", balance: 5000000 },
     { code: "3020", name: "Retained Earnings", nameAr: "الأرباح المبقاة والاحتياطيات", type: "EQUITY", category: "EQUITY", currency: "SAR", balance: 4588261 },
     { code: "4010", name: "Contract Contracting & Manpower Supply Revenue", nameAr: "إيرادات عقود المقاولات وتوريد القوى العاملة", type: "REVENUE", category: "REVENUE", currency: "SAR", balance: 2478261 },
@@ -1970,6 +1978,140 @@ async function main() {
             { paymentMethod: "MADA", amount: Number((grossA - Number((grossA / 2).toFixed(2))).toFixed(2)), reference: "MADA-88412" },
           ],
         },
+      },
+    });
+  }
+
+  // 16. WAVE 4: SAUDI PAYROLL STATUTORY PROFILES, CONTRACTS, LEAVES, LOANS & PORTAL LINKS
+  console.log("\n[16/16] Seeding Wave 4 HR Contracts, Leave Requests, Worker Loans, Adjustments & Employee Portal Links...");
+  if (workers.length >= 4) {
+    const adminUser = users.find((u) => u.email === "admin@gcm.com");
+    const hrUser = users.find((u) => u.email === "hr@gcm.com");
+    const fourYearsAgo = new Date();
+    fourYearsAgo.setFullYear(fourYearsAgo.getFullYear() - 4);
+    const sixYearsAgo = new Date();
+    sixYearsAgo.setFullYear(sixYearsAgo.getFullYear() - 6);
+
+    await prisma.worker.update({
+      where: { id: workers[0].id },
+      data: {
+        isSaudiNational: true,
+        nationality: "Saudi Arabia",
+        employmentType: "EMPLOYEE",
+        allowanceEligible: true,
+        hireDate: fourYearsAgo,
+        annualLeaveBalance: 24,
+        ...(adminUser ? { userId: adminUser.id } : {}),
+      },
+    });
+
+    await prisma.worker.update({
+      where: { id: workers[1].id },
+      data: {
+        isSaudiNational: true,
+        nationality: "Saudi Arabia",
+        employmentType: "EMPLOYEE",
+        allowanceEligible: true,
+        hireDate: sixYearsAgo,
+        annualLeaveBalance: 30,
+        ...(hrUser ? { userId: hrUser.id } : {}),
+      },
+    });
+
+    await prisma.worker.update({
+      where: { id: workers[2].id },
+      data: {
+        isSaudiNational: false,
+        employmentType: "FREELANCER",
+        allowanceEligible: false,
+        hireDate: new Date(),
+      },
+    });
+
+    for (let idx = 0; idx < 3; idx++) {
+      const w = workers[idx];
+      await prisma.employeeContract.create({
+        data: {
+          code: `EC-2026-000${idx + 1}`,
+          workerId: w.id,
+          contractType: idx === 2 ? "FREELANCE" : "FIXED_TERM",
+          startDate: idx === 0 ? fourYearsAgo : idx === 1 ? sixYearsAgo : new Date(),
+          endDate: new Date(Date.now() + 365 * 86400000),
+          basicSalary: Number(w.base_salary || 5000),
+          housingAllowance: idx === 2 ? 0 : Number(w.housing_allowance || 1250),
+          transportAllowance: idx === 2 ? 0 : Number(w.transportation_allowance || 500),
+          status: "ACTIVE",
+          notes: "Qiwa Registered Employment Agreement",
+        },
+      });
+    }
+
+    await prisma.leaveRequest.create({
+      data: {
+        code: "LV-2026-0001",
+        workerId: workers[0].id,
+        leaveType: "ANNUAL",
+        startDate: new Date(Date.now() + 14 * 86400000),
+        endDate: new Date(Date.now() + 18 * 86400000),
+        days: 5,
+        paidSalary: 1250,
+        reason: "Annual Family Vacation",
+        status: "PENDING",
+      },
+    });
+
+    await prisma.leaveRequest.create({
+      data: {
+        code: "LV-2026-0002",
+        workerId: workers[1].id,
+        leaveType: "SICK",
+        startDate: new Date(Date.now() - 10 * 86400000),
+        endDate: new Date(Date.now() - 9 * 86400000),
+        days: 2,
+        paidSalary: 500,
+        reason: "Medical Rest (Hospital Report Attached)",
+        status: "APPROVED",
+        reviewedBy: "Noura Al-Shehri",
+        reviewedAt: new Date(Date.now() - 8 * 86400000),
+      },
+    });
+
+    await prisma.workerLoan.create({
+      data: {
+        code: "LN-2026-0001",
+        workerId: workers[0].id,
+        loanType: "LOAN",
+        principalAmount: 6000,
+        monthlyInstallment: 1000,
+        recoveredAmount: 2000,
+        remainingBalance: 4000,
+        status: "ACTIVE",
+        reason: "Housing Rent Advance",
+      },
+    });
+
+    await prisma.workerLoan.create({
+      data: {
+        code: "LN-2026-0002",
+        workerId: workers[3].id,
+        loanType: "ADVANCE",
+        principalAmount: 1500,
+        monthlyInstallment: 500,
+        recoveredAmount: 0,
+        remainingBalance: 1500,
+        status: "ACTIVE",
+        reason: "Emergency Family Remittance",
+      },
+    });
+
+    await prisma.payrollAdjustment.create({
+      data: {
+        code: "PADJ-2026-0001",
+        workerId: workers[3].id,
+        adjustmentType: "BONUS",
+        amount: 500,
+        reason: "Zero-Incident Aramco Safety Recognition Bonus",
+        status: "PENDING",
       },
     });
   }

@@ -15,6 +15,8 @@ model User {
   role         String
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
+
+  worker Worker?
 }
 
 model Client {
@@ -619,14 +621,19 @@ model NumberingSequence {
 }
 
 model PayrollBatch {
-  id          String   @id @default(uuid())
-  code        String   @unique
-  name        String
-  status      String   @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, PAID
-  totalAmount Float
-  createdBy   String   @default("SYSTEM")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                    String   @id @default(uuid())
+  code                  String   @unique
+  name                  String
+  status                String   @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, PAID
+  totalAmount           Float
+  totalGosiEmployee     Float    @default(0)
+  totalGosiEmployer     Float    @default(0)
+  totalEosbAccrual      Float    @default(0)
+  accrualJournalEntryId String?
+  paymentJournalEntryId String?
+  createdBy             String   @default("SYSTEM")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   payslips            Payslip[]
   sources             PayrollBatchSource[]
@@ -650,21 +657,29 @@ model PayrollBatchSource {
 }
 
 model Payslip {
-  id             String   @id @default(uuid())
-  code           String   @unique
-  batchId        String
-  workerId       String
-  regularHours   Float
-  overtimeHours  Float
-  basicSalary    Float
-  overtimeSalary Float
-  allowances     Float    @default(0)
-  deductions     Float    @default(0)
-  netSalary      Float
-  status         String   @default("PENDING") // PENDING, PAID
-  paymentMethod  String? // WPS, CASH
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id               String   @id @default(uuid())
+  code             String   @unique
+  batchId          String
+  workerId         String
+  employmentType   String   @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
+  regularHours     Float
+  overtimeHours    Float
+  basicSalary      Float
+  overtimeSalary   Float
+  allowances       Float    @default(0)
+  leaveSalary      Float    @default(0)
+  gosiBase         Float    @default(0)
+  gosiEmployee     Float    @default(0)
+  gosiEmployer     Float    @default(0)
+  eosbAccrual      Float    @default(0)
+  loanDeduction    Float    @default(0)
+  penaltyDeduction Float    @default(0)
+  deductions       Float    @default(0)
+  netSalary        Float
+  status           String   @default("PENDING") // PENDING, PAID
+  paymentMethod    String? // WPS, CASH
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   batch  PayrollBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
   worker Worker       @relation(fields: [workerId], references: [id])
@@ -925,6 +940,12 @@ model Worker {
   emergency_contact_name   String?
   emergency_contact_phone  String?
   status                   String    @default("ACTIVE")
+  employmentType           String    @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
+  isSaudiNational          Boolean   @default(false)
+  allowanceEligible        Boolean   @default(true)
+  userId                   String?   @unique
+  hireDate                 DateTime?
+  annualLeaveBalance       Float     @default(21)
   payroll_eligibility      Boolean   @default(true)
   billing_eligibility      Boolean   @default(true)
   base_salary              Decimal?  @default(0)
@@ -941,6 +962,7 @@ model Worker {
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 
+  user                         User?                   @relation(fields: [userId], references: [id])
   assignments                  WorkerAssignment[]
   mobilization_records         MobilizationRecord[]
   deployment_group_memberships DeploymentGroupWorker[]
@@ -949,6 +971,10 @@ model Worker {
   payroll_records              PayrollReadyRecord[]
   Payslip                      Payslip[]
   InvoiceReadyRecord           InvoiceReadyRecord[]
+  leaveRequests                LeaveRequest[]
+  loans                        WorkerLoan[]
+  payrollAdjustments           PayrollAdjustment[]
+  hrContracts                  EmployeeContract[]
 }
 
 model ManpowerRequirement {
@@ -1875,5 +1901,82 @@ model PosPayment {
   createdAt     DateTime @default(now())
 
   posSale PosSale @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// WAVE 4: ADVANCED PAYROLL (GOSI, EOSB, LEAVES, LOANS) & EMPLOYEE PORTAL
+// ============================================================================
+
+model LeaveRequest {
+  id          String    @id @default(uuid())
+  code        String    @unique
+  workerId    String
+  leaveType   String    @default("ANNUAL") // ANNUAL, SICK, EMERGENCY, UNPAID
+  startDate   DateTime
+  endDate     DateTime
+  days        Float
+  paidSalary  Float     @default(0)
+  reason      String?
+  status      String    @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  reviewNotes String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+}
+
+model WorkerLoan {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  workerId           String
+  loanType           String   @default("ADVANCE") // LOAN, ADVANCE
+  principalAmount    Float
+  monthlyInstallment Float
+  recoveredAmount    Float    @default(0)
+  remainingBalance   Float
+  status             String   @default("ACTIVE") // ACTIVE, RECOVERED, CANCELLED
+  reason             String?
+  issuedDate         DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+}
+
+model PayrollAdjustment {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  workerId       String
+  adjustmentType String // PENALTY, DEDUCTION, BONUS, LEAVE_ENCASHMENT
+  amount         Float
+  reason         String
+  payrollBatchId String?
+  status         String   @default("PENDING") // PENDING, APPLIED, CANCELLED
+  effectiveDate  DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+}
+
+model EmployeeContract {
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  workerId           String
+  contractType       String    @default("FIXED_TERM") // FIXED_TERM, INDEFINITE, FREELANCE
+  startDate          DateTime
+  endDate            DateTime?
+  basicSalary        Float
+  housingAllowance   Float     @default(0)
+  transportAllowance Float     @default(0)
+  status             String    @default("ACTIVE") // ACTIVE, EXPIRED, TERMINATED
+  documentUrl        String?
+  notes              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
 }
 

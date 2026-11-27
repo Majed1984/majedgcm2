@@ -545,11 +545,15 @@ describe("Task 2 — Forward Migration M11 Verification (Disposable Embedded Pos
   const m11 = "20261114000000_payroll_batch_source_provenance";
 
   it("M11 Fresh Install (M1..M11) & Upgrade (M10 -> M11) with untouched M1..M10 checksums and 0-migration repeat deploy", async () => {
-    // Part 1: Fresh install M1..M11
+    const totalRepoMigrations = fs
+      .readdirSync(path.join(process.cwd(), "prisma", "migrations"), { withFileTypes: true })
+      .filter((d) => d.isDirectory()).length;
+
+    // Part 1: Fresh install
     const fresh = await createDisposablePostgresServer();
     try {
       const deploy1 = await runPrismaMigrateDeploy(fresh.databaseUrl);
-      expect(deploy1.stdout).toContain("11 migrations found in prisma/migrations");
+      expect(deploy1.stdout).toContain(`${totalRepoMigrations} migrations found in prisma/migrations`);
       expect(deploy1.stdout).toContain(`Applying migration \`${m11}\``);
       expect(deploy1.stdout).toContain("All migrations have been successfully applied");
 
@@ -606,7 +610,7 @@ describe("Task 2 — Forward Migration M11 Verification (Disposable Embedded Pos
       expect(preChecksums.rows).toHaveLength(10);
 
       const deployUpg = await runPrismaMigrateDeploy(upgrade.databaseUrl);
-      expect(deployUpg.stdout).toContain("11 migrations found in prisma/migrations");
+      expect(deployUpg.stdout).toContain(`${totalRepoMigrations} migrations found in prisma/migrations`);
       expect(deployUpg.stdout).toContain(`Applying migration \`${m11}\``);
       expect(deployUpg.stdout).not.toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
       expect(deployUpg.stdout).toContain("All migrations have been successfully applied");
@@ -614,7 +618,7 @@ describe("Task 2 — Forward Migration M11 Verification (Disposable Embedded Pos
       const postChecksums = await upgrade.pg.query<{ migration_name: string; checksum: string }>(
         `SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY migration_name;`
       );
-      expect(postChecksums.rows).toHaveLength(11);
+      expect(postChecksums.rows).toHaveLength(totalRepoMigrations);
       for (const pre of preChecksums.rows) {
         const post = postChecksums.rows.find((r) => r.migration_name === pre.migration_name);
         expect(post?.checksum).toBe(pre.checksum);

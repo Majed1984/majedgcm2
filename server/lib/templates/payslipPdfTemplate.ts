@@ -31,6 +31,8 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
   const allowances = Math.max(0, totalAllowances - housingAllowance);
   const totalEarnings = basicSalary + overtimeSalary + totalAllowances;
 
+  const gosiEmployee = Number(payslip.gosiEmployee || 0);
+  const otherDeductions = Math.max(0, Number(payslip.deductions || 0) - gosiEmployee);
   const deductions = Number(payslip.deductions || 0);
   const netSalary = Number(payslip.netSalary || (totalEarnings - deductions));
 
@@ -348,11 +350,11 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
             <div class="breakdown-header deductions">الاستقطاعات / Deductions (SAR)</div>
             <div class="breakdown-row">
               <span>التأمينات الاجتماعية / GOSI Contribution</span>
-              <span style="font-family: 'Inter'; font-weight: 600">SAR 0.00</span>
+              <span style="font-family: 'Inter'; font-weight: 600">SAR ${gosiEmployee.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
             </div>
             <div class="breakdown-row">
-              <span>سلف وغرامات / Penalties & Advances</span>
-              <span style="font-family: 'Inter'; font-weight: 600">SAR ${deductions.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+              <span>سلف وغرامات / Loans, Penalties &amp; Advances</span>
+              <span style="font-family: 'Inter'; font-weight: 600">SAR ${otherDeductions.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
             </div>
             <div class="breakdown-row total-row">
               <span>إجمالي الاستقطاعات / Total Deductions</span>
