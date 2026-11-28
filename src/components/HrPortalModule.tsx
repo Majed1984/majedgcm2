@@ -251,6 +251,43 @@ export default function HrPortalModule() {
     }
   };
 
+  const handleLoanAction = async (loanId: string, action: "PAUSE" | "RESUME" | "SETTLE") => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.put(`/api/hr/loans/${loanId}`, { action });
+      const code = res.data?.loan?.code || res.data?.code || "Loan";
+      if (action === "SETTLE") {
+        setSuccess(`${code} settled early — GL posted (Dr 1010 Cash / Cr 1250 Employee Loans) and balance zeroed.`);
+      } else {
+        setSuccess(`${code} status updated to ${res.data?.loan?.status || (action === "PAUSE" ? "PAUSED" : "ACTIVE")}.`);
+      }
+      loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || `Failed to ${action.toLowerCase()} employee loan.`);
+    }
+  };
+
+  const handleDownloadGosiCsv = async () => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.get("/api/hr/gosi-report/csv", { responseType: "blob" });
+      const blob = new Blob([res.data], { type: "text/csv;charset=utf-8;" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `gosi-mudad-report-${new Date().toISOString().slice(0, 7)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      setSuccess("Saudi GOSI / Mudad contribution CSV schedule exported.");
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to export GOSI CSV report.");
+    }
+  };
+
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -819,19 +856,24 @@ export default function HrPortalModule() {
                   <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
                     <ShieldCheck size={16} className="text-brand-purple" /> Monthly Saudi GOSI Contribution Schedule
                   </h3>
-                  {gosiReport?.summary && (
-                    <div className="flex gap-3 text-xs font-mono">
-                      <span className="px-2.5 py-1 bg-slate-100 rounded-lg">
-                        Emp: <strong>{formatSAR(gosiReport.summary.totalEmployeeGosi)}</strong>
-                      </span>
-                      <span className="px-2.5 py-1 bg-blue-50 text-blue-800 rounded-lg">
-                        Employer: <strong>{formatSAR(gosiReport.summary.totalEmployerGosi)}</strong>
-                      </span>
-                      <span className="px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded-lg">
-                        Total Due (2070): <strong>{formatSAR(gosiReport.summary.totalPayableToGosi)}</strong>
-                      </span>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {gosiReport?.summary && (
+                      <div className="flex flex-wrap gap-2 text-xs font-mono">
+                        <span className="px-2.5 py-1 bg-slate-100 rounded-lg">
+                          Emp: <strong>{formatSAR(gosiReport.summary.totalEmployeeGosi)}</strong>
+                        </span>
+                        <span className="px-2.5 py-1 bg-blue-50 text-blue-800 rounded-lg">
+                          Employer: <strong>{formatSAR(gosiReport.summary.totalEmployerGosi)}</strong>
+                        </span>
+                        <span className="px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded-lg">
+                          Total Due (2070): <strong>{formatSAR(gosiReport.summary.totalPayableToGosi)}</strong>
+                        </span>
+                      </div>
+                    )}
+                    <ActionButton variant="outline" icon={Download} onClick={handleDownloadGosiCsv}>
+                      Export GOSI CSV (Mudad)
+                    </ActionButton>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-brand-border">
@@ -944,7 +986,7 @@ export default function HrPortalModule() {
 
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {loans.map((ln) => (
-                    <div key={ln.id} className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs flex justify-between items-center">
+                    <div key={ln.id} className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <div className="font-bold">
                           <span className="font-mono text-brand-purple">{ln.code}</span> • {ln.worker?.full_name}
@@ -953,7 +995,40 @@ export default function HrPortalModule() {
                           Principal: {formatSAR(ln.principalAmount)} • Installment: {formatSAR(ln.monthlyInstallment)}/mo • Remaining: <strong>{formatSAR(ln.remainingBalance)}</strong>
                         </div>
                       </div>
-                      <StatusBadge status={ln.status} variant={ln.status === "RECOVERED" ? "success" : "info"} />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <StatusBadge
+                          status={ln.status}
+                          variant={ln.status === "RECOVERED" ? "success" : ln.status === "PAUSED" ? "warning" : "info"}
+                        />
+                        {ln.status === "ACTIVE" && (
+                          <button
+                            type="button"
+                            onClick={() => handleLoanAction(ln.id, "PAUSE")}
+                            className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold cursor-pointer"
+                          >
+                            Pause
+                          </button>
+                        )}
+                        {ln.status === "PAUSED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleLoanAction(ln.id, "RESUME")}
+                            className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold cursor-pointer"
+                          >
+                            Resume
+                          </button>
+                        )}
+                        {ln.status !== "RECOVERED" && Number(ln.remainingBalance || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleLoanAction(ln.id, "SETTLE")}
+                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[10px] font-bold cursor-pointer"
+                            title="Early cash settlement (Dr 1010 Cash / Cr 1250 Employee Loans)"
+                          >
+                            Early Settle
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

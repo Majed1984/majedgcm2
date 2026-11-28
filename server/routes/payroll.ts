@@ -13,6 +13,52 @@ import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payrol
 
 const router = express.Router();
 
+  // Wave C4: Pre-Run Payroll Readiness Checklist (Timesheets, Leaves, Adjustments, Loans, Missing IBANs)
+  router.get("/readiness", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "payroll", "view")) {
+      return res.status(403).json({ error: "Access denied: Role cannot view payroll readiness." });
+    }
+    try {
+      const [
+        approvedTimesheetsPending,
+        pendingLeaveRequests,
+        pendingAdjustmentsCount,
+        activeLoansCount,
+        activeWorkers,
+      ] = await Promise.all([
+        prisma.groupTimesheet.count({
+          where: {
+            status: "APPROVED",
+            payroll_batch_source: { is: null },
+          },
+        }),
+        prisma.leaveRequest.count({ where: { status: "PENDING" } }),
+        prisma.payrollAdjustment.count({ where: { status: "PENDING" } }),
+        prisma.workerLoan.count({ where: { status: "ACTIVE", remainingBalance: { gt: 0 } } }),
+        prisma.worker.findMany({
+          where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] }, payroll_eligibility: true },
+          select: { id: true, code: true, full_name: true, iban: true, bank_name: true },
+        }),
+      ]);
+
+      const missingIbanWorkers = activeWorkers.filter((w) => !w.iban || String(w.iban).trim().length < 10);
+
+      res.json({
+        approvedTimesheetsPending,
+        pendingLeaveRequests,
+        pendingAdjustmentsCount,
+        activeLoansCount,
+        activeWorkersCount: activeWorkers.length,
+        activeWorkersMissingIban: missingIbanWorkers.length,
+        missingIbanWorkers: missingIbanWorkers.slice(0, 10),
+        readyForRun: pendingLeaveRequests === 0 && missingIbanWorkers.length === 0,
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: "Failed to compute payroll readiness checklist", details: e.message });
+    }
+  });
+
   router.get(["/payslips/:id/pdf", "/items/:id/pdf"], async (req, res) => {
     const actor = (req as any).user;
     const role = actor?.role as string;

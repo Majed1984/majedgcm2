@@ -681,6 +681,117 @@ router.get("/invoices", async (req, res) => {
   }
 });
 
+// Wave C3: Live AR & AP Aging Analytics + Treasury Bank vs GL Cash Position
+router.get("/aging", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied: Role cannot view AR/AP aging." });
+    }
+    const now = new Date();
+    const maskFin = shouldMask(role, "finance_totals");
+
+    const [invoices, vendorBills, bankAccounts, cashAcc] = await Promise.all([
+      prisma.financeInvoice.findMany({
+        where: {
+          status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] },
+          invoiceTypeCode: { not: "381" },
+        },
+        include: { client: true, payments: true },
+      }),
+      prisma.vendorBill.findMany({
+        where: { status: "APPROVED" },
+        include: { po: true },
+      }),
+      prisma.bankAccount.findMany({ where: { isActive: true } }),
+      prisma.account.findUnique({ where: { code: "1010" } }),
+    ]);
+
+    const arBuckets = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90Plus: 0, totalOutstanding: 0 };
+    const arByClientMap = new Map<string, { clientId: string; clientName: string; invoiceCount: number; outstanding: number; oldestDays: number }>();
+
+    for (const inv of invoices) {
+      const gross = roundHalala(Number(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0))));
+      const paid = roundHalala((inv.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0));
+      const due = roundHalala(Math.max(0, gross - paid));
+      if (due <= 0.01) continue;
+
+      const ageDays = Math.max(0, Math.floor((now.getTime() - new Date(inv.createdAt).getTime()) / 86400000));
+      arBuckets.totalOutstanding = roundHalala(arBuckets.totalOutstanding + due);
+      if (ageDays <= 0) arBuckets.current = roundHalala(arBuckets.current + due);
+      else if (ageDays <= 30) arBuckets.days1to30 = roundHalala(arBuckets.days1to30 + due);
+      else if (ageDays <= 60) arBuckets.days31to60 = roundHalala(arBuckets.days31to60 + due);
+      else if (ageDays <= 90) arBuckets.days61to90 = roundHalala(arBuckets.days61to90 + due);
+      else arBuckets.days90Plus = roundHalala(arBuckets.days90Plus + due);
+
+      const cKey = inv.clientId;
+      const existing = arByClientMap.get(cKey) || {
+        clientId: inv.clientId,
+        clientName: inv.client?.name || "Client",
+        invoiceCount: 0,
+        outstanding: 0,
+        oldestDays: 0,
+      };
+      existing.invoiceCount += 1;
+      existing.outstanding = roundHalala(existing.outstanding + due);
+      existing.oldestDays = Math.max(existing.oldestDays, ageDays);
+      arByClientMap.set(cKey, existing);
+    }
+
+    const apBuckets = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90Plus: 0, totalPayable: 0 };
+    const apBySupplierMap = new Map<string, { supplierName: string; billCount: number; payable: number; oldestDays: number }>();
+
+    for (const vb of vendorBills) {
+      const amt = roundHalala(Number(vb.totalAmount || 0));
+      if (amt <= 0.01) continue;
+      const ageDays = Math.max(0, Math.floor((now.getTime() - new Date(vb.createdAt).getTime()) / 86400000));
+      apBuckets.totalPayable = roundHalala(apBuckets.totalPayable + amt);
+      if (ageDays <= 0) apBuckets.current = roundHalala(apBuckets.current + amt);
+      else if (ageDays <= 30) apBuckets.days1to30 = roundHalala(apBuckets.days1to30 + amt);
+      else if (ageDays <= 60) apBuckets.days31to60 = roundHalala(apBuckets.days31to60 + amt);
+      else if (ageDays <= 90) apBuckets.days61to90 = roundHalala(apBuckets.days61to90 + amt);
+      else apBuckets.days90Plus = roundHalala(apBuckets.days90Plus + amt);
+
+      const sKey = vb.supplierName || "Vendor";
+      const existing = apBySupplierMap.get(sKey) || {
+        supplierName: sKey,
+        billCount: 0,
+        payable: 0,
+        oldestDays: 0,
+      };
+      existing.billCount += 1;
+      existing.payable = roundHalala(existing.payable + amt);
+      existing.oldestDays = Math.max(existing.oldestDays, ageDays);
+      apBySupplierMap.set(sKey, existing);
+    }
+
+    const treasuryBanksTotal = roundHalala(bankAccounts.reduce((s, b) => s + Number(b.currentBalance || 0), 0));
+    const glCashBalance = roundHalala(Number(cashAcc?.balance || 0));
+
+    res.json({
+      ar: {
+        buckets: maskFin ? "Restricted" : arBuckets,
+        byClient: Array.from(arByClientMap.values())
+          .sort((a, b) => b.outstanding - a.outstanding)
+          .map((r) => ({ ...r, outstanding: maskFin ? "Restricted" : r.outstanding })),
+      },
+      ap: {
+        buckets: maskFin ? "Restricted" : apBuckets,
+        bySupplier: Array.from(apBySupplierMap.values())
+          .sort((a, b) => b.payable - a.payable)
+          .map((r) => ({ ...r, payable: maskFin ? "Restricted" : r.payable })),
+      },
+      cashPosition: {
+        treasuryBanksTotal: maskFin ? "Restricted" : treasuryBanksTotal,
+        glCashBalance: maskFin ? "Restricted" : glCashBalance,
+        bankCount: bankAccounts.length,
+      },
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to compute AR/AP aging", details: e.message });
+  }
+});
+
 router.post("/invoices", async (req, res) => {
   try {
     const user = (req as any).user;
@@ -1940,6 +2051,17 @@ router.post("/invoices/:id/payments", async (req, res) => {
         where: { id: arAccount.id },
         data: { balance: { decrement: paymentAmount } },
       });
+
+      // Wave C3: Optional Treasury BankAccount balance sync on AR receipt
+      if (req.body?.bankAccountId) {
+        const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
+        if (bank) {
+          await tx.bankAccount.update({
+            where: { id: bank.id },
+            data: { currentBalance: { increment: paymentAmount } },
+          });
+        }
+      }
 
       await logAudit(
         "CREATE",

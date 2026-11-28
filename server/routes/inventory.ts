@@ -22,28 +22,12 @@ router.get("/warehouses", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    let warehouses = await prisma.warehouse.findMany({
+    const warehouses = await prisma.warehouse.findMany({
       include: {
         stocks: { include: { material: true } },
       },
       orderBy: [{ isDefault: "desc" }, { code: "asc" }],
     });
-
-    // Auto-initialize default Main Warehouse if none exists yet
-    if (warehouses.length === 0) {
-      const mainWh = await prisma.warehouse.create({
-        data: {
-          code: "WH-MAIN",
-          name: "Main Yanbu Central Warehouse",
-          location: "Yanbu Industrial City, KSA",
-          managerName: "Warehouse Supervisor",
-          isDefault: true,
-          isActive: true,
-        },
-        include: { stocks: { include: { material: true } } },
-      });
-      warehouses = [mainWh];
-    }
 
     const enriched = warehouses.map((wh) => {
       const totalSkus = wh.stocks.length;
@@ -89,6 +73,90 @@ router.post("/warehouses", async (req, res) => {
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
     res.status(500).json({ error: "Failed to create warehouse", message: e.message });
+  }
+});
+
+// ============================================================================
+// 1B. 1-CLICK LOW-STOCK REPLENISHMENT -> DRAFT PO OR SITE REQUISITION (SMR)
+// ============================================================================
+router.post("/replenish", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (
+      !hasPermission(role, "materials", "edit") &&
+      !hasPermission(role, "procurement", "create")
+    ) {
+      return res.status(403).json({ error: "Access denied: Cannot raise stock replenishment orders." });
+    }
+
+    const { materialId, quantity, supplierName, projectId } = req.body;
+    if (!materialId) {
+      return res.status(400).json({ error: "materialId is required." });
+    }
+    const mat = await prisma.material.findUnique({ where: { id: String(materialId) } });
+    if (!mat) return res.status(404).json({ error: "Material SKU not found." });
+
+    const defaultQty = Math.max(10, Math.ceil((mat.minStock || 10) * 2 - (mat.quantity || 0)));
+    const orderQty = quantity !== undefined && Number(quantity) > 0 ? Number(quantity) : defaultQty;
+    const unitPrice = roundHalala(Number(mat.unitCost || 0));
+    const totalAmount = roundHalala(orderQty * unitPrice);
+
+    // If projectId supplied -> create PENDING_APPROVAL SiteMaterialRequisition; else Draft PO
+    if (projectId) {
+      const proj = await prisma.project.findUnique({ where: { id: String(projectId) } });
+      if (!proj) return res.status(404).json({ error: "Target project not found." });
+      const smrCode = await generateCode("SMR", "procurement");
+      const smr = await prisma.siteMaterialRequisition.create({
+        data: {
+          code: smrCode,
+          projectId: proj.id,
+          requestedBy: user?.name || user?.email || role,
+          status: "PENDING_APPROVAL",
+          notes: `Auto-replenishment triggered from Low-Stock alert for ${mat.code} (${mat.name})`,
+          items: {
+            create: [
+              {
+                materialId: mat.id,
+                description: mat.name,
+                quantity: orderQty,
+                unit: mat.unit,
+                estimatedCost: totalAmount,
+              },
+            ],
+          },
+        },
+        include: { items: true, project: true },
+      });
+      await logAudit("CREATE", "SiteMaterialRequisition", smr.id, `Low-stock replenishment SMR ${smr.code} raised for ${mat.code} (Qty ${orderQty})`, user || role);
+      return res.status(201).json(maskEntity({ kind: "SMR", recommendedQuantity: orderQty, record: smr }, role));
+    }
+
+    const poCode = await generateCode("PO", "procurement");
+    const po = await prisma.purchaseOrder.create({
+      data: {
+        code: poCode,
+        supplierName: supplierName ? String(supplierName).trim() : "General Stock Supplier",
+        totalAmount,
+        status: "DRAFT",
+        items: {
+          create: [
+            {
+              description: mat.name,
+              quantity: orderQty,
+              unitPrice,
+              receivedQuantity: 0,
+            },
+          ],
+        },
+      },
+      include: { items: true },
+    });
+
+    await logAudit("CREATE", "PurchaseOrder", po.id, `Low-stock replenishment Draft PO ${po.code} raised for ${mat.code} (Qty ${orderQty})`, user || role);
+    res.status(201).json(maskEntity({ kind: "PO", recommendedQuantity: orderQty, record: po }, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to raise stock replenishment", message: e.message });
   }
 });
 

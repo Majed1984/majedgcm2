@@ -70,6 +70,7 @@ export default function PayrollModule() {
 
   const [batches, setBatches] = useState<any[]>([]);
   const [approvedTimesheets, setApprovedTimesheets] = useState<any[]>([]);
+  const [readiness, setReadiness] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -94,14 +95,16 @@ export default function PayrollModule() {
     setLoading(true);
     setFormError(null);
     try {
-      const [batchesRes, timesheetsRes] = await Promise.all([
+      const [batchesRes, timesheetsRes, readinessRes] = await Promise.all([
         axios.get("/api/payroll/batches"),
-        axios.get("/api/manpower/timesheets")
+        axios.get("/api/manpower/timesheets"),
+        axios.get("/api/payroll/readiness").catch(() => ({ data: null }))
       ]);
       const bData = Array.isArray(batchesRes.data) ? batchesRes.data : (batchesRes.data?.items || []);
       const tData = Array.isArray(timesheetsRes.data) ? timesheetsRes.data : (timesheetsRes.data?.items || []);
       setBatches(bData);
       setApprovedTimesheets(tData.filter((t: any) => t.status === "APPROVED"));
+      setReadiness(readinessRes.data || null);
     } catch (err: any) {
       console.warn("Failed to fetch payroll records:", err);
       setFormError(err.response?.data?.error || "Failed to load payroll batches and timesheet logs.");
@@ -190,7 +193,12 @@ export default function PayrollModule() {
             Timesheet aggregation, executive DOA review, individual payslip PDF vouchers, and Saudi MHRSD / Wage Protection System (WPS SIF) compliance.
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link to="/hr-portal">
+            <ActionButton variant="outline" icon={ExternalLink}>
+              HR Portal &amp; GOSI
+            </ActionButton>
+          </Link>
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -237,6 +245,74 @@ export default function PayrollModule() {
           color={pendingBatchCount > 0 ? "purple" : "slate"}
         />
       </SummaryCardGrid>
+
+      {/* Pre-Run Payroll Readiness Checklist Banner */}
+      {readiness && (
+        <div className={`rounded-2xl border p-4 shadow-xs space-y-3 ${
+          readiness.readyForRun
+            ? "bg-emerald-50/60 border-emerald-200"
+            : "bg-amber-50/70 border-amber-200"
+        }`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {readiness.readyForRun ? (
+                <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle size={18} className="text-amber-600 shrink-0" />
+              )}
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                  Pre-Run Payroll &amp; WPS Readiness Checklist
+                </h3>
+                <p className="text-[11px] text-slate-600">
+                  {readiness.readyForRun
+                    ? "All statutory HR checks clear — no pending leave approvals or missing worker IBANs."
+                    : "Review pending HR leave requests or missing worker IBANs before generating WPS SIF disbursements."}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <StatusBadge
+                status={readiness.readyForRun ? "READY FOR RUN" : "ACTION REQUIRED"}
+                variant={readiness.readyForRun ? "success" : "warning"}
+              />
+              <Link
+                to="/hr-portal"
+                className="text-[11px] font-bold text-brand-purple hover:underline"
+              >
+                Resolve in HR Portal →
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+            <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Approved Timesheets</div>
+              <div className="font-mono font-extrabold text-sm text-brand-purple mt-0.5">{readiness.approvedTimesheetsPending ?? 0}</div>
+            </div>
+            <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Pending Leaves</div>
+              <div className={`font-mono font-extrabold text-sm mt-0.5 ${(readiness.pendingLeaveRequests || 0) > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                {readiness.pendingLeaveRequests ?? 0}
+              </div>
+            </div>
+            <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Queued Adjustments</div>
+              <div className="font-mono font-extrabold text-sm text-slate-900 mt-0.5">{readiness.pendingAdjustmentsCount ?? 0}</div>
+            </div>
+            <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Active Loans (1250)</div>
+              <div className="font-mono font-extrabold text-sm text-blue-700 mt-0.5">{readiness.activeLoansCount ?? 0}</div>
+            </div>
+            <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Missing IBANs</div>
+              <div className={`font-mono font-extrabold text-sm mt-0.5 ${(readiness.activeWorkersMissingIban || 0) > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                {readiness.activeWorkersMissingIban ?? 0} / {readiness.activeWorkersCount ?? 0}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Segmented Multi-Tab Workspace Header */}
       <div className="flex items-center justify-between border-b border-brand-border pb-2">

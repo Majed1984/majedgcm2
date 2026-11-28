@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import axios from "axios";
 import {
   Warehouse as WarehouseIcon, ArrowLeftRight, AlertTriangle,
-  ClipboardCheck, Plus, RefreshCw, Package, DollarSign
+  ClipboardCheck, Plus, RefreshCw, Package, DollarSign, ShoppingCart, ExternalLink
 } from "lucide-react";
 import {
   PageBreadcrumb,
@@ -53,6 +54,7 @@ export default function InventoryHubModule() {
   const [showWhForm, setShowWhForm] = useState(false);
   const [whName, setWhName] = useState("");
   const [whLocation, setWhLocation] = useState("");
+  const [replenishingId, setReplenishingId] = useState<string | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -149,6 +151,25 @@ export default function InventoryHubModule() {
     }
   };
 
+  const handleQuickReplenish = async (item: any) => {
+    setError(null);
+    setSuccess(null);
+    setReplenishingId(item.id);
+    try {
+      const res = await axios.post("/api/inventory/replenish", {
+        materialId: item.id,
+        mode: "PO",
+      });
+      const createdCode = res.data?.record?.code || "Draft PO";
+      const qty = res.data?.recommendedQuantity ?? "";
+      setSuccess(`Replenishment Draft PO ${createdCode} created for ${item.name} (Qty: ${qty} ${item.unit || "Units"}). Open Procurement to review & approve.`);
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to create replenishment Draft PO.");
+    } finally {
+      setReplenishingId(null);
+    }
+  };
+
   const summary = stockData.summary || {};
   const items = stockData.items || [];
 
@@ -172,7 +193,10 @@ export default function InventoryHubModule() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/materials">
+            <ActionButton variant="outline" icon={ExternalLink}>Materials Master &amp; Issuance</ActionButton>
+          </Link>
           <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll} disabled={loading}>Refresh</ActionButton>
           <ActionButton variant="primary" icon={Plus} onClick={() => setShowWhForm(!showWhForm)}>Add Warehouse</ActionButton>
         </div>
@@ -252,12 +276,15 @@ export default function InventoryHubModule() {
                     <th className="p-3.5 text-right">Available</th>
                     <th className="p-3.5 text-right">WAC Unit Cost</th>
                     <th className="p-3.5 text-right">Total Valuation</th>
+                    <th className="p-3.5 text-right">Replenishment</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {items.slice(0, 60).map((it: any) => (
                     <tr key={it.id} className="hover:bg-slate-50">
-                      <td className="p-3.5 font-bold text-brand-purple">{it.code}</td>
+                      <td className="p-3.5 font-bold text-brand-purple">
+                        <Link to={`/materials/${it.id}`} className="hover:underline">{it.code}</Link>
+                      </td>
                       <td className="p-3.5 font-sans font-bold text-slate-800">
                         {it.name}
                         {it.isLowStock && <span className="ml-2 text-[10px] font-bold bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded border border-rose-200">Low Stock</span>}
@@ -267,6 +294,26 @@ export default function InventoryHubModule() {
                       <td className="p-3.5 text-right font-bold text-emerald-700">{it.availableQty}</td>
                       <td className="p-3.5 text-right">{formatSAR(it.wacUnitCost)}</td>
                       <td className="p-3.5 text-right font-bold text-slate-900">{formatSAR(it.valuation)}</td>
+                      <td className="p-3.5 text-right font-sans">
+                        {it.isLowStock ? (
+                          <button
+                            type="button"
+                            disabled={replenishingId === it.id}
+                            onClick={() => handleQuickReplenish(it)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            <ShoppingCart size={12} />
+                            {replenishingId === it.id ? "Drafting..." : "Replenish (PO)"}
+                          </button>
+                        ) : (
+                          <Link
+                            to={`/materials/${it.id}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-slate-500 hover:text-brand-purple text-[11px] font-semibold"
+                          >
+                            Ledger
+                          </Link>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

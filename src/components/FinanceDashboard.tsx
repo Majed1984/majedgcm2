@@ -23,9 +23,12 @@ import {
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 
-// Strict SAR Currency Formatter
-const formatSAR = (amount: number) => {
-  return `SAR ${Number(amount || 0).toLocaleString("en-US", {
+// Strict SAR Currency Formatter (mask-safe)
+const formatSAR = (amount: number | string | null | undefined) => {
+  if (typeof amount === "string" && amount.toLowerCase().includes("restrict")) return "SAR [RESTRICTED]";
+  const num = Number(amount ?? 0);
+  if (!Number.isFinite(num)) return "SAR [RESTRICTED]";
+  return `SAR ${num.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;
@@ -43,6 +46,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   const [invoices, setInvoices] = useState<any[]>([]);
   const [invoiceReadyRecords, setInvoiceReadyRecords] = useState<any[]>([]);
   const [pos, setPos] = useState<any[]>([]);
+  const [vendorBills, setVendorBills] = useState<any[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [agingData, setAgingData] = useState<any>(null);
+  const [selectedPayBankId, setSelectedPayBankId] = useState<string>("");
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [invoicingTsId, setInvoicingTsId] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [journalEntries, setJournalEntries] = useState<any[]>([]);
@@ -158,18 +168,28 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
       setActiveRole(role);
       
-      const [invRes, readyRes, poRes, auditRes, accRes, jvRes] = await Promise.all([
+      const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await Promise.all([
         axios.get("/api/finance/invoices"),
         axios.get("/api/invoice-ready"),
         axios.get("/api/procurement/pos"),
         axios.get("/api/audit"),
         axios.get("/api/finance/accounts").catch(() => ({ data: [] })),
-        axios.get("/api/finance/journal-entries").catch(() => ({ data: [] }))
+        axios.get("/api/finance/journal-entries").catch(() => ({ data: [] })),
+        axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] })),
+        axios.get("/api/treasury/banks").catch(() => ({ data: [] })),
+        axios.get("/api/finance/aging").catch(() => ({ data: null })),
       ]);
 
       setInvoices(Array.isArray(invRes.data) ? invRes.data : []);
       setInvoiceReadyRecords(Array.isArray(readyRes.data) ? readyRes.data : []);
       setPos(Array.isArray(poRes.data) ? poRes.data : []);
+      setVendorBills(Array.isArray(billsRes.data) ? billsRes.data : []);
+      const bankList = Array.isArray(banksRes.data) ? banksRes.data : [];
+      setBankAccounts(bankList);
+      if (!selectedPayBankId && bankList.length > 0) {
+        setSelectedPayBankId(bankList[0].id);
+      }
+      setAgingData(agingRes.data || null);
       const auditData = Array.isArray(auditRes.data) ? auditRes.data : [];
       setAuditLogs(auditData.filter((log: any) => log.entity === "FinanceInvoice" || log.entity === "Payment" || log.entity === "InvoiceReadyRecord"));
       setAccounts(Array.isArray(accRes.data) ? accRes.data : []);
@@ -421,6 +441,41 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     window.open(url, "_blank");
   };
 
+  const handlePayVendorBill = async (bill: any) => {
+    setError(null);
+    setActionSuccess(null);
+    setPayingBillId(bill.id);
+    try {
+      await axios.post(`/api/procurement/vendor-bills/${bill.id}/pay`, {
+        bankAccountId: selectedPayBankId || undefined,
+        paymentMethod: "BANK_TRANSFER",
+        reference: `AP-PAY-${bill.code}`,
+      });
+      setActionSuccess(`Vendor Bill ${bill.code} (${bill.supplierName || "Vendor"}) settled via GL (Dr 2010 AP / Cr 1010 Cash)${selectedPayBankId ? " & Treasury Bank synced" : ""}.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to settle vendor bill.");
+    } finally {
+      setPayingBillId(null);
+    }
+  };
+
+  const handleAutoInvoiceTimesheet = async (groupTimesheetId: string) => {
+    setError(null);
+    setActionSuccess(null);
+    setInvoicingTsId(groupTimesheetId);
+    try {
+      const res = await axios.post(`/api/finance/invoices/from-timesheet/${groupTimesheetId}`);
+      const invCode = res.data?.invoice?.code || res.data?.code || "Invoice";
+      setActionSuccess(`Consolidated Manpower Tax Invoice ${invCode} created & linked to ZATCA pipeline.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to auto-generate timesheet invoice.");
+    } finally {
+      setInvoicingTsId(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="w-full flex flex-col items-center justify-center py-24 space-y-4">
@@ -433,6 +488,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   return (
     <div className="w-full space-y-6 animate-fade-in">
       <FormError message={error} />
+      <FormSuccess message={actionSuccess} />
 
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
@@ -452,6 +508,16 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link to="/treasury">
+            <ActionButton variant="outline" icon={Landmark}>
+              Treasury &amp; Banks
+            </ActionButton>
+          </Link>
+          <Link to="/admin/zatca">
+            <ActionButton variant="outline" icon={ShieldCheck}>
+              ZATCA Settings
+            </ActionButton>
+          </Link>
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -515,7 +581,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           { id: "overview", label: "Financial Overview", icon: BarChart3 },
           { id: "invoice_ready", label: `Invoice-Ready Queue (${invoiceReadyRecords.length})`, icon: Clock },
           { id: "invoices", label: `Tax Invoices (${invoices.length})`, icon: Receipt },
-          { id: "supplier_invoices", label: `Vendor AP & POs (${pos.length})`, icon: ShoppingBag },
+          { id: "supplier_invoices", label: `Vendor AP & POs (${vendorBills.length} Bills / ${pos.length} POs)`, icon: ShoppingBag },
           { id: "coa_ledger", label: "Chart of Accounts & GL", icon: BookOpen },
           { id: "reports", label: "Tax & SOCPA Reports", icon: ShieldCheck },
         ].map(tab => {
@@ -602,6 +668,86 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               </div>
             </div>
           </div>
+
+          {/* Live Accounts Payable (AP) Aging & Treasury Cash Reconciliation */}
+          {agingData && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div className="lg:col-span-2 bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-brand-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                      <ShoppingBag size={16} className="text-brand-purple" />
+                      Accounts Payable (AP) Aging Schedule
+                    </h3>
+                    <p className="text-xs text-brand-text-secondary mt-0.5">
+                      Unpaid 3-way matched supplier bills tracked in Halala precision across vendor due buckets.
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-slate-600">
+                    Total AP Due: <strong className="text-slate-900">{isCostMasked || typeof agingData.ap?.buckets === "string" ? "SAR [RESTRICTED]" : formatSAR(agingData.ap?.buckets?.totalPayable || 0)}</strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {[
+                    { label: "Current", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.current : "Restricted", tone: "bg-emerald-50/70 border-emerald-200 text-emerald-900" },
+                    { label: "1 – 30d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days1to30 : "Restricted", tone: "bg-blue-50/70 border-blue-200 text-blue-900" },
+                    { label: "31 – 60d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days31to60 : "Restricted", tone: "bg-amber-50/70 border-amber-200 text-amber-900" },
+                    { label: "61 – 90d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days61to90 : "Restricted", tone: "bg-orange-50/70 border-orange-200 text-orange-900" },
+                    { label: "90+ Days", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days90Plus : "Restricted", tone: "bg-rose-50/70 border-rose-200 text-rose-900" },
+                  ].map((b) => (
+                    <div key={b.label} className={`p-3 rounded-xl border ${b.tone}`}>
+                      <span className="text-[10px] font-bold uppercase block opacity-80">{b.label}</span>
+                      <span className="font-mono font-extrabold text-sm block mt-1">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(b.value || 0)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-brand-border pb-2.5">
+                    <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                      <Landmark size={16} className="text-emerald-600" />
+                      Cash &amp; Treasury Position
+                    </h3>
+                    <Link to="/treasury" className="text-[11px] font-bold text-brand-purple hover:underline">
+                      Open Treasury →
+                    </Link>
+                  </div>
+
+                  <div className="space-y-2 text-xs">
+                    <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                      <span className="text-slate-600 font-semibold">Treasury Bank Accounts ({bankAccounts.length})</span>
+                      <span className="font-mono font-extrabold text-slate-900">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(agingData.cashPosition?.treasuryBanksTotal || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                      <span className="text-slate-600 font-semibold">GL 1010 Cash &amp; Banks Balance</span>
+                      <span className="font-mono font-extrabold text-emerald-700">
+                        {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(agingData.cashPosition?.glCashBalance || 0)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500 font-medium">Sub-ledger vs GL Sync</span>
+                  <span className="font-mono font-bold text-brand-purple">
+                    {isCostMasked
+                      ? "MASKED"
+                      : formatSAR(
+                          Number(agingData.cashPosition?.treasuryBanksTotal || 0) -
+                            Number(agingData.cashPosition?.glCashBalance || 0)
+                        )}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Recent Invoices Ledger */}
           <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
@@ -803,12 +949,26 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         {formatSafe(r.createdAt, "yyyy-MM-dd HH:mm")}
                       </td>
                       <td className="p-3.5 text-right">
-                        <Link
-                          to={`/finance/invoices/new?invoiceReadyId=${r.id}&clientId=${r.clientId || r.client_id}&amount=${r.amount || r.totalAmount}&sourceCode=${r.code}`}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-all shadow-xs"
-                        >
-                          Create Tax Invoice <ArrowRight size={12} />
-                        </Link>
+                        <div className="flex items-center justify-end gap-1.5">
+                          {(r.groupTimesheetId || r.group_timesheet_id) && (
+                            <button
+                              type="button"
+                              disabled={invoicingTsId === (r.groupTimesheetId || r.group_timesheet_id)}
+                              onClick={() => handleAutoInvoiceTimesheet(r.groupTimesheetId || r.group_timesheet_id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                              title="1-Click Consolidated Manpower Tax Invoice"
+                            >
+                              <CheckCircle2 size={12} />
+                              {invoicingTsId === (r.groupTimesheetId || r.group_timesheet_id) ? "Invoicing..." : "1-Click Invoice"}
+                            </button>
+                          )}
+                          <Link
+                            to={`/finance/invoices/new?invoiceReadyId=${r.id}&clientId=${r.clientId || r.client_id}&amount=${r.amount || r.totalAmount}&sourceCode=${r.code}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-all shadow-xs"
+                          >
+                            Create Tax Invoice <ArrowRight size={12} />
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -1010,23 +1170,149 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {/* TAB 4: VENDOR INVOICES & 3-WAY MATCH AP */}
       {/* ========================================================= */}
       {activeTab === "supplier_invoices" && (
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
-            <div>
-              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
-                <ShoppingBag size={16} className="text-brand-purple" />
-                Vendor Invoices & 3-Way Match Accounts Payable (AP)
-              </h3>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
-                Automated reconciliation enforcing 0% price variance and &plusmn;5% quantity tolerance between PO, GRN, and Vendor Invoice.
-              </p>
+        <div className="space-y-6">
+          {/* Real Vendor Bills (AP) Settlement Ledger */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <Receipt size={16} className="text-brand-purple" />
+                  Accounts Payable — Supplier Bills &amp; Direct Settlement ({vendorBills.length})
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  3-Way Matched Vendor Bills ready for AP disbursement (auto-posts Dr 2010 AP / Cr 1010 Cash &amp; syncs Treasury Bank balance).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {bankAccounts.length > 0 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-bold text-slate-600">Disburse From:</span>
+                    <select
+                      value={selectedPayBankId}
+                      onChange={(e) => setSelectedPayBankId(e.target.value)}
+                      className="px-2.5 py-1.5 border border-brand-border rounded-lg bg-slate-50 font-semibold text-xs"
+                    >
+                      <option value="">GL 1010 Only (No Bank Link)</option>
+                      {bankAccounts.map((bk: any) => (
+                        <option key={bk.id} value={bk.id}>
+                          {bk.bankName} — {bk.accountName} ({isCostMasked ? "MASKED" : formatSAR(bk.currentBalance)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <Link to="/procurement">
+                  <ActionButton variant="outline" icon={ExternalLink} className="py-1.5 text-xs">
+                    Open Procurement Portal
+                  </ActionButton>
+                </Link>
+              </div>
             </div>
-            <Link to="/procurement">
-              <ActionButton variant="outline" icon={ExternalLink} className="py-1.5 text-xs">
-                Open Procurement Portal
-              </ActionButton>
-            </Link>
+
+            <div className="overflow-x-auto rounded-xl border border-brand-border">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                    <th className="p-3.5">Bill Code</th>
+                    <th className="p-3.5">Vendor Invoice #</th>
+                    <th className="p-3.5">Supplier / PO</th>
+                    <th className="p-3.5">Total (Incl. VAT)</th>
+                    <th className="p-3.5">3-Way Match</th>
+                    <th className="p-3.5">AP Status</th>
+                    <th className="p-3.5 text-right">Settlement Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {vendorBills.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center">
+                        <EmptyState
+                          icon={Receipt}
+                          title="No Supplier Bills Recorded Yet"
+                          description="Log a Vendor Bill in Procurement → Supplier Bills & 3-Way Match to reconcile and settle AP."
+                        />
+                      </td>
+                    </tr>
+                  ) : (
+                    vendorBills.map((bill: any) => (
+                      <tr key={bill.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="p-3.5 font-mono font-bold text-brand-purple">{bill.code}</td>
+                        <td className="p-3.5 font-mono font-semibold text-slate-700">{bill.vendorBillNo || bill.invoiceNumber || "—"}</td>
+                        <td className="p-3.5">
+                          <div className="font-bold text-slate-900">{bill.supplierName || bill.po?.supplierName || "Supplier"}</div>
+                          {bill.po?.code && (
+                            <div className="text-[10px] font-mono text-slate-400">PO: {bill.po.code}</div>
+                          )}
+                        </td>
+                        <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
+                          {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(bill.totalAmount || 0))}
+                        </td>
+                        <td className="p-3.5">
+                          <StatusBadge
+                            status={bill.matchStatus || "MATCHED"}
+                            variant={
+                              bill.matchStatus === "MATCHED" || bill.matchStatus === "APPROVED"
+                                ? "success"
+                                : bill.matchStatus === "DISCREPANCY"
+                                ? "error"
+                                : "warning"
+                            }
+                          />
+                        </td>
+                        <td className="p-3.5">
+                          <StatusBadge
+                            status={bill.status}
+                            variant={
+                              bill.status === "PAID"
+                                ? "success"
+                                : bill.status === "APPROVED"
+                                ? "info"
+                                : bill.status === "DISCREPANCY"
+                                ? "error"
+                                : "warning"
+                            }
+                          />
+                        </td>
+                        <td className="p-3.5 text-right">
+                          {bill.status === "APPROVED" ? (
+                            <button
+                              type="button"
+                              disabled={payingBillId === bill.id}
+                              onClick={() => handlePayVendorBill(bill)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                            >
+                              <CreditCard size={12} />
+                              {payingBillId === bill.id ? "Settling..." : "Pay Bill"}
+                            </button>
+                          ) : bill.status === "PAID" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                              <CheckCircle2 size={13} /> Paid
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 font-semibold">Pending Approval</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
+
+          {/* Open Purchase Order Commitments */}
+          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
+              <div>
+                <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                  <ShoppingBag size={16} className="text-brand-purple" />
+                  Purchase Order Commitments ({pos.length})
+                </h3>
+                <p className="text-xs text-brand-text-secondary mt-0.5">
+                  Automated reconciliation enforcing 0% price variance and &plusmn;5% quantity tolerance between PO, GRN, and Vendor Invoice.
+                </p>
+              </div>
+            </div>
 
           <div className="overflow-x-auto rounded-xl border border-brand-border">
             <table className="w-full text-left text-xs border-collapse">
@@ -1086,6 +1372,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

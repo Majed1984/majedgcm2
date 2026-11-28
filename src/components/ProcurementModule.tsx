@@ -32,11 +32,23 @@ export default function ProcurementModule() {
 
   const [pos, setPos] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Main Procurement Tabs
-  const [activeMainTab, setActiveMainTab] = useState<"pos" | "smrs" | "bills">("pos");
+  const [activeMainTab, setActiveMainTab] = useState<"pos" | "smrs" | "bills" | "suppliers">("pos");
+
+  // New Supplier Inline Form State
+  const [showSupplierForm, setShowSupplierForm] = useState(false);
+  const [supName, setSupName] = useState("");
+  const [supCategory, setSupCategory] = useState("Materials & Supply");
+  const [supVat, setSupVat] = useState("");
+  const [supContact, setSupContact] = useState("");
+  const [supEmail, setSupEmail] = useState("");
+  const [supPhone, setSupPhone] = useState("");
+  const [supSubmitting, setSupSubmitting] = useState(false);
+  const [supSuccess, setSupSuccess] = useState<string | null>(null);
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState("");
@@ -54,14 +66,16 @@ export default function ProcurementModule() {
     setLoading(true);
     setFormError(null);
     try {
-      const [posRes, projectsRes] = await Promise.all([
+      const [posRes, projectsRes, suppliersRes] = await Promise.all([
         axios.get("/api/procurement/pos"),
-        axios.get("/api/projects?pageSize=500").catch(() => ({ data: [] }))
+        axios.get("/api/projects?pageSize=500").catch(() => ({ data: [] })),
+        axios.get("/api/procurement/suppliers").catch(() => ({ data: [] }))
       ]);
       setPos(posRes.data || []);
       const rawProjects = projectsRes.data;
       const projectList = Array.isArray(rawProjects) ? rawProjects : (rawProjects?.items || []);
       setProjects(projectList);
+      setSuppliers(Array.isArray(suppliersRes.data) ? suppliersRes.data : []);
     } catch (err: any) {
       console.warn("Failed to fetch procurement data:", err);
       setFormError(err.response?.data?.error || "Failed to load purchase orders.");
@@ -74,7 +88,8 @@ export default function ProcurementModule() {
   if (path === "/procurement/pos/new") {
     return (
       <NewPoForm 
-        projects={projects} 
+        projects={projects}
+        suppliers={suppliers}
         onDone={() => { navigate("/procurement"); fetchData(); }} 
       />
     );
@@ -239,9 +254,195 @@ export default function ProcurementModule() {
           <ShieldCheck size={14} />
           <span>Supplier Bills & 3-Way Match</span>
         </button>
+
+        <button
+          onClick={() => setActiveMainTab("suppliers")}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeMainTab === "suppliers"
+              ? "bg-brand-purple text-white shadow-xs"
+              : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
+          }`}
+        >
+          <Building2 size={14} />
+          <span>Suppliers Directory</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+            activeMainTab === "suppliers" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+          }`}>
+            {suppliers.length}
+          </span>
+        </button>
       </div>
 
       <FormError message={formError} />
+
+      {activeMainTab === "suppliers" && (
+        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
+                <Building2 size={16} className="text-brand-purple" />
+                Approved Vendors & Subcontractors Directory
+              </h3>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Centralized supplier registry linked to Purchase Orders, Goods Received Notes, and AP 3-Way Matching.
+              </p>
+            </div>
+            <ActionButton
+              variant="primary"
+              icon={Plus}
+              onClick={() => {
+                setShowSupplierForm(!showSupplierForm);
+                setSupSuccess(null);
+              }}
+            >
+              {showSupplierForm ? "Close Vendor Form" : "+ Register Vendor"}
+            </ActionButton>
+          </div>
+
+          {supSuccess && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+              {supSuccess}
+            </div>
+          )}
+
+          {showSupplierForm && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFormError(null);
+                setSupSuccess(null);
+                setSupSubmitting(true);
+                try {
+                  const res = await axios.post("/api/procurement/suppliers", {
+                    name: supName.trim(),
+                    category: supCategory.trim() || "Materials & Supply",
+                    vatNumber: supVat.trim() || null,
+                    contactPerson: supContact.trim() || null,
+                    email: supEmail.trim() || null,
+                    phone: supPhone.trim() || null,
+                  });
+                  setSupSuccess(`Vendor ${res.data.code} (${res.data.name}) registered in Supplier Master.`);
+                  setSupName("");
+                  setSupVat("");
+                  setSupContact("");
+                  setSupEmail("");
+                  setSupPhone("");
+                  setShowSupplierForm(false);
+                  await fetchData();
+                } catch (err: any) {
+                  setFormError(err.response?.data?.error || "Failed to register supplier.");
+                } finally {
+                  setSupSubmitting(false);
+                }
+              }}
+              className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-50 border border-slate-200 rounded-xl"
+            >
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Vendor Company Name *</label>
+                <input
+                  required
+                  value={supName}
+                  onChange={(e) => setSupName(e.target.value)}
+                  placeholder="e.g. Al-Rajhi Steel Industries"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Category</label>
+                <input
+                  value={supCategory}
+                  onChange={(e) => setSupCategory(e.target.value)}
+                  placeholder="Materials / Equipment / Subcontractor"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">ZATCA VAT Number (15-digit)</label>
+                <input
+                  value={supVat}
+                  onChange={(e) => setSupVat(e.target.value)}
+                  placeholder="300xxxxxxxxx003"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Contact Person</label>
+                <input
+                  value={supContact}
+                  onChange={(e) => setSupContact(e.target.value)}
+                  placeholder="Account Manager"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  value={supEmail}
+                  onChange={(e) => setSupEmail(e.target.value)}
+                  placeholder="sales@vendor.com.sa"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Phone</label>
+                <input
+                  value={supPhone}
+                  onChange={(e) => setSupPhone(e.target.value)}
+                  placeholder="+966 5x xxx xxxx"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div className="md:col-span-3 flex justify-end pt-1">
+                <ActionButton type="submit" variant="primary" loading={supSubmitting} icon={Check}>
+                  Save Vendor Record
+                </ActionButton>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-x-auto rounded-xl border border-brand-border">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                <tr>
+                  <th className="p-3.5">Vendor Code</th>
+                  <th className="p-3.5">Company Name</th>
+                  <th className="p-3.5">Category</th>
+                  <th className="p-3.5">VAT / CR</th>
+                  <th className="p-3.5">Contact</th>
+                  <th className="p-3.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {suppliers.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-slate-400">
+                      No vendors registered yet. Click &ldquo;+ Register Vendor&rdquo; to add an approved supplier.
+                    </td>
+                  </tr>
+                ) : (
+                  suppliers.map((s: any) => (
+                    <tr key={s.id} className="hover:bg-slate-50/70">
+                      <td className="p-3.5 font-mono font-bold text-brand-purple">{s.code}</td>
+                      <td className="p-3.5 font-bold text-slate-900">{s.name}</td>
+                      <td className="p-3.5 text-slate-600">{s.category || "General"}</td>
+                      <td className="p-3.5 font-mono text-slate-600">{s.vatNumber || "—"}</td>
+                      <td className="p-3.5 text-slate-600">
+                        <div>{s.contactPerson || "—"}</div>
+                        <div className="text-[10px] text-slate-400">{s.email || s.phone || ""}</div>
+                      </td>
+                      <td className="p-3.5">
+                        <StatusBadge status={s.status || "ACTIVE"} variant={s.status === "ACTIVE" ? "success" : "neutral"} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {activeMainTab === "smrs" && (
         <SiteRequisitionsTab
@@ -493,8 +694,9 @@ export default function ProcurementModule() {
 // ==========================================
 // Subcomponent B: New PO Form with Dynamic Line Builder
 // ==========================================
-function NewPoForm({ projects, onDone }: any) {
-  const [supplier, setSupplier] = useState("Saudi Iron & Steel Co.");
+function NewPoForm({ projects, suppliers = [], onDone }: any) {
+  const [supplier, setSupplier] = useState(() => (Array.isArray(suppliers) && suppliers[0]?.name) || "");
+  const [supplierId, setSupplierId] = useState<string>(() => (Array.isArray(suppliers) && suppliers[0]?.id) || "");
   const [projectId, setProjectId] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("projectId") || "";
@@ -502,10 +704,17 @@ function NewPoForm({ projects, onDone }: any) {
   const [deliveryLocation, setDeliveryLocation] = useState("Yanbu Industrial City Depot");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<any[]>([
-    { description: "Deformed Steel Reinforcement Bars 12mm", quantity: 100, unit: "MT", unitPrice: 2850 }
+    { description: "", quantity: 1, unit: "Pcs", unitPrice: 0 }
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supplier && Array.isArray(suppliers) && suppliers.length > 0) {
+      setSupplier(suppliers[0].name || "");
+      setSupplierId(suppliers[0].id || "");
+    }
+  }, [suppliers]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -563,6 +772,7 @@ function NewPoForm({ projects, onDone }: any) {
     setSubmitting(true);
     try {
       await axios.post("/api/procurement/pos", {
+        supplierId: supplierId || undefined,
         supplierName: supplier.trim(),
         supplier: supplier.trim(),
         projectId: projectId || null,
@@ -635,12 +845,25 @@ function NewPoForm({ projects, onDone }: any) {
               </label>
               <input
                 type="text"
+                list="procurement-suppliers-list"
                 required
                 value={supplier}
-                onChange={e => setSupplier(e.target.value)}
-                placeholder="e.g. Saudi Iron & Steel Co. (Hadeed)"
+                onChange={e => {
+                  const val = e.target.value;
+                  setSupplier(val);
+                  const matched = (suppliers || []).find((s: any) => s.name === val);
+                  setSupplierId(matched ? matched.id : "");
+                }}
+                placeholder="Select approved supplier or enter vendor name..."
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
               />
+              <datalist id="procurement-suppliers-list">
+                {(suppliers || []).map((s: any) => (
+                  <option key={s.id} value={s.name}>
+                    {s.code} — {s.name}
+                  </option>
+                ))}
+              </datalist>
             </div>
 
             <div>
@@ -1116,6 +1339,8 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
 // ==========================================
 function LogGrnView({ id, onDone }: any) {
   const [po, setPo] = useState<any>(null);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [warehouseId, setWarehouseId] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [grnQuantities, setGrnQuantities] = useState<Record<string, number>>({});
   const [warehouseLocation, setWarehouseLocation] = useState("Yanbu Central Stores");
@@ -1127,10 +1352,19 @@ function LogGrnView({ id, onDone }: any) {
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    axios.get(`/api/procurement/pos`).then(res => {
+    Promise.all([
+      axios.get(`/api/procurement/pos`),
+      axios.get(`/api/inventory/warehouses`).catch(() => ({ data: [] })),
+    ]).then(([res, whRes]) => {
       const list = Array.isArray(res.data) ? res.data : [];
       const found = list.find((x: any) => x.id === id);
       setPo(found);
+      const whList = Array.isArray(whRes.data) ? whRes.data : [];
+      setWarehouses(whList);
+      if (whList.length > 0) {
+        setWarehouseId(whList[0].id);
+        setWarehouseLocation(whList[0].name || whList[0].code);
+      }
       const qtys: Record<string, number> = {};
       if (found && found.items) {
         found.items.forEach((item: any) => {
@@ -1140,7 +1374,7 @@ function LogGrnView({ id, onDone }: any) {
       }
       setGrnQuantities(qtys);
       setLoading(false);
-    }).catch(err => {
+    }).catch(() => {
       setFormError("Failed to fetch Purchase Order details for GRN.");
       setLoading(false);
     });
@@ -1173,6 +1407,7 @@ function LogGrnView({ id, onDone }: any) {
     try {
       await axios.post(`/api/procurement/pos/${id}/grn`, {
         receivedBy: receiverName,
+        warehouseId: warehouseId || undefined,
         warehouseLocation,
         waybillRef,
         notes: remarks,
@@ -1285,17 +1520,36 @@ function LogGrnView({ id, onDone }: any) {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Receiving Warehouse Location *</label>
-              <select
-                value={warehouseLocation}
-                onChange={e => setWarehouseLocation(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
-              >
-                <option value="Yanbu Central Stores">Yanbu Central Stores</option>
-                <option value="Jubail Project Yard">Jubail Project Yard</option>
-                <option value="Jeddah Depot Warehouse">Jeddah Depot Warehouse</option>
-                <option value="Riyadh Site Staging Area">Riyadh Site Staging Area</option>
-              </select>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Receiving Target Warehouse *</label>
+              {warehouses.length > 0 ? (
+                <select
+                  value={warehouseId}
+                  onChange={e => {
+                    const selectedId = e.target.value;
+                    setWarehouseId(selectedId);
+                    const wh = warehouses.find((w: any) => w.id === selectedId);
+                    if (wh) setWarehouseLocation(wh.name || wh.code);
+                  }}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
+                >
+                  {warehouses.map((w: any) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {w.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  value={warehouseLocation}
+                  onChange={e => setWarehouseLocation(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
+                >
+                  <option value="Yanbu Central Stores">Yanbu Central Stores</option>
+                  <option value="Jubail Project Yard">Jubail Project Yard</option>
+                  <option value="Jeddah Depot Warehouse">Jeddah Depot Warehouse</option>
+                  <option value="Riyadh Site Staging Area">Riyadh Site Staging Area</option>
+                </select>
+              )}
             </div>
 
             <div>

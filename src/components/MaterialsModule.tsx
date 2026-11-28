@@ -4,7 +4,7 @@ import {
   Package, TrendingUp, AlertTriangle, Clipboard, Plus, ArrowLeft, 
   ArrowUpRight, ArrowDownLeft, Calendar, FileText, Check, AlertCircle,
   Building2, DollarSign, Search, Download, ShieldCheck, CheckCircle2,
-  Layers, Boxes, Truck, FileSpreadsheet, Printer, RefreshCw
+  Layers, Boxes, Truck, FileSpreadsheet, Printer, RefreshCw, Pencil, X, ExternalLink
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -24,9 +24,12 @@ import {
 import { formatSafe } from "../lib/dateUtils";
 import { shouldMask } from "../lib/erp-engines";
 
-// Helper for SAR currency formatting
-const formatSAR = (amount: number) => {
-  return `SAR ${Number(amount || 0).toLocaleString("en-US", {
+// Helper for SAR currency formatting (handles masked "Restricted" safely)
+const formatSAR = (amount: number | string | null | undefined) => {
+  if (typeof amount === "string" && amount.toLowerCase().includes("restrict")) return "SAR [RESTRICTED]";
+  const num = Number(amount ?? 0);
+  if (!Number.isFinite(num)) return "SAR [RESTRICTED]";
+  return `SAR ${num.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;
@@ -40,6 +43,18 @@ export default function MaterialsModule() {
   const [materials, setMaterials] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [editingSku, setEditingSku] = useState<any | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: "",
+    description: "",
+    unit: "Pcs",
+    minStock: 10,
+    unitCost: "",
+    category: "GENERAL",
+    itemType: "PRODUCT",
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
   
   // Filtering & Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -130,13 +145,61 @@ export default function MaterialsModule() {
   const totalStockItems = totalItems;
   const lowStockCount = (Array.isArray(materials) ? materials : []).filter(m => m.quantity <= m.minStock).length;
   const totalValuation = (Array.isArray(materials) ? materials : []).reduce(
-    (sum, m) => sum + ((m.quantity || 0) * (m.unitCost || 0)), 
+    (sum, m) => {
+      const uc = Number(m.unitCost);
+      return sum + (Number.isFinite(uc) ? (m.quantity || 0) * uc : 0);
+    }, 
     0
   );
+
+  const openEditSkuModal = (m: any) => {
+    setFormError(null);
+    setFormSuccess(null);
+    setEditingSku(m);
+    setEditForm({
+      name: m.name || "",
+      description: m.description || "",
+      unit: m.unit || "Pcs",
+      minStock: Number(m.minStock ?? 0),
+      unitCost: Number.isFinite(Number(m.unitCost)) ? String(m.unitCost) : "",
+      category: m.category || "GENERAL",
+      itemType: m.itemType || "PRODUCT",
+    });
+  };
+
+  const handleSaveEditSku = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSku) return;
+    setSavingEdit(true);
+    setFormError(null);
+    setFormSuccess(null);
+    try {
+      const payload: any = {
+        name: editForm.name.trim(),
+        description: editForm.description.trim(),
+        unit: editForm.unit.trim() || "Pcs",
+        minStock: Number(editForm.minStock),
+        category: editForm.category.trim() || "GENERAL",
+        itemType: editForm.itemType,
+      };
+      if (!isCostMasked && editForm.unitCost !== "" && Number.isFinite(Number(editForm.unitCost))) {
+        payload.unitCost = Number(editForm.unitCost);
+      }
+      await axios.put(`/api/materials/${editingSku.id}`, payload);
+      setFormSuccess(`SKU ${editingSku.code} (${payload.name}) updated successfully.`);
+      setEditingSku(null);
+      await fetchData();
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to update material SKU.");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
       <FormError message={formError} />
+      <FormSuccess message={formSuccess} />
 
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
@@ -155,7 +218,12 @@ export default function MaterialsModule() {
             Master raw materials catalog, strict append-only stock intakes, project job dispatches, and Yanbu depot reorder thresholds.
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link to="/inventory">
+            <ActionButton variant="outline" icon={ExternalLink}>
+              Multi-Warehouse Hub
+            </ActionButton>
+          </Link>
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -313,7 +381,9 @@ export default function MaterialsModule() {
                 filteredMaterials.map(m => {
                   const isLow = m.quantity <= m.minStock;
                   const isOut = m.quantity <= 0;
-                  const itemValuation = (m.quantity || 0) * (m.unitCost || 0);
+                  const numericCost = Number(m.unitCost);
+                  const costAvailable = !isCostMasked && Number.isFinite(numericCost);
+                  const itemValuation = costAvailable ? (m.quantity || 0) * numericCost : null;
 
                   return (
                     <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
@@ -371,11 +441,11 @@ export default function MaterialsModule() {
                       {/* Est Valuation */}
                       <td className="p-3.5">
                         <span className="font-mono font-bold tabular-nums text-xs text-slate-800">
-                          {isCostMasked ? "SAR [MASKED]" : formatSAR(itemValuation)}
+                          {!costAvailable ? "SAR [RESTRICTED]" : formatSAR(itemValuation)}
                         </span>
-                        {!isCostMasked && (
+                        {costAvailable && (
                           <div className="text-[10px] text-slate-400 font-mono">
-                            @{formatSAR(m.unitCost || 0)} / {m.unit}
+                            @{formatSAR(numericCost)} / {m.unit}
                           </div>
                         )}
                       </td>
@@ -410,6 +480,15 @@ export default function MaterialsModule() {
                             <ArrowUpRight size={12} />
                             Outtake
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() => openEditSkuModal(m)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer"
+                            title="Edit SKU Specifications & Reorder Threshold"
+                          >
+                            <Pencil size={11} />
+                            Edit
+                          </button>
                           <Link
                             to={`/materials/${m.id}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-bold transition-all"
@@ -436,6 +515,114 @@ export default function MaterialsModule() {
           onPageChange={setCurrentPage}
         />
       </div>
+
+      {/* Edit Material SKU Modal */}
+      {editingSku && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-brand-border shadow-xl w-full max-w-lg p-6 space-y-4 animate-fade-in">
+            <div className="flex items-center justify-between border-b border-brand-border pb-3">
+              <div>
+                <span className="text-[10px] font-mono font-bold uppercase text-brand-purple">{editingSku.code}</span>
+                <h3 className="text-base font-bold text-brand-text-primary">Edit Material SKU Specifications</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingSku(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditSku} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Material Name *</label>
+                <input
+                  required
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Specification / Description</label>
+                <input
+                  value={editForm.description}
+                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Unit of Measure *</label>
+                  <input
+                    required
+                    value={editForm.unit}
+                    onChange={(e) => setEditForm({ ...editForm, unit: e.target.value })}
+                    className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Reorder Threshold (Min Stock) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    value={editForm.minStock}
+                    onChange={(e) => setEditForm({ ...editForm, minStock: Number(e.target.value) })}
+                    className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Item Type</label>
+                  <select
+                    value={editForm.itemType}
+                    onChange={(e) => setEditForm({ ...editForm, itemType: e.target.value })}
+                    className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white"
+                  >
+                    <option value="PRODUCT">Stockable Product</option>
+                    <option value="SERVICE">Service / Overhead</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Material Category</label>
+                  <input
+                    value={editForm.category}
+                    onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                    placeholder="e.g. STEEL, PIPING, ELECTRICAL"
+                    className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white font-mono"
+                  />
+                </div>
+              </div>
+              {!isCostMasked && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Standard Unit Cost (SAR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editForm.unitCost}
+                    onChange={(e) => setEditForm({ ...editForm, unitCost: e.target.value })}
+                    className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-brand-border">
+                <ActionButton type="button" variant="outline" onClick={() => setEditingSku(null)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="primary" loading={savingEdit} icon={Check}>
+                  Save SKU Changes
+                </ActionButton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

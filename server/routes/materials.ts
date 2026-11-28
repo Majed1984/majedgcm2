@@ -1,5 +1,5 @@
 import express from "express";
-import { prisma, hasPermission, shouldMask, logAudit } from "../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
 
 const router = express.Router();
 
@@ -137,12 +137,12 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
       prisma.material.count({ where })
     ]);
     
-    // Cost masking for restricted roles
+    // Cost masking for restricted roles ("Restricted" instead of misleading 0)
     const isRestricted = shouldMask(role, "procurement_costs");
     const processed = items.map(it => {
       return {
         ...it,
-        unitCost: isRestricted ? 0 : it.unitCost
+        unitCost: isRestricted ? "Restricted" : it.unitCost
       };
     });
     
@@ -234,7 +234,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         return created;
       });
 
-      res.json(item);
+      res.json(maskEntity(item, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create material item." });
@@ -256,8 +256,82 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
     const isRestricted = shouldMask(role, "procurement_costs");
     res.json({
       ...item,
-      unitCost: isRestricted ? 0 : item.unitCost
+      unitCost: isRestricted ? "Restricted" : item.unitCost,
+      movements: (item.movements || []).map((m) => ({
+        ...m,
+        unitCost: isRestricted ? "Restricted" : m.unitCost,
+      })),
     });
+  });
+
+  // Wave C2: Edit Material Master SKU (name, description, unit, minStock, unitCost, status, barcode)
+  router.put("/:id", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied: Cannot edit materials." });
+    }
+    try {
+      const existing = await prisma.material.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: "Material not found." });
+
+      const isRestricted = shouldMask(role, "procurement_costs");
+      const data: Record<string, any> = {};
+      if (req.body.name !== undefined && String(req.body.name).trim()) {
+        data.name = String(req.body.name).trim();
+      }
+      if (req.body.description !== undefined) {
+        data.description = req.body.description ? String(req.body.description).trim() : null;
+      }
+      if (req.body.unit !== undefined && String(req.body.unit).trim()) {
+        data.unit = String(req.body.unit).trim();
+      }
+      if (req.body.category !== undefined && String(req.body.category).trim()) {
+        data.category = String(req.body.category).trim();
+      }
+      if (req.body.itemType !== undefined) {
+        const itType = String(req.body.itemType).trim().toUpperCase();
+        if (["PRODUCT", "SERVICE"].includes(itType)) data.itemType = itType;
+      }
+      if (req.body.status !== undefined) {
+        const st = String(req.body.status).trim().toUpperCase();
+        if (["ACTIVE", "INACTIVE", "DISCONTINUED"].includes(st)) data.status = st;
+      }
+      if (req.body.minStock !== undefined && req.body.minStock !== "") {
+        const ms = parseFloat(req.body.minStock);
+        if (Number.isNaN(ms) || ms < 0) {
+          return res.status(400).json({ error: "minStock must be a non-negative number." });
+        }
+        data.minStock = ms;
+      }
+      if (!isRestricted && req.body.unitCost !== undefined && req.body.unitCost !== "" && req.body.unitCost !== "Restricted") {
+        const uc = parseFloat(req.body.unitCost);
+        if (Number.isNaN(uc) || uc < 0) {
+          return res.status(400).json({ error: "unitCost must be a non-negative number." });
+        }
+        data.unitCost = Math.round((uc + Number.EPSILON) * 100) / 100;
+      }
+
+      const updated = await prisma.material.update({
+        where: { id: existing.id },
+        data,
+      });
+
+      await logAudit(
+        "UPDATE",
+        "Material",
+        updated.id,
+        `Updated material master SKU ${updated.code} (${updated.name})`,
+        user || role
+      );
+
+      res.json({
+        ...updated,
+        unitCost: isRestricted ? "Restricted" : updated.unitCost,
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: "Failed to update material item.", details: e.message });
+    }
   });
 
 
@@ -465,7 +539,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         });
       });
 
-      res.status(201).json(result);
+      res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
         return res.status(e.httpStatus).json({ error: e.message, code: e.code });
@@ -580,7 +654,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         });
       });
 
-      res.status(201).json(result);
+      res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
         return res.status(e.httpStatus).json({ error: e.message, code: e.code });

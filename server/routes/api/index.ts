@@ -412,6 +412,17 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
         data: { balance: { decrement: amount } },
       });
 
+      // Wave C3: Optional Treasury BankAccount balance sync on AP payment
+      if (req.body?.bankAccountId) {
+        const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
+        if (bank) {
+          await tx.bankAccount.update({
+            where: { id: bank.id },
+            data: { currentBalance: { decrement: amount } },
+          });
+        }
+      }
+
       const updatedBill = await tx.vendorBill.update({
         where: { id: bill.id },
         data: { status: "PAID" },

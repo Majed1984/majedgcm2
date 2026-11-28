@@ -73,16 +73,20 @@ const router = express.Router();
   });
 
   router.post("/suppliers", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "procurement", "create")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
       const { name, code, email, phone, vatNumber, taxNumber, crNumber } = req.body;
-      const supplierCode = code || `VEN-${Date.now().toString().slice(-4)}`;
+      if (!name || !String(name).trim()) {
+        return res.status(400).json({ error: "Supplier name is required." });
+      }
+      const supplierCode = code ? String(code).trim().toUpperCase() : await generateCode("Vendor", "procurement");
       const supplier = await prisma.client.create({
         data: {
-          name,
+          name: String(name).trim(),
           code: supplierCode,
           type: "VENDOR",
           email: email || null,
@@ -93,78 +97,94 @@ const router = express.Router();
         }
       });
 
-      await logAudit("CREATE", "Supplier", supplier.id, `Created supplier ${supplier.name} (${supplier.code})`, role);
-      res.status(201).json(supplier);
+      await logAudit("CREATE", "Supplier", supplier.id, `Created supplier ${supplier.name} (${supplier.code})`, user || role);
+      res.status(201).json(maskEntity(supplier, role));
     } catch (e: any) {
       res.status(500).json({ error: "Failed to create supplier", details: e.message });
     }
   });
 
   router.post("/pos", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "procurement", "create")) {
       return res.status(403).json({ error: "Access denied: Role cannot issue purchase orders." });
     }
     try {
-      const year = new Date().getFullYear();
-      const count = await prisma.purchaseOrder.count();
-      const generatedCode = `PO-${year}-${String(count + 1).padStart(6, '0')}`;
-      const code = req.body.code || generatedCode;
-      
-      const supplierName = req.body.supplierName || req.body.supplier || "General Vendor";
+      const supplierName = String(req.body.supplierName || req.body.supplier || "").trim() || "General Vendor";
       const { projectId, items, requisitionId } = req.body;
-      const totalAmount = req.body.totalAmount !== undefined 
+      const totalAmount = req.body.totalAmount !== undefined
         ? parseFloat(req.body.totalAmount)
         : (items || []).reduce((sum: number, it: any) => sum + (parseFloat(it.quantity) * parseFloat(it.unitPrice)), 0);
 
-      const po = await prisma.purchaseOrder.create({
-        data: {
-          code,
-          projectId: projectId || null,
-          requisitionId: requisitionId || null,
-          supplierName,
-          totalAmount,
-          status: "DRAFT"
-        }
-      });
+      if (Number.isNaN(totalAmount) || totalAmount < 0) {
+        return res.status(400).json({ error: "Purchase order totalAmount must be a non-negative number." });
+      }
 
-      if (items && Array.isArray(items)) {
-        for (const it of items) {
-          await prisma.poItem.create({
-            data: {
-              poId: po.id,
-              description: it.description,
-              quantity: parseFloat(it.quantity),
-              unitPrice: parseFloat(it.unitPrice),
-              receivedQuantity: 0
-            }
+      // Validate SMR status BEFORE creating PO so unapproved SMRs never leave orphan PO records
+      if (requisitionId) {
+        const smr = await prisma.siteMaterialRequisition.findUnique({ where: { id: requisitionId } });
+        if (!smr) {
+          return res.status(404).json({ error: "Linked Site Material Requisition not found." });
+        }
+        if (smr.status !== "APPROVED") {
+          return res.status(400).json({
+            error: `Cannot link PO to Site Material Requisition ${smr.code} in '${smr.status}' status. SMR must be APPROVED first.`,
+            code: "INVALID_SMR_STATE"
           });
         }
       }
 
-      // If linked to SMR, verify SMR is APPROVED before marking PO_CREATED
-      if (requisitionId) {
-        const smr = await prisma.siteMaterialRequisition.findUnique({ where: { id: requisitionId } });
-        if (smr) {
-          if (smr.status !== "APPROVED") {
-            return res.status(400).json({
-              error: `Cannot link PO to Site Material Requisition ${smr.code} in '${smr.status}' status. SMR must be APPROVED first.`
+      const generatedCode = await generateCode("PO", "procurement");
+      const code = req.body.code ? String(req.body.code).trim() : generatedCode;
+
+      const po = await prisma.$transaction(async (tx) => {
+        const created = await tx.purchaseOrder.create({
+          data: {
+            code,
+            projectId: projectId || null,
+            requisitionId: requisitionId || null,
+            supplierName,
+            totalAmount: Math.round((totalAmount + Number.EPSILON) * 100) / 100,
+            status: "DRAFT"
+          }
+        });
+
+        if (items && Array.isArray(items)) {
+          for (const it of items) {
+            await tx.poItem.create({
+              data: {
+                poId: created.id,
+                description: it.description,
+                quantity: parseFloat(it.quantity),
+                unitPrice: parseFloat(it.unitPrice),
+                receivedQuantity: 0
+              }
             });
           }
-          await prisma.siteMaterialRequisition.update({
+        }
+
+        if (requisitionId) {
+          await tx.siteMaterialRequisition.update({
             where: { id: requisitionId },
             data: { status: "PO_CREATED" }
           });
         }
-      }
 
-      await logAudit(
-        "CREATE",
-        "PurchaseOrder",
-        po.id,
-        `Issued Purchase Order ${po.code} to ${po.supplierName} for SR ${po.totalAmount.toLocaleString()}`,
-        role
-      );
+        await logAudit(
+          "CREATE",
+          "PurchaseOrder",
+          created.id,
+          `Issued Purchase Order ${created.code} to ${created.supplierName} for SAR ${created.totalAmount.toLocaleString()}`,
+          user || role,
+          tx
+        );
+
+        return tx.purchaseOrder.findUnique({
+          where: { id: created.id },
+          include: { items: true },
+        });
+      });
 
       res.status(201).json(maskEntity(po, role));
     } catch (e: any) {
@@ -315,7 +335,10 @@ const router = express.Router();
 
       await AccountingAutomationService.assertAccountingPeriodOpen(new Date());
 
-      let defaultWh = await prisma.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
+      let defaultWh = req.body.warehouseId
+        ? await prisma.warehouse.findFirst({ where: { id: String(req.body.warehouseId), isActive: true } })
+        : null;
+      if (!defaultWh) defaultWh = await prisma.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
       if (!defaultWh) defaultWh = await prisma.warehouse.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } });
       if (!defaultWh) {
         defaultWh = await prisma.warehouse.create({

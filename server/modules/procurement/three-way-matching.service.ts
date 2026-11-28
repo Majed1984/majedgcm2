@@ -662,6 +662,35 @@ export class ThreeWayMatchingService {
           where: { id: apAcc.id },
           data: { balance: { increment: totalAmount } },
         });
+
+        // Wave C1: Auto-post approved project-linked Vendor Bill into ProjectCost idempotently
+        if (po.projectId && subtotal > 0) {
+          const pcSourceKey = `PROC-VB-${createdBill.id}`;
+          const existingPc = await tx.projectCost.findFirst({
+            where: { sourceKey: pcSourceKey },
+          });
+          if (!existingPc) {
+            const pcCode = `PC-VB-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+            await tx.projectCost.create({
+              data: {
+                code: pcCode,
+                projectId: po.projectId,
+                category: "Materials",
+                description: `Procurement Vendor Bill ${createdBill.code} (${cleanBillNo}) — PO ${po.code} (${createdBill.supplierName})`,
+                quantity: 1,
+                unit: "LS",
+                unitCost: subtotal,
+                estimatedCost: 0,
+                actualCost: subtotal,
+                supplier: createdBill.supplierName,
+                reference: createdBill.code,
+                sourceModule: "PROCUREMENT",
+                sourceKey: pcSourceKey,
+                notes: `3-Way Matched against PO ${po.code}`,
+              },
+            });
+          }
+        }
       }
 
       await logAudit(

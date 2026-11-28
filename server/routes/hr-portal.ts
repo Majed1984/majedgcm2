@@ -404,8 +404,101 @@ router.put("/leaves/:id/review", async (req, res) => {
         include: { worker: { select: { code: true, full_name: true, annualLeaveBalance: true } } },
       });
 
-      await logAudit("UPDATE", "LeaveRequest", leave.id, `${decision} Leave Request ${leave.code} (${leave.days} days, SAR ${leave.paidSalary.toFixed(2)})`, user || role, tx);
-      return resLeave;
+      let payrollAdjustmentCreated: any = null;
+      let attendanceSyncedDays = 0;
+
+      if (decision === "APPROVED") {
+        // Wave C4: Auto-create PayrollAdjustment for Unpaid Leave deduction or Paid Vacation Salary
+        const workerBase = Number(leave.worker.base_salary || 0);
+        const workerHourly = Number(leave.worker.hourly_rate || 0);
+        const dailyWage = workerBase > 0 ? roundHalala(workerBase / 30) : roundHalala(workerHourly * 8);
+
+        if (leave.leaveType === "UNPAID" && dailyWage > 0 && leave.days > 0) {
+          const deductionAmt = roundHalala(dailyWage * leave.days);
+          const adjCode = await generateCode("PayrollAdjustment", "hr", undefined, tx);
+          payrollAdjustmentCreated = await tx.payrollAdjustment.create({
+            data: {
+              code: adjCode,
+              workerId: leave.workerId,
+              adjustmentType: "DEDUCTION",
+              amount: deductionAmt,
+              reason: `Approved Unpaid Leave (${leave.code}: ${leave.days} day${leave.days > 1 ? "s" : ""})`,
+              status: "PENDING",
+            },
+          });
+        } else if (
+          leave.leaveType === "ANNUAL" &&
+          req.body?.encashLeaveSalary === true &&
+          Number(leave.paidSalary || 0) > 0
+        ) {
+          // Only post extra LEAVE_SALARY payout when explicitly requested as advance/encashment (normal paid leave continues regular monthly salary without double-paying)
+          const adjCode = await generateCode("PayrollAdjustment", "hr", undefined, tx);
+          payrollAdjustmentCreated = await tx.payrollAdjustment.create({
+            data: {
+              code: adjCode,
+              workerId: leave.workerId,
+              adjustmentType: "LEAVE_SALARY",
+              amount: roundHalala(Number(leave.paidSalary)),
+              reason: `Approved Annual Vacation Encashment (${leave.code}: ${leave.days} day${leave.days > 1 ? "s" : ""})`,
+              status: "PENDING",
+            },
+          });
+        }
+
+        // Wave C4: Auto-sync Attendance(ON_LEAVE) across active crew assignment dates (capped at 31 days)
+        const activeAssign = await tx.workerAssignment.findFirst({
+          where: {
+            worker_id: leave.workerId,
+            status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] },
+            deployment_group_id: { not: null },
+          },
+          orderBy: { createdAt: "desc" },
+        });
+
+        if (activeAssign && activeAssign.deployment_group_id) {
+          const start = new Date(leave.startDate);
+          const end = new Date(leave.endDate);
+          start.setUTCHours(0, 0, 0, 0);
+          end.setUTCHours(0, 0, 0, 0);
+          const maxDays = Math.min(31, Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1));
+
+          for (let dIdx = 0; dIdx < maxDays; dIdx++) {
+            const workDate = new Date(start.getTime() + dIdx * 86400000);
+            const dayEnd = new Date(workDate.getTime() + 86399999);
+            const existingAtt = await tx.attendance.findFirst({
+              where: {
+                worker_id: leave.workerId,
+                deployment_group_id: activeAssign.deployment_group_id,
+                work_date: { gte: workDate, lte: dayEnd },
+              },
+              select: { id: true },
+            });
+            if (!existingAtt) {
+              const attCode = `ATT-LV-${Date.now().toString().slice(-5)}-${dIdx}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+              await tx.attendance.create({
+                data: {
+                  code: attCode,
+                  manpower_requirement_id: activeAssign.manpower_requirement_id,
+                  deployment_group_id: activeAssign.deployment_group_id,
+                  worker_assignment_id: activeAssign.id,
+                  worker_id: leave.workerId,
+                  work_date: workDate,
+                  attendance_status: "ON_LEAVE",
+                  regular_hours: 0,
+                  overtime_hours: 0,
+                  absence_type: leave.leaveType,
+                  supervisor_notes: `Auto-logged from approved Leave ${leave.code}`,
+                  created_by: user?.email || role,
+                },
+              });
+              attendanceSyncedDays += 1;
+            }
+          }
+        }
+      }
+
+      await logAudit("UPDATE", "LeaveRequest", leave.id, `${decision} Leave Request ${leave.code} (${leave.days} days, SAR ${leave.paidSalary.toFixed(2)})${payrollAdjustmentCreated ? ` — PayrollAdj ${payrollAdjustmentCreated.code}` : ""}${attendanceSyncedDays > 0 ? ` — ${attendanceSyncedDays} ON_LEAVE attendance day(s)` : ""}`, user || role, tx);
+      return { ...resLeave, payrollAdjustment: payrollAdjustmentCreated, attendanceSyncedDays };
     });
 
     res.json(maskEntity(updated, role));
@@ -517,6 +610,101 @@ router.post("/loans", async (req, res) => {
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
     res.status(e.httpStatus || 500).json({ error: e.message || "Failed to issue worker loan/advance" });
+  }
+});
+
+// Wave C4: Pause, Resume, or Early-Settle an Employee Loan / Advance
+router.put("/loans/:id", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied: HR/Payroll or Finance permission required." });
+    }
+
+    const action = String(req.body?.action || req.body?.status || "").trim().toUpperCase();
+    if (!["PAUSE", "PAUSED", "RESUME", "ACTIVE", "SETTLE", "RECOVERED"].includes(action)) {
+      return res.status(400).json({ error: "action must be PAUSE, RESUME, or SETTLE." });
+    }
+
+    const updated = await withSerializableTransaction(async (tx) => {
+      const loan = await tx.workerLoan.findUnique({ where: { id: req.params.id }, include: { worker: true } });
+      if (!loan) {
+        const err: any = new Error("Worker loan not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+
+      if (action === "PAUSE" || action === "PAUSED") {
+        const resLoan = await tx.workerLoan.update({ where: { id: loan.id }, data: { status: "PAUSED" } });
+        await logAudit("UPDATE", "WorkerLoan", loan.id, `Paused payroll recovery on loan ${loan.code}`, user || role, tx);
+        return resLoan;
+      }
+
+      if (action === "RESUME" || action === "ACTIVE") {
+        const resLoan = await tx.workerLoan.update({
+          where: { id: loan.id },
+          data: { status: loan.remainingBalance > 0 ? "ACTIVE" : "RECOVERED" },
+        });
+        await logAudit("UPDATE", "WorkerLoan", loan.id, `Resumed payroll recovery on loan ${loan.code}`, user || role, tx);
+        return resLoan;
+      }
+
+      // Early Settlement: Dr 1010 Cash / Cr 1250 Employee Loans for remaining balance
+      const settleAmt = roundHalala(Number(loan.remainingBalance || 0));
+      let journalEntry = null;
+      if (settleAmt > 0) {
+        const entryDate = new Date();
+        await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+        await AccountingAutomationService.ensureChartOfAccounts(tx);
+        const loanAcc = await tx.account.findUnique({ where: { code: "1250" } });
+        const cashAcc = await tx.account.findUnique({ where: { code: "1010" } });
+        if (loanAcc && cashAcc) {
+          const jvCode = await AccountingAutomationService.generateJvCode("JV-LOAN-SET", tx);
+          journalEntry = await tx.journalEntry.create({
+            data: {
+              code: jvCode,
+              entryDate,
+              description: `Early loan settlement for ${loan.code} (${loan.worker.full_name})`,
+              referenceType: "WORKER_LOAN_SETTLEMENT",
+              referenceId: loan.id,
+              status: "POSTED",
+              totalDebit: settleAmt,
+              totalCredit: settleAmt,
+              lines: {
+                create: [
+                  { accountId: cashAcc.id, debit: settleAmt, credit: 0, description: `Cash receipt for loan settlement ${loan.code}` },
+                  { accountId: loanAcc.id, debit: 0, credit: settleAmt, description: `Clear Employee Loans Receivable (1250) ${loan.code}` },
+                ],
+              },
+            },
+          });
+          await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { increment: settleAmt } } });
+          await tx.account.update({ where: { id: loanAcc.id }, data: { balance: { decrement: settleAmt } } });
+        }
+        if (req.body?.bankAccountId) {
+          const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
+          if (bank) {
+            await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: settleAmt } } });
+          }
+        }
+      }
+
+      const settled = await tx.workerLoan.update({
+        where: { id: loan.id },
+        data: {
+          recoveredAmount: roundHalala(loan.principalAmount),
+          remainingBalance: 0,
+          status: "RECOVERED",
+        },
+      });
+      await logAudit("UPDATE", "WorkerLoan", loan.id, `Early-settled loan ${loan.code} for SAR ${settleAmt.toFixed(2)}`, user || role, tx);
+      return { ...settled, journalEntry };
+    });
+
+    res.json(maskEntity(updated, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to update worker loan" });
   }
 });
 
@@ -720,6 +908,71 @@ router.get("/gosi-report", async (req, res) => {
     );
   } catch (e: any) {
     res.status(500).json({ error: "Failed to generate GOSI statutory report", message: e.message });
+  }
+});
+
+// Wave C4: Saudi GOSI Online / Mudad CSV Export
+router.get("/gosi-report/csv", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (
+      (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) ||
+      shouldMask(role, "payroll_salaries")
+    ) {
+      return res.status(403).json({ error: "Access denied: Payroll salary clearance required to export GOSI CSV." });
+    }
+    const workers = await prisma.worker.findMany({
+      where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } },
+      orderBy: { code: "asc" },
+    });
+
+    const csvEscape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = [
+      "Worker Code",
+      "Full Name",
+      "Iqama / National ID",
+      "Nationality",
+      "Employment Type",
+      "GOSI Scheme",
+      "Contributory Wage Base (SAR)",
+      "Employee GOSI (SAR)",
+      "Employer GOSI (SAR)",
+      "Total GOSI Due (SAR)",
+    ].join(",");
+
+    const lines = workers.map((w) => {
+      const basic = Number(w.base_salary || 0) > 0 ? Number(w.base_salary) : roundHalala(Number(w.hourly_rate || 0) * 176);
+      const housing = w.allowanceEligible ? Number(w.housing_allowance || 0) : 0;
+      const gosi = calculateSaudiGosi({
+        employmentType: w.employmentType,
+        isSaudiNational: w.isSaudiNational,
+        nationality: w.nationality,
+        basicSalary: basic,
+        housingAllowance: housing,
+      });
+      return [
+        csvEscape(w.code),
+        csvEscape(w.full_name),
+        csvEscape(w.iqama_number || ""),
+        csvEscape(w.nationality || ""),
+        csvEscape(w.employmentType),
+        csvEscape(gosi.scheme),
+        gosi.gosiBase.toFixed(2),
+        gosi.gosiEmployee.toFixed(2),
+        gosi.gosiEmployer.toFixed(2),
+        gosi.totalGosi.toFixed(2),
+      ].join(",");
+    });
+
+    const csvContent = `\uFEFF${[header, ...lines].join("\n")}\n`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="GCM_GOSI_Report_${new Date().toISOString().slice(0, 7)}.csv"`
+    );
+    res.send(csvContent);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to export GOSI CSV", message: e.message });
   }
 });
 
