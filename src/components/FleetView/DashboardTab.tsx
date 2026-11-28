@@ -1,44 +1,78 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Truck, ClipboardCheck, ArrowRight, ShieldCheck, Fuel,
-  Clock, AlertTriangle, Sparkles, ChevronRight, CheckCircle2, RotateCcw, Calendar, Layers
+import {
+  Truck,
+  ClipboardCheck,
+  ArrowRight,
+  ShieldCheck,
+  Clock,
+  AlertTriangle,
+  Sparkles,
+  ChevronRight,
+  CheckCircle2,
+  XCircle,
+  RotateCcw,
+  Calendar,
+  Layers,
+  TrendingUp,
 } from 'lucide-react';
-import { 
-  FleetEquipment, FleetAssignment, FleetUsageLog, FleetActionItems 
+import {
+  FleetEquipment,
+  FleetAssignment,
+  FleetActionItems,
+  FleetAnalyticsResponse,
 } from './types';
-import { FleetAPI } from './api';
-import { SummaryCardGrid, SummaryCard, StatusBadge, ActionButton } from '../SharedComponents';
+import { FleetAPI, formatFleetSAR, extractApiError, normalizeEquipmentCategory } from './api';
+import { SummaryCardGrid, SummaryCard, StatusBadge, ActionButton, FormError } from '../SharedComponents';
+import { shouldMask, hasPermission } from '../../lib/erp-engines';
 
 interface DashboardTabProps {
   onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance') => void;
 }
 
 export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
+  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const isRateMasked = shouldMask(currentRole, 'fleet_rates');
+  const canEdit = hasPermission(currentRole, 'fleet', 'edit');
+  const canApprove =
+    hasPermission(currentRole, 'fleet', 'approve') ||
+    hasPermission(currentRole, 'finance', 'approve');
+
   const [equipmentList, setEquipmentList] = useState<FleetEquipment[]>([]);
   const [assignments, setAssignments] = useState<FleetAssignment[]>([]);
-  const [, setUsageLogs] = useState<FleetUsageLog[]>([]);
   const [actionItems, setActionItems] = useState<FleetActionItems>({
     longRunningAssignments: [],
     pendingUsageLogs: [],
-    unavailableEquipment: []
+    unavailableEquipment: [],
   });
+  const [analytics, setAnalytics] = useState<FleetAnalyticsResponse | null>(null);
   const [loadingActions, setLoadingActions] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadData = () => {
-    FleetAPI.getEquipment().then(setEquipmentList);
-    FleetAPI.getAssignments().then(setAssignments);
-    FleetAPI.getUsageLogs().then(setUsageLogs);
     setLoadingActions(true);
-    FleetAPI.getActionItems()
-      .then(res => {
-        setActionItems(res || {
-          longRunningAssignments: [],
-          pendingUsageLogs: [],
-          unavailableEquipment: []
-        });
+    setActionError(null);
+    Promise.all([
+      FleetAPI.getEquipment(),
+      FleetAPI.getAssignments(),
+      FleetAPI.getActionItems(),
+      FleetAPI.getAnalytics().catch(() => null),
+    ])
+      .then(([eq, asg, actions, anal]) => {
+        setEquipmentList(eq);
+        setAssignments(asg);
+        setActionItems(
+          actions || {
+            longRunningAssignments: [],
+            pendingUsageLogs: [],
+            unavailableEquipment: [],
+          }
+        );
+        if (anal) setAnalytics(anal);
       })
-      .catch(err => {
-        console.error("Failed to load fleet action items", err);
+      .catch((err) => {
+        console.error('Failed to load fleet control tower', err);
+        setActionError(extractApiError(err, 'Failed to load fleet control tower data.'));
       })
       .finally(() => {
         setLoadingActions(false);
@@ -50,24 +84,81 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
   }, []);
 
   const handleReturnAssignment = async (assignmentId: string) => {
+    setBusyId(assignmentId);
+    setActionError(null);
     try {
       await FleetAPI.updateAssignment(assignmentId, { status: 'Returned' });
       loadData();
     } catch (err) {
-      console.error("Failed to return equipment assignment", err);
+      setActionError(extractApiError(err, 'Failed to return equipment assignment.'));
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const availableEquipment = equipmentList.filter(e => e.status === 'Available');
-  const activeAssignments = assignments.filter(a => a.status === 'Active');
-  const maintenanceCount = equipmentList.filter(e => e.status === 'Maintenance').length;
+  const handleUsageDecision = async (usageId: string, decision: 'Approved' | 'Rejected') => {
+    setBusyId(usageId);
+    setActionError(null);
+    try {
+      const target = actionItems.pendingUsageLogs.find((u) => u.id === usageId);
+      if (!target) return;
+      await FleetAPI.updateUsageLog(
+        {
+          id: target.id,
+          equipmentId: target.equipmentId,
+          date: target.date,
+          engineHours: target.hoursUsed,
+          operatorName: target.operatorName || '',
+          status: decision,
+        },
+        assignments
+      );
+      loadData();
+    } catch (err) {
+      setActionError(extractApiError(err, `Failed to mark usage log as ${decision}.`));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-  const totalPendingActions = (actionItems.longRunningAssignments?.length || 0) +
+  const availableEquipment = equipmentList.filter((e) => e.status === 'Available');
+  const activeAssignments = assignments.filter((a) => a.status === 'Active');
+  const maintenanceCount = equipmentList.filter((e) => e.status === 'Maintenance').length;
+
+  const totalPendingActions =
+    (actionItems.longRunningAssignments?.length || 0) +
     (actionItems.pendingUsageLogs?.length || 0) +
     (actionItems.unavailableEquipment?.length || 0);
 
+  const utilizationPct = analytics?.summary?.utilizationRatePct ??
+    (equipmentList.length > 0 ? Math.round((activeAssignments.length / equipmentList.length) * 100) : 0);
+
+  // Normalized category distribution (no longer collapses seeded cranes/excavators into "Other")
+  const categories = [
+    { name: 'Lifting & Cranes', color: 'bg-indigo-500' },
+    { name: 'Earthmoving', color: 'bg-amber-500' },
+    { name: 'Transport & Haulage', color: 'bg-blue-500' },
+    { name: 'Power & Air', color: 'bg-emerald-500' },
+    { name: 'Site Support', color: 'bg-slate-500' },
+  ];
+
+  const categoryCounts = categories.map((cat) => {
+    const items = equipmentList.filter(
+      (e) => (e.normalizedCategory || normalizeEquipmentCategory(e.category)) === cat.name
+    );
+    const assigned = items.filter((e) => e.status === 'Assigned').length;
+    return {
+      ...cat,
+      count: items.length,
+      assigned,
+      pct: equipmentList.length > 0 ? Math.round((items.length / equipmentList.length) * 100) : 0,
+    };
+  });
+
   return (
     <div className="w-full space-y-6 animate-fade-in">
+      {actionError && <FormError message={actionError} />}
+
       {/* ACTION CENTER HERO BANNER */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-md relative overflow-hidden border border-slate-800">
         <div className="absolute right-0 top-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -75,23 +166,39 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
           <div>
             <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 mb-2">
               <Sparkles size={12} className="text-indigo-400" />
-              Live Fleet & Heavy Machinery Operations
+              Live Plant &amp; Heavy Machinery Control Tower
             </div>
-            <h2 className="text-xl font-bold tracking-tight text-white">Fleet Operations & Action Center</h2>
+            <h2 className="text-xl font-bold tracking-tight text-white">
+              Fleet Operations, Billing &amp; Action Center
+            </h2>
             <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-              Surfacing assignments active &gt; 30 days, draft usage logs pending billing approval, and unavailable heavy equipment assets.
+              Surfacing long-running deployments (&gt;30 days), shift logs awaiting billing/project-cost approval, workshop units, and real-time fleet utilization.
             </p>
           </div>
-          
-          <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-3 rounded-xl border border-white/10 shrink-0">
-            <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
-              <AlertTriangle size={20} />
-            </div>
-            <div>
-              <div className="text-2xl font-bold text-white font-mono tabular-nums leading-none">
-                {loadingActions ? "..." : totalPendingActions}
+
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-3 rounded-xl border border-white/10">
+              <div className="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300">
+                <TrendingUp size={20} />
               </div>
-              <div className="text-[11px] text-slate-300 font-medium mt-0.5">Total Pending Actions</div>
+              <div>
+                <div className="text-2xl font-bold text-white font-mono tabular-nums leading-none">
+                  {utilizationPct}%
+                </div>
+                <div className="text-[11px] text-slate-300 font-medium mt-0.5">Fleet Utilization</div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-3 rounded-xl border border-white/10">
+              <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <div className="text-2xl font-bold text-white font-mono tabular-nums leading-none">
+                  {loadingActions ? '...' : totalPendingActions}
+                </div>
+                <div className="text-[11px] text-slate-300 font-medium mt-0.5">Pending Actions</div>
+              </div>
             </div>
           </div>
         </div>
@@ -100,473 +207,339 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
       {/* 4-CARD SUMMARY KPI METRICS */}
       <SummaryCardGrid>
         <SummaryCard
-          title="Total Fleet Machinery"
+          title="Total Fleet Assets"
           value={equipmentList.length}
           icon={Truck}
-          color="purple"
-        />
-        <SummaryCard
-          title="Active Mobilized"
-          value={activeAssignments.length}
-          icon={CheckCircle2}
-          color="green"
-        />
-        <SummaryCard
-          title="Available in Yard Reserve"
-          value={availableEquipment.length}
-          icon={Layers}
           color="blue"
         />
         <SummaryCard
-          title="Workshop & Under Maintenance"
+          title="Active Deployments"
+          value={activeAssignments.length}
+          icon={ClipboardCheck}
+          color="green"
+        />
+        <SummaryCard
+          title="In Workshop / Service"
           value={maintenanceCount}
-          icon={AlertTriangle}
+          icon={ShieldCheck}
           color="amber"
+        />
+        <SummaryCard
+          title="Net Fleet Contribution"
+          value={formatFleetSAR(analytics?.summary?.netFleetContribution, isRateMasked)}
+          icon={TrendingUp}
+          color="purple"
         />
       </SummaryCardGrid>
 
-      {/* 3 URGENCY-TIERED ACTION PANELS */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* ACTION PANEL 1: Assignments Active > 30 Days */}
-        <div className="bg-brand-card border border-brand-border rounded-2xl p-5 shadow-xs flex flex-col h-full hover:shadow-md transition-shadow">
-          <div className="flex items-center justify-between border-b border-brand-border pb-3.5 mb-4">
+      {/* OPERATIONAL ACTION PANELS (3-COLUMN) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* PANEL 1: LONG-RUNNING ASSIGNMENTS (> 30 DAYS) */}
+        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs flex flex-col overflow-hidden">
+          <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between bg-amber-50/40">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
-                <Clock size={18} />
+              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
+                <Calendar size={16} />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-1.5">
-                  Assignments Active &gt; 30 Days
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                    actionItems.longRunningAssignments.length > 0 ? "bg-amber-100 text-amber-700 font-bold" : "bg-slate-100 text-slate-600"
-                  }`}>
-                    {actionItems.longRunningAssignments.length}
-                  </span>
-                </h3>
-                <p className="text-[11px] text-brand-text-secondary">Long-running field deployments</p>
+                <h3 className="text-sm font-bold text-slate-900">Long-Running (&gt; 30 Days)</h3>
+                <p className="text-[11px] text-slate-500">Review site demobilization or rental renewal</p>
               </div>
             </div>
-            {onSelectTab && (
-              <button 
-                onClick={() => onSelectTab('assignments')}
-                className="text-xs font-semibold text-amber-600 hover:text-amber-800 hover:underline flex items-center gap-0.5 cursor-pointer"
-              >
-                Assignments <ChevronRight size={13} />
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-3 flex-1 overflow-y-auto max-h-[460px] pr-0.5">
-            {actionItems.longRunningAssignments.length === 0 ? (
-              <div className="py-8 text-center bg-slate-50/50 rounded-xl border border-dashed border-slate-200 p-4">
-                <CheckCircle2 size={24} className="mx-auto text-emerald-500 mb-1.5" />
-                <p className="text-xs font-semibold text-slate-700">No overdue field assignments</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">All active equipment deployments are within normal 30-day cycles.</p>
-              </div>
-            ) : (
-              actionItems.longRunningAssignments.slice(0, 5).map((item) => (
-                <div 
-                  key={item.id}
-                  className="bg-slate-50/80 hover:bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2.5 transition-all"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs font-bold text-brand-purple bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                          {item.equipmentCode}
-                        </span>
-                        <h4 className="text-xs font-bold text-slate-800 truncate" title={item.equipmentName}>
-                          {item.equipmentName}
-                        </h4>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1">
-                        <span className={`inline-block w-1.5 h-1.5 rounded-full ${item.assignmentType === 'Project' ? 'bg-indigo-500' : 'bg-amber-500'}`} />
-                        {item.assignmentType === 'Project' ? (item.projectName || 'Internal Project') : (item.clientName || 'Client Rental')}
-                      </p>
-                    </div>
-                    
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded border uppercase bg-amber-50 text-amber-700 border-amber-200 shrink-0">
-                      {item.daysActive} days active
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-slate-600 bg-white px-2.5 py-1.5 rounded-lg border border-slate-100">
-                    <span className="flex items-center gap-1 text-[11px] text-slate-500">
-                      <Calendar size={12} className="text-slate-400" />
-                      Since {item.startDate}
-                    </span>
-                    <span className="font-mono text-slate-700 font-semibold text-[11px]">
-                      SAR {Number(item.dailyRate || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / day
-                    </span>
-                  </div>
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <span className="text-[10px] text-slate-400">
-                      Type: <span className="font-medium text-slate-600">{item.assignmentType}</span>
-                    </span>
-                    <button
-                      onClick={() => handleReturnAssignment(item.id)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-amber-600 hover:bg-amber-700 px-2.5 py-1 rounded-lg shadow-xs transition-all cursor-pointer"
-                    >
-                      <RotateCcw size={12} />
-                      Return Equipment
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {actionItems.longRunningAssignments.length > 5 && onSelectTab && (
-            <div className="pt-3 mt-2 border-t border-slate-100 text-center">
-              <button 
-                onClick={() => onSelectTab('assignments')}
-                className="text-xs font-semibold text-amber-600 hover:text-amber-800 cursor-pointer"
-              >
-                + {actionItems.longRunningAssignments.length - 5} more long-running assignments →
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* ACTION PANEL 2: Usage Logs Pending Invoicing */}
-        <div className="bg-brand-card border border-brand-border rounded-2xl p-5 shadow-xs flex flex-col h-full hover:shadow-md transition-shadow">
-          <div className="flex items-center justify-between border-b border-brand-border pb-3.5 mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple">
-                <Fuel size={18} />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-1.5">
-                  Usage Logs Pending Approval
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                    actionItems.pendingUsageLogs.length > 0 ? "bg-indigo-100 text-indigo-700 font-bold" : "bg-slate-100 text-slate-600"
-                  }`}>
-                    {actionItems.pendingUsageLogs.length}
-                  </span>
-                </h3>
-                <p className="text-[11px] text-brand-text-secondary">Draft logs requiring billing approval</p>
-              </div>
-            </div>
-            {onSelectTab && (
-              <button 
-                onClick={() => onSelectTab('usage')}
-                className="text-xs font-semibold text-brand-purple hover:text-indigo-800 hover:underline flex items-center gap-0.5 cursor-pointer"
-              >
-                Usage Logs <ChevronRight size={13} />
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-3 flex-1 overflow-y-auto max-h-[460px] pr-0.5">
-            {actionItems.pendingUsageLogs.length === 0 ? (
-              <div className="py-8 text-center bg-slate-50/50 rounded-xl border border-dashed border-slate-200 p-4">
-                <CheckCircle2 size={24} className="mx-auto text-emerald-500 mb-1.5" />
-                <p className="text-xs font-semibold text-slate-700">All usage logs processed</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">No draft equipment hours pending approval.</p>
-              </div>
-            ) : (
-              actionItems.pendingUsageLogs.slice(0, 5).map((log) => (
-                <div 
-                  key={log.id}
-                  className="bg-slate-50/80 hover:bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2.5 transition-all"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs font-bold text-brand-purple bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                          {log.code}
-                        </span>
-                        <h4 className="text-xs font-bold text-slate-800 truncate" title={log.equipmentName}>
-                          {log.equipmentName}
-                        </h4>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Operator: <span className="text-slate-700 font-medium">{log.operatorName || 'Unassigned'}</span>
-                      </p>
-                    </div>
-                    
-                    <StatusBadge status={log.status} variant="info" />
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-slate-600 bg-white px-2.5 py-1.5 rounded-lg border border-slate-100">
-                    <span className="flex items-center gap-1 font-semibold text-slate-700">
-                      <Clock size={12} className="text-slate-400" />
-                      {log.hoursUsed} Engine Hrs
-                    </span>
-                    <span className="font-mono text-slate-700 font-bold">
-                      SAR {Number(log.cost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                  </div>
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <span className="text-[10px] text-slate-400">
-                      Log Date: {log.date}
-                    </span>
-                    {onSelectTab && (
-                      <button
-                        onClick={() => onSelectTab('usage')}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-brand-purple hover:bg-indigo-700 px-2.5 py-1 rounded-lg shadow-xs transition-all cursor-pointer"
-                      >
-                        <CheckCircle2 size={12} />
-                        Review & Approve
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {actionItems.pendingUsageLogs.length > 5 && onSelectTab && (
-            <div className="pt-3 mt-2 border-t border-slate-100 text-center">
-              <button 
-                onClick={() => onSelectTab('usage')}
-                className="text-xs font-semibold text-brand-purple hover:text-indigo-800 cursor-pointer"
-              >
-                + {actionItems.pendingUsageLogs.length - 5} more logs awaiting approval →
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* ACTION PANEL 3: Unavailable Equipment */}
-        <div className="bg-brand-card border border-brand-border rounded-2xl p-5 shadow-xs flex flex-col h-full hover:shadow-md transition-shadow">
-          <div className="flex items-center justify-between border-b border-brand-border pb-3.5 mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600">
-                <ShieldCheck size={18} />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-1.5">
-                  Unavailable Equipment
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                    actionItems.unavailableEquipment.length > 0 ? "bg-rose-100 text-rose-700 font-bold" : "bg-slate-100 text-slate-600"
-                  }`}>
-                    {actionItems.unavailableEquipment.length}
-                  </span>
-                </h3>
-                <p className="text-[11px] text-brand-text-secondary">Machinery deployed or in maintenance</p>
-              </div>
-            </div>
-            {onSelectTab && (
-              <button 
-                onClick={() => onSelectTab('assignments')}
-                className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:underline flex items-center gap-0.5 cursor-pointer"
-              >
-                Assignments <ChevronRight size={13} />
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-3 flex-1 overflow-y-auto max-h-[460px] pr-0.5">
-            {actionItems.unavailableEquipment.length === 0 ? (
-              <div className="py-8 text-center bg-slate-50/50 rounded-xl border border-dashed border-slate-200 p-4">
-                <CheckCircle2 size={24} className="mx-auto text-emerald-500 mb-1.5" />
-                <p className="text-xs font-semibold text-slate-700">100% Fleet Available</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">All heavy machinery assets are currently in inventory.</p>
-              </div>
-            ) : (
-              actionItems.unavailableEquipment.slice(0, 5).map((eq) => (
-                <div 
-                  key={eq.id}
-                  className="bg-slate-50/80 hover:bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2.5 transition-all"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs font-bold text-slate-700 bg-slate-200/80 px-1.5 py-0.5 rounded">
-                          {eq.code}
-                        </span>
-                        <h4 className="text-xs font-bold text-slate-800 truncate" title={eq.name}>
-                          {eq.name}
-                        </h4>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Category: <span className="text-slate-700 font-medium">{eq.type}</span>
-                      </p>
-                    </div>
-                    
-                    <StatusBadge 
-                      status={eq.status} 
-                      variant={eq.status === 'Maintenance' ? 'error' : 'purple'} 
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-slate-600 bg-white px-2.5 py-1.5 rounded-lg border border-slate-100">
-                    <span className="text-[11px] text-slate-600 truncate max-w-[170px]">
-                      {eq.assignmentInfo ? `${eq.assignmentInfo.type}: ${eq.assignmentInfo.target}` : 'Scheduled Maintenance'}
-                    </span>
-                    <span className="font-mono text-slate-700 font-semibold text-[11px]">
-                      SAR {Number(eq.dailyRate || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / day
-                    </span>
-                  </div>
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <span className="text-[10px] text-slate-400">
-                      {eq.assignmentInfo?.daysActive ? `Deployed for ${eq.assignmentInfo.daysActive} days` : 'Status: ' + eq.status}
-                    </span>
-                    {eq.assignmentInfo?.id && (
-                      <button
-                        onClick={() => handleReturnAssignment(eq.assignmentInfo!.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-rose-700 bg-slate-100 hover:bg-rose-50 border border-slate-200 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <RotateCcw size={11} />
-                        Return
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {actionItems.unavailableEquipment.length > 5 && onSelectTab && (
-            <div className="pt-3 mt-2 border-t border-slate-100 text-center">
-              <button 
-                onClick={() => onSelectTab('assignments')}
-                className="text-xs font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
-              >
-                + {actionItems.unavailableEquipment.length - 5} more unavailable assets →
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* FLEET DIRECTORY QUICK JUMP & CATEGORY COMPOSITION */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Category Breakdown */}
-        <div className="lg:col-span-1 bg-brand-card p-6 rounded-2xl border border-brand-border shadow-2xs">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-bold text-brand-text-primary text-sm">Asset Category Distribution</h3>
-              <p className="text-xs text-brand-text-secondary mt-0.5">Fleet balance across machine classes</p>
-            </div>
-            <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md">
-              {equipmentList.length} Units
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+              {actionItems.longRunningAssignments.length}
             </span>
           </div>
 
-          <div className="space-y-3">
-            {[
-              { cat: 'Earthmoving', count: equipmentList.filter(e => e.category === 'Earthmoving').length, color: 'bg-indigo-500' },
-              { cat: 'Lifting', count: equipmentList.filter(e => e.category === 'Lifting').length, color: 'bg-emerald-500' },
-              { cat: 'Transport', count: equipmentList.filter(e => e.category === 'Transport').length, color: 'bg-amber-500' },
-              { cat: 'Generator', count: equipmentList.filter(e => e.category === 'Generator').length, color: 'bg-purple-500' },
-              { cat: 'Other', count: equipmentList.filter(e => !['Earthmoving', 'Lifting', 'Transport', 'Generator'].includes(e.category)).length, color: 'bg-slate-400' },
-            ].map(({ cat, count, color }) => {
-              const pct = equipmentList.length > 0 ? Math.round((count / equipmentList.length) * 100) : 0;
-              return (
-                <div key={cat} className="space-y-1">
-                  <div className="flex justify-between text-xs font-medium text-slate-700">
-                    <span>{cat}</span>
-                    <span className="font-mono text-slate-500">{count} ({pct}%)</span>
+          <div className="p-4 flex-1 divide-y divide-slate-100 max-h-80 overflow-y-auto">
+            {loadingActions ? (
+              <div className="py-8 text-center text-xs text-slate-400">Loading active deployments...</div>
+            ) : actionItems.longRunningAssignments.length === 0 ? (
+              <div className="py-10 text-center space-y-1.5">
+                <CheckCircle2 size={24} className="mx-auto text-emerald-500" />
+                <div className="text-xs font-semibold text-slate-700">No Overdue Mobilizations</div>
+                <div className="text-[11px] text-slate-400">All active deployments are within 30 days.</div>
+              </div>
+            ) : (
+              actionItems.longRunningAssignments.map((item) => (
+                <div key={item.id} className="py-3 first:pt-0 last:pb-0 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate">{item.equipmentName}</div>
+                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                        <span className="font-mono text-slate-600">{item.equipmentCode}</span>
+                        <span>•</span>
+                        <span className="truncate">
+                          {item.assignmentType === 'Project'
+                            ? item.projectName || 'Internal Project'
+                            : item.clientName || 'Client Rental'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">
+                      {item.daysActive}d active
+                    </span>
                   </div>
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div className={`h-full ${color} rounded-full transition-all duration-500`} style={{ width: `${pct}%` }} />
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-slate-600">
+                      {formatFleetSAR(item.dailyRate, isRateMasked)}/day
+                    </span>
+                    {canEdit && (
+                      <button
+                        disabled={busyId === item.id}
+                        onClick={() => handleReturnAssignment(item.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 hover:text-amber-900 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RotateCcw size={12} /> Return to Yard
+                      </button>
+                    )}
                   </div>
                 </div>
-              );
-            })}
+              ))
+            )}
           </div>
-
-          <div className="mt-6 pt-4 border-t border-brand-border">
+          <div className="px-4 py-2.5 bg-slate-50 border-t border-brand-border flex justify-end">
             <button
-              onClick={() => onSelectTab?.('equipment')}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-indigo-50 text-brand-purple hover:bg-indigo-100 font-semibold text-xs rounded-xl transition-colors cursor-pointer"
+              onClick={() => onSelectTab?.('assignments')}
+              className="text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <Truck size={15} />
-              Open Full Equipment Directory →
+              Manage Mobilizations <ChevronRight size={14} />
             </button>
           </div>
         </div>
 
-        {/* Fleet Workflow Navigation Hub */}
-        <div className="lg:col-span-2 bg-brand-card p-6 rounded-2xl border border-brand-border shadow-2xs">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-bold text-brand-text-primary text-sm">Fleet Operational Workflow Modules</h3>
-              <p className="text-xs text-brand-text-secondary mt-0.5">Quick access to lifecycle dispatch, usage tracking & asset maintenance</p>
+        {/* PANEL 2: PENDING SHIFT USAGE APPROVALS */}
+        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs flex flex-col overflow-hidden">
+          <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between bg-blue-50/40">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
+                <Clock size={16} />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Pending Shift Approvals</h3>
+                <p className="text-[11px] text-slate-500">Posts Project Cost &amp; ZATCA Invoice Ready</p>
+              </div>
             </div>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
+              {actionItems.pendingUsageLogs.length}
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div 
-              onClick={() => onSelectTab?.('equipment')}
-              className="p-4 rounded-xl border border-slate-200/80 hover:border-indigo-300 hover:bg-indigo-50/30 transition-all cursor-pointer group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl group-hover:scale-105 transition-transform">
-                  <Truck size={20} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 group-hover:text-brand-purple transition-colors">
-                    1. Equipment Directory
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Manage fleet registry, register heavy machinery, set daily cost & rental rates in SAR.
-                  </p>
-                </div>
+          <div className="p-4 flex-1 divide-y divide-slate-100 max-h-80 overflow-y-auto">
+            {loadingActions ? (
+              <div className="py-8 text-center text-xs text-slate-400">Loading usage queue...</div>
+            ) : actionItems.pendingUsageLogs.length === 0 ? (
+              <div className="py-10 text-center space-y-1.5">
+                <CheckCircle2 size={24} className="mx-auto text-emerald-500" />
+                <div className="text-xs font-semibold text-slate-700">All Shift Logs Cleared</div>
+                <div className="text-[11px] text-slate-400">No pending equipment shift logs.</div>
               </div>
-            </div>
+            ) : (
+              actionItems.pendingUsageLogs.map((u) => (
+                <div key={u.id} className="py-3 first:pt-0 last:pb-0 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate">{u.equipmentName}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {u.date} • {u.hoursUsed} hrs {u.operatorName ? `• ${u.operatorName}` : ''}
+                      </div>
+                      {u.targetName && (
+                        <div className="text-[10px] text-indigo-600 font-medium mt-0.5 truncate">
+                          {u.assignmentType === 'Rental' ? 'Client Rental: ' : 'Project: '}
+                          {u.targetName}
+                        </div>
+                      )}
+                    </div>
+                    <span className="font-mono text-xs font-bold text-slate-800 shrink-0">
+                      {formatFleetSAR(u.cost, isRateMasked, 2)}
+                    </span>
+                  </div>
 
-            <div 
-              onClick={() => onSelectTab?.('assignments')}
-              className="p-4 rounded-xl border border-slate-200/80 hover:border-emerald-300 hover:bg-emerald-50/30 transition-all cursor-pointer group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl group-hover:scale-105 transition-transform">
-                  <ClipboardCheck size={20} />
+                  {canApprove && (
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        disabled={busyId === u.id}
+                        onClick={() => handleUsageDecision(u.id, 'Rejected')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <XCircle size={12} /> Reject
+                      </button>
+                      <button
+                        disabled={busyId === u.id}
+                        onClick={() => handleUsageDecision(u.id, 'Approved')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 size={12} /> Approve &amp; Bill
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
-                    2. Assignments & Rentals
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Mobilize machinery to site projects, assign operators, or execute external client rentals.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div 
+              ))
+            )}
+          </div>
+          <div className="px-4 py-2.5 bg-slate-50 border-t border-brand-border flex justify-end">
+            <button
               onClick={() => onSelectTab?.('usage')}
-              className="p-4 rounded-xl border border-slate-200/80 hover:border-amber-300 hover:bg-amber-50/30 transition-all cursor-pointer group"
+              className="text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-amber-50 text-amber-600 rounded-xl group-hover:scale-105 transition-transform">
-                  <Clock size={20} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 group-hover:text-amber-700 transition-colors">
-                    3. Daily Usage & Fuel Logs
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Record operating engine hours, fuel liters consumed, and approve pending shift logs.
-                  </p>
-                </div>
-              </div>
-            </div>
+              Open Usage Ledger <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
 
-            <div 
-              onClick={() => onSelectTab?.('maintenance')}
-              className="p-4 rounded-xl border border-slate-200/80 hover:border-rose-300 hover:bg-rose-50/30 transition-all cursor-pointer group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl group-hover:scale-105 transition-transform">
-                  <ShieldCheck size={20} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 group-hover:text-rose-700 transition-colors">
-                    4. Maintenance & Service
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Preventative maintenance schedules, breakdown work orders, parts, and repair spend in SAR.
-                  </p>
-                </div>
+        {/* PANEL 3: UNAVAILABLE / WORKSHOP UNITS */}
+        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs flex flex-col overflow-hidden">
+          <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between bg-slate-50">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center">
+                <Layers size={16} />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Deployed &amp; Workshop Units</h3>
+                <p className="text-[11px] text-slate-500">Assets currently off-yard or in service</p>
               </div>
             </div>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-200 text-slate-800">
+              {actionItems.unavailableEquipment.length}
+            </span>
+          </div>
+
+          <div className="p-4 flex-1 divide-y divide-slate-100 max-h-80 overflow-y-auto">
+            {loadingActions ? (
+              <div className="py-8 text-center text-xs text-slate-400">Checking fleet availability...</div>
+            ) : actionItems.unavailableEquipment.length === 0 ? (
+              <div className="py-10 text-center space-y-1.5">
+                <CheckCircle2 size={24} className="mx-auto text-emerald-500" />
+                <div className="text-xs font-semibold text-slate-700">100% Yard Ready</div>
+                <div className="text-[11px] text-slate-400">Every asset is available for dispatch.</div>
+              </div>
+            ) : (
+              actionItems.unavailableEquipment.map((eq) => (
+                <div key={eq.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">{eq.name}</div>
+                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      <span className="font-mono">{eq.code}</span>
+                      {eq.assignmentInfo ? ` • ${eq.assignmentInfo.target}` : ` • ${eq.type}`}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <StatusBadge
+                      status={eq.status}
+                      variant={
+                        eq.status === 'Maintenance'
+                          ? 'warning'
+                          : eq.status === 'Out of Service'
+                            ? 'error'
+                            : 'info'
+                      }
+                    />
+                    <div className="text-[10px] font-mono text-slate-500">
+                      {formatFleetSAR(eq.dailyRate, isRateMasked)}/d
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="px-4 py-2.5 bg-slate-50 border-t border-brand-border flex justify-end">
+            <button
+              onClick={() => onSelectTab?.('equipment')}
+              className="text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              View Full Asset Registry <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* FLEET CATEGORY DISTRIBUTION & QUICK WORKSPACE SHORTCUTS */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Fleet Composition by Industrial Class</h3>
+              <p className="text-xs text-slate-500">Smart-normalized across Cranes, Earthmoving, Haulage &amp; Power</p>
+            </div>
+            <ActionButton variant="outline" onClick={() => onSelectTab?.('equipment')}>
+              Registry
+            </ActionButton>
+          </div>
+
+          <div className="space-y-3">
+            {categoryCounts.map((cat) => (
+              <div key={cat.name} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-700">{cat.name}</span>
+                  <span className="font-mono text-slate-500">
+                    {cat.count} units ({cat.assigned} deployed)
+                  </span>
+                </div>
+                <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${cat.color} transition-all`}
+                    style={{ width: `${cat.pct}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-2xs space-y-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Quick Operational Workspaces</h3>
+            <p className="text-xs text-slate-500">Jump straight to core KSA plant-hire workflows</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            {[
+              {
+                tab: 'equipment' as const,
+                title: 'Asset Registry',
+                desc: 'Register, edit rates & manage status',
+                icon: Layers,
+              },
+              {
+                tab: 'assignments' as const,
+                title: 'Mobilization & Gate Pass',
+                desc: 'Project dispatch, Client rentals & PDF',
+                icon: Truck,
+              },
+              {
+                tab: 'usage' as const,
+                title: 'Shift Usage & Billing',
+                desc: 'Daily hours, ProjectCost & ZATCA IRR',
+                icon: Clock,
+              },
+              {
+                tab: 'maintenance' as const,
+                title: 'Workshop, PM & Asset P&L',
+                desc: 'Work orders, TUV certs & ROI margin',
+                icon: ShieldCheck,
+              },
+            ].map((card) => {
+              const Icon = card.icon;
+              return (
+                <button
+                  key={card.tab}
+                  onClick={() => onSelectTab?.(card.tab)}
+                  className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-brand-purple/50 hover:bg-indigo-50/30 transition-all group cursor-pointer"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="w-8 h-8 rounded-lg bg-slate-100 group-hover:bg-brand-purple/10 text-slate-600 group-hover:text-brand-purple flex items-center justify-center">
+                      <Icon size={16} />
+                    </div>
+                    <ArrowRight
+                      size={14}
+                      className="text-slate-400 group-hover:text-brand-purple group-hover:translate-x-0.5 transition-all"
+                    />
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 mt-2.5">{card.title}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{card.desc}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

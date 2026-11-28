@@ -1,13 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Truck, Search, Plus, FileDown, ShieldCheck, 
-  Building2, User, CheckCircle2
+import {
+  Truck,
+  Search,
+  Plus,
+  ShieldCheck,
+  Building2,
+  User,
+  CheckCircle2,
+  Pencil,
+  Trash2,
+  X,
+  AlertOctagon,
 } from 'lucide-react';
-import { FleetEquipment, FleetAssignment } from './types';
-import { FleetAPI } from './api';
-import { 
-  SummaryCardGrid, SummaryCard, StatusBadge, ActionButton, FormError, Pagination 
+import { FleetEquipment, FleetAssignment, FleetEquipmentStatus } from './types';
+import { FleetAPI, formatFleetSAR, extractApiError, normalizeEquipmentCategory } from './api';
+import {
+  SummaryCardGrid,
+  SummaryCard,
+  StatusBadge,
+  ActionButton,
+  FormError,
+  Pagination,
 } from '../SharedComponents';
+import { shouldMask, hasPermission } from '../../lib/erp-engines';
 
 interface EquipmentTabProps {
   onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance') => void;
@@ -15,18 +30,53 @@ interface EquipmentTabProps {
   onActionConsumed?: () => void;
 }
 
-export default function EquipmentTab({ onSelectTab, initialAction, onActionConsumed }: EquipmentTabProps) {
+const EQUIPMENT_TYPE_PRESETS = [
+  'Mobile Crane',
+  'Rough Terrain Crane',
+  'Crawler Excavator',
+  'Wheel Loader',
+  'Bulldozer',
+  'Dump Truck',
+  'Flatbed Trailer',
+  'Water Tanker',
+  'Boom Lift / Manlift',
+  'Forklift',
+  'Power Generator',
+  'Air Compressor',
+  'Compactor / Roller',
+];
+
+const CATEGORY_FILTERS = [
+  'ALL',
+  'Lifting & Cranes',
+  'Earthmoving',
+  'Transport & Haulage',
+  'Power & Air',
+  'Site Support',
+];
+
+export default function EquipmentTab({
+  onSelectTab,
+  initialAction,
+  onActionConsumed,
+}: EquipmentTabProps) {
+  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const isRateMasked = shouldMask(currentRole, 'fleet_rates');
+  const canCreate = hasPermission(currentRole, 'fleet', 'create');
+  const canEdit = hasPermission(currentRole, 'fleet', 'edit');
+
   const [equipmentList, setEquipmentList] = useState<FleetEquipment[]>([]);
   const [assignments, setAssignments] = useState<FleetAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [pageError, setPageError] = useState<string | null>(null);
 
-  // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
+  // Create Modal
   const [showAddForm, setShowAddForm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -34,35 +84,37 @@ export default function EquipmentTab({ onSelectTab, initialAction, onActionConsu
     name: string;
     code: string;
     category: string;
-    status: 'Available' | 'Assigned' | 'Maintenance';
-    serialNumber: string;
-    meterHours: string;
-    powerType: string;
-    dailyCostRate: number;
-    dailyRentalRate: number;
+    status: FleetEquipmentStatus;
+    dailyRentalRate: string;
   }>({
     name: '',
     code: '',
-    category: 'Earthmoving',
+    category: 'Mobile Crane',
     status: 'Available',
-    serialNumber: '',
-    meterHours: '',
-    powerType: 'Diesel',
-    dailyCostRate: 0,
-    dailyRentalRate: 0
+    dailyRentalRate: '',
   });
+
+  // Edit Modal
+  const [editingEquipment, setEditingEquipment] = useState<{
+    id: string;
+    code: string;
+    name: string;
+    category: string;
+    status: FleetEquipmentStatus;
+    dailyRentalRate: string;
+  } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
+    setPageError(null);
     try {
-      const [eq, asg] = await Promise.all([
-        FleetAPI.getEquipment(),
-        FleetAPI.getAssignments()
-      ]);
+      const [eq, asg] = await Promise.all([FleetAPI.getEquipment(), FleetAPI.getAssignments()]);
       setEquipmentList(eq);
       setAssignments(asg);
     } catch (err) {
-      console.error('Failed to load fleet equipment data', err);
+      setPageError(extractApiError(err, 'Failed to load fleet equipment directory.'));
     } finally {
       setLoading(false);
     }
@@ -73,520 +125,613 @@ export default function EquipmentTab({ onSelectTab, initialAction, onActionConsu
   }, []);
 
   useEffect(() => {
-    if (initialAction === 'register') {
+    if (initialAction === 'register' && canCreate) {
       setShowAddForm(true);
-      if (onActionConsumed) onActionConsumed();
+      onActionConsumed?.();
     }
-  }, [initialAction, onActionConsumed]);
+  }, [initialAction, onActionConsumed, canCreate]);
 
   const handleSaveEquipment = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
-    if (!newEquipment.name?.trim() || !newEquipment.code?.trim()) {
-      setFormError('Please enter both equipment name and unique asset code.');
+    if (!newEquipment.name.trim() || !newEquipment.category.trim()) {
+      setFormError('Equipment name and type are required.');
+      return;
+    }
+
+    const rateVal = newEquipment.dailyRentalRate === '' ? 0 : Number(newEquipment.dailyRentalRate);
+    if (Number.isNaN(rateVal) || rateVal < 0) {
+      setFormError('Daily rate must be a valid non-negative SAR amount.');
       return;
     }
 
     setIsSubmitting(true);
     try {
       const item: FleetEquipment = {
-        id: Date.now().toString(),
+        id: '',
         name: newEquipment.name.trim(),
         code: newEquipment.code.trim().toUpperCase(),
-        category: newEquipment.category || 'Other',
-        status: newEquipment.status || 'Available',
-        dailyCostRate: Number(newEquipment.dailyCostRate) || 0,
-        dailyRentalRate: Number(newEquipment.dailyRentalRate) || 0
+        category: newEquipment.category.trim(),
+        status: newEquipment.status,
+        dailyCostRate: rateVal,
+        dailyRentalRate: rateVal,
       };
-
       await FleetAPI.addEquipment(item);
       await loadData();
       setShowAddForm(false);
       setNewEquipment({
         name: '',
         code: '',
-        category: 'Earthmoving',
+        category: 'Mobile Crane',
         status: 'Available',
-        serialNumber: '',
-        meterHours: '',
-        powerType: 'Diesel',
-        dailyCostRate: 0,
-        dailyRentalRate: 0
+        dailyRentalRate: '',
       });
-    } catch (err: any) {
-      console.error('Failed to create fleet asset', err);
-      setFormError(err?.message || 'Failed to save new fleet equipment asset.');
+    } catch (err) {
+      setFormError(extractApiError(err, 'Failed to register equipment asset.'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleExportCSV = () => {
-    const headers = ['Asset Code', 'Equipment Name', 'Category', 'Status', 'Daily Cost Rate (SAR)', 'Daily Rental Rate (SAR)'];
-    const rows = filteredEquipment.map(e => [
-      e.code,
-      `"${e.name.replace(/"/g, '""')}"`,
-      e.category,
-      e.status,
-      e.dailyCostRate || 0,
-      e.dailyRentalRate || 0
-    ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `gcm_fleet_equipment_directory_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const openEditModal = (eq: FleetEquipment) => {
+    setEditError(null);
+    setEditingEquipment({
+      id: eq.id,
+      code: eq.code,
+      name: eq.name,
+      category: eq.category,
+      status: eq.status,
+      dailyRentalRate:
+        eq.dailyRentalRate === 'Restricted' || isRateMasked ? '' : String(eq.dailyRentalRate ?? 0),
+    });
   };
 
-  // Metrics
-  const totalCount = equipmentList.length;
-  const availableCount = equipmentList.filter(e => e.status === 'Available').length;
-  const assignedCount = equipmentList.filter(e => e.status === 'Assigned').length;
-  const maintenanceCount = equipmentList.filter(e => e.status === 'Maintenance').length;
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEquipment) return;
+    setEditError(null);
 
-  const activeAssignments = assignments.filter(a => a.status === 'Active');
+    if (!editingEquipment.name.trim() || !editingEquipment.category.trim()) {
+      setEditError('Equipment name and type are required.');
+      return;
+    }
 
-  // Filtered Equipment List
-  const filteredEquipment = equipmentList.filter(eq => {
-    const term = searchTerm.toLowerCase();
-    const matchesSearch = 
-      !searchTerm ||
-      eq.name.toLowerCase().includes(term) ||
-      eq.code.toLowerCase().includes(term) ||
-      eq.category.toLowerCase().includes(term);
+    setIsSavingEdit(true);
+    try {
+      const payload: Partial<FleetEquipment> & { id: string } = {
+        id: editingEquipment.id,
+        name: editingEquipment.name.trim(),
+        category: editingEquipment.category.trim(),
+        status: editingEquipment.status,
+      };
+      if (!isRateMasked && editingEquipment.dailyRentalRate !== '') {
+        const rate = Number(editingEquipment.dailyRentalRate);
+        if (Number.isNaN(rate) || rate < 0) {
+          setEditError('Daily rate must be a non-negative number.');
+          setIsSavingEdit(false);
+          return;
+        }
+        payload.dailyRentalRate = rate;
+      }
+      await FleetAPI.updateEquipment(payload);
+      await loadData();
+      setEditingEquipment(null);
+    } catch (err) {
+      setEditError(extractApiError(err, 'Failed to update equipment asset.'));
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
-    const matchesCategory = categoryFilter === 'ALL' || eq.category === categoryFilter;
-    const matchesStatus = statusFilter === 'ALL' || eq.status === statusFilter;
+  const handleDeleteEquipment = async (eq: FleetEquipment) => {
+    if (
+      !window.confirm(
+        `Delete asset ${eq.code} (${eq.name})? Assets with active deployments or billed usage cannot be deleted—mark them Out of Service instead.`
+      )
+    ) {
+      return;
+    }
+    setPageError(null);
+    try {
+      await FleetAPI.deleteEquipment(eq.id);
+      await loadData();
+    } catch (err) {
+      setPageError(extractApiError(err, 'Unable to delete equipment asset.'));
+    }
+  };
 
+  const getActiveAssignment = (equipmentId: string) =>
+    assignments.find((a) => a.equipmentId === equipmentId && a.status === 'Active');
+
+  const filteredList = equipmentList.filter((item) => {
+    const q = searchTerm.toLowerCase();
+    const matchesSearch =
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      item.code.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q);
+    const normCat = item.normalizedCategory || normalizeEquipmentCategory(item.category);
+    const matchesCategory = categoryFilter === 'ALL' || normCat === categoryFilter;
+    const matchesStatus = statusFilter === 'ALL' || item.status === statusFilter;
     return matchesSearch && matchesCategory && matchesStatus;
   });
 
-  const categories = Array.from(new Set(equipmentList.map(e => e.category).filter(Boolean)));
+  const totalPages = Math.max(1, Math.ceil(filteredList.length / pageSize));
+  const paginatedList = filteredList.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-  // Paginated equipment
-  const totalPages = Math.ceil(filteredEquipment.length / pageSize) || 1;
-  const paginatedEquipment = filteredEquipment.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-
-  const getStatusVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
-    if (status === 'Available') return 'success';
-    if (status === 'Assigned') return 'purple';
-    if (status === 'Maintenance') return 'error';
-    return 'neutral';
-  };
+  const availableCount = equipmentList.filter((e) => e.status === 'Available').length;
+  const assignedCount = equipmentList.filter((e) => e.status === 'Assigned').length;
+  const maintenanceCount = equipmentList.filter((e) => e.status === 'Maintenance').length;
+  const outOfServiceCount = equipmentList.filter((e) => e.status === 'Out of Service').length;
 
   return (
-    <div className="w-full space-y-6 animate-fade-in">
-      {/* 4-Card KPI Summary Header */}
+    <div className="space-y-6 animate-fade-in">
+      {pageError && <FormError message={pageError} />}
+
+      {/* SUMMARY KPI CARDS */}
       <SummaryCardGrid>
         <SummaryCard
-          title="Total Fleet Machinery"
-          value={totalCount}
+          title="Registered Assets"
+          value={equipmentList.length}
           icon={Truck}
           color="purple"
         />
         <SummaryCard
-          title="Available in Yard"
-          value={availableCount}
+          title="Active on Site / Rental"
+          value={assignedCount}
           icon={CheckCircle2}
           color="green"
         />
         <SummaryCard
-          title="Mobilized On-Site"
-          value={assignedCount}
-          icon={Building2}
-          color="blue"
-        />
-        <SummaryCard
-          title="In Workshop / Maintenance"
+          title="In Workshop Maintenance"
           value={maintenanceCount}
           icon={ShieldCheck}
           color="amber"
         />
+        <SummaryCard
+          title="Out of Service"
+          value={outOfServiceCount}
+          icon={AlertOctagon}
+          color="slate"
+        />
       </SummaryCardGrid>
 
-      {/* Header, Search & Filter Controls */}
-      <div className="bg-brand-card border border-brand-border rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1 max-w-2xl">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-            <input 
-              type="text" 
-              placeholder="Search machinery by name, code, or type..."
+      {/* FILTER BAR & REGISTER ACTION */}
+      <div className="bg-white rounded-2xl border border-brand-border p-4 shadow-2xs space-y-3">
+        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+          <div className="relative flex-1 max-w-md">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search by asset code, equipment name, or type..."
               value={searchTerm}
-              onChange={e => {
+              onChange={(e) => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-9 pr-4 py-2 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple transition-all bg-white"
+              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
             />
           </div>
 
-          <div className="relative min-w-[160px]">
+          <div className="flex flex-wrap items-center gap-2">
             <select
-              value={categoryFilter}
-              onChange={e => {
-                setCategoryFilter(e.target.value);
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="px-3 py-2 text-xs font-semibold border border-slate-200 rounded-xl bg-white text-slate-700"
             >
-              <option value="ALL">All Categories</option>
-              {categories.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
+              <option value="ALL">All Statuses</option>
+              <option value="Available">Available</option>
+              <option value="Assigned">Assigned</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Out of Service">Out of Service</option>
             </select>
+
+            {canCreate && (
+              <ActionButton
+                variant="primary"
+                icon={Plus}
+                onClick={() => {
+                  setFormError(null);
+                  setShowAddForm(true);
+                }}
+              >
+                Register Equipment
+              </ActionButton>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto">
-          <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border border-brand-border text-xs font-medium">
-            {[
-              { id: 'ALL', label: 'All Status' },
-              { id: 'Available', label: 'Available' },
-              { id: 'Assigned', label: 'Assigned' },
-              { id: 'Maintenance', label: 'Maintenance' }
-            ].map(f => (
-              <button
-                key={f.id}
-                onClick={() => {
-                  setStatusFilter(f.id);
-                  setCurrentPage(1);
-                }}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all font-semibold cursor-pointer ${
-                  statusFilter === f.id
-                    ? 'bg-white text-brand-purple shadow-2xs border border-slate-200/60'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3 py-2 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary hover:bg-slate-50 transition-colors shadow-2xs shrink-0 cursor-pointer"
-            title="Export CSV"
-          >
-            <FileDown size={14} /> Export CSV
-          </button>
-
-          <ActionButton
-            variant={showAddForm ? "outline" : "primary"}
-            icon={Plus}
-            onClick={() => setShowAddForm(!showAddForm)}
-          >
-            {showAddForm ? 'Close Form' : 'Register Asset'}
-          </ActionButton>
+        {/* Smart Category Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          {CATEGORY_FILTERS.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => {
+                setCategoryFilter(cat);
+                setCurrentPage(1);
+              }}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                categoryFilter === cat
+                  ? 'bg-brand-purple text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {cat === 'ALL' ? 'All Classes' : cat}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* 3-Section Inline Register Equipment Form */}
+      {/* EQUIPMENT DIRECTORY TABLE */}
+      <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="py-3.5 px-4">Asset Code &amp; Name</th>
+                <th className="py-3.5 px-4">Type &amp; Class</th>
+                <th className="py-3.5 px-4">Current Deployment</th>
+                <th className="py-3.5 px-4 text-right">Standard Daily Rate</th>
+                <th className="py-3.5 px-4">Status</th>
+                {canEdit && <th className="py-3.5 px-4 text-right">Actions</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {loading ? (
+                <tr>
+                  <td colSpan={canEdit ? 6 : 5} className="py-12 text-center text-slate-400">
+                    Loading fleet registry...
+                  </td>
+                </tr>
+              ) : paginatedList.length === 0 ? (
+                <tr>
+                  <td colSpan={canEdit ? 6 : 5} className="py-12 text-center text-slate-400">
+                    No equipment assets match your current filters.
+                  </td>
+                </tr>
+              ) : (
+                paginatedList.map((eq) => {
+                  const activeAssig = getActiveAssignment(eq.id);
+                  const normClass = eq.normalizedCategory || normalizeEquipmentCategory(eq.category);
+                  return (
+                    <tr key={eq.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <div className="font-bold text-slate-900">{eq.name}</div>
+                        <div className="text-xs font-mono text-slate-500 mt-0.5">{eq.code}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="text-xs font-semibold text-slate-800">{eq.category}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">{normClass}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {activeAssig ? (
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-6 h-6 rounded-md flex items-center justify-center ${
+                                activeAssig.assignmentType === 'Project'
+                                  ? 'bg-indigo-50 text-indigo-600'
+                                  : 'bg-emerald-50 text-emerald-600'
+                              }`}
+                            >
+                              {activeAssig.assignmentType === 'Project' ? (
+                                <Building2 size={13} />
+                              ) : (
+                                <User size={13} />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-800 truncate max-w-[200px]">
+                                {activeAssig.assignmentType === 'Project'
+                                  ? activeAssig.projectName || 'Internal Project'
+                                  : activeAssig.clientName || 'External Client Rental'}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                {activeAssig.assignmentType} • Since {activeAssig.startDate}
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">In Central Yard</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-800">
+                        {formatFleetSAR(eq.dailyRentalRate, isRateMasked)}
+                        {!isRateMasked && eq.dailyRentalRate !== 'Restricted' && (
+                          <span className="text-[10px] font-sans text-slate-400"> /day</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <StatusBadge
+                          status={eq.status}
+                          variant={
+                            eq.status === 'Available'
+                              ? 'success'
+                              : eq.status === 'Assigned'
+                                ? 'info'
+                                : eq.status === 'Out of Service'
+                                  ? 'error'
+                                  : 'warning'
+                          }
+                        />
+                      </td>
+                      {canEdit && (
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {eq.status === 'Available' && (
+                              <button
+                                onClick={() => onSelectTab?.('assignments')}
+                                className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                              >
+                                Mobilize
+                              </button>
+                            )}
+                            <button
+                              onClick={() => openEditModal(eq)}
+                              title="Edit Equipment Asset"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-brand-purple hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteEquipment(eq)}
+                              title="Delete Equipment Asset"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalItems={filteredList.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+        />
+      </div>
+
+      {/* REGISTER NEW EQUIPMENT MODAL */}
       {showAddForm && (
-        <div className="w-full bg-slate-50/50 rounded-2xl border border-brand-border p-6 shadow-xs animate-fade-in">
-          <div className="flex items-center justify-between pb-4 border-b border-brand-border mb-5">
-            <div>
-              <h3 className="text-base font-bold text-brand-text-primary">Register Heavy Machinery & Equipment Asset</h3>
-              <p className="text-xs text-brand-text-secondary mt-0.5">Add high-value mechanical plant, commercial vehicle, or generator to company registry</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary px-2.5 py-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              ✕ Cancel
-            </button>
-          </div>
-
-          <FormError message={formError} />
-
-          <form onSubmit={handleSaveEquipment} className="space-y-6">
-            {/* SECTION 1: Asset Identification & Classification */}
-            <div className="border-b border-slate-200/60 pb-5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
-                1. Asset Identification & Classification
-              </h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Equipment Name & Make *</label>
-                  <input 
-                    type="text" 
-                    required
-                    value={newEquipment.name}
-                    onChange={e => setNewEquipment({ ...newEquipment, name: e.target.value })}
-                    placeholder="e.g. Caterpillar 320D Hydraulic Excavator"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Asset Code *</label>
-                  <input 
-                    type="text" 
-                    required
-                    value={newEquipment.code}
-                    onChange={e => setNewEquipment({ ...newEquipment, code: e.target.value })}
-                    placeholder="e.g. EXC-001"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold uppercase focus:border-indigo-600 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Asset Category</label>
-                  <select 
-                    value={newEquipment.category}
-                    onChange={e => setNewEquipment({ ...newEquipment, category: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
-                  >
-                    <option value="Earthmoving">Earthmoving</option>
-                    <option value="Lifting">Lifting</option>
-                    <option value="Transport">Transport</option>
-                    <option value="Generator">Generator</option>
-                    <option value="Compaction">Compaction</option>
-                    <option value="Concrete Equipment">Concrete Equipment</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Register Heavy Equipment Asset</h3>
+                <p className="text-xs text-slate-500">Add a machine or vehicle to the fleet registry</p>
               </div>
-            </div>
-
-            {/* SECTION 2: Technical Specifications & Meter Hours */}
-            <div className="border-b border-slate-200/60 pb-5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
-                2. Technical Specifications & Operating Metrics
-              </h4>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Plate / Chassis / Serial No</label>
-                  <input 
-                    type="text"
-                    value={newEquipment.serialNumber}
-                    onChange={e => setNewEquipment({ ...newEquipment, serialNumber: e.target.value })}
-                    placeholder="e.g. CAT-320D-98442"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:border-indigo-600 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Initial Meter Reading (Hours / KM)</label>
-                  <input 
-                    type="number"
-                    value={newEquipment.meterHours}
-                    onChange={e => setNewEquipment({ ...newEquipment, meterHours: e.target.value })}
-                    placeholder="e.g. 1250"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:border-indigo-600 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Fuel / Power Class</label>
-                  <select 
-                    value={newEquipment.powerType}
-                    onChange={e => setNewEquipment({ ...newEquipment, powerType: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
-                  >
-                    <option value="Diesel">Diesel Engine</option>
-                    <option value="Electric">Electric / Battery</option>
-                    <option value="Hybrid">Hybrid Diesel-Electric</option>
-                    <option value="Heavy Hydraulic">Heavy Hydraulic System</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* SECTION 3: Commercial & Internal Rates in SAR */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
-                3. Commercial & Internal Rates in SAR
-              </h4>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Internal Cost Rate / Day (SAR)</label>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">SAR</span>
-                    <input 
-                      type="number" 
-                      value={newEquipment.dailyCostRate || ''}
-                      onChange={e => setNewEquipment({ ...newEquipment, dailyCostRate: Number(e.target.value) })}
-                      placeholder="0.00"
-                      className="w-full pl-14 pr-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold focus:border-indigo-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Client Commercial Rental Rate / Day (SAR)</label>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">SAR</span>
-                    <input 
-                      type="number" 
-                      value={newEquipment.dailyRentalRate || ''}
-                      onChange={e => setNewEquipment({ ...newEquipment, dailyRentalRate: Number(e.target.value) })}
-                      placeholder="0.00"
-                      className="w-full pl-14 pr-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold focus:border-indigo-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Initial Status</label>
-                  <select 
-                    value={newEquipment.status}
-                    onChange={e => setNewEquipment({ ...newEquipment, status: e.target.value as any })}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
-                  >
-                    <option value="Available">Available (In Yard)</option>
-                    <option value="Assigned">Assigned (Mobilized)</option>
-                    <option value="Maintenance">Maintenance (Workshop)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-4 border-t border-brand-border">
-              <ActionButton
-                type="button"
-                variant="outline"
+              <button
                 onClick={() => setShowAddForm(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
               >
-                Cancel
-              </ActionButton>
-              <ActionButton
-                type="submit"
-                variant="primary"
-                loading={isSubmitting}
-                disabled={isSubmitting || !newEquipment.name || !newEquipment.code}
-              >
-                Save Heavy Asset
-              </ActionButton>
+                <X size={18} />
+              </button>
             </div>
-          </form>
+
+            <form onSubmit={handleSaveEquipment} className="p-6 space-y-4">
+              {formError && <FormError message={formError} />}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Asset Tag / Code (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Auto-generated if blank (e.g. CRN-050-01)"
+                    value={newEquipment.code}
+                    onChange={(e) => setNewEquipment({ ...newEquipment, code: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Equipment Type *
+                  </label>
+                  <input
+                    list="equipment-type-presets"
+                    required
+                    value={newEquipment.category}
+                    onChange={(e) => setNewEquipment({ ...newEquipment, category: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                  <datalist id="equipment-type-presets">
+                    {EQUIPMENT_TYPE_PRESETS.map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Equipment Name / Model *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Tadano GR-500EX 50-Ton Rough Terrain Crane"
+                  value={newEquipment.name}
+                  onChange={(e) => setNewEquipment({ ...newEquipment, name: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {!isRateMasked && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Standard Daily Rate (SAR)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="e.g. 2500"
+                      value={newEquipment.dailyRentalRate}
+                      onChange={(e) =>
+                        setNewEquipment({ ...newEquipment, dailyRentalRate: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Initial Operational Status
+                  </label>
+                  <select
+                    value={newEquipment.status}
+                    onChange={(e) =>
+                      setNewEquipment({
+                        ...newEquipment,
+                        status: e.target.value as FleetEquipmentStatus,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="Available">Available (Yard Ready)</option>
+                    <option value="Maintenance">Maintenance (Workshop)</option>
+                    <option value="Out of Service">Out of Service</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <ActionButton type="button" variant="outline" onClick={() => setShowAddForm(false)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="primary" disabled={isSubmitting}>
+                  {isSubmitting ? 'Saving...' : 'Save Asset'}
+                </ActionButton>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
-      {/* Main Equipment Directory Table */}
-      <div className="bg-brand-card rounded-2xl border border-brand-border shadow-xs overflow-hidden">
-        {loading ? (
-          <div className="p-12 flex justify-center">
-            <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
-          </div>
-        ) : filteredEquipment.length === 0 ? (
-          <div className="p-12 text-center text-slate-400">
-            <Truck size={32} className="mx-auto text-slate-300 mb-2" />
-            <h4 className="text-base font-bold text-slate-800">No machinery found</h4>
-            <p className="text-xs text-slate-500 mt-1">Adjust search query or register a new asset into fleet inventory.</p>
-          </div>
-        ) : (
-          <div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs whitespace-nowrap">
-                <thead className="bg-slate-50 text-brand-text-secondary border-b border-brand-border uppercase tracking-wider font-bold">
-                  <tr>
-                    <th className="px-5 py-3.5">Asset Code</th>
-                    <th className="px-5 py-3.5">Equipment Name</th>
-                    <th className="px-5 py-3.5">Category</th>
-                    <th className="px-5 py-3.5">Operating Status</th>
-                    <th className="px-5 py-3.5">Deployment Context</th>
-                    <th className="px-5 py-3.5 text-right">Internal Cost (SAR/d)</th>
-                    <th className="px-5 py-3.5 text-right">Rental Rate (SAR/d)</th>
-                    <th className="px-5 py-3.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-brand-border">
-                  {paginatedEquipment.map(eq => {
-                    const currentAssignment = activeAssignments.find(a => a.equipmentId === eq.id);
-                    return (
-                      <tr key={eq.id} className="hover:bg-slate-50/70 transition-colors group">
-                        <td className="px-5 py-3.5">
-                          <span className="font-mono text-xs font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                            {eq.code}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <div className="font-bold text-brand-text-primary text-xs">{eq.name}</div>
-                        </td>
-                        <td className="px-5 py-3.5 text-brand-text-secondary font-medium">
-                          {eq.category}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <StatusBadge 
-                            status={eq.status} 
-                            variant={getStatusVariant(eq.status)} 
-                          />
-                        </td>
-                        <td className="px-5 py-3.5 text-brand-text-secondary">
-                          {currentAssignment ? (
-                            currentAssignment.assignmentType === 'Project' ? (
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-brand-text-primary">
-                                <Building2 size={13} className="text-brand-purple" />
-                                Project: {currentAssignment.projectName || 'Active Job'}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
-                                <User size={13} className="text-amber-600" />
-                                Rental: {currentAssignment.clientName || 'External Client'}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400 italic">Available in Central Yard</span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3.5 text-right font-mono font-bold text-brand-text-primary tabular-nums">
-                          SAR {Number(eq.dailyCostRate || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </td>
-                        <td className="px-5 py-3.5 text-right font-mono font-bold text-brand-purple tabular-nums">
-                          SAR {Number(eq.dailyRentalRate || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </td>
-                        <td className="px-5 py-3.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {onSelectTab && (
-                              <>
-                                <button
-                                  onClick={() => onSelectTab('assignments')}
-                                  className="px-2.5 py-1 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                                  title="Mobilize Asset to Project or Rental"
-                                >
-                                  Mobilize
-                                </button>
-                                <button
-                                  onClick={() => onSelectTab('usage')}
-                                  className="px-2.5 py-1 text-xs font-semibold bg-indigo-50 text-brand-purple hover:bg-indigo-100 rounded-lg transition-colors cursor-pointer"
-                                  title="Log Engine Operating Hours"
-                                >
-                                  Usage
-                                </button>
-                                <button
-                                  onClick={() => onSelectTab('maintenance')}
-                                  className="px-2.5 py-1 text-xs font-semibold bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-lg transition-colors cursor-pointer"
-                                  title="Preventive Maintenance & Workshop"
-                                >
-                                  Service
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+      {/* EDIT EQUIPMENT MODAL */}
+      {editingEquipment && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Edit Asset — <span className="font-mono text-brand-purple">{editingEquipment.code}</span>
+                </h3>
+                <p className="text-xs text-slate-500">Update equipment details, daily rate, or operational status</p>
+              </div>
+              <button
+                onClick={() => setEditingEquipment(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            <Pagination
-              currentPage={currentPage}
-              totalPages={totalPages}
-              totalItems={filteredEquipment.length}
-              pageSize={pageSize}
-              onPageChange={page => setCurrentPage(page)}
-            />
+            <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
+              {editError && <FormError message={editError} />}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Equipment Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingEquipment.name}
+                  onChange={(e) =>
+                    setEditingEquipment({ ...editingEquipment, name: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Equipment Type *
+                  </label>
+                  <input
+                    list="equipment-type-presets"
+                    required
+                    value={editingEquipment.category}
+                    onChange={(e) =>
+                      setEditingEquipment({ ...editingEquipment, category: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={editingEquipment.status}
+                    onChange={(e) =>
+                      setEditingEquipment({
+                        ...editingEquipment,
+                        status: e.target.value as FleetEquipmentStatus,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="Available">Available</option>
+                    <option value="Assigned">Assigned</option>
+                    <option value="Maintenance">Maintenance</option>
+                    <option value="Out of Service">Out of Service</option>
+                  </select>
+                </div>
+              </div>
+
+              {!isRateMasked && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Standard Daily Rate (SAR)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editingEquipment.dailyRentalRate}
+                    onChange={(e) =>
+                      setEditingEquipment({
+                        ...editingEquipment,
+                        dailyRentalRate: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingEquipment(null)}
+                >
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="primary" disabled={isSavingEdit}>
+                  {isSavingEdit ? 'Updating...' : 'Save Changes'}
+                </ActionButton>
+              </div>
+            </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

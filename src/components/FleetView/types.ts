@@ -1,38 +1,50 @@
 export type AssignmentType = 'Project' | 'Rental';
 
+export type FleetEquipmentStatus = 'Available' | 'Assigned' | 'Maintenance' | 'Out of Service';
+
+export type NumericOrMasked = number | 'Restricted';
+
 export interface FleetEquipment {
   id: string;
   name: string;
   code: string;
-  category: string; // e.g., Earthmoving, Lifting, Transport
-  status: 'Available' | 'Assigned' | 'Maintenance';
-  dailyCostRate: number;
-  dailyRentalRate: number; // default client billing rate
+  category: string; // Raw type stored in DB (e.g., "Mobile Crane", "Excavator", "Dump Truck")
+  normalizedCategory?: string; // Grouped category ("Lifting & Cranes", "Earthmoving", etc.)
+  status: FleetEquipmentStatus;
+  dailyCostRate: NumericOrMasked;
+  dailyRentalRate: NumericOrMasked;
 }
 
 export interface FleetAssignment {
   id: string;
+  code?: string;
   equipmentId: string;
   assignmentType: AssignmentType;
-  projectId?: string; // If Project
-  projectName?: string; // For display
-  clientId?: string; // If Rental
-  clientName?: string; // For Rental display
+  projectId?: string;
+  projectName?: string;
+  clientId?: string;
+  clientName?: string;
   startDate: string;
   endDate: string | null;
-  dailyRate: number; // The actual agreed rate (billing rate or project cost rate)
+  dailyRate: NumericOrMasked;
   status: 'Active' | 'Returned' | 'Pending';
 }
 
 export interface FleetUsageLog {
   id: string;
+  code?: string;
   equipmentId: string;
-  assignmentId?: string; // Associated assignment
+  assignmentId?: string;
+  assignmentType?: AssignmentType;
   projectId?: string;
+  projectName?: string;
+  clientId?: string;
+  clientName?: string;
   date: string;
   engineHours: number;
+  cost?: NumericOrMasked;
   operatorName?: string;
-  status: 'Draft' | 'Submitted' | 'Approved' | 'Invoiced';
+  status: 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Invoiced';
 }
 
 export interface LongRunningAssignment {
@@ -47,7 +59,7 @@ export interface LongRunningAssignment {
   clientName?: string | null;
   startDate: string;
   endDate?: string | null;
-  dailyRate: number;
+  dailyRate: NumericOrMasked;
   daysActive: number;
 }
 
@@ -59,9 +71,11 @@ export interface PendingUsageLog {
   equipmentCode: string;
   date: string;
   hoursUsed: number;
-  cost: number;
+  cost: NumericOrMasked;
   status: string;
   operatorName?: string | null;
+  assignmentType?: AssignmentType;
+  targetName?: string | null;
 }
 
 export interface UnavailableEquipment {
@@ -69,8 +83,9 @@ export interface UnavailableEquipment {
   code: string;
   name: string;
   type: string;
-  status: 'Available' | 'Assigned' | 'Maintenance';
-  dailyRate: number;
+  category?: string;
+  status: FleetEquipmentStatus;
+  dailyRate: NumericOrMasked;
   assignmentInfo?: {
     id: string;
     type: AssignmentType;
@@ -86,18 +101,23 @@ export interface FleetActionItems {
   unavailableEquipment: UnavailableEquipment[];
 }
 
-export type MaintenanceServiceType = 
-  | 'PREVENTATIVE' 
-  | 'BREAKDOWN' 
-  | 'INSPECTION_SAFETY' 
-  | 'OIL_SERVICE' 
-  | 'TIRE_TRACK' 
-  | 'HYDRAULIC' 
+export type MaintenanceServiceType =
+  | 'PREVENTATIVE'
+  | 'BREAKDOWN'
+  | 'INSPECTION_SAFETY'
+  | 'OIL_SERVICE'
+  | 'TIRE_TRACK'
+  | 'HYDRAULIC'
   | 'GENERAL_OVERHAUL';
 
 export type MaintenancePriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
-export type MaintenanceStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'WAITING_PARTS' | 'COMPLETED' | 'CANCELLED';
+export type MaintenanceStatus =
+  | 'SCHEDULED'
+  | 'IN_PROGRESS'
+  | 'WAITING_PARTS'
+  | 'COMPLETED'
+  | 'CANCELLED';
 
 export interface FleetMaintenanceRecord {
   id: string;
@@ -116,9 +136,9 @@ export interface FleetMaintenanceRecord {
   meterHours?: number | null;
   technicianName?: string | null;
   workshopVendor?: string | null;
-  partsCost: number;
-  laborCost: number;
-  totalCost: number;
+  partsCost: NumericOrMasked;
+  laborCost: NumericOrMasked;
+  totalCost: NumericOrMasked;
   sparePartsUsed?: string | null;
   notes?: string | null;
   vendorInvoiceNo?: string | null;
@@ -134,7 +154,9 @@ export interface PMScheduleItem {
   equipmentType: string;
   taskTitle: string;
   intervalType: 'HOURS' | 'CALENDAR' | 'SAFETY_CERT';
-  intervalValue: number; // hours or days
+  intervalValue: number;
+  hoursSinceLastService?: number;
+  openWorkOrderCode?: string | null;
   lastServiceDate?: string | null;
   nextDueDate: string;
   status: 'DUE_SOON' | 'OVERDUE' | 'GOOD';
@@ -145,8 +167,58 @@ export interface MaintenanceStats {
   activeWorkOrders: number;
   inWorkshopCount: number;
   overduePMSchedules: number;
-  totalMaintenanceSpend: number;
+  totalMaintenanceSpend: NumericOrMasked;
   criticalBreakdowns: number;
   completedThisMonth: number;
 }
 
+export interface FleetAnalyticsAsset {
+  id: string;
+  code: string;
+  name: string;
+  type: string;
+  category: string;
+  status: string;
+  dailyRate: NumericOrMasked;
+  loggedHours: number;
+  activeDays: number;
+  utilizationPct: number;
+  revenueEarned: NumericOrMasked;
+  maintenanceSpend: NumericOrMasked;
+  netContribution: NumericOrMasked;
+  roiPct: number | null;
+  openWorkOrders: number;
+  activeAssignmentType?: string | null;
+  activeAssignmentTarget?: string | null;
+}
+
+export interface FleetAnalyticsCategory {
+  category: string;
+  total: number;
+  available: number;
+  assigned: number;
+  maintenance: number;
+  outOfService: number;
+  loggedHours: number;
+  utilizationPct: number;
+  revenueEarned: NumericOrMasked;
+  maintenanceSpend: NumericOrMasked;
+}
+
+export interface FleetAnalyticsResponse {
+  summary: {
+    totalAssets: number;
+    availableCount: number;
+    assignedCount: number;
+    maintenanceCount: number;
+    outOfServiceCount: number;
+    utilizationRatePct: number;
+    totalLoggedHours: number;
+    totalRevenueEarned: NumericOrMasked;
+    totalMaintenanceSpend: NumericOrMasked;
+    netFleetContribution: NumericOrMasked;
+    fleetRoiPct: number | null;
+  };
+  categoryBreakdown: FleetAnalyticsCategory[];
+  assetProfitability: FleetAnalyticsAsset[];
+}
