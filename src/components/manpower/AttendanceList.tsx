@@ -24,7 +24,15 @@ import {
   ActionButton 
 } from "../SharedComponents";
 
-export default function AttendanceList() {
+export interface AttendanceListProps {
+  requirementId?: string;
+  embedded?: boolean;
+}
+
+export default function AttendanceList({
+  requirementId,
+  embedded = false,
+}: AttendanceListProps = {}) {
   const navigate = useNavigate();
   const [attendance, setAttendance] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -38,7 +46,10 @@ export default function AttendanceList() {
   const fetchAttendance = () => {
     setLoading(true);
     const statusParam = statusFilter !== "ALL" ? `&status=${encodeURIComponent(statusFilter)}` : "";
-    apiFetch(`/api/manpower/attendance?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${statusParam}`, {
+    const reqParam = requirementId
+      ? `&manpower_requirement_id=${encodeURIComponent(requirementId)}`
+      : "";
+    apiFetch(`/api/manpower/attendance?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${statusParam}${reqParam}`, {
       headers: { "x-user-role": activeRole }
     })
       .then((res) => res.json())
@@ -67,7 +78,7 @@ export default function AttendanceList() {
       fetchAttendance();
     }, 250);
     return () => clearTimeout(timer);
-  }, [currentPage, searchTerm, statusFilter, activeRole]);
+  }, [currentPage, searchTerm, statusFilter, activeRole, requirementId]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -104,22 +115,39 @@ export default function AttendanceList() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-        <div className="space-y-1">
-          <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Daily Attendance Muster" }]} />
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-purple-50 text-purple-700 rounded-lg">
-              <Clock className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Daily Muster & Shift Attendance</h1>
-              <p className="text-sm text-slate-500">
-                Log and monitor real-time daily site attendance, regular hours, and supervisor overtime endorsements.
-              </p>
+      {!embedded ? (
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+          <div className="space-y-1">
+            <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Daily Attendance Muster" }]} />
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-purple-50 text-purple-700 rounded-lg">
+                <Clock className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Daily Muster & Shift Attendance</h1>
+                <p className="text-sm text-slate-500">
+                  Log and monitor real-time daily site attendance, regular hours, and supervisor overtime endorsements.
+                </p>
+              </div>
             </div>
           </div>
+          <div className="flex items-center gap-2">
+            <ActionButton
+              label="+ Log Daily Attendance"
+              icon={Plus}
+              variant="primary"
+              onClick={() => navigate("/manpower/attendance/new")}
+            />
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Daily Muster Log</h3>
+            <p className="text-xs text-slate-500">
+              Chronological daily shift attendance records logged against this requirement's crews
+            </p>
+          </div>
           <ActionButton
             label="+ Log Daily Attendance"
             icon={Plus}
@@ -127,7 +155,7 @@ export default function AttendanceList() {
             onClick={() => navigate("/manpower/attendance/new")}
           />
         </div>
-      </div>
+      )}
 
       {/* KPI Metric Summary Cards */}
       <SummaryCardGrid>

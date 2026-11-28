@@ -26,6 +26,7 @@ import AssignmentDetail from "./manpower/AssignmentDetail";
 import AttendanceList from "./manpower/AttendanceList";
 import AttendanceForm from "./manpower/AttendanceForm";
 import WeeklyMusterMatrix from "./manpower/WeeklyMusterMatrix";
+import MonthlyMusterMatrix from "./manpower/MonthlyMusterMatrix";
 import TimesheetList from "./manpower/TimesheetList";
 import TimesheetForm from "./manpower/TimesheetForm";
 import TimesheetDetail from "./manpower/TimesheetDetail";
@@ -50,6 +51,7 @@ export default function ManpowerModule() {
 
   const isMusterWorkspace =
     path.startsWith("/manpower/muster-matrix") ||
+    path.startsWith("/manpower/monthly-muster") ||
     path.startsWith("/manpower/attendance") ||
     path.startsWith("/manpower/group-timesheets");
 
@@ -125,6 +127,12 @@ export default function ManpowerModule() {
       path: "/manpower/muster-matrix",
       icon: Grid,
       active: path.startsWith("/manpower/muster-matrix"),
+    },
+    {
+      name: "Monthly Muster Matrix",
+      path: "/manpower/monthly-muster",
+      icon: CalendarClock,
+      active: path.startsWith("/manpower/monthly-muster"),
     },
     {
       name: "Daily Muster Log",
@@ -268,6 +276,7 @@ export default function ManpowerModule() {
           <Route path="/mobilizations" element={<MobilizationList />} />
 
           <Route path="/muster-matrix" element={<WeeklyMusterMatrix />} />
+          <Route path="/monthly-muster" element={<MonthlyMusterMatrix />} />
           <Route path="/attendance" element={<AttendanceList />} />
           <Route path="/attendance/new" element={<AttendanceForm />} />
 

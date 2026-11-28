@@ -1151,6 +1151,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const pageSize = parseInt(req.query.pageSize as string) || 25;
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
+      const requirementId = (req.query.manpower_requirement_id as string || "").trim();
 
       const conditions: any[] = [];
       if (search) {
@@ -1164,6 +1165,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }
       if (status && status !== "ALL") {
         conditions.push({ status });
+      }
+      if (requirementId) {
+        conditions.push({ manpower_requirement_id: requirementId });
       }
       const where: any = conditions.length > 0 ? { AND: conditions } : {};
 
@@ -1606,6 +1610,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const deploymentGroupId = (req.query.deployment_group_id as string || "").trim();
+      const requirementId = (req.query.manpower_requirement_id as string || "").trim();
       const startDate = req.query.start_date ? new Date(String(req.query.start_date)) : null;
       const endDate = req.query.end_date ? new Date(String(req.query.end_date)) : null;
       if (startDate && !isNaN(startDate.getTime())) startDate.setUTCHours(0, 0, 0, 0);
@@ -1627,6 +1632,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }
       if (deploymentGroupId) {
         conditions.push({ deployment_group_id: deploymentGroupId });
+      }
+      if (requirementId) {
+        conditions.push({ manpower_requirement_id: requirementId });
       }
       if (startDate && !isNaN(startDate.getTime())) {
         conditions.push({ work_date: { gte: startDate } });

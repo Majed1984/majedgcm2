@@ -99,7 +99,17 @@ function formatDayHeader(isoDate: string): { dow: string; label: string; isWeeke
   };
 }
 
-export default function WeeklyMusterMatrix() {
+export interface WeeklyMusterMatrixProps {
+  requirementId?: string;
+  embedded?: boolean;
+  onCompileClick?: () => void;
+}
+
+export default function WeeklyMusterMatrix({
+  requirementId,
+  embedded = false,
+  onCompileClick,
+}: WeeklyMusterMatrixProps = {}) {
   const navigate = useNavigate();
   const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
 
@@ -120,19 +130,28 @@ export default function WeeklyMusterMatrix() {
     [weekStart]
   );
 
-  // Load deployment groups
+  // Load deployment groups (scoped to requirementId when embedded inside a Requirement Profile)
   useEffect(() => {
     setLoadingGroups(true);
-    apiFetch("/api/manpower/deployment-groups?pageSize=200", {
+    const reqParam = requirementId
+      ? `&manpower_requirement_id=${encodeURIComponent(requirementId)}`
+      : "";
+    apiFetch(`/api/manpower/deployment-groups?pageSize=200${reqParam}`, {
       headers: { "x-user-role": activeRole },
     })
       .then((res) => res.json())
       .then((data) => {
         const list = Array.isArray(data) ? data : data?.items || [];
         setGroups(list);
-        if (list.length > 0 && !selectedGroupId) {
+        if (list.length > 0) {
           const active = list.find((g: any) => g.status === "ACTIVE") || list[0];
-          setSelectedGroupId(active.id);
+          setSelectedGroupId((prev) =>
+            list.some((g: any) => g.id === prev) ? prev : active.id
+          );
+        } else {
+          setSelectedGroupId("");
+          setSelectedGroup(null);
+          setGrid({});
         }
       })
       .catch((err) => {
@@ -140,7 +159,7 @@ export default function WeeklyMusterMatrix() {
         setGroups([]);
       })
       .finally(() => setLoadingGroups(false));
-  }, [activeRole]);
+  }, [activeRole, requirementId]);
 
   // Load selected group roster + existing attendance for the 7-day range
   const loadMatrixData = async () => {
@@ -366,44 +385,73 @@ export default function WeeklyMusterMatrix() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
-          <PageBreadcrumb
-            items={[
-              { label: "Manpower" },
-              { label: "Muster & Timesheets", href: "/manpower/group-timesheets" },
-              { label: "Weekly Muster Matrix" },
-            ]}
-          />
-          <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
-              <CalendarClock size={22} />
-            </div>
-            <span>Weekly Bulk Muster Matrix</span>
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-            Log an entire crew's 7-day KSA site muster (Sun–Sat) in a single pass with inline Regular & Overtime hours
-          </p>
+      {!embedded ? (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+          <div>
+            <PageBreadcrumb
+              items={[
+                { label: "Manpower" },
+                { label: "Muster & Timesheets", href: "/manpower/group-timesheets" },
+                { label: "Weekly Muster Matrix" },
+              ]}
+            />
+            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
+              <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
+                <CalendarClock size={22} />
+              </div>
+              <span>Weekly Bulk Muster Matrix</span>
+            </h1>
+            <p className="text-xs text-brand-text-secondary mt-1 font-medium">
+              Log an entire crew's 7-day KSA site muster (Sun–Sat) in a single pass with inline Regular & Overtime hours
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton
+              icon={CalendarClock}
+              variant="outline"
+              onClick={() => (onCompileClick ? onCompileClick() : navigate("/manpower/group-timesheets/new"))}
+            >
+              Compile Timesheet
+            </ActionButton>
+            <ActionButton
+              icon={Save}
+              variant="primary"
+              loading={saving}
+              onClick={handleSaveMatrix}
+              disabled={!selectedGroupId || rosterWorkers.length === 0}
+            >
+              {saving ? "Saving Muster..." : "Save Weekly Muster"}
+            </ActionButton>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ActionButton
-            icon={CalendarClock}
-            variant="outline"
-            onClick={() => navigate("/manpower/group-timesheets/new")}
-          >
-            Compile Timesheet
-          </ActionButton>
-          <ActionButton
-            icon={Save}
-            variant="primary"
-            loading={saving}
-            onClick={handleSaveMatrix}
-            disabled={!selectedGroupId || rosterWorkers.length === 0}
-          >
-            {saving ? "Saving Muster..." : "Save Weekly Muster"}
-          </ActionButton>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Weekly Bulk Muster Matrix (Sun–Sat)</h3>
+            <p className="text-xs text-slate-500">
+              Log 7-day site attendance, Regular &amp; Overtime hours for this requirement's crews in a single pass
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton
+              icon={CalendarClock}
+              variant="outline"
+              onClick={() => (onCompileClick ? onCompileClick() : navigate("/manpower/group-timesheets/new"))}
+            >
+              Compile Timesheet
+            </ActionButton>
+            <ActionButton
+              icon={Save}
+              variant="primary"
+              loading={saving}
+              onClick={handleSaveMatrix}
+              disabled={!selectedGroupId || rosterWorkers.length === 0}
+            >
+              {saving ? "Saving Muster..." : "Save Weekly Muster"}
+            </ActionButton>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* KPI Strip */}
       <SummaryCardGrid>

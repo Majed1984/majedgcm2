@@ -42,7 +42,7 @@ export default function RequirementDetail() {
     { id: "OVERVIEW", label: "Overview", icon: FileText },
     { id: "WORKERS", label: "Workers Matching", icon: Users },
     { id: "MOBILIZATION", label: "Mobilization & Passes", icon: Truck },
-    { id: "TIMESHEET", label: "Timesheets", icon: Clock },
+    { id: "TIMESHEET", label: "Muster & Timesheets", icon: Clock },
     { id: "APPROVAL", label: "Approvals", icon: Settings },
     { id: "REPORT", label: "Reports & Dossier", icon: FileArchive },
     { id: "DOCUMENTS", label: "Documents", icon: FolderOpen },
