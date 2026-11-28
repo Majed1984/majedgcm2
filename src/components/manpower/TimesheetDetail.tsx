@@ -189,7 +189,7 @@ export default function TimesheetDetail() {
       })
       .then(() => {
         setActionLoading(false);
-        setSuccessMessage("Timesheet approved! Payroll-ready logs & Client invoicing entries have been successfully compiled.");
+        setSuccessMessage("Timesheet approved! Payroll-ready logs, Project Cost actuals & Client invoicing entries have been compiled.");
         fetchDetails();
       })
       .catch((err: any) => {
@@ -197,6 +197,33 @@ export default function TimesheetDetail() {
         setActionLoading(false);
         setErrorMessage(err.message || "Failed to complete timesheet approval.");
       });
+  };
+
+  const handleGenerateConsolidatedInvoice = async () => {
+    try {
+      setActionLoading(true);
+      setErrorMessage("");
+      setSuccessMessage("");
+      const res = await apiFetch(`/api/finance/invoices/from-timesheet/${id}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-role": activeRole
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to generate consolidated ZATCA invoice");
+      }
+      setSuccessMessage(
+        `Consolidated ZATCA Invoice Draft ${data.code} created (${data.lines?.length || 1} HUR line(s), ${data.linkedReadyRecordCount || 0} worker records consolidated).`
+      );
+      fetchDetails();
+    } catch (err: any) {
+      setErrorMessage(err.message || "Failed to generate consolidated ZATCA invoice.");
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleSendBack = async (e: React.FormEvent) => {
@@ -405,13 +432,43 @@ export default function TimesheetDetail() {
             </button>
 
             {status === "APPROVED" && (
-              <Link
-                to="/manpower/analytics"
-                className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors flex items-center gap-1.5"
-              >
-                Billing & Margin Hub
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              <>
+                {ts.linkedProjectCost && (
+                  <span className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg border border-blue-200 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    ProjectCost: {ts.linkedProjectCost.code}
+                  </span>
+                )}
+
+                {ts.financeInvoices && ts.financeInvoices.length > 0 ? (
+                  <Link
+                    to={`/finance/invoices/${ts.financeInvoices[0].id}`}
+                    className="px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-300 transition-colors flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    ZATCA Invoice: {ts.financeInvoices[0].code}
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                ) : (
+                  ["Admin", "System Admin", "MD / Executive Director", "Finance Manager"].includes(activeRole) && (
+                    <ActionButton
+                      label={actionLoading ? "Generating..." : "1-Click Consolidated ZATCA Invoice"}
+                      icon={FileText}
+                      variant="primary"
+                      onClick={handleGenerateConsolidatedInvoice}
+                      disabled={actionLoading}
+                    />
+                  )
+                )}
+
+                <Link
+                  to="/manpower/analytics"
+                  className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors flex items-center gap-1.5"
+                >
+                  Billing &amp; Margin Hub
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </>
             )}
           </div>
         </div>

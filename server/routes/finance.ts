@@ -1023,7 +1023,7 @@ router.post("/invoices", async (req, res) => {
       if (resolvedIrrId) {
         await tx.invoiceReadyRecord.update({
           where: { id: resolvedIrrId },
-          data: { status: "INVOICED" },
+          data: { status: "INVOICED", financeInvoiceId: created.id },
         });
       }
 
@@ -1044,6 +1044,230 @@ router.post("/invoices", async (req, res) => {
       return res.status(e.httpStatus).json({ error: e.message, code: e.code });
     }
     res.status(500).json({ error: "Failed to create Invoice", details: e.message });
+  }
+});
+
+// Phase M3: 1-Click Consolidated Group Timesheet -> ZATCA Draft Invoice (trade-grouped HUR lines)
+router.post("/invoices/from-timesheet/:id", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "create") && !hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: Finance permission required to generate consolidated invoices." });
+    }
+
+    const timesheetId = req.params.id;
+    const ts = await prisma.groupTimesheet.findUnique({
+      where: { id: timesheetId },
+      include: {
+        deployment_group: true,
+        manpower_requirement: true,
+        workers: {
+          include: { worker: true, deployment_group_worker: true },
+        },
+        invoice_records: {
+          include: { worker: true },
+        },
+      },
+    });
+
+    if (!ts) {
+      return res.status(404).json({ error: "Group timesheet not found." });
+    }
+    if (ts.status !== "APPROVED") {
+      return res.status(400).json({
+        error: `Group timesheet ${ts.code} must be APPROVED before generating a consolidated ZATCA invoice (current status: ${ts.status}).`,
+        code: "TIMESHEET_NOT_APPROVED",
+      });
+    }
+
+    const settings = await getSystemSettings();
+    const vatRate = Number(settings.vatRate ?? 0.15);
+    const periodLabel = `${new Date(ts.period_start).toISOString().split("T")[0]} to ${new Date(ts.period_end).toISOString().split("T")[0]}`;
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const existingInv = await tx.financeInvoice.findFirst({
+        where: { groupTimesheetId: ts.id, status: { not: "CANCELLED" } },
+      });
+      if (existingInv) {
+        const err: any = new Error(`Consolidated invoice ${existingInv.code} already exists for timesheet ${ts.code}.`);
+        err.httpStatus = 400;
+        err.code = "DUPLICATE_TIMESHEET_INVOICE";
+        err.existingInvoiceId = existingInv.id;
+        err.existingInvoiceCode = existingInv.code;
+        throw err;
+      }
+
+      const eligibleIrrs = await tx.invoiceReadyRecord.findMany({
+        where: {
+          group_timesheet_id: ts.id,
+          status: { in: ["PENDING", "READY"] },
+          financeInvoiceId: null,
+        },
+        include: { worker: true },
+      });
+
+      if (eligibleIrrs.length === 0) {
+        const err: any = new Error(`No pending InvoiceReadyRecords remain for timesheet ${ts.code}.`);
+        err.httpStatus = 400;
+        err.code = "NO_PENDING_READY_RECORDS";
+        throw err;
+      }
+
+      const eligibleWorkerIds = new Set(eligibleIrrs.map((r) => r.worker_id).filter(Boolean));
+
+      // Group approved billable hours by Trade + Regular/Overtime + Unit Price using UN/ECE "HUR"
+      const bucketMap = new Map<string, { trade: string; rateType: "Regular" | "Overtime"; unitPrice: number; hours: number; workerCount: number }>();
+
+      for (const gtw of ts.workers) {
+        if (!eligibleWorkerIds.has(gtw.worker_id)) continue;
+        const trade = gtw.deployment_group_worker?.trade || gtw.worker?.trade || "Skilled Manpower";
+        const regRate = roundHalala(Number(gtw.deployment_group_worker?.client_regular_rate || 0));
+        const otRate = roundHalala(Number(gtw.deployment_group_worker?.client_overtime_rate || 0));
+
+        if (gtw.approved_regular_hours > 0 && regRate > 0) {
+          const key = `${trade}|REG|${regRate}`;
+          const existing = bucketMap.get(key) || { trade, rateType: "Regular" as const, unitPrice: regRate, hours: 0, workerCount: 0 };
+          existing.hours = roundHalala(existing.hours + gtw.approved_regular_hours);
+          existing.workerCount += 1;
+          bucketMap.set(key, existing);
+        }
+        if (gtw.approved_overtime_hours > 0 && otRate > 0) {
+          const key = `${trade}|OT|${otRate}`;
+          const existing = bucketMap.get(key) || { trade, rateType: "Overtime" as const, unitPrice: otRate, hours: 0, workerCount: 0 };
+          existing.hours = roundHalala(existing.hours + gtw.approved_overtime_hours);
+          existing.workerCount += 1;
+          bucketMap.set(key, existing);
+        }
+      }
+
+      const consolidatedLines: Array<{
+        lineNumber: number;
+        name: string;
+        description: string;
+        quantity: number;
+        unitCode: string;
+        unitPrice: number;
+        taxCategoryCode: string;
+        vatRate: number;
+        discountAmount: number;
+        lineExtensionAmount: number;
+        taxAmount: number;
+        roundingAmount: number;
+      }> = [];
+
+      let lineIdx = 1;
+      for (const b of bucketMap.values()) {
+        const lineExt = roundHalala(b.hours * b.unitPrice);
+        if (lineExt <= 0) continue;
+        const lineTax = roundHalala(lineExt * vatRate);
+        consolidatedLines.push({
+          lineNumber: lineIdx++,
+          name: `${b.trade} (${b.rateType} Hours)`,
+          description: `Manpower Supply — ${b.trade} ${b.rateType} Hours (${b.workerCount} worker${b.workerCount > 1 ? "s" : ""}) | ${ts.code} (${periodLabel})`,
+          quantity: b.hours,
+          unitCode: "HUR",
+          unitPrice: b.unitPrice,
+          taxCategoryCode: "S",
+          vatRate,
+          discountAmount: 0,
+          lineExtensionAmount: lineExt,
+          taxAmount: lineTax,
+          roundingAmount: roundHalala(lineExt + lineTax),
+        });
+      }
+
+      // Fallback if IRR amounts exist without dgw rates
+      if (consolidatedLines.length === 0) {
+        const fallbackTotal = roundHalala(
+          eligibleIrrs.reduce((s, r) => s + Number(r.amount || r.billing_amount || r.total_billable_amount || 0), 0)
+        );
+        const fallbackHours = roundHalala(
+          eligibleIrrs.reduce((s, r) => s + Number(r.total_billable_hours || 0), 0)
+        ) || 1;
+        if (fallbackTotal <= 0) {
+          const err: any = new Error(`Timesheet ${ts.code} has zero billable amount to invoice.`);
+          err.httpStatus = 400;
+          err.code = "ZERO_BILLABLE_AMOUNT";
+          throw err;
+        }
+        const unitPrice = roundHalala(fallbackTotal / fallbackHours);
+        const lineTax = roundHalala(fallbackTotal * vatRate);
+        consolidatedLines.push({
+          lineNumber: 1,
+          name: `Consolidated Manpower Supply (${ts.code})`,
+          description: `Consolidated Manpower Timesheet ${ts.code} (${periodLabel}) — ${eligibleIrrs.length} worker record(s)`,
+          quantity: fallbackHours,
+          unitCode: "HUR",
+          unitPrice,
+          taxCategoryCode: "S",
+          vatRate,
+          discountAmount: 0,
+          lineExtensionAmount: fallbackTotal,
+          taxAmount: lineTax,
+          roundingAmount: roundHalala(fallbackTotal + lineTax),
+        });
+      }
+
+      const subtotal = roundHalala(consolidatedLines.reduce((s, l) => roundHalala(s + l.lineExtensionAmount), 0));
+      const totalVat = roundHalala(consolidatedLines.reduce((s, l) => roundHalala(s + l.taxAmount), 0));
+      const totalGross = roundHalala(subtotal + totalVat);
+
+      const year = new Date().getFullYear();
+      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const code = `INV-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+
+      const created = await tx.financeInvoice.create({
+        data: {
+          code,
+          clientId: ts.client_id,
+          groupTimesheetId: ts.id,
+          invoiceReadyRecordId: eligibleIrrs[0].id,
+          invoiceTypeCode: "388",
+          invoiceSubtype: "0100000",
+          amount: subtotal,
+          vatAmount: totalVat,
+          grossAmount: totalGross,
+          status: "DRAFT",
+          issuanceStatus: "DRAFT",
+          isIssued: false,
+          lines: { create: consolidatedLines },
+        },
+        include: {
+          lines: { orderBy: { lineNumber: "asc" } },
+          client: true,
+        },
+      });
+
+      await tx.invoiceReadyRecord.updateMany({
+        where: { id: { in: eligibleIrrs.map((r) => r.id) } },
+        data: { status: "INVOICED", financeInvoiceId: created.id },
+      });
+
+      await logAudit(
+        "CREATE",
+        "FinanceInvoice",
+        created.id,
+        `Consolidated ZATCA Invoice Draft ${created.code} generated from GroupTimesheet ${ts.code} (${eligibleIrrs.length} worker records -> ${consolidatedLines.length} HUR lines, Net SAR ${subtotal.toFixed(2)}, Gross SAR ${totalGross.toFixed(2)})`,
+        user || role,
+        tx
+      );
+
+      return { ...created, linkedReadyRecordCount: eligibleIrrs.length };
+    });
+
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    if (e.httpStatus) {
+      return res.status(e.httpStatus).json({
+        error: e.message,
+        code: e.code,
+        existingInvoiceId: e.existingInvoiceId,
+        existingInvoiceCode: e.existingInvoiceCode,
+      });
+    }
+    console.error("Failed to create consolidated invoice from timesheet:", e);
+    res.status(500).json({ error: "Failed to create consolidated ZATCA invoice from timesheet" });
   }
 });
 

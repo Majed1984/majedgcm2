@@ -17,7 +17,10 @@ import {
   CreditCard,
   Phone,
   Mail,
-  AlertCircle
+  AlertCircle,
+  Plus,
+  Trash2,
+  X
 } from "lucide-react";
 import { formatSafe } from "../../lib/dateUtils";
 import { apiFetch } from "../../lib/apiFetch";
@@ -29,7 +32,18 @@ import {
   EmptyState, 
   ActionButton 
 } from "../SharedComponents";
-import { shouldMask } from "../../lib/erp-engines";
+import { shouldMask, hasPermission } from "../../lib/erp-engines";
+
+const CERT_TYPE_LABELS: Record<string, string> = {
+  IQAMA: "Saudi Iqama (Jawazat)",
+  AJEER: "Ajeer Permit (Qiwa)",
+  QIWA: "Qiwa Contract",
+  GATE_PASS: "Aramco / SABIC / RC Gate Pass",
+  MEDICAL: "Medical Fitness Certificate",
+  SAFETY_H2S: "Safety / H2S Training",
+  TRADE_TUV: "TUV / Trade Competency Cert",
+  DRIVING_LICENSE: "Heavy Equipment / Driving License",
+};
 
 export default function WorkerDetail() {
   const { id } = useParams();
@@ -37,9 +51,21 @@ export default function WorkerDetail() {
   const [worker, setWorker] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("kyc");
+  const [showCertModal, setShowCertModal] = useState(false);
+  const [certError, setCertError] = useState("");
+  const [certSaving, setCertSaving] = useState(false);
+  const [certForm, setCertForm] = useState({
+    certType: "AJEER",
+    certNumber: "",
+    issuingAuthority: "",
+    issueDate: "",
+    expiryDate: "",
+    notes: "",
+  });
 
   const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
   const isFinancialMasked = shouldMask(activeRole, "payroll_salaries");
+  const canEditManpower = hasPermission(activeRole, "manpower", "edit");
 
   const fetchWorker = () => {
     setLoading(true);
@@ -64,6 +90,41 @@ export default function WorkerDetail() {
   useEffect(() => {
     fetchWorker();
   }, [id, activeRole]);
+
+  const handleAddCertification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCertError("");
+    setCertSaving(true);
+    try {
+      const res = await apiFetch(`/api/manpower/workers/${id}/certifications`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-role": activeRole },
+        body: JSON.stringify(certForm),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add certification");
+      setShowCertModal(false);
+      setCertForm({ certType: "AJEER", certNumber: "", issuingAuthority: "", issueDate: "", expiryDate: "", notes: "" });
+      fetchWorker();
+    } catch (err: any) {
+      setCertError(err.message || "Failed to save certification");
+    } finally {
+      setCertSaving(false);
+    }
+  };
+
+  const handleDeleteCertification = async (certId: string) => {
+    if (!window.confirm("Remove this worker compliance certification?")) return;
+    try {
+      const res = await apiFetch(`/api/manpower/certifications/${certId}`, {
+        method: "DELETE",
+        headers: { "x-user-role": activeRole },
+      });
+      if (res.ok) fetchWorker();
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const workerLifecycleSteps: WorkflowStep[] = [
     { id: "kyc", stepNumber: 1, label: "Registration & KYC", title: "Registration & KYC", subtitle: "Identity & personal dossier", href: "#", state: "completed" },
@@ -123,11 +184,19 @@ export default function WorkerDetail() {
 
   const tabs = [
     { id: "kyc", label: "1. Master Profile & KYC", icon: User },
-    { id: "iqama", label: "2. Iqama & Passports", icon: ShieldCheck },
+    { id: "iqama", label: `2. KSA Compliance & Certs (${worker.certifications?.length || 0})`, icon: ShieldCheck },
     { id: "trade", label: "3. Trade Competency & Rates (SAR)", icon: DollarSign },
     { id: "placement", label: "4. Site Placement History", icon: Building2 },
     { id: "wps", label: "5. WPS Banking & Compensation", icon: CreditCard },
   ];
+
+  const deploymentBadgeVariant = (depStatus: string): "success" | "info" | "warning" | "neutral" => {
+    const s = String(depStatus || "BENCH").toUpperCase();
+    if (s === "MOBILIZED") return "success";
+    if (s === "ALLOCATED") return "info";
+    if (s === "DEMOBILIZED") return "warning";
+    return "neutral";
+  };
 
   const initials = `${worker.first_name?.[0] || ""}${worker.last_name?.[0] || ""}`.toUpperCase() || "WK";
 
@@ -151,9 +220,19 @@ export default function WorkerDetail() {
               <span>{worker.full_name}</span>
             </h1>
             <StatusBadge
-              status={worker.status || "ACTIVE"}
+              status={`HR: ${worker.status || "ACTIVE"}`}
               variant={mapStatusVariant(worker.status)}
             />
+            <StatusBadge
+              status={`Site: ${worker.deploymentStatus || "BENCH"}`}
+              variant={deploymentBadgeVariant(worker.deploymentStatus)}
+            />
+            {worker.complianceStatus === "NON_COMPLIANT" && (
+              <StatusBadge status="Expired Cert" variant="error" />
+            )}
+            {worker.complianceStatus === "EXPIRING_SOON" && (
+              <StatusBadge status="Cert Expiring" variant="warning" />
+            )}
           </div>
           <p className="text-xs text-brand-text-secondary mt-1 font-medium">
             Nationality: <strong className="text-slate-800">{worker.nationality || "Expat"}</strong> • Trade: <strong className="text-slate-800">{worker.trade || "Tradesman"}</strong> • Skill: <strong className="text-slate-800">{worker.skill_level || "Skilled"}</strong>
@@ -293,25 +372,209 @@ export default function WorkerDetail() {
           )}
 
           {activeTab === "iqama" && (
-            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Ministry Documents & Regulatory Clearance</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
-                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Saudi Residence Permit (Iqama)</span>
-                  <p className="text-lg font-mono font-black text-slate-900">{worker.iqama_number || "Not on file"}</p>
-                  <p className="text-xs text-slate-600">
-                    Expiry Date: <strong>{formatSafe(worker.iqama_expiry, "MMM d, yyyy") || "Valid"}</strong>
-                  </p>
-                </div>
+            <div className="space-y-5">
+              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Primary Identity Documents</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Saudi Residence Permit (Iqama)</span>
+                    <p className="text-lg font-mono font-black text-slate-900">{worker.iqama_number || "Not on file"}</p>
+                    <p className="text-xs text-slate-600">
+                      Expiry Date: <strong>{formatSafe(worker.iqama_expiry, "MMM d, yyyy") || "—"}</strong>
+                    </p>
+                  </div>
 
-                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">International Passport</span>
-                  <p className="text-lg font-mono font-black text-slate-900">{worker.passport_number || "Not on file"}</p>
-                  <p className="text-xs text-slate-600">
-                    Expiry Date: <strong>{formatSafe(worker.passport_expiry, "MMM d, yyyy") || "Valid"}</strong>
-                  </p>
+                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">International Passport</span>
+                    <p className="text-lg font-mono font-black text-slate-900">{worker.passport_number || "Not on file"}</p>
+                    <p className="text-xs text-slate-600">
+                      Expiry Date: <strong>{formatSafe(worker.passport_expiry, "MMM d, yyyy") || "—"}</strong>
+                    </p>
+                  </div>
                 </div>
               </div>
+
+              {/* KSA Compliance & Site Certifications Ledger */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                      KSA Statutory &amp; Plant Certifications (Ajeer, Aramco/SABIC Gate Pass, Medical, H2S, TUV)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Automated expiry monitoring feeds the Manpower Control Tower compliance radar
+                    </p>
+                  </div>
+                  {canEditManpower && (
+                    <ActionButton
+                      icon={Plus}
+                      variant="primary"
+                      onClick={() => {
+                        setCertError("");
+                        setShowCertModal(true);
+                      }}
+                    >
+                      Add Certification
+                    </ActionButton>
+                  )}
+                </div>
+
+                {(!worker.certifications || worker.certifications.length === 0) ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    No Ajeer, Gate Pass, Medical, or TUV certifications recorded yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-50/70 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-500">
+                        <tr>
+                          <th className="py-3 px-4">Certification Type</th>
+                          <th className="py-3 px-4">Number / Ref</th>
+                          <th className="py-3 px-4">Issuing Authority</th>
+                          <th className="py-3 px-4">Expiry Date</th>
+                          <th className="py-3 px-4">Compliance</th>
+                          {canEditManpower && <th className="py-3 px-4 text-right">Action</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {worker.certifications.map((c: any) => (
+                          <tr key={c.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 font-bold text-slate-900">
+                              {CERT_TYPE_LABELS[c.certType] || c.certType}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-700">{c.certNumber || "—"}</td>
+                            <td className="py-3 px-4 text-slate-600">{c.issuingAuthority || "—"}</td>
+                            <td className="py-3 px-4 font-mono font-semibold text-slate-800">
+                              {c.expiryDate ? formatSafe(c.expiryDate, "yyyy-MM-dd") : "No Expiry"}
+                            </td>
+                            <td className="py-3 px-4">
+                              <StatusBadge
+                                status={String(c.status || "VALID").replace("_", " ")}
+                                variant={
+                                  c.status === "EXPIRED" || c.status === "REVOKED"
+                                    ? "error"
+                                    : c.status === "EXPIRING_SOON"
+                                      ? "warning"
+                                      : "success"
+                                }
+                              />
+                            </td>
+                            {canEditManpower && (
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCertification(c.id)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Delete certification"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {showCertModal && (
+                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                      <h4 className="text-sm font-bold text-slate-900">Add KSA Compliance Certification</h4>
+                      <button
+                        type="button"
+                        onClick={() => setShowCertModal(false)}
+                        className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                    <form onSubmit={handleAddCertification} className="p-5 space-y-3.5 text-xs">
+                      {certError && (
+                        <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                          {certError}
+                        </div>
+                      )}
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Certification Type *</label>
+                        <select
+                          value={certForm.certType}
+                          onChange={(e) => setCertForm({ ...certForm, certType: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                        >
+                          {Object.entries(CERT_TYPE_LABELS).map(([k, label]) => (
+                            <option key={k} value={k}>{label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Certificate / Permit #</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. AJ-2026-88412"
+                            value={certForm.certNumber}
+                            onChange={(e) => setCertForm({ ...certForm, certNumber: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Issuing Authority</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Saudi Aramco / Qiwa"
+                            value={certForm.issuingAuthority}
+                            onChange={(e) => setCertForm({ ...certForm, issuingAuthority: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Issue Date</label>
+                          <input
+                            type="date"
+                            value={certForm.issueDate}
+                            onChange={(e) => setCertForm({ ...certForm, issueDate: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Expiry Date *</label>
+                          <input
+                            type="date"
+                            required
+                            value={certForm.expiryDate}
+                            onChange={(e) => setCertForm({ ...certForm, expiryDate: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Notes</label>
+                        <input
+                          type="text"
+                          placeholder="Plant zone / renewal remarks"
+                          value={certForm.notes}
+                          onChange={(e) => setCertForm({ ...certForm, notes: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                        <ActionButton type="button" variant="outline" onClick={() => setShowCertModal(false)}>
+                          Cancel
+                        </ActionButton>
+                        <ActionButton type="submit" variant="primary" disabled={certSaving}>
+                          {certSaving ? "Saving..." : "Save Certification"}
+                        </ActionButton>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

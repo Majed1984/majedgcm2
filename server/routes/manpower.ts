@@ -45,6 +45,82 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
   });
 }
 
+function computeCertStatus(expiryDate: Date | string | null | undefined, explicitStatus?: string | null): string {
+  const upper = String(explicitStatus || "").toUpperCase();
+  if (upper === "REVOKED" || upper === "PENDING") return upper;
+  if (!expiryDate) return upper || "VALID";
+  const exp = new Date(expiryDate);
+  if (Number.isNaN(exp.getTime())) return upper || "VALID";
+  const now = new Date();
+  const daysLeft = Math.ceil((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+  if (daysLeft < 0) return "EXPIRED";
+  if (daysLeft <= 30) return "EXPIRING_SOON";
+  return "VALID";
+}
+
+function summarizeWorkerCompliance(worker: any): {
+  complianceStatus: "COMPLIANT" | "EXPIRING_SOON" | "NON_COMPLIANT";
+  expiredCertCount: number;
+  expiringSoonCertCount: number;
+} {
+  const certs = Array.isArray(worker?.certifications) ? worker.certifications : [];
+  let expired = 0;
+  let expiring = 0;
+  for (const c of certs) {
+    const st = computeCertStatus(c.expiryDate, c.status);
+    if (st === "EXPIRED" || st === "REVOKED") expired += 1;
+    else if (st === "EXPIRING_SOON") expiring += 1;
+  }
+  if (worker?.iqama_expiry) {
+    const iqStatus = computeCertStatus(worker.iqama_expiry);
+    const hasIqamaCert = certs.some((c: any) => c.certType === "IQAMA");
+    if (!hasIqamaCert) {
+      if (iqStatus === "EXPIRED") expired += 1;
+      else if (iqStatus === "EXPIRING_SOON") expiring += 1;
+    }
+  }
+  const complianceStatus =
+    expired > 0 ? "NON_COMPLIANT" : expiring > 0 ? "EXPIRING_SOON" : "COMPLIANT";
+  return { complianceStatus, expiredCertCount: expired, expiringSoonCertCount: expiring };
+}
+
+/**
+ * Decoupled operational deployment status synchronization.
+ * Updates Worker.deploymentStatus (BENCH | ALLOCATED | MOBILIZED | DEMOBILIZED)
+ * without mutating HR Worker.status (ACTIVE | ON_LEAVE | TERMINATED).
+ */
+async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any = prisma): Promise<void> {
+  const ids = Array.from(new Set((Array.isArray(workerIds) ? workerIds : [workerIds]).filter(Boolean)));
+  for (const workerId of ids) {
+    const [activeDgws, activeAsgs] = await Promise.all([
+      tx.deploymentGroupWorker.findMany({
+        where: { worker_id: workerId, status: "ACTIVE" },
+        include: { deployment_group: { select: { status: true } } },
+      }),
+      tx.workerAssignment.findMany({
+        where: { worker_id: workerId, status: { in: ["RESERVED", "ACTIVE", "MOBILIZED", "DEPLOYED"] } },
+        select: { status: true },
+      }),
+    ]);
+
+    let nextDeploymentStatus = "BENCH";
+    const isMobilized =
+      activeDgws.some((d: any) => ["ACTIVE", "MOBILIZED"].includes(String(d.deployment_group?.status || "").toUpperCase())) ||
+      activeAsgs.some((a: any) => ["MOBILIZED", "DEPLOYED"].includes(String(a.status || "").toUpperCase()));
+
+    if (isMobilized) {
+      nextDeploymentStatus = "MOBILIZED";
+    } else if (activeDgws.length > 0 || activeAsgs.length > 0) {
+      nextDeploymentStatus = "ALLOCATED";
+    }
+
+    await tx.worker.update({
+      where: { id: workerId },
+      data: { deploymentStatus: nextDeploymentStatus },
+    });
+  }
+}
+
 
   router.get("/dashboard", async (req, res) => {
     const role = (req as any).user?.role as string;
@@ -349,6 +425,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
       
       const trade = req.query.trade as string || "ALL";
       const status = req.query.status as string || "ALL";
+      const deploymentStatus = req.query.deploymentStatus as string || "ALL";
       
       const where: any = {};
       if (search) {
@@ -365,6 +442,9 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
       if (status && status !== "ALL") {
         where.status = status;
       }
+      if (deploymentStatus && deploymentStatus !== "ALL") {
+        where.deploymentStatus = deploymentStatus;
+      }
       
       const [workers, total] = await Promise.all([
         prisma.worker.findMany({
@@ -375,6 +455,9 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
               include: { deployment_group: { select: { id: true, code: true, name: true, site_location: true } } },
               take: 1,
               orderBy: { createdAt: 'desc' }
+            },
+            certifications: {
+              orderBy: { expiryDate: 'asc' }
             }
           },
           orderBy: { createdAt: 'desc' },
@@ -383,8 +466,20 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
         }),
         prisma.worker.count({ where })
       ]);
+
+      const enrichedWorkers = workers.map((w) => {
+        const compliance = summarizeWorkerCompliance(w);
+        return {
+          ...w,
+          certifications: (w.certifications || []).map((c) => ({
+            ...c,
+            status: computeCertStatus(c.expiryDate, c.status),
+          })),
+          ...compliance,
+        };
+      });
       
-      res.json({ items: maskEntity(workers, role), total, page, pageSize });
+      res.json({ items: maskEntity(enrichedWorkers, role), total, page, pageSize });
     } catch (e) {
       res.status(500).json({ error: "Failed to fetch workers" });
     }
@@ -403,13 +498,259 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
         include: {
           assignments: {
             include: { deployment_group: true }
+          },
+          certifications: {
+            orderBy: { expiryDate: 'asc' }
           }
         }
       });
       if (!worker) return res.status(404).json({ error: "Worker not found" });
-      res.json(maskEntity(worker, role));
+      const compliance = summarizeWorkerCompliance(worker);
+      const enriched = {
+        ...worker,
+        certifications: (worker.certifications || []).map((c) => ({
+          ...c,
+          status: computeCertStatus(c.expiryDate, c.status),
+        })),
+        ...compliance,
+      };
+      res.json(maskEntity(enriched, role));
     } catch (e) {
       res.status(500).json({ error: "Failed to fetch worker details" });
+    }
+  });
+
+  // --- KSA Worker Certifications (Iqama, Ajeer, Qiwa, Aramco/SABIC Gate Pass, Medical, H2S, TUV) ---
+
+  router.get("/workers/:id/certifications", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const certs = await prisma.workerCertification.findMany({
+        where: { workerId: req.params.id },
+        orderBy: [{ expiryDate: "asc" }, { createdAt: "desc" }],
+      });
+      const now = new Date();
+      const formatted = certs.map((c) => {
+        const computedStatus = computeCertStatus(c.expiryDate, c.status);
+        const daysUntilExpiry = c.expiryDate
+          ? Math.ceil((new Date(c.expiryDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+          : null;
+        return { ...c, status: computedStatus, daysUntilExpiry };
+      });
+      res.json(formatted);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to load worker certifications" });
+    }
+  });
+
+  router.post("/workers/:id/certifications", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "edit") && !hasPermission(role, "manpower", "create")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const worker = await prisma.worker.findUnique({ where: { id: req.params.id } });
+      if (!worker) return res.status(404).json({ error: "Worker not found" });
+
+      const certType = String(req.body.certType || "").trim().toUpperCase();
+      const allowedTypes = [
+        "IQAMA", "AJEER", "QIWA", "GATE_PASS", "MEDICAL", "SAFETY_H2S", "TRADE_TUV", "DRIVING_LICENSE"
+      ];
+      if (!allowedTypes.includes(certType)) {
+        return res.status(400).json({ error: `Invalid certification type: ${req.body.certType}` });
+      }
+
+      const issueDate = req.body.issueDate ? new Date(req.body.issueDate) : null;
+      const expiryDate = req.body.expiryDate ? new Date(req.body.expiryDate) : null;
+      const computedStatus = computeCertStatus(expiryDate, req.body.status);
+
+      const cert = await prisma.workerCertification.create({
+        data: {
+          workerId: worker.id,
+          certType,
+          certNumber: req.body.certNumber ? String(req.body.certNumber).trim() : null,
+          issuingAuthority: req.body.issuingAuthority ? String(req.body.issuingAuthority).trim() : null,
+          issueDate,
+          expiryDate,
+          status: computedStatus,
+          documentUrl: req.body.documentUrl ? String(req.body.documentUrl).trim() : null,
+          notes: req.body.notes ? String(req.body.notes).trim() : null,
+        },
+      });
+
+      // Keep Worker.iqama_number & iqama_expiry synchronized when an IQAMA certification is recorded
+      if (certType === "IQAMA" && (cert.certNumber || cert.expiryDate)) {
+        await prisma.worker.update({
+          where: { id: worker.id },
+          data: {
+            ...(cert.certNumber ? { iqama_number: cert.certNumber } : {}),
+            ...(cert.expiryDate ? { iqama_expiry: cert.expiryDate } : {}),
+          },
+        });
+      }
+
+      await logAudit("CREATE", "WorkerCertification", cert.id, `Added ${certType} certification for ${worker.full_name} (${worker.code})`, user || role);
+      res.status(201).json(cert);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to add worker certification" });
+    }
+  });
+
+  router.put("/certifications/:certId", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const existing = await prisma.workerCertification.findUnique({ where: { id: req.params.certId } });
+      if (!existing) return res.status(404).json({ error: "Certification not found" });
+
+      const nextExpiry = req.body.expiryDate !== undefined
+        ? (req.body.expiryDate ? new Date(req.body.expiryDate) : null)
+        : existing.expiryDate;
+      const nextStatus = computeCertStatus(nextExpiry, req.body.status !== undefined ? req.body.status : existing.status);
+
+      const updated = await prisma.workerCertification.update({
+        where: { id: existing.id },
+        data: {
+          certType: req.body.certType ? String(req.body.certType).trim().toUpperCase() : undefined,
+          certNumber: req.body.certNumber !== undefined ? (req.body.certNumber ? String(req.body.certNumber).trim() : null) : undefined,
+          issuingAuthority: req.body.issuingAuthority !== undefined ? (req.body.issuingAuthority ? String(req.body.issuingAuthority).trim() : null) : undefined,
+          issueDate: req.body.issueDate !== undefined ? (req.body.issueDate ? new Date(req.body.issueDate) : null) : undefined,
+          expiryDate: nextExpiry,
+          status: nextStatus,
+          documentUrl: req.body.documentUrl !== undefined ? req.body.documentUrl : undefined,
+          notes: req.body.notes !== undefined ? req.body.notes : undefined,
+        },
+      });
+
+      await logAudit("UPDATE", "WorkerCertification", updated.id, `Updated ${updated.certType} certification (${updated.status})`, user || role);
+      res.json(updated);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to update certification" });
+    }
+  });
+
+  router.delete("/certifications/:certId", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const existing = await prisma.workerCertification.findUnique({ where: { id: req.params.certId } });
+      if (!existing) return res.status(404).json({ error: "Certification not found" });
+
+      await prisma.workerCertification.delete({ where: { id: existing.id } });
+      await logAudit("DELETE", "WorkerCertification", existing.id, `Deleted ${existing.certType} certification`, user || role);
+      res.json({ message: "Certification deleted successfully" });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to delete certification" });
+    }
+  });
+
+  router.get("/compliance/expiring", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const horizonDays = Math.min(365, Math.max(1, parseInt(String(req.query.days || "30"), 10) || 30));
+      const now = new Date();
+
+      const workers = await prisma.worker.findMany({
+        where: { status: { not: "TERMINATED" } },
+        include: {
+          certifications: true,
+          assignments: {
+            where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } },
+            include: { deployment_group: { select: { code: true, name: true } } },
+            take: 1,
+          },
+        },
+      });
+
+      const alerts: any[] = [];
+      let totalCerts = 0;
+      let expiredCount = 0;
+      let expiringSoonCount = 0;
+      let validCount = 0;
+      const nonCompliantWorkerSet = new Set<string>();
+
+      for (const w of workers) {
+        const activeCrew = w.assignments?.[0]?.deployment_group?.name || null;
+        for (const c of w.certifications) {
+          totalCerts += 1;
+          const st = computeCertStatus(c.expiryDate, c.status);
+          const daysUntilExpiry = c.expiryDate
+            ? Math.ceil((new Date(c.expiryDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+            : null;
+          if (st === "EXPIRED" || st === "REVOKED") {
+            expiredCount += 1;
+            nonCompliantWorkerSet.add(w.id);
+            alerts.push({
+              id: c.id,
+              workerId: w.id,
+              workerCode: w.code,
+              workerName: w.full_name,
+              trade: w.trade,
+              deploymentStatus: w.deploymentStatus,
+              activeCrew,
+              certType: c.certType,
+              certNumber: c.certNumber,
+              issuingAuthority: c.issuingAuthority,
+              expiryDate: c.expiryDate ? new Date(c.expiryDate).toISOString().split("T")[0] : null,
+              daysUntilExpiry,
+              status: st,
+            });
+          } else if (daysUntilExpiry !== null && daysUntilExpiry <= horizonDays) {
+            expiringSoonCount += 1;
+            alerts.push({
+              id: c.id,
+              workerId: w.id,
+              workerCode: w.code,
+              workerName: w.full_name,
+              trade: w.trade,
+              deploymentStatus: w.deploymentStatus,
+              activeCrew,
+              certType: c.certType,
+              certNumber: c.certNumber,
+              issuingAuthority: c.issuingAuthority,
+              expiryDate: c.expiryDate ? new Date(c.expiryDate).toISOString().split("T")[0] : null,
+              daysUntilExpiry,
+              status: "EXPIRING_SOON",
+            });
+          } else {
+            validCount += 1;
+          }
+        }
+      }
+
+      alerts.sort((a, b) => (a.daysUntilExpiry ?? 9999) - (b.daysUntilExpiry ?? 9999));
+
+      res.json({
+        summary: {
+          totalCerts,
+          expiredCount,
+          expiringSoonCount,
+          validCount,
+          nonCompliantWorkers: nonCompliantWorkerSet.size,
+          horizonDays,
+        },
+        alerts,
+      });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to load compliance radar" });
     }
   });
 
@@ -1524,10 +1865,23 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
           manpower_requirement: true,
           workers: {
             include: { worker: true, deployment_group_worker: true }
+          },
+          financeInvoices: {
+            where: { status: { not: "CANCELLED" } },
+            select: { id: true, code: true, status: true, amount: true, vatAmount: true, grossAmount: true, createdAt: true },
+            orderBy: { createdAt: "desc" }
+          },
+          invoice_records: {
+            select: { id: true, code: true, status: true, amount: true, financeInvoiceId: true }
           }
         }
       });
       if (!record) return res.status(404).json({ error: "Timesheet not found" });
+
+      const linkedProjectCost = await prisma.projectCost.findFirst({
+        where: { sourceKey: `MP-TS-${record.id}` },
+        select: { id: true, code: true, actualCost: true, quantity: true, category: true }
+      });
 
       const lines = record.workers.map(w => {
         const { regularRate: rateRegular, overtimeRate: rateOvertime } = computeWorkerEffectiveRates(w.worker);
@@ -1553,7 +1907,8 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
         title: `Group Timesheet [${format(new Date(record.period_start), "yyyy-MM-dd")} to ${format(new Date(record.period_end), "yyyy-MM-dd")}]`,
         start_date: record.period_start,
         end_date: record.period_end,
-        lines
+        lines,
+        linkedProjectCost,
       };
       res.json(maskEntity(mapped, role));
     } catch (e: any) {
@@ -1746,7 +2101,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
         }
       });
 
-      // 3. If approved, trigger idempotent creation of PayrollReadyRecord and InvoiceReadyRecord
+      // 3. If approved, trigger idempotent creation of PayrollReadyRecord, InvoiceReadyRecord, and ProjectCost
       if (status === "APPROVED") {
         const settings = await getSystemSettings();
         const vatRate = Number(settings.vatRate ?? 0.15);
@@ -1755,6 +2110,9 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
           include: { worker: true, deployment_group_worker: true }
         });
 
+        let totalTimesheetPayrollCost = 0;
+        let totalTimesheetHours = 0;
+
         for (const workerTs of refreshedWorkers) {
           const workerObj = workerTs.worker;
           const dgw = workerTs.deployment_group_worker;
@@ -1762,6 +2120,8 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
           const roundH = (v: number) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
           const { regularRate: rateRegular, overtimeRate: rateOvertime } = computeWorkerEffectiveRates(workerObj);
           const payAmount = roundH((workerTs.approved_regular_hours * rateRegular) + (workerTs.approved_overtime_hours * rateOvertime));
+          totalTimesheetPayrollCost = roundH(totalTimesheetPayrollCost + payAmount);
+          totalTimesheetHours = roundH(totalTimesheetHours + workerTs.approved_regular_hours + workerTs.approved_overtime_hours);
 
           const existingPr = await prisma.payrollReadyRecord.findFirst({
             where: { group_timesheet_worker_id: workerTs.id }
@@ -1843,6 +2203,43 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
                 source_key: `${ts.code}-${workerObj.code}-INV`
               }
             });
+          }
+        }
+
+        // 4. Automatic Manpower -> ProjectCost posting (idempotent via MP-TS-${ts.id})
+        if (ts.project_id && totalTimesheetPayrollCost > 0) {
+          try {
+            const pcSourceKey = `MP-TS-${ts.id}`;
+            const existingPc = await prisma.projectCost.findFirst({
+              where: { sourceKey: pcSourceKey }
+            });
+            if (!existingPc) {
+              const pcCode = await generateCode("PC", "projects");
+              const unitCost = totalTimesheetHours > 0
+                ? roundHalala(totalTimesheetPayrollCost / totalTimesheetHours)
+                : roundHalala(totalTimesheetPayrollCost);
+              const periodLabel = `${format(new Date(ts.period_start), "yyyy-MM-dd")} to ${format(new Date(ts.period_end), "yyyy-MM-dd")}`;
+              await prisma.projectCost.create({
+                data: {
+                  code: pcCode,
+                  projectId: ts.project_id,
+                  category: "Manpower",
+                  description: `Manpower Crew Timesheet ${ts.code} (${periodLabel}) — ${refreshedWorkers.length} workers, ${totalTimesheetHours} hrs`,
+                  quantity: totalTimesheetHours,
+                  unit: "hr",
+                  unitCost,
+                  estimatedCost: 0,
+                  actualCost: roundHalala(totalTimesheetPayrollCost),
+                  supplier: "Internal Manpower Division",
+                  reference: ts.code,
+                  sourceModule: "MANPOWER",
+                  sourceKey: pcSourceKey,
+                  notes: ts.deployment_group?.name ? `Crew: ${ts.deployment_group.name}` : null,
+                }
+              });
+            }
+          } catch (pcErr) {
+            console.error("Failed to auto-post Manpower ProjectCost:", pcErr);
           }
         }
       }
@@ -2399,7 +2796,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
              
              await prisma.worker.update({
                where: { id: mob.worker_assignment.worker_id },
-               data: { status: "MOBILIZED" }
+               data: { deploymentStatus: "MOBILIZED" }
              });
 
              if (mob.worker_assignment.manpower_requirement_line_id) {
@@ -2708,7 +3105,8 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
                   housing_allowance: workerData.housing_allowance || workerData.accommodation_allowance || 0,
                   transportation_allowance: workerData.transportation_allowance || 0,
                   other_allowances: Number(workerData.other_allowances || 0) + Number(workerData.food_allowance || 0),
-                  status: "AVAILABLE",
+                  status: "ACTIVE",
+                  deploymentStatus: "BENCH",
                   notes: workerData.employee_number ? `Employee #${workerData.employee_number}` : null
                 }
               });
@@ -2756,10 +3154,10 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
               }
             });
 
-            // Update Worker Status
+            // Update decoupled Worker deploymentStatus (never overwrite HR status)
             await tx.worker.update({
               where: { id: worker.id },
-              data: { status: "RESERVED" }
+              data: { deploymentStatus: "ALLOCATED" }
             });
 
             // Audit using tx inside transaction
@@ -2816,7 +3214,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
 
       await prisma.worker.updateMany({
         where: { id: { in: worker_ids } },
-        data: { status: "STANDBY" }
+        data: { deploymentStatus: "ALLOCATED" }
       });
 
       const reqRecord = await prisma.manpowerRequirement.findUnique({
@@ -3036,6 +3434,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
         });
 
         await recomputeRequirementLineCounters(prisma, matchedLine.id);
+        await syncWorkerDeploymentStatus(workerId);
         created.push(asg);
       }
 
@@ -3091,6 +3490,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
       for (const lid of lineIds) {
         await recomputeRequirementLineCounters(prisma, lid);
       }
+      await syncWorkerDeploymentStatus(affected.map(a => a.worker_id));
 
       res.json({ success: true, count: affected.length });
     } catch (e: any) {
@@ -3214,6 +3614,8 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
         }
       });
 
+      await syncWorkerDeploymentStatus([originalWorkerId, replacement_worker_id]);
+
       res.json({ success: true, message: "Worker replaced successfully in deployment group" });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -3331,6 +3733,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
 
         await recomputeRequirementLineCounters(tx, currentDgw.manpower_requirement_line_id);
         await recomputeRequirementLineCounters(tx, matchedLine.id);
+        await syncWorkerDeploymentStatus(workerId, tx);
         return { newAssignment: newAsg, newDeploymentGroupWorker: newDgw, targetGroupCode: targetDg.code };
       });
 
@@ -3379,6 +3782,11 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
           activated_by: actor
         }
       });
+      const crewMembers = await prisma.deploymentGroupWorker.findMany({
+        where: { deployment_group_id: dgId, status: "ACTIVE" },
+        select: { worker_id: true }
+      });
+      await syncWorkerDeploymentStatus(crewMembers.map(m => m.worker_id));
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -3434,6 +3842,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
       for (const lid of lineIds) {
         await recomputeRequirementLineCounters(prisma, lid);
       }
+      await syncWorkerDeploymentStatus(activeDgws.map(a => a.worker_id));
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -3475,6 +3884,7 @@ async function recomputeRequirementLineCounters(tx: any, lineId: string) {
       for (const lid of lineIds) {
         await recomputeRequirementLineCounters(prisma, lid);
       }
+      await syncWorkerDeploymentStatus(activeDgws.map(a => a.worker_id));
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

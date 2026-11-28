@@ -292,10 +292,28 @@ export default function WorkerList() {
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <StatusBadge
-                          status={w.status || "STANDBY"}
-                          variant={mapStatusVariant(w.status)}
-                        />
+                        <div className="flex flex-wrap items-center gap-1">
+                          <StatusBadge
+                            status={w.status || "ACTIVE"}
+                            variant={mapStatusVariant(w.status)}
+                          />
+                          <StatusBadge
+                            status={w.deploymentStatus || "BENCH"}
+                            variant={
+                              w.deploymentStatus === "MOBILIZED"
+                                ? "success"
+                                : w.deploymentStatus === "ALLOCATED"
+                                  ? "info"
+                                  : "neutral"
+                            }
+                          />
+                          {w.complianceStatus === "NON_COMPLIANT" && (
+                            <StatusBadge status="Expired Cert" variant="error" />
+                          )}
+                          {w.complianceStatus === "EXPIRING_SOON" && (
+                            <StatusBadge status="Expiring" variant="warning" />
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4 text-right">

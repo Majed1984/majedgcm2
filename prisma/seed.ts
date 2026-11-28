@@ -156,6 +156,7 @@ async function main() {
     prisma.deploymentGroup.deleteMany(),
     prisma.manpowerRequirementLine.deleteMany(),
     prisma.manpowerRequirement.deleteMany(),
+    prisma.workerCertification.deleteMany(),
     prisma.worker.deleteMany(),
     prisma.equipmentMaintenance.deleteMany(),
     prisma.equipmentUsage.deleteMany(),
@@ -806,6 +807,7 @@ async function main() {
         job_title: trade,
         skill_level: "Senior Qualified",
         status: "ACTIVE",
+        deploymentStatus: i < 40 ? "MOBILIZED" : "BENCH",
         base_salary: randInt(3500, 9000),
         hourly_rate: randInt(25, 65),
         overtime_rate: randInt(35, 95),
@@ -816,6 +818,58 @@ async function main() {
       }
     });
     workers.push(worker);
+
+    // Seed KSA statutory & industrial compliance certifications for the first 25 workers
+    if (i < 25) {
+      const ajeerExp = i % 7 === 0
+        ? new Date(Date.now() + 12 * 86400000) // Expiring soon
+        : i % 11 === 0
+          ? new Date(Date.now() - 5 * 86400000) // Expired
+          : new Date(Date.now() + 180 * 86400000);
+      const gatePassExp = i % 9 === 0
+        ? new Date(Date.now() + 18 * 86400000)
+        : new Date(Date.now() + 240 * 86400000);
+      await prisma.workerCertification.createMany({
+        data: [
+          {
+            workerId: worker.id,
+            certType: "IQAMA",
+            certNumber: worker.iqama_number,
+            issuingAuthority: "Jawazat (MOI KSA)",
+            issueDate: new Date(Date.now() - 180 * 86400000),
+            expiryDate: iqamaExp,
+            status: iqamaExp < new Date() ? "EXPIRED" : "VALID",
+          },
+          {
+            workerId: worker.id,
+            certType: "AJEER",
+            certNumber: `AJR-2026-${10000 + i}`,
+            issuingAuthority: "Qiwa / Ajeer Portal",
+            issueDate: new Date(Date.now() - 90 * 86400000),
+            expiryDate: ajeerExp,
+            status: ajeerExp < new Date() ? "EXPIRED" : "VALID",
+          },
+          {
+            workerId: worker.id,
+            certType: "GATE_PASS",
+            certNumber: `GP-ARM-${5000 + i}`,
+            issuingAuthority: i % 2 === 0 ? "Saudi Aramco Security" : "SABIC / Royal Commission",
+            issueDate: new Date(Date.now() - 60 * 86400000),
+            expiryDate: gatePassExp,
+            status: "VALID",
+          },
+          {
+            workerId: worker.id,
+            certType: "MEDICAL",
+            certNumber: `MED-${2000 + i}`,
+            issuingAuthority: "Al-Mana Occupational Clinic",
+            issueDate: new Date(Date.now() - 120 * 86400000),
+            expiryDate: new Date(Date.now() + 245 * 86400000),
+            status: "VALID",
+          },
+        ],
+      });
+    }
   }
 
   const MPR_TOTAL = 55;

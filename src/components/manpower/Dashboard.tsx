@@ -18,6 +18,10 @@ export default function Dashboard() {
     pendingTimesheets: any[];
     expiringWorkerDocuments: any[];
   }>({ unfulfilledRequirements: [], pendingTimesheets: [], expiringWorkerDocuments: [] });
+  const [complianceRadar, setComplianceRadar] = useState<{
+    summary: { totalCerts: number; expiredCount: number; expiringSoonCount: number; validCount: number; nonCompliantWorkers: number };
+    alerts: any[];
+  } | null>(null);
   const [loading, setLoading] = useState(true);
 
   const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
@@ -25,9 +29,10 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
-        const [dashRes, actRes] = await Promise.all([
+        const [dashRes, actRes, compRes] = await Promise.all([
           apiFetch('/api/manpower/dashboard', { headers: { "x-user-role": activeRole } }),
           apiFetch('/api/manpower/dashboard/action-items', { headers: { "x-user-role": activeRole } }),
+          apiFetch('/api/manpower/compliance/expiring?days=45', { headers: { "x-user-role": activeRole } }),
         ]);
         if (dashRes.ok) {
           const data = await dashRes.json();
@@ -41,6 +46,10 @@ export default function Dashboard() {
             pendingTimesheets: act.pendingTimesheets || [],
             expiringWorkerDocuments: act.expiringWorkerDocuments || [],
           });
+        }
+        if (compRes.ok) {
+          const comp = await compRes.json();
+          setComplianceRadar(comp);
         }
       } catch (e) {
         console.error(e);
@@ -278,6 +287,74 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* KSA Compliance & Certifications Expiry Radar */}
+      {complianceRadar && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                <AlertTriangle size={15} className="text-amber-600" />
+                KSA Statutory &amp; Plant Compliance Radar (Iqama, Ajeer, Gate Pass, Medical, H2S)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {complianceRadar.summary.expiredCount} Expired • {complianceRadar.summary.expiringSoonCount} Expiring within 45d • {complianceRadar.summary.validCount} Valid ({complianceRadar.summary.totalCerts} tracked)
+              </p>
+            </div>
+            <Link
+              to="/manpower/workers"
+              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+            >
+              Manage Worker Certs <ChevronRight size={14} />
+            </Link>
+          </div>
+          {complianceRadar.alerts.length === 0 ? (
+            <div className="p-6 text-center text-xs text-emerald-700 font-semibold flex items-center justify-center gap-2">
+              <CheckCircle2 size={16} /> All tracked worker Iqama, Ajeer, Gate Pass &amp; Medical certifications are compliant.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+              {complianceRadar.alerts.slice(0, 8).map((a: any) => (
+                <div key={a.id} className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/manpower/workers/${a.workerId}`}
+                        className="text-xs font-bold text-slate-900 hover:text-indigo-700 hover:underline"
+                      >
+                        {a.workerName}
+                      </Link>
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                        {a.workerCode}
+                      </span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                        {a.certType.replace("_", " ")}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {a.issuingAuthority || "KSA Authority"} {a.certNumber ? `• #${a.certNumber}` : ""} {a.activeCrew ? `• Crew: ${a.activeCrew}` : ""}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        a.status === "EXPIRED" || a.status === "REVOKED"
+                          ? "bg-rose-100 text-rose-800"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {a.status === "EXPIRED"
+                        ? `EXPIRED (${Math.abs(a.daysUntilExpiry)}d ago)`
+                        : `EXPIRES IN ${a.daysUntilExpiry}d`}
+                    </span>
+                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">{a.expiryDate}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

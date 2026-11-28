@@ -307,6 +307,7 @@ model FinanceInvoice {
   clientId                 String
   requestId                String?
   invoiceReadyRecordId     String?
+  groupTimesheetId         String?
   salesOrderId             String?
   deliveryNoteId           String?
   invoiceTypeCode          String    @default("388") // 388 = Tax Invoice, 381 = Credit Note, 383 = Debit Note
@@ -339,14 +340,18 @@ model FinanceInvoice {
 
   client          Client               @relation(fields: [clientId], references: [id])
   request         InvoiceRequest?      @relation(fields: [requestId], references: [id])
+  groupTimesheet  GroupTimesheet?      @relation(fields: [groupTimesheetId], references: [id], onDelete: SetNull)
   salesOrder      SalesOrder?          @relation(fields: [salesOrderId], references: [id])
   deliveryNote    DeliveryNote?        @relation(fields: [deliveryNoteId], references: [id])
   originalInvoice FinanceInvoice?      @relation("InvoiceAdjustments", fields: [originalInvoiceId], references: [id])
   adjustmentNotes FinanceInvoice[]     @relation("InvoiceAdjustments")
   payments        Payment[]
   lines           FinanceInvoiceLine[]
+  readyRecords    InvoiceReadyRecord[] @relation("InvoiceReadyRecordInvoice")
   posSales        PosSale[]            @relation("PosSaleInvoice")
   posRefundSales  PosSale[]            @relation("PosRefundCreditNote")
+
+  @@index([groupTimesheetId])
 }
 
 model FinanceInvoiceLine {
@@ -940,6 +945,7 @@ model Worker {
   emergency_contact_name   String?
   emergency_contact_phone  String?
   status                   String    @default("ACTIVE")
+  deploymentStatus         String    @default("BENCH") // BENCH, ALLOCATED, MOBILIZED, DEMOBILIZED
   employmentType           String    @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
   isSaudiNational          Boolean   @default(false)
   allowanceEligible        Boolean   @default(true)
@@ -975,6 +981,27 @@ model Worker {
   loans                        WorkerLoan[]
   payrollAdjustments           PayrollAdjustment[]
   hrContracts                  EmployeeContract[]
+  certifications               WorkerCertification[]
+}
+
+model WorkerCertification {
+  id               String    @id @default(uuid())
+  workerId         String
+  certType         String // IQAMA, AJEER, QIWA, GATE_PASS, MEDICAL, SAFETY_H2S, TRADE_TUV, DRIVING_LICENSE
+  certNumber       String?
+  issuingAuthority String?
+  issueDate        DateTime?
+  expiryDate       DateTime?
+  status           String    @default("VALID") // VALID, EXPIRING_SOON, EXPIRED, PENDING, REVOKED
+  documentUrl      String?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId])
+  @@index([expiryDate])
 }
 
 model ManpowerRequirement {
@@ -1256,6 +1283,7 @@ model GroupTimesheet {
   workers              GroupTimesheetWorker[]
   payroll_records      PayrollReadyRecord[]
   invoice_records      InvoiceReadyRecord[]
+  financeInvoices      FinanceInvoice[]
   payroll_batch_source PayrollBatchSource?
 }
 
@@ -1383,11 +1411,15 @@ model InvoiceReadyRecord {
   amount       Float?    @default(0)
   vatAmount    Float?    @default(0)
   totalAmount  Float?    @default(0)
-  createdBy    String?   @default("SYSTEM")
-  sourceModule String?   @default("manpower")
-  sourceType   String?   @default("timesheet")
-  Contract     Contract? @relation(fields: [contractId], references: [id])
-  Project      Project?  @relation(fields: [projectId], references: [id])
+  createdBy        String?         @default("SYSTEM")
+  sourceModule     String?         @default("manpower")
+  sourceType       String?         @default("timesheet")
+  financeInvoiceId String?
+  Contract         Contract?       @relation(fields: [contractId], references: [id])
+  Project          Project?        @relation(fields: [projectId], references: [id])
+  financeInvoice   FinanceInvoice? @relation("InvoiceReadyRecordInvoice", fields: [financeInvoiceId], references: [id], onDelete: SetNull)
+
+  @@index([financeInvoiceId])
 }
 
 model EquipmentAssignment {
