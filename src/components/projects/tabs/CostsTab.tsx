@@ -1,18 +1,39 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import axios from "axios";
-import { Plus, X, DollarSign, AlertCircle, CheckCircle2, TrendingUp, TrendingDown, Layers } from "lucide-react";
-import { ActionButton, EmptyState } from "../../SharedComponents";
-import { shouldMask } from "../../../lib/erp-engines";
+import { Plus, X, DollarSign, AlertCircle, CheckCircle2, TrendingUp, TrendingDown, Trash2, FileDiff, Activity, Check, XCircle } from "lucide-react";
+import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
+import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function CostsTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canApproveVo = hasPermission(role, "projects", "approve") || hasPermission(role, "finance", "approve");
 
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [analytics, setAnalytics] = useState<any>(null);
+
+  // Variation Order (ProjectAmendment) state
+  const [showVoForm, setShowVoForm] = useState(false);
+  const [savingVo, setSavingVo] = useState(false);
+  const [voProcessingId, setVoProcessingId] = useState<string | null>(null);
+  const [voForm, setVoForm] = useState({
+    type: "VARIATION_ORDER",
+    description: "",
+    valueChange: "",
+    effectiveDate: new Date().toISOString().split("T")[0],
+    reason: "",
+  });
+
+  useEffect(() => {
+    if (!project?.id) return;
+    axios.get(`/api/projects/${project.id}/analytics`)
+      .then((res) => setAnalytics(res.data))
+      .catch(() => setAnalytics(null));
+  }, [project?.id, project?.actualCost, project?.estimatedCost, project?.progress, project?.contractValue]);
 
   // Form State
   const [form, setForm] = useState({
@@ -50,19 +71,8 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
     setSaving(true);
     setError(null);
     try {
-      if (form.stageId) {
-        // Submit itemized StageCostLineItem
-        await axios.post(`/api/stages/${form.stageId}/line-items`, {
-          category: form.category,
-          isActual: form.isActual,
-          itemName: form.itemName,
-          unit: form.unit,
-          quantity: Number(form.quantity) || 1,
-          unitPrice: Number(form.unitPrice) || 0
-        });
-      }
-
-      // Also create ProjectCost entry so it appears on project financial ledger
+      // Single authoritative ledger write to ProjectCost (backend recalculates Stage.act*, Milestone.actualCost & Project.actualCost without double-counting)
+      const totalAmt = (Number(form.quantity) || 1) * (Number(form.unitPrice) || 0);
       await axios.post(`/api/projects/${project.id}/costs`, {
         stageId: form.stageId || null,
         category: form.category,
@@ -70,8 +80,11 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         quantity: Number(form.quantity) || 1,
         unit: form.unit,
         unitCost: Number(form.unitPrice) || 0,
-        estimatedCost: !form.isActual ? (Number(form.quantity) || 1) * (Number(form.unitPrice) || 0) : 0,
-        actualCost: form.isActual ? (Number(form.quantity) || 1) * (Number(form.unitPrice) || 0) : 0
+        isActual: form.isActual,
+        estimatedCost: !form.isActual ? totalAmt : 0,
+        actualCost: form.isActual ? totalAmt : 0,
+        sourceModule: "MANUAL",
+        notes: form.notes || undefined,
       });
 
       setForm({
@@ -90,6 +103,79 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       setError(err.response?.data?.error || "Failed to record project cost.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteCost = async (costId: string) => {
+    if (!window.confirm("Delete this manual cost entry and recalculate project totals?")) return;
+    setError(null);
+    try {
+      await axios.delete(`/api/projects/${project.id}/costs/${costId}`);
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to delete cost entry.");
+    }
+  };
+
+  const handleCreateVo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voForm.description.trim()) {
+      setError("Variation Order description is required.");
+      return;
+    }
+    setSavingVo(true);
+    setError(null);
+    try {
+      await axios.post(`/api/projects/${project.id}/amendments`, {
+        type: voForm.type,
+        description: voForm.description.trim(),
+        valueChange: parseFloat(voForm.valueChange) || 0,
+        effectiveDate: voForm.effectiveDate || null,
+        reason: voForm.reason.trim() || undefined,
+      });
+      setVoForm({
+        type: "VARIATION_ORDER",
+        description: "",
+        valueChange: "",
+        effectiveDate: new Date().toISOString().split("T")[0],
+        reason: "",
+      });
+      setShowVoForm(false);
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to submit variation order.");
+    } finally {
+      setSavingVo(false);
+    }
+  };
+
+  const handleApproveVo = async (amdId: string) => {
+    setVoProcessingId(amdId);
+    setError(null);
+    try {
+      await axios.post(`/api/projects/${project.id}/amendments/${amdId}/approve`);
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to approve variation order.");
+    } finally {
+      setVoProcessingId(null);
+    }
+  };
+
+  const handleRejectVo = async (amdId: string) => {
+    const reason = window.prompt("Enter rejection reason for this Variation Order:");
+    if (reason === null) return;
+    setVoProcessingId(amdId);
+    setError(null);
+    try {
+      await axios.post(`/api/projects/${project.id}/amendments/${amdId}/reject`, {
+        reason: reason.trim() || "Rejected during review"
+      });
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to reject variation order.");
+    } finally {
+      setVoProcessingId(null);
     }
   };
 
@@ -307,12 +393,14 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
               </div>
               <div className="flex gap-2">
                 <ActionButton
+                  type="button"
                   variant="outline"
                   onClick={() => setShowForm(false)}
                 >
                   Cancel
                 </ActionButton>
                 <ActionButton
+                  type="submit"
                   icon={CheckCircle2}
                   variant="primary"
                   loading={saving}
@@ -387,10 +475,11 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
               <thead className="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/50">
                 <tr>
                   <th className="px-5 py-3">Code</th>
-                  <th className="px-5 py-3">Category</th>
+                  <th className="px-5 py-3">Category & Source</th>
                   <th className="px-5 py-3">Description</th>
                   <th className="px-5 py-3 text-right">Est. Cost</th>
                   <th className="px-5 py-3 text-right">Act. Cost</th>
+                  <th className="px-5 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -398,9 +487,18 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                   <tr key={c.id} className="hover:bg-slate-50">
                     <td className="px-5 py-3.5 font-mono font-bold text-brand-purple">{c.code || "CST"}</td>
                     <td className="px-5 py-3.5">
-                      <span className="inline-block px-2 py-0.5 rounded font-bold text-[10px] uppercase bg-slate-100 text-slate-700">
-                        {c.category}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-block px-2 py-0.5 rounded font-bold text-[10px] uppercase bg-slate-100 text-slate-700">
+                          {c.category}
+                        </span>
+                        <span className={`inline-block px-1.5 py-0.5 rounded font-mono font-bold text-[9px] uppercase ${
+                          (c.sourceModule || "MANUAL") === "MANUAL"
+                            ? "bg-slate-50 text-slate-500 border border-slate-200"
+                            : "bg-indigo-50 text-brand-purple border border-indigo-100"
+                        }`}>
+                          {c.sourceModule || "MANUAL"}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-5 py-3.5 font-medium text-slate-900">
                       {c.description}
@@ -411,6 +509,223 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                     </td>
                     <td className="px-5 py-3.5 text-brand-purple font-bold text-right font-mono">
                       {isFinancialMasked ? "***" : `SAR ${(c.actualCost || 0).toLocaleString()}`}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      {(!c.sourceModule || c.sourceModule === "MANUAL") && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCost(c.id)}
+                          title="Delete manual cost entry"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Live Earned Value Management (EVM) Card */}
+      {analytics && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Activity size={16} className="text-brand-purple" />
+              <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                Earned Value Management (EVM) & Margin Forecast
+              </h4>
+            </div>
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">
+              Certified: {analytics.progress?.approvedProgress ?? 0}% • Physical: {analytics.progress?.physicalProgress ?? 0}%
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Cost Perf. Index (CPI)</span>
+              <span className={`text-lg font-black font-mono ${typeof analytics.progress?.cpi === "number" && analytics.progress.cpi < 1 ? "text-rose-600" : "text-emerald-700"}`}>
+                {analytics.progress?.cpi === "Restricted" ? "***" : Number(analytics.progress?.cpi || 1).toFixed(2)}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Schedule Perf. Index (SPI)</span>
+              <span className={`text-lg font-black font-mono ${Number(analytics.progress?.spi || 1) < 1 ? "text-amber-700" : "text-emerald-700"}`}>
+                {Number(analytics.progress?.spi || 1).toFixed(2)}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Estimate at Completion (EAC)</span>
+              <span className="text-sm font-black font-mono text-slate-900">
+                {isFinancialMasked || analytics.evm?.eac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.eac || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Projected Gross Margin</span>
+              <span className="text-sm font-black font-mono text-emerald-700">
+                {isFinancialMasked || analytics.evm?.projectedMargin === "Restricted"
+                  ? "***"
+                  : `SAR ${Number(analytics.evm?.projectedMargin || 0).toLocaleString()} (${Number(analytics.evm?.projectedMarginPct || 0).toFixed(1)}%)`}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Variation Orders / Project Amendments Workbench */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+              <FileDiff size={15} className="text-brand-purple" />
+              Variation Orders & Contract Amendments ({(project.amendments || []).length})
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Formal commercial change orders adjusting active project & contract commitment values (SoD enforced)
+            </p>
+          </div>
+          <ActionButton
+            type="button"
+            icon={showVoForm ? X : Plus}
+            variant={showVoForm ? "outline" : "primary"}
+            onClick={() => setShowVoForm(!showVoForm)}
+          >
+            {showVoForm ? "Cancel" : "Request Variation Order"}
+          </ActionButton>
+        </div>
+
+        {showVoForm && (
+          <form onSubmit={handleCreateVo} className="p-5 bg-indigo-50/40 border-b border-indigo-100 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Amendment Type</label>
+                <select
+                  value={voForm.type}
+                  onChange={(e) => setVoForm({ ...voForm, type: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-medium"
+                >
+                  <option value="VARIATION_ORDER">Variation Order (Scope / Value)</option>
+                  <option value="VALUE_INCREASE">Contract Value Increase</option>
+                  <option value="VALUE_DEDUCTION">Omission / Value Deduction</option>
+                  <option value="TIME_EXTENSION">Extension of Time (EOT)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Value Change (SAR, +/-)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  placeholder="e.g. 125000 or -15000"
+                  value={voForm.valueChange}
+                  onChange={(e) => setVoForm({ ...voForm, valueChange: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Effective Date</label>
+                <input
+                  type="date"
+                  value={voForm.effectiveDate}
+                  onChange={(e) => setVoForm({ ...voForm, effectiveDate: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1">Variation Description *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. VO-01 Additional underground chilled water piping per Client Site Instruction #14"
+                  value={voForm.description}
+                  onChange={(e) => setVoForm({ ...voForm, description: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Justification / Site Instruction Ref</label>
+                <input
+                  type="text"
+                  placeholder="e.g. SI-2026-014"
+                  value={voForm.reason}
+                  onChange={(e) => setVoForm({ ...voForm, reason: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <ActionButton type="button" variant="outline" onClick={() => setShowVoForm(false)}>
+                Cancel
+              </ActionButton>
+              <ActionButton type="submit" variant="primary" icon={CheckCircle2} loading={savingVo}>
+                {savingVo ? "Submitting..." : "Submit Variation Order"}
+              </ActionButton>
+            </div>
+          </form>
+        )}
+
+        {(!project.amendments || project.amendments.length === 0) ? (
+          <div className="p-6 text-center text-xs text-slate-500">
+            No variation orders or contract amendments recorded on this project.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50/70 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <tr>
+                  <th className="px-5 py-3">VO Code</th>
+                  <th className="px-5 py-3">Type & Description</th>
+                  <th className="px-5 py-3 text-right">Value Impact</th>
+                  <th className="px-5 py-3">Status</th>
+                  <th className="px-5 py-3 text-right">Governance Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {project.amendments.map((amd: any) => (
+                  <tr key={amd.id} className="hover:bg-slate-50">
+                    <td className="px-5 py-3 font-mono font-bold text-brand-purple">{amd.code}</td>
+                    <td className="px-5 py-3">
+                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 mr-2">
+                        {amd.type}
+                      </span>
+                      <span className="font-bold text-slate-800">{amd.description}</span>
+                      {amd.reason && <div className="text-[11px] text-slate-400 mt-0.5">Ref/Reason: {amd.reason}</div>}
+                    </td>
+                    <td className={`px-5 py-3 text-right font-mono font-black ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                      {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
+                    </td>
+                    <td className="px-5 py-3">
+                      <StatusBadge
+                        status={amd.status}
+                        variant={amd.status === "APPROVED" ? "success" : amd.status === "REJECTED" ? "error" : "warning"}
+                      />
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      {amd.status === "PENDING" && canApproveVo ? (
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={voProcessingId === amd.id}
+                            onClick={() => handleRejectVo(amd.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            <XCircle size={12} /> Reject
+                          </button>
+                          <button
+                            type="button"
+                            disabled={voProcessingId === amd.id}
+                            onClick={() => handleApproveVo(amd.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            <Check size={12} /> Approve
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">{amd.approvedBy ? `By ${amd.approvedBy.slice(0, 30)}` : "—"}</span>
+                      )}
                     </td>
                   </tr>
                 ))}

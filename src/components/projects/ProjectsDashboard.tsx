@@ -31,7 +31,7 @@ import {
 import { shouldMask } from "../../lib/erp-engines";
 import { formatSafe } from "../../lib/dateUtils";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function ProjectsDashboard({ role: propRole }: { role?: string } = {}) {
   const navigate = useNavigate();
@@ -101,7 +101,11 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
         (p.projectManager && p.projectManager.toLowerCase().includes(term)) ||
         (p.location && p.location.toLowerCase().includes(term));
 
-      const matchesStatus = activeStatusFilter === "ALL" || p.status === activeStatusFilter;
+      const matchesStatus =
+        activeStatusFilter === "ALL" ||
+        (activeStatusFilter === "ACTIVE" && ["ACTIVE", "IN_PROGRESS"].includes(p.status)) ||
+        (activeStatusFilter === "PLANNED" && ["PLANNED", "DRAFT", "NOT_STARTED"].includes(p.status)) ||
+        p.status === activeStatusFilter;
       return matchesSearch && matchesStatus;
     });
   }, [projects, searchTerm, activeStatusFilter]);
@@ -127,8 +131,9 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
   }, [stats, projects]);
 
   const pendingMilestonesCount = useMemo(() => {
-    return projects.filter(p => p.status === "ON_HOLD" || (Number(p.progress || 0) < 50 && p.status === "ACTIVE")).length;
-  }, [projects]);
+    if (stats?.atRiskProjects !== undefined) return stats.atRiskProjects;
+    return projects.filter(p => p.status === "ON_HOLD" || (Number(p.estimatedCost || 0) > 0 && Number(p.actualCost || 0) > Number(p.estimatedCost || 0))).length;
+  }, [stats, projects]);
 
   // Paginated items
   const paginatedProjects = useMemo(() => {
@@ -139,10 +144,11 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
   const statusTabCounts = useMemo(() => {
     return {
       ALL: projects.length,
-      ACTIVE: projects.filter(p => p.status === "ACTIVE").length,
-      COMPLETED: projects.filter(p => p.status === "COMPLETED").length,
+      PLANNED: projects.filter(p => ["PLANNED", "DRAFT", "NOT_STARTED"].includes(p.status)).length,
+      ACTIVE: projects.filter(p => ["ACTIVE", "IN_PROGRESS"].includes(p.status)).length,
       ON_HOLD: projects.filter(p => p.status === "ON_HOLD").length,
       CLOSING: projects.filter(p => p.status === "CLOSING").length,
+      COMPLETED: projects.filter(p => p.status === "COMPLETED").length,
     };
   }, [projects]);
 
@@ -183,13 +189,14 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <Link
-            to="/projects/list"
+            to="/invoice-requests"
             className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg shadow-xs transition-colors"
           >
-            <List size={14} />
-            All Projects Table
+            <FileText size={14} />
+            Billing Claims Console
           </Link>
           <ActionButton
+            type="button"
             icon={Plus}
             variant="primary"
             onClick={() => navigate("/projects/new")}
@@ -247,7 +254,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
 
           {/* Segmented Status Tabs */}
           <div className="flex items-center gap-1 overflow-x-auto bg-slate-100 p-1 rounded-lg">
-            {(["ALL", "ACTIVE", "COMPLETED", "ON_HOLD", "CLOSING"] as const).map((status) => (
+            {(["ALL", "PLANNED", "ACTIVE", "ON_HOLD", "CLOSING", "COMPLETED"] as const).map((status) => (
               <button
                 key={status}
                 onClick={() => handleStatusFilterChange(status)}

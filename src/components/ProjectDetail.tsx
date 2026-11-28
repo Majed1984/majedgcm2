@@ -43,7 +43,7 @@ import ReportTab from "./projects/tabs/ReportTab";
 import DocumentsTab from "./projects/tabs/DocumentsTab";
 import TimelineTab from "./projects/tabs/TimelineTab";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function ProjectDetail({ role: propRole }: { role?: string } = {}) {
   const { id } = useParams();
@@ -57,7 +57,23 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const [error, setError] = useState<string | null>(null);
 
   const queryParams = new URLSearchParams(location.search);
-  const activeTab = queryParams.get("tab") || "overview";
+  const rawTab = queryParams.get("tab") || "overview";
+  // Map all legacy 9-tab query parameters seamlessly onto the 6 consolidated workspaces
+  const activeWorkspace =
+    rawTab === "scope" || rawTab === "milestones" || rawTab === "wbs"
+      ? "wbs"
+      : rawTab === "billing" || rawTab === "approval"
+      ? "billing"
+      : rawTab === "documents" || rawTab === "report"
+      ? "documents"
+      : ["overview", "costs", "timeline"].includes(rawTab)
+      ? rawTab
+      : "overview";
+
+  const wbsSubTab = rawTab === "scope" ? "scope" : "milestones";
+  const billingSubTab = rawTab === "approval" ? "approval" : "billing";
+  const docsSubTab = rawTab === "report" ? "report" : "documents";
+
   const setActiveTab = (tab: string) => navigate(`/projects/${id}?tab=${tab}`);
 
   const fetchProject = async () => {
@@ -108,79 +124,84 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
     );
   }
 
-  const tabs = [
-    { id: "overview", label: "Overview", icon: <HardHat size={15} /> },
-    { id: "scope", label: "Scope & WBS", icon: <List size={15} /> },
-    { id: "milestones", label: "Milestones", icon: <Activity size={15} /> },
-    { id: "costs", label: "Cost Control", icon: <DollarSign size={15} /> },
-    { id: "billing", label: "Billing & Requests", icon: <FileText size={15} /> },
-    { id: "approval", label: "Approvals", icon: <Settings size={15} /> },
-    { id: "report", label: "Reports & Dossier", icon: <FileArchive size={15} /> },
-    { id: "documents", label: "Documents", icon: <FolderOpen size={15} /> },
-    { id: "timeline", label: "Timeline & Audit", icon: <Clock size={15} /> },
+  // Count pending gate sign-offs (stages + IPCs + variation orders) for Workspace 4 badge
+  const pendingStageCount = (project.milestones || []).reduce((acc: number, m: any) => {
+    return acc + (m.stages || []).filter((s: any) => Number(s.progress || 0) > Number(s.approvedProgress || 0)).length;
+  }, 0);
+  const pendingBillingCount = (project.invoiceRequests || []).filter((r: any) => r.status === "PENDING").length;
+  const pendingVoCount = (project.amendments || []).filter((a: any) => a.status === "PENDING").length;
+  const totalPendingApprovals = pendingStageCount + pendingBillingCount + pendingVoCount;
+
+  const workspaces = [
+    { id: "overview", label: "1. Charter & Resources", icon: <HardHat size={15} /> },
+    { id: "wbs", label: "2. WBS, BOQ & Schedule", icon: <List size={15} /> },
+    { id: "costs", label: "3. Costs, EVM & Variations", icon: <DollarSign size={15} /> },
+    { id: "billing", label: "4. IPC Billing & Approvals", icon: <FileText size={15} />, badge: totalPendingApprovals },
+    { id: "documents", label: "5. Documents & Dossier", icon: <FolderOpen size={15} /> },
+    { id: "timeline", label: "6. Audit Trail & Closeout", icon: <Clock size={15} /> },
   ];
 
-  // 6-step project execution stepper synchronized with active tab
+  // 6-step project execution stepper synchronized with the 6 workspaces
   const projectExecutionSteps: WorkflowStep[] = [
     {
       id: "overview",
       stepNumber: 1,
-      label: "Project Initiation & Overview",
-      title: "Project Initiation & Overview",
-      subtitle: "Charter & Project Baseline",
-      description: "Charter & Project Baseline",
+      label: "Charter & Resources",
+      title: "Charter & Resources",
+      subtitle: "Contract, PM & Site Teams",
+      description: "Contract, PM & Site Teams",
       onClick: () => setActiveTab("overview"),
-      state: activeTab === "overview" ? "current" : "completed",
+      state: activeWorkspace === "overview" ? "current" : "completed",
     },
     {
-      id: "scope",
+      id: "wbs",
       stepNumber: 2,
-      label: "Scope of Work & Deliverables",
-      title: "Scope of Work & Deliverables",
-      subtitle: "WBS Work Packages",
-      description: "WBS Work Packages",
-      onClick: () => setActiveTab("scope"),
-      state: activeTab === "scope" ? "current" : (project.scopes?.length > 0 ? "completed" : "upcoming"),
-    },
-    {
-      id: "milestones",
-      stepNumber: 3,
-      label: "Milestones & Stage Gates",
-      title: "Milestones & Stage Gates",
-      subtitle: "Deliverables & KPI Tracking",
-      description: "Deliverables & KPI Tracking",
-      onClick: () => setActiveTab("milestones"),
-      state: activeTab === "milestones" ? "current" : (project.milestones?.length > 0 ? "completed" : "upcoming"),
+      label: "WBS, BOQ & Schedule",
+      title: "WBS, BOQ & Schedule",
+      subtitle: "Scope & Weighted Milestones",
+      description: "Scope & Weighted Milestones",
+      onClick: () => setActiveTab("wbs"),
+      state: activeWorkspace === "wbs" ? "current" : ((project.milestones?.length > 0 || project.scopes?.length > 0) ? "completed" : "upcoming"),
     },
     {
       id: "costs",
-      stepNumber: 4,
-      label: "Cost Control & Variance",
-      title: "Cost Control & Variance",
-      subtitle: "Budgets & Actual Margin",
-      description: "Budgets & Actual Margin",
+      stepNumber: 3,
+      label: "Costs, EVM & Variations",
+      title: "Costs, EVM & Variations",
+      subtitle: "Budgets, CPI/SPI & VOs",
+      description: "Budgets, CPI/SPI & VOs",
       onClick: () => setActiveTab("costs"),
-      state: activeTab === "costs" ? "current" : (project.costs?.length > 0 ? "completed" : "upcoming"),
+      state: activeWorkspace === "costs" ? "current" : (project.costs?.length > 0 ? "completed" : "upcoming"),
     },
     {
       id: "billing",
-      stepNumber: 5,
-      label: "Progress & Billing Approval",
-      title: "Progress & Billing Approval",
-      subtitle: "Engineer Sign-off & Claims",
-      description: "Engineer Sign-off & Claims",
+      stepNumber: 4,
+      label: "IPC Billing & Approvals",
+      title: "IPC Billing & Approvals",
+      subtitle: "FIDIC IPC & Gate Sign-Off",
+      description: "FIDIC IPC & Gate Sign-Off",
       onClick: () => setActiveTab("billing"),
-      state: ["billing", "approval"].includes(activeTab) ? "current" : (project.invoiceRequests?.length > 0 ? "completed" : "upcoming"),
+      state: activeWorkspace === "billing" ? "current" : (project.invoiceRequests?.length > 0 ? "completed" : "upcoming"),
     },
     {
-      id: "invoicing",
+      id: "documents",
+      stepNumber: 5,
+      label: "Documents & PDF Dossier",
+      title: "Documents & PDF Dossier",
+      subtitle: "Drawings & Official Reports",
+      description: "Drawings & Official Reports",
+      onClick: () => setActiveTab("documents"),
+      state: activeWorkspace === "documents" ? "current" : (project.documents?.length > 0 ? "completed" : "upcoming"),
+    },
+    {
+      id: "timeline",
       stepNumber: 6,
-      label: "Invoicing & Final Handover",
-      title: "Invoicing & Final Handover",
-      subtitle: "ZATCA Tax Clearances & PAC",
-      description: "ZATCA Tax Clearances & PAC",
-      href: "/finance",
-      state: ["report", "documents"].includes(activeTab) ? "current" : "upcoming",
+      label: "Audit & PAC/FAC Closeout",
+      title: "Audit & PAC/FAC Closeout",
+      subtitle: "Governance & Handover",
+      description: "Governance & Handover",
+      onClick: () => setActiveTab("timeline"),
+      state: activeWorkspace === "timeline" ? "current" : (project.status === "COMPLETED" ? "completed" : "upcoming"),
     },
   ];
 
@@ -271,7 +292,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             </span>
           </div>
           <span className="text-[11px] font-semibold text-slate-500">
-            Active Tab: <span className="text-brand-purple uppercase font-bold">{activeTab}</span>
+            Active Workspace: <span className="text-brand-purple uppercase font-bold">{activeWorkspace}</span>
           </span>
         </div>
         <WorkflowStepper steps={projectExecutionSteps} />
@@ -370,40 +391,123 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         </div>
       </div>
 
-      {/* Styled 9-Tab Navigation Pills & Active Tab Container */}
+      {/* Consolidated 6-Workspace Navigation Bar & Contextual Sub-Switchers */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-        {/* Navigation Bar */}
+        {/* Primary 6 Workspaces */}
         <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/70 p-2 gap-1.5 scrollbar-thin">
-          {tabs.map((tab) => {
-            const isActive = activeTab === tab.id;
+          {workspaces.map((ws) => {
+            const isActive = activeWorkspace === ws.id;
             return (
               <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                key={ws.id}
+                type="button"
+                onClick={() => setActiveTab(ws.id)}
                 className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                   isActive
                     ? "bg-brand-purple text-white shadow-xs font-black"
                     : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
                 }`}
               >
-                {tab.icon}
-                <span>{tab.label}</span>
+                {ws.icon}
+                <span>{ws.label}</span>
+                {typeof ws.badge === "number" && ws.badge > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+                    isActive ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"
+                  }`}>
+                    {ws.badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
-        {/* Tab Content Panes */}
+        {/* Contextual Sub-Switcher for Workspace 2 (WBS, BOQ & Schedule) */}
+        {activeWorkspace === "wbs" && (
+          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">WBS View:</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab("milestones")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                wbsSubTab === "milestones" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Milestones & Stage Gates ({project.milestones?.length || 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("scope")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                wbsSubTab === "scope" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Commercial BOQ & Scope ({project.scopes?.length || 0})
+            </button>
+          </div>
+        )}
+
+        {/* Contextual Sub-Switcher for Workspace 4 (IPC Billing & Approvals) */}
+        {activeWorkspace === "billing" && (
+          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Billing & Gates:</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab("billing")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                billingSubTab === "billing" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              FIDIC IPC & Claims ({project.invoiceRequests?.length || 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("approval")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                billingSubTab === "approval" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Gate Sign-Off Queue ({totalPendingApprovals})
+            </button>
+          </div>
+        )}
+
+        {/* Contextual Sub-Switcher for Workspace 5 (Documents & PDF Dossier) */}
+        {activeWorkspace === "documents" && (
+          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Dossier:</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab("documents")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                docsSubTab === "documents" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Technical Documents ({project.documents?.length || 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("report")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                docsSubTab === "report" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Official PDF Reports
+            </button>
+          </div>
+        )}
+
+        {/* Active Workspace Pane */}
         <div className="p-6 bg-slate-50/40 min-h-[500px]">
-          {activeTab === "overview" && <OverviewTab project={project} />}
-          {activeTab === "scope" && <ScopeTab project={project} onUpdate={fetchProject} />}
-          {activeTab === "milestones" && <MilestonesTab project={project} onUpdate={fetchProject} />}
-          {activeTab === "costs" && <CostsTab project={project} onUpdate={fetchProject} />}
-          {activeTab === "billing" && <BillingTab project={project} onUpdate={fetchProject} />}
-          {activeTab === "approval" && <ApprovalTab project={project} onUpdate={fetchProject} />}
-          {activeTab === "report" && <ReportTab project={project} />}
-          {activeTab === "documents" && <DocumentsTab project={project} onUpdate={fetchProject} />}
-          {activeTab === "timeline" && <TimelineTab project={project} />}
+          {activeWorkspace === "overview" && <OverviewTab project={project} />}
+          {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={fetchProject} />}
+          {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={fetchProject} />}
+          {activeWorkspace === "costs" && <CostsTab project={project} onUpdate={fetchProject} />}
+          {activeWorkspace === "billing" && billingSubTab === "billing" && <BillingTab project={project} onUpdate={fetchProject} />}
+          {activeWorkspace === "billing" && billingSubTab === "approval" && <ApprovalTab project={project} onUpdate={fetchProject} />}
+          {activeWorkspace === "documents" && docsSubTab === "documents" && <DocumentsTab project={project} onUpdate={fetchProject} />}
+          {activeWorkspace === "documents" && docsSubTab === "report" && <ReportTab project={project} />}
+          {activeWorkspace === "timeline" && <TimelineTab project={project} />}
         </div>
       </div>
     </div>

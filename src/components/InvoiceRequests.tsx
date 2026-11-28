@@ -47,7 +47,7 @@ export default function InvoiceRequests() {
   const [claimAmount, setClaimAmount] = useState<number | "">("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
   const isCostMasked = shouldMask(activeRole, "finance_totals");
 
   useEffect(() => {
@@ -84,11 +84,25 @@ export default function InvoiceRequests() {
     setFormError(null);
     setFormSuccess(null);
     try {
-      await axios.put(`/api/invoice-requests/${id}`, { status: "APPROVED" });
+      await axios.post(`/api/invoice-requests/${id}/approve`);
       setFormSuccess("Milestone claim successfully approved and routed into Invoice-Ready finance queue.");
       fetchRequests();
     } catch (e: any) {
       setFormError(e.response?.data?.error || "Failed to approve billing claim.");
+    }
+  };
+
+  const rejectRequest = async (id: string) => {
+    const reason = window.prompt("Enter rejection reason for this billing claim:");
+    if (reason === null) return;
+    setFormError(null);
+    setFormSuccess(null);
+    try {
+      await axios.post(`/api/invoice-requests/${id}/reject`, { reason: reason.trim() || "Rejected during review" });
+      setFormSuccess("Milestone claim rejected.");
+      fetchRequests();
+    } catch (e: any) {
+      setFormError(e.response?.data?.error || "Failed to reject billing claim.");
     }
   };
 
@@ -431,20 +445,32 @@ export default function InvoiceRequests() {
                       <td className="p-3.5 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {isPending && (
-                            <ActionButton
-                              variant="primary"
-                              onClick={() => approveRequest(req.id)}
-                              className="py-1 px-2.5 text-[11px]"
-                            >
-                              Verify & Approve
-                            </ActionButton>
+                            <>
+                              <ActionButton
+                                type="button"
+                                variant="outline"
+                                onClick={() => rejectRequest(req.id)}
+                                className="py-1 px-2.5 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                              >
+                                Reject
+                              </ActionButton>
+                              <ActionButton
+                                type="button"
+                                variant="primary"
+                                onClick={() => approveRequest(req.id)}
+                                className="py-1 px-2.5 text-[11px]"
+                              >
+                                Verify & Approve
+                              </ActionButton>
+                            </>
                           )}
 
                           {isApproved && (
                             <Link
-                              to={`/finance/invoices/new?requestId=${req.id}&clientId=${req.project?.contract?.clientId || req.clientId}&amount=${req.amount}&description=${encodeURIComponent(req.description || "")}`}
+                              to={`/finance/invoices/new?requestId=${req.id}&clientId=${req.project?.clientId || req.project?.contract?.clientId || req.clientId || ""}&amount=${req.amount}&description=${encodeURIComponent(req.description || "")}`}
                             >
                               <ActionButton
+                                type="button"
                                 variant="secondary"
                                 icon={ArrowRight}
                                 className="py-1 px-2.5 text-[11px]"

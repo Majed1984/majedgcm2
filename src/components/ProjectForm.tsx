@@ -373,7 +373,8 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
                 onChange={handleChange}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
               >
-                <option value="PLANNING">Planning / Initiation</option>
+                <option value="DRAFT">Draft</option>
+                <option value="PLANNED">Planned / Initiation</option>
                 <option value="NOT_STARTED">Not Started</option>
                 <option value="ACTIVE">Active Execution</option>
                 <option value="ON_HOLD">On Hold</option>
@@ -475,6 +476,7 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
         {/* Action Buttons */}
         <div className="flex items-center justify-end gap-3 pt-3">
           <ActionButton
+            type="button"
             icon={ArrowLeft}
             variant="outline"
             onClick={() => navigate(isEdit && id ? `/projects/${id}` : "/projects")}
@@ -482,6 +484,7 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
             Cancel
           </ActionButton>
           <ActionButton
+            type="submit"
             icon={Save}
             variant="primary"
             loading={saving}

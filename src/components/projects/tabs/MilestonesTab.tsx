@@ -8,7 +8,7 @@ import { formatSafe } from "../../../lib/dateUtils";
 import { ActionButton, EmptyState } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function MilestonesTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();
@@ -283,12 +283,14 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <ActionButton
+                type="button"
                 variant="outline"
                 onClick={() => setShowMilestoneForm(false)}
               >
                 Cancel
               </ActionButton>
               <ActionButton
+                type="submit"
                 icon={CheckCircle2}
                 variant="primary"
                 loading={savingMs}

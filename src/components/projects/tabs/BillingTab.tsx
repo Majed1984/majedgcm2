@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { formatSafe } from "../../../lib/dateUtils";
-import { Receipt, Plus, X, CheckCircle2, AlertCircle, FileText, DollarSign, QrCode, ShieldCheck, ChevronDown, ChevronUp } from "lucide-react";
+import { Receipt, Plus, X, CheckCircle2, AlertCircle, DollarSign, QrCode, ShieldCheck, ChevronDown, ChevronUp, Printer, ArrowRight } from "lucide-react";
 import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function BillingTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();
@@ -44,12 +45,32 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     }
   };
 
+  const handlePrintIpcPdf = async (reqId: string) => {
+    setError(null);
+    const path = `/api/projects/${project.id}/ipc/${reqId}/print-pdf`;
+    try {
+      const tokenRes = await apiFetch("/api/auth/download-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      if (!tokenRes.ok) throw new Error("Failed to authorize IPC PDF export.");
+      const { token } = await tokenRes.json();
+      window.open(`${path}?token=${encodeURIComponent(token)}`, "_blank");
+    } catch (err: any) {
+      setError(err.message || "Failed to open IPC Certificate PDF.");
+    }
+  };
+
   // Flatten stages for selection
   const allMilestones = project.milestones || [];
 
-  // Calculate previous cumulative IPC value for this project
+  // Calculate previous cumulative IPC value for this project (excluding REJECTED claims)
   const previousIpcRequests = (project.invoiceRequests || []).filter(
-    (r: any) => (r.requestType === "PROGRESS" || r.requestType === "PROGRESS_BILLING") && Number(r.cumulativeWorkVal || 0) > 0
+    (r: any) =>
+      r.status !== "REJECTED" &&
+      (r.requestType === "PROGRESS" || r.requestType === "PROGRESS_BILLING") &&
+      Number(r.cumulativeWorkVal || 0) > 0
   );
   const previousCumulativeVal = previousIpcRequests.length > 0
     ? Math.max(...previousIpcRequests.map((r: any) => Number(r.cumulativeWorkVal || 0)))
@@ -435,12 +456,14 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
             <ActionButton
+              type="button"
               variant="outline"
               onClick={() => setShowForm(false)}
             >
               Cancel
             </ActionButton>
             <ActionButton
+              type="submit"
               icon={CheckCircle2}
               variant="primary"
               loading={submitting}
@@ -648,29 +671,52 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                         />
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        {inv ? (
-                          isCleared ? (
-                            <button
-                              onClick={() => handleZatcaSign(inv.id)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold shadow-2xs transition-colors cursor-pointer"
-                              title="Click to view Phase 2 TLV QR Code"
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintIpcPdf(r.id)}
+                            title="Print Bilingual FIDIC IPC Certificate PDF"
+                            className="inline-flex items-center gap-1 px-2 py-1.5 bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-brand-purple border border-slate-200 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                          >
+                            <Printer size={12} />
+                            <span>IPC PDF</span>
+                          </button>
+                          {inv ? (
+                            isCleared ? (
+                              <button
+                                type="button"
+                                onClick={() => handleZatcaSign(inv.id)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold shadow-2xs transition-colors cursor-pointer"
+                                title="Click to view Phase 2 TLV QR Code"
+                              >
+                                <ShieldCheck size={13} className="text-emerald-600" />
+                                <span>ZATCA Cleared</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleZatcaSign(inv.id)}
+                                disabled={signingInvoiceId === inv.id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <QrCode size={13} />
+                                <span>{signingInvoiceId === inv.id ? "Signing..." : "Submit to ZATCA"}</span>
+                              </button>
+                            )
+                          ) : r.status === "APPROVED" ? (
+                            <Link
+                              to={`/finance/invoices/new?requestId=${r.id}&clientId=${project.clientId || project.contract?.clientId || ""}&amount=${r.amount}&description=${encodeURIComponent(r.description || "")}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-200 rounded-lg text-[11px] font-bold transition-colors"
                             >
-                              <ShieldCheck size={13} className="text-emerald-600" />
-                              <span>ZATCA Cleared (QR)</span>
-                            </button>
+                              <span>Issue Invoice</span>
+                              <ArrowRight size={12} />
+                            </Link>
                           ) : (
-                            <button
-                              onClick={() => handleZatcaSign(inv.id)}
-                              disabled={signingInvoiceId === inv.id}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              <QrCode size={13} />
-                              <span>{signingInvoiceId === inv.id ? "Signing..." : "Submit to ZATCA"}</span>
-                            </button>
-                          )
-                        ) : (
-                          <span className="text-[11px] text-slate-400 font-mono">Invoice Pending</span>
-                        )}
+                            <span className="text-[11px] text-slate-400 font-mono">
+                              {r.status === "REJECTED" ? "Rejected" : "Awaiting Approval"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

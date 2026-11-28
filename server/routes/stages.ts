@@ -116,8 +116,8 @@ const router = express.Router();
         "edit",
         "Stage",
         stage.id,
-        `Updated Stage ${stage.name} - Progress: ${stage.progress}%, Approved Progress: ${stage.approvedProgress}%, Actual Cost: $${stage.actualCost}`,
-        role
+        `Updated Stage ${stage.name} - Progress: ${stage.progress}%, Approved Progress: ${stage.approvedProgress}%, Actual Cost: SAR ${stage.actualCost}`,
+        (req as any).user || role
       );
 
       // Trigger automatic rollup to Milestone progress if weights are used
@@ -265,11 +265,12 @@ const router = express.Router();
       const projCostEstSum = allProjCosts.reduce((s, c) => s + (c.estimatedCost || 0), 0);
       const projEst = stageEstSum + projCostEstSum;
 
+      const currentProject = await prisma.project.findUnique({ where: { id: projectId }, select: { estimatedCost: true } });
       await prisma.project.update({
         where: { id: projectId },
         data: {
           actualCost: projAct,
-          estimatedCost: projEst
+          ...(projEst > 0 || !currentProject?.estimatedCost ? { estimatedCost: projEst } : {})
         }
       });
 
@@ -353,10 +354,10 @@ const router = express.Router();
         "Stage",
         stage.id,
         `Created Stage ${stage.name} (Code: ${code}, Weight: ${stage.weight}%, Value: SAR ${stage.estimatedValue})`,
-        role
+        (req as any).user || role
       );
 
-      res.status(201).json(stage);
+      res.status(201).json(maskEntity(stage, role));
     } catch (e: any) {
       console.error("Failed to create stage:", e);
       res.status(500).json({ error: "Failed to create stage" });
@@ -414,7 +415,7 @@ const router = express.Router();
       // Recalculate parent stage and project costs automatically
       await recalculateStageCosts(req.params.id);
 
-      res.status(201).json(lineItem);
+      res.status(201).json(maskEntity(lineItem, role));
     } catch (e: any) {
       console.error("Failed to add line item:", e);
       res.status(500).json({ error: "Failed to add stage cost line item" });

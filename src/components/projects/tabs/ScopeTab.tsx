@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import axios from "axios";
-import { Plus, X, Layers, CheckCircle2, AlertCircle } from "lucide-react";
+import { Plus, X, Layers, CheckCircle2, AlertCircle, Trash2 } from "lucide-react";
 import { ActionButton, EmptyState } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();
@@ -47,6 +47,17 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
       setError(err.response?.data?.error || "Failed to create scope item.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteScope = async (scopeId: string) => {
+    if (!window.confirm("Remove this BOQ scope item from the project?")) return;
+    setError(null);
+    try {
+      await axios.delete(`/api/projects/${project.id}/scopes/${scopeId}`);
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to delete scope item.");
     }
   };
 
@@ -199,12 +210,14 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <ActionButton
+                type="button"
                 variant="outline"
                 onClick={() => setShowForm(false)}
               >
                 Cancel
               </ActionButton>
               <ActionButton
+                type="submit"
                 icon={CheckCircle2}
                 variant="primary"
                 loading={saving}
@@ -242,6 +255,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                   <th className="px-5 py-3.5">Quantity</th>
                   <th className="px-5 py-3.5">Unit</th>
                   <th className="px-5 py-3.5 text-right">Contract Value</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -256,6 +270,16 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                     <td className="px-5 py-3.5 text-slate-600 font-medium">{s.unit}</td>
                     <td className="px-5 py-3.5 font-mono font-bold text-slate-900 text-right">
                       {isFinancialMasked ? "***" : `SAR ${(Number(s.contractValue) || 0).toLocaleString()}`}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteScope(s.id)}
+                        title="Delete Scope Item"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </td>
                   </tr>
                 ))}

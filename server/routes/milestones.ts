@@ -169,7 +169,7 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const code = await generateCode("Stage", "projects");
+      const code = await generateCode("STG", "Stage");
       const { 
         name, estimatedValue, actualCost, weight,
         estMaterials, estManpower, estEquipment, estSubcontractor, estTransportation, estOverhead, estOtherCosts
@@ -219,8 +219,8 @@ const router = express.Router();
         "create",
         "Stage",
         stage.id,
-        `Created Stage ${stage.name} (Code: ${code}, Weight: ${stage.weight}%, Value: $${stage.estimatedValue})`,
-        role
+        `Created Stage ${stage.name} (Code: ${code}, Weight: ${stage.weight}%, Value: SAR ${stage.estimatedValue})`,
+        (req as any).user || role
       );
       
       res.json(maskEntity(stage, role));

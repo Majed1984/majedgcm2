@@ -157,7 +157,10 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { projectId, milestoneId, stageId, requestType, amount, description, progressPercent, quantity } = req.body;
+      const {
+        projectId, milestoneId, stageId, requestType, amount, description, progressPercent, quantity,
+        cumulativeWorkVal, previousWorkVal, currentWorkVal, retentionRate, retentionDeducted, advanceDeducted, netPayable
+      } = req.body;
       if (!projectId) {
         return res.status(400).json({ error: "projectId is required" });
       }
@@ -203,6 +206,13 @@ const router = express.Router();
           description: description || "Progress Billing Request",
           progressPercent: progressPercent !== undefined && progressPercent !== null ? parseFloat(progressPercent) : null,
           quantity: quantity ? parseFloat(quantity) : null,
+          ...(cumulativeWorkVal !== undefined ? { cumulativeWorkVal: parseFloat(cumulativeWorkVal) || 0 } : {}),
+          ...(previousWorkVal !== undefined ? { previousWorkVal: parseFloat(previousWorkVal) || 0 } : {}),
+          ...(currentWorkVal !== undefined ? { currentWorkVal: parseFloat(currentWorkVal) || 0 } : {}),
+          ...(retentionRate !== undefined ? { retentionRate: parseFloat(retentionRate) || 0 } : {}),
+          ...(retentionDeducted !== undefined ? { retentionDeducted: parseFloat(retentionDeducted) || 0 } : {}),
+          ...(advanceDeducted !== undefined ? { advanceDeducted: parseFloat(advanceDeducted) || 0 } : {}),
+          ...(netPayable !== undefined ? { netPayable: parseFloat(netPayable) || 0 } : {}),
           status: "PENDING"
         }
       });
@@ -239,7 +249,7 @@ const router = express.Router();
         const existingReady = await prisma.invoiceReadyRecord.findFirst({
           where: { source_key: current.id }
         });
-        return res.json({ invoiceRequest: current, invoiceReadyRecord: existingReady, idempotent: true });
+        return res.json(maskEntity({ invoiceRequest: current, invoiceReadyRecord: existingReady, idempotent: true }, role));
       }
 
       if (current.status !== "PENDING") {
@@ -325,6 +335,19 @@ const router = express.Router();
           });
         }
 
+        if (current.milestoneId) {
+          await tx.milestone.update({
+            where: { id: current.milestoneId },
+            data: { invoiceStatus: "INVOICE_READY" }
+          }).catch(() => {});
+        }
+        if (current.stageId) {
+          await tx.stage.update({
+            where: { id: current.stageId },
+            data: { invoiceRequestStatus: "APPROVED" }
+          }).catch(() => {});
+        }
+
         await logAudit(
           "approve",
           "InvoiceRequest",
@@ -337,10 +360,47 @@ const router = express.Router();
         return { updated: updatedIr, readyRecord: newReadyRecord, idempotent: false };
       });
 
-      res.json({ invoiceRequest: updated, invoiceReadyRecord: readyRecord, ...(idempotent ? { idempotent: true } : {}) });
+      res.json(maskEntity({ invoiceRequest: updated, invoiceReadyRecord: readyRecord, ...(idempotent ? { idempotent: true } : {}) }, role));
     } catch (e: any) {
       console.error("Failed to approve billing request:", e);
       res.status(500).json({ error: "Failed to approve billing request" });
+    }
+  });
+
+  router.post("/:id/reject", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "approve") && !hasPermission(role, "projects", "approve")) {
+      return res.status(403).json({ error: "Access denied: Insufficient permissions to reject billing requests." });
+    }
+    try {
+      const current = await prisma.invoiceRequest.findUnique({ where: { id: req.params.id } });
+      if (!current) return res.status(404).json({ error: "Invoice request not found" });
+      if (current.status !== "PENDING") {
+        return res.status(400).json({ error: `Cannot reject invoice request in status '${current.status}'. Only PENDING requests may be rejected.` });
+      }
+      const reason = String(req.body?.reason || "Rejected during review").trim();
+      const updated = await withSerializableTransaction(async (tx) => {
+        const rec = await tx.invoiceRequest.update({
+          where: { id: current.id },
+          data: {
+            status: "REJECTED",
+            description: reason && !String(current.description || "").includes(reason)
+              ? `${current.description || "Billing Claim"} [Rejected: ${reason}]`
+              : current.description
+          }
+        });
+        await tx.invoiceReadyRecord.updateMany({
+          where: { source_key: current.id, status: { in: ["PENDING", "READY"] } },
+          data: { status: "CANCELLED" }
+        });
+        await logAudit("reject", "InvoiceRequest", current.id, `Rejected Invoice Request ${current.code}: ${reason}`, user || role, tx);
+        return rec;
+      });
+      res.json(maskEntity(updated, role));
+    } catch (e: any) {
+      console.error("Failed to reject billing request:", e);
+      res.status(500).json({ error: "Failed to reject billing request" });
     }
   });
 

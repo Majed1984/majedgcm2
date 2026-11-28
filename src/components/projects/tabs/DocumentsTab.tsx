@@ -65,9 +65,25 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
     }
   };
 
-  const handleDownload = (doc: any) => {
-    const targetUrl = doc.signedUrl || doc.fileUrl || doc.url || `/api/documents/${doc.id}/download`;
-    window.open(targetUrl, "_blank");
+  const handleDownload = async (doc: any) => {
+    setError(null);
+    const docId = doc.documentId || doc.id;
+    const path = doc.documentId ? `/api/documents/${docId}/download` : (doc.fileUrl || `/api/documents/${docId}/download`);
+    try {
+      const tokenRes = await apiFetch("/api/auth/download-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      if (!tokenRes.ok) {
+        throw new Error("Unable to authorize document download.");
+      }
+      const { token } = await tokenRes.json();
+      const sep = path.includes("?") ? "&" : "?";
+      window.open(`${path}${sep}token=${encodeURIComponent(token)}`, "_blank");
+    } catch (err: any) {
+      setError(err.message || "Failed to download document.");
+    }
   };
 
   const documents = project.documents || [];
@@ -182,12 +198,14 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
             <ActionButton
+              type="button"
               variant="outline"
               onClick={() => setShowForm(false)}
             >
               Cancel
             </ActionButton>
             <ActionButton
+              type="submit"
               icon={UploadCloud}
               variant="primary"
               loading={submitting}

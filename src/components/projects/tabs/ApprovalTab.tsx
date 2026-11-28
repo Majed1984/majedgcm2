@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { formatSafe } from "../../../lib/dateUtils";
-import { CheckCircle2, Clock, Check, AlertCircle, Settings, ShieldCheck, DollarSign } from "lucide-react";
-import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
+import { CheckCircle2, Clock, Check, AlertCircle, Settings, ShieldCheck, XCircle, FileDiff } from "lucide-react";
+import { ActionButton, EmptyState } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function ApprovalTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();
@@ -26,8 +26,9 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
     });
   });
 
-  // Pending invoice requests
+  // Pending invoice requests & variation orders
   const pendingInvoices = (project.invoiceRequests || []).filter((r: any) => r.status === "PENDING");
+  const pendingAmendments = (project.amendments || []).filter((a: any) => a.status === "PENDING");
 
   const handleApproveStage = async (stageId: string, currentProgress: number) => {
     setError(null);
@@ -70,7 +71,57 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
     }
   };
 
-  const totalPending = pendingStages.length + pendingInvoices.length;
+  const handleRejectInvoice = async (invoiceRequestId: string) => {
+    const reason = window.prompt("Enter rejection reason for this billing claim:");
+    if (reason === null) return;
+    setError(null);
+    setProcessingId(`inv-${invoiceRequestId}`);
+    try {
+      const res = await apiFetch(`/api/projects/${project.id}/billing/${invoiceRequestId}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.trim() || "Rejected during gate review" }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to reject billing request");
+      }
+      onUpdate();
+    } catch (err: any) {
+      setError(err.message || "Rejection failed");
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleAmendmentAction = async (amdId: string, action: "approve" | "reject") => {
+    let reason = "";
+    if (action === "reject") {
+      const prompted = window.prompt("Enter rejection reason for this Variation Order:");
+      if (prompted === null) return;
+      reason = prompted.trim() || "Rejected during review";
+    }
+    setError(null);
+    setProcessingId(`amd-${amdId}`);
+    try {
+      const res = await apiFetch(`/api/projects/${project.id}/amendments/${amdId}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: action === "reject" ? JSON.stringify({ reason }) : undefined,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `Failed to ${action} variation order`);
+      }
+      onUpdate();
+    } catch (err: any) {
+      setError(err.message || "Action failed");
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const totalPending = pendingStages.length + pendingInvoices.length + pendingAmendments.length;
 
   return (
     <div className="space-y-6 w-full animate-fade-in">
@@ -210,14 +261,97 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                     </div>
                   </div>
 
-                  <ActionButton
-                    icon={Check}
-                    variant="primary"
-                    loading={processingId === `inv-${inv.id}`}
-                    onClick={() => handleApproveInvoice(inv.id)}
-                  >
-                    {processingId === `inv-${inv.id}` ? "Approving..." : "Approve Claim"}
-                  </ActionButton>
+                  <div className="flex items-center gap-2">
+                    <ActionButton
+                      type="button"
+                      icon={XCircle}
+                      variant="outline"
+                      loading={processingId === `inv-${inv.id}`}
+                      onClick={() => handleRejectInvoice(inv.id)}
+                      className="text-rose-700 border-rose-200 hover:bg-rose-50"
+                    >
+                      Reject
+                    </ActionButton>
+                    <ActionButton
+                      type="button"
+                      icon={Check}
+                      variant="primary"
+                      loading={processingId === `inv-${inv.id}`}
+                      onClick={() => handleApproveInvoice(inv.id)}
+                    >
+                      {processingId === `inv-${inv.id}` ? "Approving..." : "Approve Claim"}
+                    </ActionButton>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Section 3: Pending Variation Orders */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+          <div className="flex items-center gap-2">
+            <FileDiff size={16} className="text-brand-purple" />
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+              Variation Order Approvals ({pendingAmendments.length})
+            </h4>
+          </div>
+          <span className="text-[11px] text-slate-500 font-medium">Contract value change orders (SoD enforced)</span>
+        </div>
+
+        {pendingAmendments.length === 0 ? (
+          <EmptyState
+            title="No Pending Variation Orders"
+            description="All contract amendments and scope variation orders have been processed."
+            icon={CheckCircle2}
+          />
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {pendingAmendments.map((amd: any) => (
+              <div key={amd.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50 transition-colors">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded">
+                      {amd.code}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-700 rounded font-bold">
+                      {amd.type}
+                    </span>
+                  </div>
+                  <h5 className="font-bold text-slate-900 text-xs">{amd.description}</h5>
+                  {amd.reason && <p className="text-[11px] text-slate-500">Justification: {amd.reason}</p>}
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase font-bold text-slate-400">Value Delta</div>
+                    <div className={`text-sm font-mono font-bold ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                      {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <ActionButton
+                      type="button"
+                      icon={XCircle}
+                      variant="outline"
+                      loading={processingId === `amd-${amd.id}`}
+                      onClick={() => handleAmendmentAction(amd.id, "reject")}
+                      className="text-rose-700 border-rose-200 hover:bg-rose-50"
+                    >
+                      Reject
+                    </ActionButton>
+                    <ActionButton
+                      type="button"
+                      icon={Check}
+                      variant="primary"
+                      loading={processingId === `amd-${amd.id}`}
+                      onClick={() => handleAmendmentAction(amd.id, "approve")}
+                    >
+                      Approve VO
+                    </ActionButton>
+                  </div>
                 </div>
               </div>
             ))}

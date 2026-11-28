@@ -1,10 +1,10 @@
 import { Link } from "react-router-dom";
-import { HardHat, Building2, Briefcase, Calendar, MapPin, DollarSign, Activity, FileText, CheckCircle2, User, Users, Plus } from "lucide-react";
+import { Building2, Briefcase, Calendar, MapPin, DollarSign, User, Users, Plus, Truck, Package } from "lucide-react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { StatusBadge } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function OverviewTab({ project }: { project: any }) {
   const role = getRole();
@@ -259,6 +259,85 @@ export default function OverviewTab({ project }: { project: any }) {
             </Link>
           </div>
         )}
+      </div>
+
+      {/* Integrated Fleet Equipment & Site Material Requisitions Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Assigned Heavy Equipment Fleet */}
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <Truck size={16} className="text-brand-purple" />
+              <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">
+                Heavy Equipment On-Site ({project.equipmentAssignments?.length || 0})
+              </h3>
+            </div>
+            <Link
+              to="/fleet"
+              className="text-xs font-bold text-brand-purple hover:underline"
+            >
+              Manage Fleet →
+            </Link>
+          </div>
+          {Array.isArray(project.equipmentAssignments) && project.equipmentAssignments.length > 0 ? (
+            <div className="space-y-2.5">
+              {project.equipmentAssignments.slice(0, 5).map((ea: any) => (
+                <div key={ea.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-brand-purple mr-2">{ea.equipment?.code || ea.code}</span>
+                    <span className="font-bold text-slate-800">{ea.equipment?.name || "Equipment Unit"}</span>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {ea.equipment?.category || "Heavy Machinery"} • Operator: {ea.operatorName || "Assigned"}
+                    </div>
+                  </div>
+                  <StatusBadge status={ea.status || "ACTIVE"} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 bg-slate-50 p-4 rounded-xl border border-dashed border-slate-200">
+              No heavy equipment units are currently assigned to this project.
+            </p>
+          )}
+        </div>
+
+        {/* Site Material Requisitions */}
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <Package size={16} className="text-brand-purple" />
+              <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">
+                Site Material Requisitions ({project.siteMaterialRequisitions?.length || 0})
+              </h3>
+            </div>
+            <Link
+              to="/procurement"
+              className="text-xs font-bold text-brand-purple hover:underline"
+            >
+              Procurement Hub →
+            </Link>
+          </div>
+          {Array.isArray(project.siteMaterialRequisitions) && project.siteMaterialRequisitions.length > 0 ? (
+            <div className="space-y-2.5">
+              {project.siteMaterialRequisitions.slice(0, 5).map((smr: any) => (
+                <div key={smr.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-brand-purple mr-2">{smr.code}</span>
+                    <span className="font-bold text-slate-800">{smr.title || smr.description || "Site Requisition"}</span>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {smr.items?.length || 0} line item(s) • Priority: {smr.priority || "NORMAL"}
+                    </div>
+                  </div>
+                  <StatusBadge status={smr.status || "PENDING"} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 bg-slate-50 p-4 rounded-xl border border-dashed border-slate-200">
+              No site material requisitions linked to this project yet.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Scope Narrative & Description */}

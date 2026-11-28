@@ -1,5 +1,6 @@
 import express from "express";
-import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition } from "../utils";
+import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml } from "../utils";
+import { generatePdfFromHtml } from "../lib/pdfGenerator";
 
 function maskProject(obj: any, mask: boolean) {
   if (!mask || !obj) return obj;
@@ -8,6 +9,123 @@ function maskProject(obj: any, mask: boolean) {
   if (c.actualCost !== undefined) c.actualCost = null;
   if (c.contractValue !== undefined) c.contractValue = null;
   return c;
+}
+
+function normalizeProjectStatus(status: any): string {
+  const s = String(status || "").trim().toUpperCase();
+  if (s === "PLANNING") return "PLANNED";
+  return s;
+}
+
+function normalizeCostCategory(category: any): string {
+  const upper = String(category || "OTHER").trim().toUpperCase();
+  if (["MATERIALS", "MATERIAL"].includes(upper)) return "MATERIALS";
+  if (["MANPOWER", "LABOR", "LABOUR"].includes(upper)) return "MANPOWER";
+  if (["EQUIPMENT", "FLEET"].includes(upper)) return "EQUIPMENT";
+  if (["SUBCONTRACTOR", "SUBCONTRACT"].includes(upper)) return "SUBCONTRACTOR";
+  if (["TRANSPORTATION", "TRANSPORT", "LOGISTICS"].includes(upper)) return "TRANSPORTATION";
+  if (["OVERHEAD", "ADMIN"].includes(upper)) return "OVERHEAD";
+  return "OTHER";
+}
+
+async function recalculateProjectCostRollups(projectId: string, affectedStageId?: string | null) {
+  const [currentProject, allProjCosts, allStageLineItems, allStages] = await Promise.all([
+    prisma.project.findUnique({ where: { id: projectId }, select: { estimatedCost: true } }),
+    prisma.projectCost.findMany({ where: { projectId } }),
+    prisma.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId } } } }),
+    prisma.stage.findMany({ where: { milestone: { projectId } } }),
+  ]);
+
+  const stageIdsToUpdate = affectedStageId
+    ? [affectedStageId]
+    : Array.from(new Set([
+        ...allProjCosts.map(c => c.stageId).filter(Boolean) as string[],
+        ...allStageLineItems.map(li => li.stageId),
+      ]));
+
+  const stageActualMap = new Map<string, number>();
+
+  for (const stg of allStages) {
+    stageActualMap.set(stg.id, Number(stg.actualCost || 0));
+  }
+
+  for (const stgId of stageIdsToUpdate) {
+    const stgCosts = allProjCosts.filter(c => c.stageId === stgId);
+    const stgLineItems = allStageLineItems.filter(li => li.stageId === stgId);
+    const actBuckets: Record<string, number> = {
+      MATERIALS: 0, MANPOWER: 0, EQUIPMENT: 0, SUBCONTRACTOR: 0, TRANSPORTATION: 0, OVERHEAD: 0, OTHER: 0,
+    };
+    const estBuckets: Record<string, number> = {
+      MATERIALS: 0, MANPOWER: 0, EQUIPMENT: 0, SUBCONTRACTOR: 0, TRANSPORTATION: 0, OVERHEAD: 0, OTHER: 0,
+    };
+
+    for (const c of stgCosts) {
+      const cat = normalizeCostCategory(c.category);
+      actBuckets[cat] = roundHalala(actBuckets[cat] + Number(c.actualCost || 0));
+      estBuckets[cat] = roundHalala(estBuckets[cat] + Number(c.estimatedCost || 0));
+    }
+    for (const li of stgLineItems) {
+      const cat = normalizeCostCategory(li.category);
+      const amt = roundHalala((Number(li.quantity) || 0) * (Number(li.unitPrice) || 0));
+      if (li.isActual) actBuckets[cat] = roundHalala(actBuckets[cat] + amt);
+      else estBuckets[cat] = roundHalala(estBuckets[cat] + amt);
+    }
+
+    const totalStageAct = roundHalala(Object.values(actBuckets).reduce((a, b) => a + b, 0));
+    stageActualMap.set(stgId, totalStageAct);
+
+    await prisma.stage.update({
+      where: { id: stgId },
+      data: {
+        actMaterials: actBuckets.MATERIALS,
+        actManpower: actBuckets.MANPOWER,
+        actEquipment: actBuckets.EQUIPMENT,
+        actSubcontractor: actBuckets.SUBCONTRACTOR,
+        actTransportation: actBuckets.TRANSPORTATION,
+        actOverhead: actBuckets.OVERHEAD,
+        actOtherCosts: actBuckets.OTHER,
+        ...(Object.values(estBuckets).some(v => v > 0) ? {
+          estMaterials: estBuckets.MATERIALS,
+          estManpower: estBuckets.MANPOWER,
+          estEquipment: estBuckets.EQUIPMENT,
+          estSubcontractor: estBuckets.SUBCONTRACTOR,
+          estTransportation: estBuckets.TRANSPORTATION,
+          estOverhead: estBuckets.OVERHEAD,
+          estOtherCosts: estBuckets.OTHER,
+        } : {}),
+        actualCost: totalStageAct,
+      },
+    }).catch(() => {});
+  }
+
+  // Update Milestone actualCost from child stages
+  const milestoneIds = Array.from(new Set(allStages.map(s => s.milestoneId)));
+  for (const msId of milestoneIds) {
+    const msStages = allStages.filter(s => s.milestoneId === msId);
+    const msAct = roundHalala(msStages.reduce((s, stg) => s + (stageActualMap.get(stg.id) || 0), 0));
+    await prisma.milestone.update({ where: { id: msId }, data: { actualCost: msAct } }).catch(() => {});
+  }
+
+  const liEst = allStageLineItems
+    .filter(li => !li.isActual)
+    .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
+  const liAct = allStageLineItems
+    .filter(li => li.isActual)
+    .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
+  const totalProjectEstimatedCost = roundHalala(allProjCosts.reduce((sum, c) => sum + (c.estimatedCost || 0), 0) + liEst);
+  const totalProjectActualCost = roundHalala(allProjCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0) + liAct);
+
+  // Preserve initial project baseline estimatedCost if no itemized budget rows exist yet
+  const shouldUpdateEst = totalProjectEstimatedCost > 0 || !Number(currentProject?.estimatedCost || 0);
+  await prisma.project.update({
+    where: { id: projectId },
+    data: {
+      actualCost: totalProjectActualCost,
+      ...(shouldUpdateEst ? { estimatedCost: totalProjectEstimatedCost } : {}),
+    },
+  });
+
+  return { totalProjectEstimatedCost, totalProjectActualCost };
 }
 
 const router = express.Router();
@@ -110,9 +228,9 @@ router.post("/", async (req, res) => {
     }
 
     const allowedInitStatuses = ["DRAFT", "PLANNED", "NOT_STARTED", "ACTIVE"];
-    const initStatus = req.body.status || "PLANNED";
+    const initStatus = normalizeProjectStatus(req.body.status || "PLANNED");
     if (!allowedInitStatuses.includes(initStatus)) {
-      return res.status(400).json({ error: `Invalid initial project status '${initStatus}'.` });
+      return res.status(400).json({ error: `Invalid initial project status '${req.body.status}'.` });
     }
 
     const code = req.body.code || await generateCode("PRJ", "Project");
@@ -163,29 +281,48 @@ router.get("/dashboard/stats", async (req, res) => {
     ]);
     
     const projects = await prisma.project.findMany({
-      select: { contractValue: true, estimatedCost: true, progress: true, invoiceRequests: true }
+      select: {
+        status: true,
+        contractValue: true,
+        estimatedCost: true,
+        actualCost: true,
+        progress: true,
+        invoiceRequests: { select: { status: true, amount: true } }
+      }
     });
-    
+
     let overallContractValue = 0;
     let totalEstimatedCost = 0;
+    let totalActualCost = 0;
     let totalProgressSum = 0;
     let totalInvoiced = 0;
-    
+    let totalApprovedClaims = 0;
+    let atRiskProjects = 0;
+
     projects.forEach(p => {
-      overallContractValue += (p.contractValue || 0);
-      totalEstimatedCost += (p.estimatedCost || 0);
+      const cv = Number(p.contractValue || 0);
+      const est = Number(p.estimatedCost || 0);
+      const act = Number(p.actualCost || 0);
+      overallContractValue += cv;
+      totalEstimatedCost += est;
+      totalActualCost += act;
       totalProgressSum += (p.progress || 0);
+      if (p.status === "ON_HOLD" || (est > 0 && act > est)) {
+        atRiskProjects++;
+      }
       p.invoiceRequests.forEach(ir => {
-        if (ir.status === "APPROVED" || ir.status === "INVOICED") {
+        if (ir.status === "INVOICED") {
           totalInvoiced += (ir.amount || 0);
+        } else if (ir.status === "APPROVED") {
+          totalApprovedClaims += (ir.amount || 0);
         }
       });
     });
-    
-    const averageProgress = projects.length > 0 ? (totalProgressSum / projects.length) : 0;
-    
+
+    const averageProgress = projects.length > 0 ? roundHalala(totalProgressSum / projects.length) : 0;
+    const grossMargin = roundHalala(overallContractValue - totalActualCost);
     const maskFinancials = shouldMask(role, "projects");
-    
+
     res.json({
       totalProjects: total,
       activeProjects: active,
@@ -193,10 +330,14 @@ router.get("/dashboard/stats", async (req, res) => {
       projectsOnHold: onHold,
       projectsClosing: closing,
       completedProjects: completed,
-      
-      overallContractValue: maskFinancials ? null : overallContractValue,
-      totalEstimatedCost: maskFinancials ? null : totalEstimatedCost,
-      totalInvoiced: maskFinancials ? null : totalInvoiced,
+      atRiskProjects,
+
+      overallContractValue: maskFinancials ? null : roundHalala(overallContractValue),
+      totalEstimatedCost: maskFinancials ? null : roundHalala(totalEstimatedCost),
+      totalActualCost: maskFinancials ? null : roundHalala(totalActualCost),
+      grossMargin: maskFinancials ? null : grossMargin,
+      totalApprovedClaims: maskFinancials ? null : roundHalala(totalApprovedClaims),
+      totalInvoiced: maskFinancials ? null : roundHalala(totalInvoiced),
       averageProgress
     });
   } catch (error) {
@@ -216,27 +357,39 @@ router.get("/:id", async (req, res) => {
       where: { id: req.params.id },
       include: {
         client: true,
-        contract: true,
+        contract: {
+          include: { scopeRoutes: true }
+        },
         milestones: {
           include: {
             stages: {
               include: {
                 costs: true
-              }
+              },
+              orderBy: { createdAt: 'asc' }
             }
           },
           orderBy: { createdAt: 'asc' }
         },
-        scopes: true,
-        costs: true,
-        amendments: true,
-        documents: true,
+        scopes: { orderBy: { createdAt: 'asc' } },
+        costs: { orderBy: { createdAt: 'desc' } },
+        amendments: { orderBy: { createdAt: 'desc' } },
+        documents: { orderBy: { createdAt: 'desc' } },
         invoiceRequests: {
           include: {
             invoices: true
-          }
+          },
+          orderBy: { createdAt: 'desc' }
         },
         audits: {
+          orderBy: { createdAt: 'desc' }
+        },
+        equipmentAssignments: {
+          include: { equipment: true },
+          orderBy: { createdAt: 'desc' }
+        },
+        siteMaterialRequisitions: {
+          include: { items: true },
           orderBy: { createdAt: 'desc' }
         },
         ManpowerRequirement: {
@@ -258,8 +411,110 @@ router.get("/:id", async (req, res) => {
 
     if (!project) return res.status(404).json({ error: "Project not found" });
 
+    // Enrich invoiceRequests with milestone/stage labels (no schema migration required)
+    const milestoneMap = new Map<string, { id: string; code: string; name: string }>();
+    const stageMap = new Map<string, { id: string; code: string; name: string }>();
+    for (const m of project.milestones || []) {
+      milestoneMap.set(m.id, { id: m.id, code: m.code, name: m.name });
+      for (const s of m.stages || []) {
+        stageMap.set(s.id, { id: s.id, code: s.code, name: s.name });
+      }
+    }
+    const enrichedInvoiceRequests = (project.invoiceRequests || []).map((ir) => ({
+      ...ir,
+      milestone: ir.milestoneId ? milestoneMap.get(ir.milestoneId) || null : null,
+      stage: ir.stageId ? stageMap.get(ir.stageId) || null : null,
+    }));
+
+    // Merge real AuditLog rows for this project & its children with ProjectAudit rows
+    const childEntityIds = [
+      project.id,
+      ...(project.milestones || []).map(m => m.id),
+      ...(project.milestones || []).flatMap(m => (m.stages || []).map(s => s.id)),
+      ...(project.costs || []).map(c => c.id),
+      ...(project.invoiceRequests || []).map(r => r.id),
+      ...(project.amendments || []).map(a => a.id),
+    ];
+
+    const [systemAuditLogs, linkedDocuments, billingLedger] = await Promise.all([
+      prisma.auditLog.findMany({
+        where: { entityId: { in: childEntityIds } },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+      prisma.document.findMany({
+        where: { entityType: "Project", entityId: project.id },
+        orderBy: { createdAt: "desc" },
+      }),
+      project.contractId
+        ? prisma.contractBillingLedger.findMany({
+            where: { contractId: project.contractId },
+            orderBy: { createdAt: "desc" },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const mergedAudits = [
+      ...(project.audits || []),
+      ...systemAuditLogs.map((log) => {
+        const actorMatch = String(log.details || "").match(/^\[(?:User:\s*)?([^\]]+)\]/);
+        return {
+          id: log.id,
+          code: log.code || `${log.entity.toUpperCase()}-${log.id.slice(0, 6)}`,
+          projectId: project.id,
+          action: `${log.entity}: ${log.action}`,
+          description: log.details,
+          performedBy: actorMatch ? actorMatch[1] : "System User",
+          createdAt: log.createdAt,
+        };
+      }),
+    ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    // Merge canonical Document rows (with real Document.id for scoped downloads) + legacy ProjectDocument rows
+    const docByTitle = new Map<string, any>();
+    for (const d of linkedDocuments) {
+      docByTitle.set(String(d.name || "").toLowerCase(), d);
+    }
+    const pdByTitle = new Map<string, any>();
+    for (const pd of project.documents || []) {
+      pdByTitle.set(String(pd.title || "").toLowerCase(), pd);
+    }
+    const mergedDocuments: any[] = linkedDocuments.map((d) => {
+      const mirrored = pdByTitle.get(String(d.name || "").toLowerCase());
+      return {
+        id: d.id,
+        documentId: d.id,
+        code: d.code || `DOC-${d.id.slice(0, 6).toUpperCase()}`,
+        projectId: project.id,
+        category: mirrored?.category || "Project Document",
+        title: d.name,
+        name: d.name,
+        fileType: d.fileType,
+        fileUrl: `/api/documents/${d.id}/download`,
+        notes: mirrored?.notes || d.fileType || "",
+        createdAt: d.createdAt,
+      };
+    });
+    for (const pd of project.documents || []) {
+      const matched = docByTitle.get(String(pd.title || "").toLowerCase());
+      if (!matched) {
+        mergedDocuments.push({
+          ...pd,
+          documentId: null,
+        });
+      }
+    }
+
+    const enrichedProject = {
+      ...project,
+      invoiceRequests: enrichedInvoiceRequests,
+      audits: mergedAudits,
+      documents: mergedDocuments,
+      contractBillingLedger: billingLedger,
+    };
+
     const maskFinancials = shouldMask(role, "projects");
-    const maskedProject = maskEntity(maskProject(project, maskFinancials), role);
+    const maskedProject = maskEntity(maskProject(enrichedProject, maskFinancials), role);
     
     res.json(maskedProject);
   } catch (error) {
@@ -280,11 +535,15 @@ router.put("/:id", async (req, res) => {
     const existing = await prisma.project.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: "Project not found" });
 
-    if (req.body.status && req.body.status !== existing.status) {
-      if (!checkTransition("Project", existing.status, req.body.status)) {
-        return res.status(400).json({
-          error: `Invalid project status transition from '${existing.status}' to '${req.body.status}'.`
-        });
+    if (req.body.status) {
+      const normalizedStatus = normalizeProjectStatus(req.body.status);
+      req.body.status = normalizedStatus;
+      if (normalizedStatus !== existing.status) {
+        if (!checkTransition("Project", existing.status, normalizedStatus)) {
+          return res.status(400).json({
+            error: `Invalid project status transition from '${existing.status}' to '${normalizedStatus}'.`
+          });
+        }
       }
     }
 
@@ -363,6 +622,55 @@ router.post("/:id/scopes", async (req, res) => {
     res.status(201).json(maskEntity(scope, role));
   } catch (error) {
     res.status(500).json({ error: "Failed to create scope" });
+  }
+});
+
+router.put("/:id/scopes/:scopeId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "projects", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const existing = await prisma.projectScope.findUnique({ where: { id: req.params.scopeId } });
+    if (!existing || existing.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Scope item not found on this project" });
+    }
+    const { title, description, quantity, unit, contractValue, notes } = req.body;
+    const updated = await prisma.projectScope.update({
+      where: { id: req.params.scopeId },
+      data: {
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(quantity !== undefined ? { quantity: parseFloat(quantity) || 1 } : {}),
+        ...(unit !== undefined ? { unit } : {}),
+        ...(contractValue !== undefined ? { contractValue: parseFloat(contractValue) || 0 } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      }
+    });
+    await logAudit("UPDATE", "ProjectScope", updated.id, `Updated scope item '${updated.title}'`, user || role);
+    res.json(maskEntity(updated, role));
+  } catch (error) {
+    res.status(500).json({ error: "Failed to update scope item" });
+  }
+});
+
+router.delete("/:id/scopes/:scopeId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "projects", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const existing = await prisma.projectScope.findUnique({ where: { id: req.params.scopeId } });
+    if (!existing || existing.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Scope item not found on this project" });
+    }
+    await prisma.projectScope.delete({ where: { id: req.params.scopeId } });
+    await logAudit("DELETE", "ProjectScope", existing.id, `Deleted scope item '${existing.title}'`, user || role);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to delete scope item" });
   }
 });
 
@@ -706,55 +1014,41 @@ router.post("/:id/costs", async (req, res) => {
         actualCost: finalActualCost,
         supplier: req.body.supplier || null,
         reference: req.body.reference || null,
-        sourceModule: req.body.sourceModule || null,
+        sourceModule: req.body.sourceModule || "MANUAL",
         sourceKey: req.body.sourceKey || null,
         notes: req.body.notes || null
       }
     });
-    
-    // Update stage actual cost (combining ProjectCost + StageCostLineItem without overwriting commercial estimatedValue)
-    if (stageId) {
-      const [stageCosts, stageLineItems] = await Promise.all([
-        prisma.projectCost.findMany({ where: { stageId } }),
-        prisma.stageCostLineItem.findMany({ where: { stageId } })
-      ]);
-      const lineItemAct = stageLineItems
-        .filter(li => li.isActual)
-        .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
-      const totalAct = stageCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0) + lineItemAct;
-      
-      await prisma.stage.update({
-        where: { id: stageId },
-        data: { actualCost: totalAct }
-      });
-    }
 
-    // Recalculate parent project's estimatedCost and actualCost totals from ProjectCost + StageCostLineItem
-    const [allProjCosts, allStageLineItems] = await Promise.all([
-      prisma.projectCost.findMany({ where: { projectId: req.params.id } }),
-      prisma.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId: req.params.id } } } })
-    ]);
-    const liEst = allStageLineItems
-      .filter(li => !li.isActual)
-      .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
-    const liAct = allStageLineItems
-      .filter(li => li.isActual)
-      .reduce((sum, li) => sum + ((li.quantity || 0) * (li.unitPrice || 0)), 0);
-    const totalProjectEstimatedCost = allProjCosts.reduce((sum, c) => sum + (c.estimatedCost || 0), 0) + liEst;
-    const totalProjectActualCost = allProjCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0) + liAct;
+    await recalculateProjectCostRollups(req.params.id, stageId || null);
 
-    await prisma.project.update({
-      where: { id: req.params.id },
-      data: {
-        estimatedCost: totalProjectEstimatedCost,
-        actualCost: totalProjectActualCost
-      }
-    });
-    
     await logAudit("create", "ProjectCost", cost.id, `Added cost ${cost.code} to project ${req.params.id}`, user || role);
     res.status(201).json(maskEntity(cost, role));
   } catch (error) {
     res.status(500).json({ error: "Failed to add cost" });
+  }
+});
+
+router.delete("/:id/costs/:costId", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "projects", "edit")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const existing = await prisma.projectCost.findUnique({ where: { id: req.params.costId } });
+    if (!existing || existing.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Cost entry not found on this project" });
+    }
+    if (existing.sourceModule && existing.sourceModule !== "MANUAL") {
+      return res.status(400).json({ error: `Cannot delete system-posted cost from module '${existing.sourceModule}'. Reverse it in the originating module.` });
+    }
+    await prisma.projectCost.delete({ where: { id: req.params.costId } });
+    await recalculateProjectCostRollups(req.params.id, existing.stageId || null);
+    await logAudit("DELETE", "ProjectCost", existing.id, `Deleted manual cost ${existing.code}`, user || role);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to delete cost entry" });
   }
 });
 
@@ -903,9 +1197,11 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
       });
     }
 
-    const baseAmount = Math.round(((Number(reqRecord.amount) || 0) + Number.EPSILON) * 100) / 100;
-    const vatAmount = Math.round(((baseAmount * 0.15) + Number.EPSILON) * 100) / 100;
-    const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
+    const settings = await getSystemSettings();
+    const configuredVatRate = Number(settings.vatRate ?? 0.15);
+    const baseAmount = roundHalala(Number(reqRecord.amount) || 0);
+    const vatAmount = roundHalala(baseAmount * configuredVatRate);
+    const totalAmount = roundHalala(baseAmount + vatAmount);
     const resolvedClientId = project.clientId || project.contract?.clientId || null;
 
     const irCode = await generateCode("IR", "InvoiceReady");
@@ -974,6 +1270,292 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
   } catch (error) {
     console.error("Failed to approve billing:", error);
     res.status(500).json({ error: "Failed to approve billing" });
+  }
+});
+
+// FIDIC Red Book Cumulative Interim Payment Certificate (IPC) Engine
+router.post("/:id/ipc", async (req, res) => {
+  const user = (req as any).user;
+  const role = (user?.role as string) || "Viewer";
+  if (!hasPermission(role, "projects", "edit") && !hasPermission(role, "finance", "create")) {
+    return res.status(403).json({ error: "Access denied. Insufficient permissions to submit an IPC progress claim." });
+  }
+  try {
+    const project = await prisma.project.findUnique({
+      where: { id: req.params.id },
+      include: {
+        invoiceRequests: {
+          where: { status: { not: "REJECTED" } },
+          orderBy: { createdAt: "desc" }
+        }
+      }
+    });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+
+    const {
+      cumulativeWorkVal,
+      retentionRate = 10,
+      advanceDeducted = 0,
+      milestoneId,
+      stageId,
+      progressPercent,
+      description
+    } = req.body;
+
+    const cumVal = roundHalala(parseFloat(cumulativeWorkVal));
+    if (isNaN(cumVal) || cumVal <= 0) {
+      return res.status(400).json({ error: "cumulativeWorkVal must be a valid positive number." });
+    }
+    const retRate = Math.min(100, Math.max(0, parseFloat(String(retentionRate)) || 0));
+    const advDed = Math.max(0, roundHalala(parseFloat(String(advanceDeducted)) || 0));
+
+    // Calculate authoritative previous cumulative certified/claimed work (non-rejected IPCs)
+    const priorIpcs = (project.invoiceRequests || []).filter(
+      (r) => Number(r.cumulativeWorkVal || 0) > 0
+    );
+    const previousWorkVal = priorIpcs.length > 0
+      ? roundHalala(Math.max(...priorIpcs.map((r) => Number(r.cumulativeWorkVal || 0))))
+      : 0;
+
+    if (cumVal <= previousWorkVal) {
+      return res.status(400).json({
+        error: `Cumulative work value (SAR ${cumVal.toLocaleString()}) must exceed previous cumulative value (SAR ${previousWorkVal.toLocaleString()}).`,
+        code: "IPC_CUMULATIVE_BELOW_PREVIOUS"
+      });
+    }
+
+    const contractCeiling = Number(project.contractValue || 0);
+    if (contractCeiling > 0 && cumVal > contractCeiling + 0.01) {
+      return res.status(400).json({
+        error: `Cumulative work value (SAR ${cumVal.toLocaleString()}) exceeds active Contract Value (SAR ${contractCeiling.toLocaleString()}). Submit and approve a Variation Order first.`,
+        code: "IPC_EXCEEDS_CONTRACT_VALUE"
+      });
+    }
+
+    if (milestoneId) {
+      const ms = await prisma.milestone.findFirst({ where: { id: milestoneId, projectId: req.params.id } });
+      if (!ms) return res.status(400).json({ error: "Milestone does not belong to this project." });
+    }
+    if (stageId) {
+      const stg = await prisma.stage.findFirst({ where: { id: stageId, milestone: { projectId: req.params.id } } });
+      if (!stg) return res.status(400).json({ error: "Stage does not belong to this project." });
+    }
+
+    const currentWorkVal = roundHalala(cumVal - previousWorkVal);
+    const retentionDeducted = roundHalala((currentWorkVal * retRate) / 100);
+    const netPayable = roundHalala(Math.max(0, currentWorkVal - retentionDeducted - advDed));
+    if (netPayable <= 0) {
+      return res.status(400).json({ error: "Net payable IPC amount must be greater than zero after retention and advance recovery deductions." });
+    }
+
+    const computedProgress = progressPercent !== undefined && progressPercent !== ""
+      ? Math.min(100, Math.max(0, parseFloat(String(progressPercent)) || 0))
+      : (contractCeiling > 0 ? Math.min(100, roundHalala((cumVal / contractCeiling) * 100)) : Number(project.progress || 0));
+
+    const code = await generateCode("IPC", "BillingRequest");
+    const reqRecord = await prisma.invoiceRequest.create({
+      data: {
+        code,
+        projectId: req.params.id,
+        amount: netPayable,
+        description: description || `IPC #${priorIpcs.length + 1} — Cumulative Progress Valuation`,
+        milestoneId: milestoneId || null,
+        stageId: stageId || null,
+        progressPercent: computedProgress,
+        requestType: "PROGRESS_BILLING",
+        cumulativeWorkVal: cumVal,
+        previousWorkVal,
+        currentWorkVal,
+        retentionRate: retRate,
+        retentionDeducted,
+        advanceDeducted: advDed,
+        netPayable,
+        status: "PENDING",
+      }
+    });
+
+    await logAudit("create", "InvoiceRequest", reqRecord.id, `Submitted FIDIC IPC ${code}: Cumulative SAR ${cumVal}, Current SAR ${currentWorkVal}, Retention -SAR ${retentionDeducted}, Net Payable SAR ${netPayable}`, user || role);
+    await logAudit("CREATE", "Project", req.params.id, `Submitted FIDIC IPC ${code} (Net Payable SAR ${netPayable})`, user || role);
+    res.status(201).json(maskEntity(reqRecord, role));
+  } catch (error) {
+    console.error("Failed to create IPC:", error);
+    res.status(500).json({ error: "Failed to submit IPC progress claim" });
+  }
+});
+
+router.post("/:id/billing/:reqId/reject", async (req, res) => {
+  const user = (req as any).user;
+  const role = (user?.role as string) || "Viewer";
+  if (!hasPermission(role, "finance", "approve") && !hasPermission(role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied. Approval authority required to reject a billing claim." });
+  }
+  try {
+    const reqRecord = await prisma.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
+    if (!reqRecord || reqRecord.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Billing request not found on this project" });
+    }
+    if (reqRecord.status !== "PENDING") {
+      return res.status(400).json({ error: `Cannot reject billing request in status '${reqRecord.status}'. Only PENDING requests may be rejected.` });
+    }
+    const reason = String(req.body?.reason || "Rejected by commercial review").trim();
+    const updated = await withSerializableTransaction(async (tx) => {
+      const rec = await tx.invoiceRequest.update({
+        where: { id: reqRecord.id },
+        data: {
+          status: "REJECTED",
+          description: reason && !String(reqRecord.description || "").includes(reason)
+            ? `${reqRecord.description || "Billing Request"} [Rejected: ${reason}]`
+            : reqRecord.description
+        }
+      });
+      await tx.invoiceReadyRecord.updateMany({
+        where: { source_key: reqRecord.id, status: { in: ["PENDING", "READY"] } },
+        data: { status: "CANCELLED" }
+      });
+      await logAudit("reject", "InvoiceRequest", reqRecord.id, `Rejected billing request ${reqRecord.code}: ${reason}`, user || role, tx);
+      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} rejected: ${reason}`, user || role, tx);
+      return rec;
+    });
+    res.json(maskEntity(updated, role));
+  } catch (error) {
+    console.error("Failed to reject billing request:", error);
+    res.status(500).json({ error: "Failed to reject billing request" });
+  }
+});
+
+// Printable Bilingual FIDIC Interim Payment Certificate (IPC) PDF
+router.get("/:id/ipc/:reqId/print-pdf", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "projects", "view") && !hasPermission(role, "finance", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const [project, claim, settings] = await Promise.all([
+      prisma.project.findUnique({
+        where: { id: req.params.id },
+        include: { client: true, contract: true }
+      }),
+      prisma.invoiceRequest.findUnique({ where: { id: req.params.reqId } }),
+      getSystemSettings(),
+    ]);
+    if (!project || !claim || claim.projectId !== project.id) {
+      return res.status(404).json({ error: "Project or IPC claim not found" });
+    }
+
+    const maskFin = shouldMask(role, "projects") || shouldMask(role, "finance_totals");
+    const vatRate = Number(settings.vatRate ?? 0.15);
+    const fmt = (n: number) => maskFin ? "Restricted" : `SAR ${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    const isIpc = Number(claim.cumulativeWorkVal || 0) > 0;
+    const netExVat = roundHalala(Number(claim.netPayable || claim.amount || 0));
+    const vatAmt = roundHalala(netExVat * vatRate);
+    const grandTotal = roundHalala(netExVat + vatAmt);
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 28px; font-size: 12px; }
+  .header { display: flex; justify-content: space-between; border-bottom: 3px solid #4f46e5; padding-bottom: 14px; margin-bottom: 18px; }
+  .company h1 { margin: 0; font-size: 18px; color: #1e1b4b; }
+  .company p { margin: 3px 0 0; color: #475569; font-size: 11px; }
+  .doc-title { text-align: right; }
+  .doc-title h2 { margin: 0; font-size: 16px; color: #4f46e5; }
+  .doc-title .ar { font-size: 13px; color: #334155; margin-top: 2px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #eef2ff; color: #4338ca; font-weight: 700; font-size: 10px; margin-top: 6px; }
+  .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin-bottom: 20px; }
+  .meta-row { margin-bottom: 5px; }
+  .meta-label { color: #64748b; font-size: 10px; text-transform: uppercase; font-weight: 700; }
+  .meta-val { font-weight: 700; color: #0f172a; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+  th { background: #1e1b4b; color: #fff; text-align: left; padding: 9px 12px; font-size: 11px; text-transform: uppercase; }
+  td { padding: 9px 12px; border-bottom: 1px solid #e2e8f0; }
+  .num { text-align: right; font-family: ui-monospace, monospace; font-weight: 700; }
+  .subtotal-row { background: #f8fafc; font-weight: 700; }
+  .total-row { background: #eef2ff; color: #1e1b4b; font-weight: 800; font-size: 13px; }
+  .sigs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 32px; }
+  .sig-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; min-height: 92px; }
+  .sig-title { font-weight: 700; font-size: 11px; color: #1e293b; border-bottom: 1px dashed #cbd5e1; padding-bottom: 6px; margin-bottom: 36px; }
+  .sig-meta { font-size: 10px; color: #64748b; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="company">
+      <h1>${escapeHtml(settings.companyName || "Gulf Contracting & Manpower Co.")}</h1>
+      <p>${escapeHtml(settings.companyNameAr || "شركة الخليج للمقاولات والقوى العاملة")}</p>
+      <p>VAT: ${escapeHtml(settings.vatNumber || "300000000000003")} • CR: ${escapeHtml(settings.crNumber || "4700000000")}</p>
+    </div>
+    <div class="doc-title">
+      <h2>INTERIM PAYMENT CERTIFICATE (IPC)</h2>
+      <div class="ar">مستخلص أعمال جاري — شهادة دفع مرحلية</div>
+      <span class="badge">${escapeHtml(claim.code)} • ${escapeHtml(claim.status)}</span>
+    </div>
+  </div>
+
+  <div class="meta-grid">
+    <div>
+      <div class="meta-row"><div class="meta-label">Client / العميل</div><div class="meta-val">${escapeHtml(project.client?.name || "Direct Client")}</div></div>
+      <div class="meta-row"><div class="meta-label">Project / المشروع</div><div class="meta-val">${escapeHtml(project.code)} — ${escapeHtml(project.title)}</div></div>
+      <div class="meta-row"><div class="meta-label">Site & Location / الموقع</div><div class="meta-val">${escapeHtml(project.site || project.location || "Industrial Site")}</div></div>
+    </div>
+    <div>
+      <div class="meta-row"><div class="meta-label">Contract Reference / رقم العقد</div><div class="meta-val">${escapeHtml(project.contract?.code || "Direct SOW")} ${project.poReference ? `• PO: ${escapeHtml(project.poReference)}` : ""}</div></div>
+      <div class="meta-row"><div class="meta-label">Contract Value / قيمة العقد</div><div class="meta-val">${fmt(Number(project.contractValue || 0))}</div></div>
+      <div class="meta-row"><div class="meta-label">Certificate Date / تاريخ المستخلص</div><div class="meta-val">${new Date(claim.createdAt).toISOString().slice(0, 10)} • Progress: ${Number(claim.progressPercent || project.progress || 0).toFixed(1)}%</div></div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 65%;">Valuation Line Item / بند المستخلص</th>
+        <th style="width: 35%; text-align: right;">Amount (SAR) / المبلغ</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${isIpc ? `
+        <tr><td>1. Gross Cumulative Value of Work Executed / إجمالي قيمة الأعمال المنفذة التراكمية</td><td class="num">${fmt(Number(claim.cumulativeWorkVal || 0))}</td></tr>
+        <tr><td>2. Less: Previous Certified Cumulative Value / يخصم: قيمة المستخلصات السابقة المعتمدة</td><td class="num">- ${fmt(Number(claim.previousWorkVal || 0))}</td></tr>
+        <tr class="subtotal-row"><td>3. Current Period Work Executed / قيمة أعمال الفترة الحالية</td><td class="num">${fmt(Number(claim.currentWorkVal || 0))}</td></tr>
+        <tr><td>4. Less: Statutory Retention (${Number(claim.retentionRate || 0)}%) / يخصم: ضمان الأعمال</td><td class="num">- ${fmt(Number(claim.retentionDeducted || 0))}</td></tr>
+        <tr><td>5. Less: Advance Payment Recovery / يخصم: استرداد الدفعة المقدمة</td><td class="num">- ${fmt(Number(claim.advanceDeducted || 0))}</td></tr>
+      ` : `
+        <tr><td>1. Certified Project Milestone / Billing Claim: ${escapeHtml(claim.description || "Progress Billing")}</td><td class="num">${fmt(netExVat)}</td></tr>
+      `}
+      <tr class="subtotal-row"><td>Net Certified Value (Ex-VAT) / الصافي قبل ضريبة القيمة المضافة</td><td class="num">${fmt(netExVat)}</td></tr>
+      <tr><td>Value Added Tax (VAT ${(vatRate * 100).toFixed(0)}%) / ضريبة القيمة المضافة</td><td class="num">${fmt(vatAmt)}</td></tr>
+      <tr class="total-row"><td>TOTAL PAYABLE THIS CERTIFICATE (INC. VAT) / صافي المبلغ المستحق للدفع</td><td class="num">${fmt(grandTotal)}</td></tr>
+    </tbody>
+  </table>
+
+  <p style="font-size: 11px; color: #475569;"><strong>Notes / Description:</strong> ${escapeHtml(claim.description || "Interim valuation submitted in accordance with contract terms and physical site verification.")}</p>
+
+  <div class="sigs">
+    <div class="sig-box">
+      <div class="sig-title">Contractor Project Manager<br/>مدير المشروع (المقاول)</div>
+      <div class="sig-meta">Name: ${escapeHtml(project.projectManager || "__________________")}<br/>Date / Stamp: ______________</div>
+    </div>
+    <div class="sig-box">
+      <div class="sig-title">Client Site Engineer / Consultant<br/>مهندس الموقع / الاستشاري</div>
+      <div class="sig-meta">Name: ____________________<br/>Date / Stamp: ______________</div>
+    </div>
+    <div class="sig-box">
+      <div class="sig-title">Commercial & Finance Approval<br/>الاعتماد التجاري والمالي</div>
+      <div class="sig-meta">Name: ____________________<br/>Date / Stamp: ______________</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const pdfBuffer = await generatePdfFromHtml(html);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="${project.code}_${claim.code}_IPC.pdf"`);
+    res.send(pdfBuffer);
+  } catch (error) {
+    console.error("Failed to generate IPC PDF:", error);
+    res.status(500).json({ error: "Failed to generate IPC PDF" });
   }
 });
 
@@ -1116,6 +1698,178 @@ router.post("/:id/amendments/:amdId/approve", async (req, res) => {
     res.json({ ...maskEntity(amd, role), ...(idempotent ? { idempotent: true } : {}) });
   } catch (error) {
     res.status(500).json({ error: "Failed to approve amendment" });
+  }
+});
+
+router.post("/:id/amendments/:amdId/reject", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "projects", "approve") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied. Approval authority required to reject a project amendment." });
+  }
+  try {
+    const existingAmd = await prisma.projectAmendment.findUnique({ where: { id: req.params.amdId } });
+    if (!existingAmd || existingAmd.projectId !== req.params.id) {
+      return res.status(404).json({ error: "Amendment not found on this project" });
+    }
+    if (existingAmd.status !== "PENDING") {
+      return res.status(400).json({ error: `Cannot reject amendment in status '${existingAmd.status}'. Only PENDING amendments may be rejected.` });
+    }
+    const reason = String(req.body?.reason || "Rejected during commercial review").trim();
+    const updated = await prisma.projectAmendment.update({
+      where: { id: existingAmd.id },
+      data: {
+        status: "REJECTED",
+        reason,
+        approvedBy: formatAuditUser(user || role),
+      }
+    });
+    await logAudit("reject", "ProjectAmendment", existingAmd.id, `Amendment ${existingAmd.code} rejected: ${reason}`, user || role);
+    await logAudit("UPDATE", "Project", req.params.id, `Amendment ${existingAmd.code} rejected: ${reason}`, user || role);
+    res.json(maskEntity(updated, role));
+  } catch (error) {
+    res.status(500).json({ error: "Failed to reject amendment" });
+  }
+});
+
+// Earned Value Management (EVM) & Project Profitability Analytics
+router.get("/:id/analytics", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "projects", "view") && !hasPermission(role, "finance", "view") && !hasPermission(role, "reports", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const project = await prisma.project.findUnique({
+      where: { id: req.params.id },
+      include: {
+        milestones: { include: { stages: true } },
+        costs: true,
+        amendments: true,
+        invoiceRequests: true,
+      }
+    });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+
+    const maskFin = shouldMask(role, "projects");
+    const contractValue = roundHalala(Number(project.contractValue || 0));
+    const bac = roundHalala(Number(project.estimatedCost || 0));
+    const ac = roundHalala(Number(project.actualCost || 0));
+
+    const approvedVoDelta = roundHalala(
+      (project.amendments || [])
+        .filter((a) => a.status === "APPROVED")
+        .reduce((s, a) => s + Number(a.valueChange || 0), 0)
+    );
+    const originalContractValue = roundHalala(contractValue - approvedVoDelta);
+
+    // Physical progress vs Certified (Approved) progress
+    const physicalProgress = Math.min(100, Math.max(0, Number(project.progress || 0)));
+    const allMs = project.milestones || [];
+    const totalMsWeight = allMs.reduce((s, m) => s + Number(m.weight || 0), 0);
+    const approvedProgress = allMs.length > 0
+      ? roundHalala(
+          totalMsWeight > 0
+            ? allMs.reduce((s, m) => s + (Number(m.approvedProgress || 0) * (Number(m.weight || 0) / 100)), 0)
+            : allMs.reduce((s, m) => s + Number(m.approvedProgress || 0), 0) / allMs.length
+        )
+      : 0;
+
+    // Planned Value (PV) schedule elapsed ratio
+    let plannedProgress = physicalProgress;
+    if (project.startDate && project.targetEndDate) {
+      const startMs = new Date(project.startDate).getTime();
+      const endMs = new Date(project.targetEndDate).getTime();
+      const nowMs = Date.now();
+      if (!isNaN(startMs) && !isNaN(endMs) && endMs > startMs) {
+        plannedProgress = roundHalala(Math.min(100, Math.max(0, ((nowMs - startMs) / (endMs - startMs)) * 100)));
+      }
+    }
+
+    const evProgress = approvedProgress > 0 ? approvedProgress : physicalProgress;
+    const ev = roundHalala(bac * (evProgress / 100));
+    const pv = roundHalala(bac * (plannedProgress / 100));
+    const cpi = ac > 0 ? Number((ev / ac).toFixed(2)) : (ev > 0 ? 1.0 : 1.0);
+    const spi = pv > 0 ? Number((ev / pv).toFixed(2)) : 1.0;
+    const eac = cpi > 0 && ac > 0 ? roundHalala(bac / cpi) : bac;
+    const vac = roundHalala(bac - eac);
+    const projectedMargin = roundHalala(contractValue - Math.max(ac, eac));
+    const projectedMarginPct = contractValue > 0 ? roundHalala((projectedMargin / contractValue) * 100) : 0;
+
+    const totalInvoiced = roundHalala(
+      (project.invoiceRequests || [])
+        .filter((r) => r.status === "INVOICED")
+        .reduce((s, r) => s + Number(r.amount || 0), 0)
+    );
+    const totalApprovedUninvoiced = roundHalala(
+      (project.invoiceRequests || [])
+        .filter((r) => r.status === "APPROVED")
+        .reduce((s, r) => s + Number(r.amount || 0), 0)
+    );
+    const totalRetentionHeld = roundHalala(
+      (project.invoiceRequests || [])
+        .filter((r) => ["APPROVED", "INVOICED"].includes(r.status))
+        .reduce((s, r) => s + Number(r.retentionDeducted || 0), 0)
+    );
+    const earnedContractRevenue = roundHalala(contractValue * (evProgress / 100));
+    const unbilledEarnedValue = roundHalala(Math.max(0, earnedContractRevenue - (totalInvoiced + totalApprovedUninvoiced)));
+
+    const byCategoryMap: Record<string, { category: string; estimated: number; actual: number; variance: number }> = {};
+    const bySourceMap: Record<string, { sourceModule: string; entries: number; actual: number }> = {};
+    for (const c of project.costs || []) {
+      const cat = normalizeCostCategory(c.category);
+      if (!byCategoryMap[cat]) byCategoryMap[cat] = { category: cat, estimated: 0, actual: 0, variance: 0 };
+      byCategoryMap[cat].estimated = roundHalala(byCategoryMap[cat].estimated + Number(c.estimatedCost || 0));
+      byCategoryMap[cat].actual = roundHalala(byCategoryMap[cat].actual + Number(c.actualCost || 0));
+
+      const src = String(c.sourceModule || "MANUAL").toUpperCase();
+      if (!bySourceMap[src]) bySourceMap[src] = { sourceModule: src, entries: 0, actual: 0 };
+      bySourceMap[src].entries += 1;
+      bySourceMap[src].actual = roundHalala(bySourceMap[src].actual + Number(c.actualCost || 0));
+    }
+
+    const byCategory = Object.values(byCategoryMap).map((row) => ({
+      category: row.category,
+      estimated: maskFin ? "Restricted" : row.estimated,
+      actual: maskFin ? "Restricted" : row.actual,
+      variance: maskFin ? "Restricted" : roundHalala(row.estimated - row.actual),
+    }));
+    const bySource = Object.values(bySourceMap).map((row) => ({
+      sourceModule: row.sourceModule,
+      entries: row.entries,
+      actual: maskFin ? "Restricted" : row.actual,
+    }));
+
+    res.json({
+      progress: {
+        physicalProgress,
+        approvedProgress,
+        plannedProgress,
+        spi,
+        cpi: maskFin ? "Restricted" : cpi,
+      },
+      evm: {
+        originalContractValue: maskFin ? "Restricted" : originalContractValue,
+        approvedVoDelta: maskFin ? "Restricted" : approvedVoDelta,
+        contractValue: maskFin ? "Restricted" : contractValue,
+        bac: maskFin ? "Restricted" : bac,
+        pv: maskFin ? "Restricted" : pv,
+        ev: maskFin ? "Restricted" : ev,
+        ac: maskFin ? "Restricted" : ac,
+        eac: maskFin ? "Restricted" : eac,
+        vac: maskFin ? "Restricted" : vac,
+        projectedMargin: maskFin ? "Restricted" : projectedMargin,
+        projectedMarginPct: maskFin ? "Restricted" : projectedMarginPct,
+        totalInvoiced: maskFin ? "Restricted" : totalInvoiced,
+        totalApprovedUninvoiced: maskFin ? "Restricted" : totalApprovedUninvoiced,
+        totalRetentionHeld: maskFin ? "Restricted" : totalRetentionHeld,
+        unbilledEarnedValue: maskFin ? "Restricted" : unbilledEarnedValue,
+      },
+      byCategory,
+      bySource,
+    });
+  } catch (error) {
+    console.error("Failed to compute project analytics:", error);
+    res.status(500).json({ error: "Failed to compute project analytics" });
   }
 });
 
