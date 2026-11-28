@@ -1150,7 +1150,11 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
   try {
     const project = await prisma.project.findUnique({
       where: { id: req.params.id },
-      select: { id: true, clientId: true, contractId: true, contract: { select: { clientId: true } } }
+      select: {
+        id: true,
+        client: { select: { id: true } },
+        contract: { select: { id: true, client: { select: { id: true } } } }
+      }
     });
     if (!project) return res.status(404).json({ error: "Project not found" });
 
@@ -1202,9 +1206,8 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
     const baseAmount = roundHalala(Number(reqRecord.amount) || 0);
     const vatAmount = roundHalala(baseAmount * configuredVatRate);
     const totalAmount = roundHalala(baseAmount + vatAmount);
-    const resolvedClientId = project.clientId || project.contract?.clientId || null;
-
-    const irCode = await generateCode("IR", "InvoiceReady");
+    const resolvedClientId = project.client?.id || project.contract?.client?.id || null;
+    const resolvedContractId = project.contract?.id || null;
 
     // Atomic transaction with conditional status claim
     const { updatedRecord, ir, idempotent } = await withSerializableTransaction(async (tx) => {
@@ -1220,47 +1223,74 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
 
       const updated = await tx.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
 
-      const newIr = await tx.invoiceReadyRecord.create({
-        data: {
-          code: irCode,
-          project_id: req.params.id,
-          projectId: req.params.id,
-          milestoneId: reqRecord.milestoneId || null,
-          stageId: reqRecord.stageId || null,
-          client_id: resolvedClientId,
-          clientId: resolvedClientId,
-          contract_id: project.contractId || null,
-          contractId: project.contractId || null,
-          billing_amount: baseAmount,
-          total_billable_amount: baseAmount,
-          amount: baseAmount,
-          status: "READY",
-          source_module: "PROJECT",
-          sourceModule: "PROJECT",
-          source_type: "BILLING_REQUEST",
-          sourceType: "BILLING_REQUEST",
-          source_key: reqRecord.id,
-          description: reqRecord.description || "Project Billing",
-          total_billing: baseAmount,
-          vatAmount,
-          totalAmount
-        }
+      const existingReady = await tx.invoiceReadyRecord.findFirst({
+        where: { OR: [{ source_key: reqRecord.id }, { source_key: reqRecord.code }] }
       });
 
-      if (reqRecord.milestoneId) {
-        await tx.milestone.update({
-          where: { id: reqRecord.milestoneId },
-          data: { invoiceStatus: "INVOICE_READY" }
-        }).catch(() => {});
-      }
-      if (reqRecord.stageId) {
-        await tx.stage.update({
-          where: { id: reqRecord.stageId },
-          data: { invoiceRequestStatus: "APPROVED" }
-        }).catch(() => {});
+      let newIr = existingReady;
+      if (existingReady) {
+        if (existingReady.status === "CANCELLED" || existingReady.status === "REJECTED") {
+          newIr = await tx.invoiceReadyRecord.update({
+            where: { id: existingReady.id },
+            data: { status: "READY" }
+          });
+        }
+      } else {
+        let irCode = "";
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidate = await generateCode("IR", "InvoiceReady", undefined, tx);
+          const exists = await tx.invoiceReadyRecord.findUnique({ where: { code: candidate }, select: { id: true } });
+          if (!exists) {
+            irCode = candidate;
+            break;
+          }
+        }
+        if (!irCode) {
+          irCode = `IR-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        }
+
+        newIr = await tx.invoiceReadyRecord.create({
+          data: {
+            code: irCode,
+            project_id: req.params.id,
+            projectId: req.params.id,
+            milestoneId: reqRecord.milestoneId || null,
+            stageId: reqRecord.stageId || null,
+            client_id: resolvedClientId,
+            clientId: resolvedClientId,
+            contract_id: resolvedContractId,
+            contractId: resolvedContractId,
+            billing_amount: baseAmount,
+            total_billable_amount: baseAmount,
+            amount: baseAmount,
+            status: "READY",
+            source_module: "PROJECT",
+            sourceModule: "PROJECT",
+            source_type: "BILLING_REQUEST",
+            sourceType: "BILLING_REQUEST",
+            source_key: reqRecord.id,
+            description: reqRecord.description || "Project Billing",
+            total_billing: baseAmount,
+            vatAmount,
+            totalAmount
+          }
+        });
       }
 
-      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} approved. Invoice Ready ${irCode} generated.`, user || role, tx);
+      if (reqRecord.milestoneId) {
+        await tx.milestone.updateMany({
+          where: { id: reqRecord.milestoneId },
+          data: { invoiceStatus: "INVOICE_READY" }
+        });
+      }
+      if (reqRecord.stageId) {
+        await tx.stage.updateMany({
+          where: { id: reqRecord.stageId },
+          data: { invoiceRequestStatus: "APPROVED" }
+        });
+      }
+
+      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} approved. Invoice Ready ${newIr.code} generated.`, user || role, tx);
       await logAudit("approve", "InvoiceRequest", reqRecord.id, `Billing request approved by ${role}`, user || role, tx);
 
       return { updatedRecord: updated, ir: newIr, idempotent: false };

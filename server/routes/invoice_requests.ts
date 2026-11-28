@@ -5,8 +5,23 @@ import { prisma, generateCode, hasPermission, validateApprover, shouldMask, mask
 
 const router = express.Router();
 
+  async function generateUniqueInvoiceReadyCode(tx: any): Promise<string> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = await generateCode("IR", "InvoiceReady", undefined, tx);
+      const exists = await tx.invoiceReadyRecord.findUnique({
+        where: { code: candidate },
+        select: { id: true }
+      });
+      if (!exists) return candidate;
+    }
+    const year = new Date().getFullYear();
+    const suffix = `${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    return `IR-${year}-${suffix}`;
+  }
+
   router.get("/", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
@@ -14,7 +29,35 @@ const router = express.Router();
       include: { project: { include: { contract: { include: { client: true } } } } },
       orderBy: { createdAt: 'desc' }
     });
-    res.json(maskEntity(items, role));
+
+    const pendingIds = items.filter((item) => item.status === "PENDING").map((item) => item.id);
+    const creatorAuditMap = new Map<string, string>();
+    if (pendingIds.length > 0) {
+      const createAudits = await prisma.auditLog.findMany({
+        where: {
+          entity: "InvoiceRequest",
+          entityId: { in: pendingIds },
+          action: { in: ["create", "CREATE"] }
+        },
+        orderBy: { createdAt: "asc" },
+        select: { entityId: true, details: true }
+      });
+      for (const audit of createAudits) {
+        if (!creatorAuditMap.has(audit.entityId) && audit.details) {
+          creatorAuditMap.set(audit.entityId, audit.details);
+        }
+      }
+    }
+
+    const enriched = items.map((item) => {
+      const creatorDetails = creatorAuditMap.get(item.id);
+      return {
+        ...item,
+        createdBySelf: item.status === "PENDING" && Boolean(creatorDetails && isSameActor(creatorDetails, user, role))
+      };
+    });
+
+    res.json(maskEntity(enriched, role));
   });
 
 
@@ -89,12 +132,12 @@ const router = express.Router();
           if (!existingReady) {
             const project = current.projectId ? await tx.project.findUnique({
               where: { id: current.projectId },
-              include: { contract: true }
+              include: { client: { select: { id: true } }, contract: { select: { id: true, client: { select: { id: true } } } } }
             }) : null;
 
-            const clientId = project?.clientId || project?.contract?.clientId || null;
-            const contractId = project?.contractId || null;
-            const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
+            const clientId = project?.client?.id || project?.contract?.client?.id || null;
+            const contractId = project?.contract?.id || null;
+            const irCode = await generateUniqueInvoiceReadyCode(tx);
             const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
             const vatAmount = Math.round(((baseAmount * configuredVatRate) + Number.EPSILON) * 100) / 100;
             const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
@@ -296,13 +339,13 @@ const router = express.Router();
             });
           }
         } else {
-          const irCode = await generateCode("IR", "InvoiceReady", undefined, tx);
+          const irCode = await generateUniqueInvoiceReadyCode(tx);
           const project = current.projectId ? await tx.project.findUnique({
             where: { id: current.projectId },
-            include: { contract: true }
+            include: { client: { select: { id: true } }, contract: { select: { id: true, client: { select: { id: true } } } } }
           }) : null;
-          const clientId = project?.clientId || project?.contract?.clientId || null;
-          const contractId = project?.contractId || null;
+          const clientId = project?.client?.id || project?.contract?.client?.id || null;
+          const contractId = project?.contract?.id || null;
           const baseAmount = Math.round(((Number(current.amount) || 0) + Number.EPSILON) * 100) / 100;
           const vatAmount = Math.round(((baseAmount * vatRate) + Number.EPSILON) * 100) / 100;
           const totalAmount = Math.round(((baseAmount + vatAmount) + Number.EPSILON) * 100) / 100;
@@ -336,16 +379,16 @@ const router = express.Router();
         }
 
         if (current.milestoneId) {
-          await tx.milestone.update({
+          await tx.milestone.updateMany({
             where: { id: current.milestoneId },
             data: { invoiceStatus: "INVOICE_READY" }
-          }).catch(() => {});
+          });
         }
         if (current.stageId) {
-          await tx.stage.update({
+          await tx.stage.updateMany({
             where: { id: current.stageId },
             data: { invoiceRequestStatus: "APPROVED" }
-          }).catch(() => {});
+          });
         }
 
         await logAudit(

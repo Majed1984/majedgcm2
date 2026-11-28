@@ -17,7 +17,7 @@ import {
   Pagination
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
-import { shouldMask } from "../lib/erp-engines";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
 
 // Strict SAR Currency Formatter
 const formatSAR = (amount: number) => {
@@ -46,9 +46,14 @@ export default function InvoiceRequests() {
   const [claimDescription, setClaimDescription] = useState("");
   const [claimAmount, setClaimAmount] = useState<number | "">("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [rejectingClaim, setRejectingClaim] = useState<{ id: string; code: string } | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
   const isCostMasked = shouldMask(activeRole, "finance_totals");
+  const canApprove = hasPermission(activeRole, "finance", "approve");
+  const canReject = canApprove || hasPermission(activeRole, "projects", "approve");
 
   useEffect(() => {
     fetchRequests();
@@ -81,28 +86,43 @@ export default function InvoiceRequests() {
   };
 
   const approveRequest = async (id: string) => {
+    if (processingId) return;
+    setProcessingId(id);
     setFormError(null);
     setFormSuccess(null);
     try {
-      await axios.post(`/api/invoice-requests/${id}/approve`);
+      await axios.post(`/api/invoice-requests/${id}/approve`, {});
       setFormSuccess("Milestone claim successfully approved and routed into Invoice-Ready finance queue.");
       fetchRequests();
     } catch (e: any) {
-      setFormError(e.response?.data?.error || "Failed to approve billing claim.");
+      const msg = e.response?.data?.error || e.response?.data?.message || e.message || "Failed to approve billing claim.";
+      setFormError(msg);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      setProcessingId(null);
     }
   };
 
-  const rejectRequest = async (id: string) => {
-    const reason = window.prompt("Enter rejection reason for this billing claim:");
-    if (reason === null) return;
+  const confirmRejectRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectingClaim || processingId) return;
+    setProcessingId(rejectingClaim.id);
     setFormError(null);
     setFormSuccess(null);
     try {
-      await axios.post(`/api/invoice-requests/${id}/reject`, { reason: reason.trim() || "Rejected during review" });
-      setFormSuccess("Milestone claim rejected.");
+      await axios.post(`/api/invoice-requests/${rejectingClaim.id}/reject`, {
+        reason: rejectReason.trim() || "Rejected during review"
+      });
+      setFormSuccess(`Milestone claim ${rejectingClaim.code} rejected.`);
+      setRejectingClaim(null);
+      setRejectReason("");
       fetchRequests();
-    } catch (e: any) {
-      setFormError(e.response?.data?.error || "Failed to reject billing claim.");
+    } catch (err: any) {
+      const msg = err.response?.data?.error || err.response?.data?.message || err.message || "Failed to reject billing claim.";
+      setFormError(msg);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      setProcessingId(null);
     }
   };
 
@@ -321,6 +341,49 @@ export default function InvoiceRequests() {
         </div>
       )}
 
+      {/* Inline Reject Reason Panel */}
+      {rejectingClaim && (
+        <form
+          onSubmit={confirmRejectRequest}
+          className="bg-rose-50/70 rounded-2xl border border-rose-200 p-5 shadow-xs space-y-3 animate-fade-in"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-rose-800 uppercase tracking-wide flex items-center gap-2">
+              <AlertTriangle size={15} className="text-rose-600" />
+              Reject Billing Claim {rejectingClaim.code}
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                setRejectingClaim(null);
+                setRejectReason("");
+              }}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              placeholder="Enter rejection reason (e.g. Missing surveyor backup sheet)..."
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              className="flex-1 text-xs bg-white border border-rose-200 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-rose-500"
+              autoFocus
+            />
+            <ActionButton
+              type="submit"
+              variant="outline"
+              loading={processingId === rejectingClaim.id}
+              className="text-rose-700 border-rose-300 bg-white hover:bg-rose-100"
+            >
+              Confirm Rejection
+            </ActionButton>
+          </div>
+        </form>
+      )}
+
       {/* Master Claims Workspace Table */}
       <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
         {/* Search & Status Filters */}
@@ -402,8 +465,7 @@ export default function InvoiceRequests() {
               ) : (
                 paginatedRequests.map(req => {
                   const clientName = req.project?.contract?.client?.name || req.client?.name || "Client Partner";
-                  const clientCr = req.project?.contract?.client?.cr_number || "";
-                  const clientVat = req.project?.contract?.client?.vat_number || "";
+                  const clientCr = req.project?.contract?.client?.crNumber || req.project?.contract?.client?.cr_number || "";
                   const projectTitle = req.project?.title || "Contract Delivery";
                   const isApproved = req.status === "APPROVED";
                   const isPending = req.status === "PENDING";
@@ -446,22 +508,43 @@ export default function InvoiceRequests() {
                         <div className="flex items-center justify-end gap-1.5">
                           {isPending && (
                             <>
-                              <ActionButton
-                                type="button"
-                                variant="outline"
-                                onClick={() => rejectRequest(req.id)}
-                                className="py-1 px-2.5 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
-                              >
-                                Reject
-                              </ActionButton>
-                              <ActionButton
-                                type="button"
-                                variant="primary"
-                                onClick={() => approveRequest(req.id)}
-                                className="py-1 px-2.5 text-[11px]"
-                              >
-                                Verify & Approve
-                              </ActionButton>
+                              {req.createdBySelf && (
+                                <span
+                                  title="Separation of duties: A different authorized approver (e.g. Finance Manager) must approve this claim."
+                                  className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg"
+                                >
+                                  Needs 2nd Approver (SoD)
+                                </span>
+                              )}
+                              {canApprove && (
+                                <ActionButton
+                                  type="button"
+                                  variant="primary"
+                                  loading={processingId === req.id}
+                                  disabled={Boolean(processingId)}
+                                  onClick={() => approveRequest(req.id)}
+                                  className="py-1 px-2.5 text-[11px]"
+                                >
+                                  Verify & Approve
+                                </ActionButton>
+                              )}
+                              {canReject && (
+                                <ActionButton
+                                  type="button"
+                                  variant="outline"
+                                  disabled={Boolean(processingId)}
+                                  onClick={() => {
+                                    setRejectingClaim({ id: req.id, code: req.code });
+                                    setRejectReason("");
+                                  }}
+                                  className="py-1 px-2.5 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                                >
+                                  Reject
+                                </ActionButton>
+                              )}
+                              {!canApprove && !canReject && (
+                                <span className="text-[11px] text-slate-400 font-medium">Awaiting Finance Approval</span>
+                              )}
                             </>
                           )}
 

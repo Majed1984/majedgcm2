@@ -58,10 +58,11 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
       const res = await apiFetch(`/api/invoice-requests/${invoiceRequestId}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Failed to approve billing request");
+        throw new Error(err.error || err.message || "Failed to approve billing claim.");
       }
       onUpdate();
     } catch (err: any) {
