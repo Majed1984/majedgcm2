@@ -9,6 +9,8 @@ import {
   MaintenanceStats,
   PMScheduleItem,
   FleetAnalyticsResponse,
+  FleetComplianceResponse,
+  FleetFuelLog,
   NumericOrMasked,
 } from './types';
 
@@ -105,6 +107,13 @@ const mapStatusToBackend = (s: FleetEquipmentStatus): string => {
   return 'MAINTENANCE';
 };
 
+const toDateInput = (d: any): string | null => {
+  if (!d) return null;
+  const parsed = new Date(d);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().split('T')[0];
+};
+
 const mapEqToFrontend = (e: any): FleetEquipment => ({
   id: e.id,
   code: e.code,
@@ -114,6 +123,14 @@ const mapEqToFrontend = (e: any): FleetEquipment => ({
   status: mapStatusToFrontend(e.status),
   dailyCostRate: e.dailyRate,
   dailyRentalRate: e.dailyRate,
+  plateNumber: e.plateNumber || null,
+  chassisVin: e.chassisVin || null,
+  ownershipType: e.ownershipType === 'RENTED_IN' ? 'RENTED_IN' : 'OWNED',
+  meterHours: Number(e.meterHours || 0),
+  istimaraExpiry: toDateInput(e.istimaraExpiry),
+  fahasExpiry: toDateInput(e.fahasExpiry),
+  tuvCertExpiry: toDateInput(e.tuvCertExpiry),
+  insuranceExpiry: toDateInput(e.insuranceExpiry),
 });
 
 const mapEqToBackend = (e: Partial<FleetEquipment>): any => {
@@ -125,6 +142,14 @@ const mapEqToBackend = (e: Partial<FleetEquipment>): any => {
     payload.dailyRate = e.dailyRentalRate;
   }
   if (e.status !== undefined) payload.status = mapStatusToBackend(e.status);
+  if (e.plateNumber !== undefined) payload.plateNumber = e.plateNumber || null;
+  if (e.chassisVin !== undefined) payload.chassisVin = e.chassisVin || null;
+  if (e.ownershipType !== undefined) payload.ownershipType = e.ownershipType;
+  if (e.meterHours !== undefined) payload.meterHours = Number(e.meterHours) || 0;
+  if (e.istimaraExpiry !== undefined) payload.istimaraExpiry = e.istimaraExpiry || null;
+  if (e.fahasExpiry !== undefined) payload.fahasExpiry = e.fahasExpiry || null;
+  if (e.tuvCertExpiry !== undefined) payload.tuvCertExpiry = e.tuvCertExpiry || null;
+  if (e.insuranceExpiry !== undefined) payload.insuranceExpiry = e.insuranceExpiry || null;
   return payload;
 };
 
@@ -311,5 +336,34 @@ export const FleetAPI = {
 
   deleteMaintenanceRecord: async (id: string): Promise<void> => {
     await axios.delete(`/api/fleet/maintenance/${id}`);
+  },
+
+  getCompliance: async (): Promise<FleetComplianceResponse> => {
+    const res = await axios.get('/api/fleet/compliance');
+    return res.data;
+  },
+
+  getFuelLogs: async (params?: { equipmentId?: string; projectId?: string }): Promise<FleetFuelLog[]> => {
+    const res = await axios.get('/api/fleet/fuel-logs', { params });
+    return res.data;
+  },
+
+  createFuelLog: async (data: {
+    equipmentId: string;
+    projectId?: string | null;
+    logDate?: string;
+    liters: number;
+    unitPrice?: number;
+    meterReading?: number | null;
+    operatorName?: string;
+    stationRef?: string;
+    notes?: string;
+  }): Promise<FleetFuelLog> => {
+    const res = await axios.post('/api/fleet/fuel-logs', data);
+    return res.data;
+  },
+
+  deleteFuelLog: async (id: string): Promise<void> => {
+    await axios.delete(`/api/fleet/fuel-logs/${id}`);
   },
 };

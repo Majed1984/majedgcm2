@@ -55,6 +55,7 @@ model Client {
   deliveryNotes        DeliveryNote[]
   priceOverrides       ClientPriceOverride[]
   posSales             PosSale[]
+  purchaseOrders       PurchaseOrder[]       @relation("PurchaseOrderVendor")
 }
 
 model Contact {
@@ -184,6 +185,7 @@ model Project {
   documents                ProjectDocument[]
   audits                   ProjectAudit[]
   siteMaterialRequisitions SiteMaterialRequisition[]
+  equipmentFuelLogs        EquipmentFuelLog[]
 }
 
 model Milestone {
@@ -380,15 +382,21 @@ model FinanceInvoiceLine {
 }
 
 model Payment {
-  id          String   @id @default(uuid())
-  code        String   @unique
-  invoiceId   String
-  amount      Float
-  paymentDate DateTime @default(now())
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id            String   @id @default(uuid())
+  code          String   @unique
+  invoiceId     String
+  bankAccountId String?
+  amount        Float
+  paymentMethod String?
+  reference     String?
+  paymentDate   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  invoice FinanceInvoice @relation(fields: [invoiceId], references: [id])
+  invoice     FinanceInvoice @relation(fields: [invoiceId], references: [id])
+  bankAccount BankAccount?   @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+
+  @@index([bankAccountId])
 }
 
 model PaymentIdempotencyRecord {
@@ -435,18 +443,51 @@ model AuditLog {
 }
 
 model Equipment {
-  id        String   @id @default(uuid())
-  code      String   @unique
-  name      String
-  type      String
-  dailyRate Float
-  status    String   @default("AVAILABLE")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id              String    @id @default(uuid())
+  code            String    @unique
+  name            String
+  type            String
+  dailyRate       Float
+  status          String    @default("AVAILABLE")
+  plateNumber     String?
+  chassisVin      String?
+  ownershipType   String    @default("OWNED") // OWNED, RENTED_IN
+  meterHours      Float     @default(0)
+  istimaraExpiry  DateTime?
+  fahasExpiry     DateTime?
+  tuvCertExpiry   DateTime?
+  insuranceExpiry DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   usages       EquipmentUsage[]
   assignments  EquipmentAssignment[]
   maintenances EquipmentMaintenance[]
+  fuelLogs     EquipmentFuelLog[]
+}
+
+model EquipmentFuelLog {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  equipmentId  String
+  projectId    String?
+  logDate      DateTime @default(now())
+  liters       Float
+  unitPrice    Float    @default(0)
+  totalCost    Float    @default(0)
+  meterReading Float?
+  operatorName String?
+  stationRef   String?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  project   Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([equipmentId])
+  @@index([projectId])
+  @@index([logDate])
 }
 
 model EquipmentMaintenance {
@@ -496,6 +537,7 @@ model PurchaseOrder {
   code          String   @unique
   projectId     String?
   requisitionId String?
+  vendorId      String?
   supplierName  String
   status        String   @default("DRAFT") // DRAFT, APPROVED, REJECTED, ORDERED, GRN_PENDING, FULLY_RECEIVED, CANCELLED
   totalAmount   Float
@@ -503,9 +545,12 @@ model PurchaseOrder {
   updatedAt     DateTime @updatedAt
 
   requisition SiteMaterialRequisition? @relation(fields: [requisitionId], references: [id])
+  vendor      Client?                  @relation("PurchaseOrderVendor", fields: [vendorId], references: [id], onDelete: SetNull)
   items       PoItem[]
   grns        Grn[]
   vendorBills VendorBill[]
+
+  @@index([vendorId])
 }
 
 model PoItem {
@@ -568,23 +613,28 @@ model SiteMaterialRequisitionItem {
 }
 
 model VendorBill {
-  id             String   @id @default(uuid())
-  code           String   @unique
+  id             String    @id @default(uuid())
+  code           String    @unique
   vendorBillNo   String
   supplierName   String
   poId           String
   projectId      String?
-  subtotal       Float    @default(0)
-  vatAmount      Float    @default(0)
-  totalAmount    Float    @default(0)
-  status         String   @default("PENDING_MATCH") // PENDING_MATCH, APPROVED, DISCREPANCY, PAID
-  matchingStatus String   @default("UNMATCHED") // UNMATCHED, MATCHED, TOLERANCE_EXCEEDED
+  bankAccountId  String?
+  paidAt         DateTime?
+  subtotal       Float     @default(0)
+  vatAmount      Float     @default(0)
+  totalAmount    Float     @default(0)
+  status         String    @default("PENDING_MATCH") // PENDING_MATCH, APPROVED, DISCREPANCY, PAID
+  matchingStatus String    @default("UNMATCHED") // UNMATCHED, MATCHED, TOLERANCE_EXCEEDED
   matchNotes     String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  po        PurchaseOrder    @relation(fields: [poId], references: [id])
-  billItems VendorBillItem[]
+  po          PurchaseOrder    @relation(fields: [poId], references: [id])
+  bankAccount BankAccount?     @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  billItems   VendorBillItem[]
+
+  @@index([bankAccountId])
 }
 
 model VendorBillItem {
@@ -2037,6 +2087,8 @@ model BankAccount {
   reconciliations BankReconciliation[]
   pdcs            PostDatedCheque[]
   codShipments    CodShipment[]
+  payments        Payment[]
+  vendorBills     VendorBill[]
 }
 
 model BankReconciliation {

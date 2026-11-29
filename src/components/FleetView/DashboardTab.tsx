@@ -20,6 +20,7 @@ import {
   FleetAssignment,
   FleetActionItems,
   FleetAnalyticsResponse,
+  FleetComplianceResponse,
 } from './types';
 import { FleetAPI, formatFleetSAR, extractApiError, normalizeEquipmentCategory } from './api';
 import { SummaryCardGrid, SummaryCard, StatusBadge, ActionButton, FormError } from '../SharedComponents';
@@ -45,6 +46,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
     unavailableEquipment: [],
   });
   const [analytics, setAnalytics] = useState<FleetAnalyticsResponse | null>(null);
+  const [compliance, setCompliance] = useState<FleetComplianceResponse | null>(null);
   const [loadingActions, setLoadingActions] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -57,8 +59,9 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
       FleetAPI.getAssignments(),
       FleetAPI.getActionItems(),
       FleetAPI.getAnalytics().catch(() => null),
+      FleetAPI.getCompliance().catch(() => null),
     ])
-      .then(([eq, asg, actions, anal]) => {
+      .then(([eq, asg, actions, anal, comp]) => {
         setEquipmentList(eq);
         setAssignments(asg);
         setActionItems(
@@ -69,6 +72,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
           }
         );
         if (anal) setAnalytics(anal);
+        if (comp) setCompliance(comp);
       })
       .catch((err) => {
         console.error('Failed to load fleet control tower', err);
@@ -231,6 +235,61 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
           color="purple"
         />
       </SummaryCardGrid>
+
+      {/* KSA INDUSTRIAL COMPLIANCE ALERTS (ISTIMARA / FAHAS / TUV / INSURANCE) */}
+      {compliance && compliance.alerts.length > 0 && (
+        <div className="bg-rose-50/70 border border-rose-200 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={18} className="text-rose-600 shrink-0" />
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wide text-rose-950">
+                  KSA Statutory Fleet Compliance Alerts ({compliance.summary.expiredCount} Expired • {compliance.summary.expiringSoonCount} Expiring &lt;30d)
+                </h3>
+                <p className="text-[11px] text-rose-800">
+                  Istimara, MVPI Fahas, Aramco/SABIC TUV Lifting Certificates &amp; Fleet Insurance renewals requiring immediate attention.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectTab?.('equipment')}
+              className="text-xs font-bold text-rose-700 hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              Update in Asset Registry <ChevronRight size={14} />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {compliance.alerts.slice(0, 6).map((al, idx) => (
+              <div
+                key={`${al.equipmentId}-${al.docType}-${idx}`}
+                className="bg-white rounded-xl border border-rose-200/80 px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 truncate">
+                    {al.equipmentName}{' '}
+                    <span className="font-mono text-[10px] text-brand-purple">{al.equipmentCode}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 truncate">
+                    {al.docLabel}{al.plateNumber ? ` • Plate ${al.plateNumber}` : ''}
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                    al.severity === 'EXPIRED'
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {al.daysRemaining < 0
+                    ? `Expired ${Math.abs(al.daysRemaining)}d ago`
+                    : `Due in ${al.daysRemaining}d`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* OPERATIONAL ACTION PANELS (3-COLUMN) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

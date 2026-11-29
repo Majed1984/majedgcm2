@@ -39,7 +39,10 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied: Role cannot view purchase orders." });
     }
     const items = await prisma.purchaseOrder.findMany({
-      include: { items: true },
+      include: {
+        items: true,
+        vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
+      },
       orderBy: { createdAt: "desc" }
     });
     const projectIds = items.map(p => p.projectId).filter(Boolean) as string[];
@@ -62,11 +65,31 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const suppliers = await prisma.client.findMany({
-        where: { type: "VENDOR" },
-        orderBy: { createdAt: "desc" }
+      const [suppliers, allPos] = await Promise.all([
+        prisma.client.findMany({
+          where: { type: "VENDOR" },
+          orderBy: { createdAt: "desc" }
+        }),
+        prisma.purchaseOrder.findMany({
+          where: { status: { not: "REJECTED" } },
+          select: { id: true, vendorId: true, supplierName: true, totalAmount: true },
+        }),
+      ]);
+      const maskCosts = shouldMask(role, "procurement_costs");
+      const enriched = suppliers.map((s) => {
+        const matchedPos = allPos.filter(
+          (po) =>
+            po.vendorId === s.id ||
+            (!po.vendorId && po.supplierName?.trim().toLowerCase() === s.name.trim().toLowerCase())
+        );
+        const totalCommitted = Math.round((matchedPos.reduce((acc, p) => acc + Number(p.totalAmount || 0), 0) + Number.EPSILON) * 100) / 100;
+        return {
+          ...s,
+          poCount: matchedPos.length,
+          totalCommitted: maskCosts ? "Restricted" : totalCommitted,
+        };
       });
-      res.json(maskEntity(suppliers, role));
+      res.json(maskEntity(enriched, role));
     } catch (e: any) {
       res.status(500).json({ error: "Failed to list suppliers", details: e.message });
     }
@@ -113,6 +136,18 @@ const router = express.Router();
     try {
       const supplierName = String(req.body.supplierName || req.body.supplier || "").trim() || "General Vendor";
       const { projectId, items, requisitionId } = req.body;
+      const requestedVendorId = req.body.vendorId || req.body.supplierId || null;
+      let resolvedVendorId: string | null = null;
+      if (requestedVendorId) {
+        const v = await prisma.client.findUnique({ where: { id: String(requestedVendorId) }, select: { id: true } });
+        if (v) resolvedVendorId = v.id;
+      } else if (supplierName && supplierName !== "General Vendor") {
+        const vByName = await prisma.client.findFirst({
+          where: { name: supplierName, type: "VENDOR" },
+          select: { id: true },
+        });
+        if (vByName) resolvedVendorId = vByName.id;
+      }
       const totalAmount = req.body.totalAmount !== undefined
         ? parseFloat(req.body.totalAmount)
         : (items || []).reduce((sum: number, it: any) => sum + (parseFloat(it.quantity) * parseFloat(it.unitPrice)), 0);
@@ -144,6 +179,7 @@ const router = express.Router();
             code,
             projectId: projectId || null,
             requisitionId: requisitionId || null,
+            vendorId: resolvedVendorId,
             supplierName,
             totalAmount: Math.round((totalAmount + Number.EPSILON) * 100) / 100,
             status: "DRAFT"
@@ -182,7 +218,10 @@ const router = express.Router();
 
         return tx.purchaseOrder.findUnique({
           where: { id: created.id },
-          include: { items: true },
+          include: {
+            items: true,
+            vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
+          },
         });
       });
 

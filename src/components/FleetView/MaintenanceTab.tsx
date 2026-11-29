@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import axios from 'axios';
 import {
   Wrench,
   Calendar,
@@ -14,6 +15,7 @@ import {
   TrendingUp,
   BarChart3,
   FileText,
+  Fuel,
 } from 'lucide-react';
 import {
   FleetEquipment,
@@ -24,6 +26,7 @@ import {
   MaintenancePriority,
   MaintenanceStatus,
   FleetAnalyticsResponse,
+  FleetFuelLog,
 } from './types';
 import { FleetAPI, formatFleetSAR, extractApiError } from './api';
 import {
@@ -64,10 +67,23 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');
 
-  const [activeSubView, setActiveSubView] = useState<'WORK_ORDERS' | 'PM_SCHEDULES' | 'ASSET_PNL'>(
+  const [activeSubView, setActiveSubView] = useState<'WORK_ORDERS' | 'PM_SCHEDULES' | 'ASSET_PNL' | 'FUEL_LOGS'>(
     'WORK_ORDERS'
   );
   const [equipmentList, setEquipmentList] = useState<FleetEquipment[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [fuelLogs, setFuelLogs] = useState<FleetFuelLog[]>([]);
+  const [fuelSubmitting, setFuelSubmitting] = useState(false);
+  const [fuelForm, setFuelForm] = useState({
+    equipmentId: '',
+    projectId: '',
+    logDate: new Date().toISOString().split('T')[0],
+    liters: '',
+    unitPrice: '1.15',
+    meterReading: '',
+    operatorName: '',
+    stationRef: '',
+  });
   const [records, setRecords] = useState<FleetMaintenanceRecord[]>([]);
   const [stats, setStats] = useState<MaintenanceStats>({
     activeWorkOrders: 0,
@@ -139,18 +155,23 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
     setLoading(true);
     setPageError(null);
     try {
-      const [eq, recs, st, sch, anal] = await Promise.all([
+      const [eq, recs, st, sch, anal, fls, prjRes] = await Promise.all([
         FleetAPI.getEquipment(),
         FleetAPI.getMaintenanceRecords(),
         FleetAPI.getMaintenanceStats(),
         FleetAPI.getPMSchedules(),
         FleetAPI.getAnalytics().catch(() => null),
+        FleetAPI.getFuelLogs().catch(() => []),
+        axios.get('/api/projects?pageSize=200').catch(() => ({ data: [] })),
       ]);
       setEquipmentList(eq);
       setRecords(recs);
       setStats(st);
       setSchedules(sch);
       if (anal) setAnalytics(anal);
+      setFuelLogs(Array.isArray(fls) ? fls : []);
+      const rawP = prjRes.data;
+      setProjects(Array.isArray(rawP) ? rawP : rawP?.items || []);
     } catch (err) {
       setPageError(extractApiError(err, 'Failed to load workshop maintenance & analytics data.'));
     } finally {
@@ -390,6 +411,11 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
               id: 'ASSET_PNL' as const,
               label: 'Asset P&L & Utilization',
               icon: BarChart3,
+            },
+            {
+              id: 'FUEL_LOGS' as const,
+              label: `Fuel & Efficiency (${fuelLogs.length})`,
+              icon: Fuel,
             },
           ].map((sub) => {
             const Icon = sub.icon;
@@ -821,6 +847,201 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                         </tr>
                       );
                     })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW 4: FUEL & EFFICIENCY LOGS (AUTO-POSTS PROJECT COST) */}
+      {activeSubView === 'FUEL_LOGS' && (
+        <div className="space-y-5">
+          {canCreate && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPageError(null);
+                setFuelSubmitting(true);
+                try {
+                  await FleetAPI.createFuelLog({
+                    equipmentId: fuelForm.equipmentId,
+                    projectId: fuelForm.projectId || null,
+                    logDate: fuelForm.logDate,
+                    liters: Number(fuelForm.liters),
+                    unitPrice: isRateMasked ? 0 : Number(fuelForm.unitPrice || 0),
+                    meterReading: fuelForm.meterReading ? Number(fuelForm.meterReading) : null,
+                    operatorName: fuelForm.operatorName || undefined,
+                    stationRef: fuelForm.stationRef || undefined,
+                  });
+                  setFuelForm((prev) => ({
+                    ...prev,
+                    liters: '',
+                    meterReading: '',
+                    operatorName: '',
+                    stationRef: '',
+                  }));
+                  await loadData();
+                } catch (err) {
+                  setPageError(extractApiError(err, 'Failed to record fuel refill.'));
+                } finally {
+                  setFuelSubmitting(false);
+                }
+              }}
+              className="bg-white rounded-2xl border border-brand-border p-5 shadow-2xs space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-brand-purple flex items-center gap-1.5">
+                  <Fuel size={15} /> Log Diesel / Petrol Refill (Auto-Updates Meter Hours &amp; ProjectCost)
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                <select
+                  required
+                  value={fuelForm.equipmentId}
+                  onChange={(e) => setFuelForm({ ...fuelForm, equipmentId: e.target.value })}
+                  className="px-3 py-2 border border-brand-border rounded-xl bg-slate-50 font-semibold"
+                >
+                  <option value="">Select Equipment *</option>
+                  {equipmentList.map((eq) => (
+                    <option key={eq.id} value={eq.id}>
+                      {eq.code} — {eq.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={fuelForm.projectId}
+                  onChange={(e) => setFuelForm({ ...fuelForm, projectId: e.target.value })}
+                  className="px-3 py-2 border border-brand-border rounded-xl bg-slate-50"
+                >
+                  <option value="">Overhead / No Project Charge</option>
+                  {projects.map((p: any) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} — {p.title || p.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  required
+                  min="0.1"
+                  step="any"
+                  placeholder="Liters Dispensed *"
+                  value={fuelForm.liters}
+                  onChange={(e) => setFuelForm({ ...fuelForm, liters: e.target.value })}
+                  className="px-3 py-2 border border-brand-border rounded-xl font-mono"
+                />
+                {!isRateMasked && (
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="SAR / Liter (e.g. 1.15)"
+                    value={fuelForm.unitPrice}
+                    onChange={(e) => setFuelForm({ ...fuelForm, unitPrice: e.target.value })}
+                    className="px-3 py-2 border border-brand-border rounded-xl font-mono"
+                  />
+                )}
+                <input
+                  type="date"
+                  value={fuelForm.logDate}
+                  onChange={(e) => setFuelForm({ ...fuelForm, logDate: e.target.value })}
+                  className="px-3 py-2 border border-brand-border rounded-xl font-mono"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="Meter Reading (hrs/km)"
+                  value={fuelForm.meterReading}
+                  onChange={(e) => setFuelForm({ ...fuelForm, meterReading: e.target.value })}
+                  className="px-3 py-2 border border-brand-border rounded-xl font-mono"
+                />
+                <input
+                  type="text"
+                  placeholder="Station / Card Ref (SASCO / Aldrees)"
+                  value={fuelForm.stationRef}
+                  onChange={(e) => setFuelForm({ ...fuelForm, stationRef: e.target.value })}
+                  className="px-3 py-2 border border-brand-border rounded-xl"
+                />
+                <ActionButton type="submit" variant="primary" disabled={fuelSubmitting} icon={Plus}>
+                  {fuelSubmitting ? 'Logging...' : 'Record Fuel Log'}
+                </ActionButton>
+              </div>
+            </form>
+          )}
+
+          <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                  <tr>
+                    <th className="p-3.5">Log Code &amp; Date</th>
+                    <th className="p-3.5">Equipment</th>
+                    <th className="p-3.5">Project Cost Center</th>
+                    <th className="p-3.5 text-right">Liters</th>
+                    <th className="p-3.5 text-right">Meter</th>
+                    <th className="p-3.5 text-right">Total Cost</th>
+                    {canEdit && <th className="p-3.5 text-right">Action</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {fuelLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={canEdit ? 7 : 6} className="p-8 text-center text-slate-400">
+                        No fuel logs recorded yet. Log refills above to track asset fuel spend &amp; ProjectCost allocation.
+                      </td>
+                    </tr>
+                  ) : (
+                    fuelLogs.map((fl) => (
+                      <tr key={fl.id} className="hover:bg-slate-50/70">
+                        <td className="p-3.5">
+                          <div className="font-mono font-bold text-brand-purple">{fl.code}</div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {fl.logDate ? new Date(fl.logDate).toISOString().split('T')[0] : ''}
+                          </div>
+                        </td>
+                        <td className="p-3.5">
+                          <div className="font-bold text-slate-900">{fl.equipment?.name || 'Asset'}</div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            {fl.equipment?.code}{fl.equipment?.plateNumber ? ` • ${fl.equipment.plateNumber}` : ''}
+                          </div>
+                        </td>
+                        <td className="p-3.5 text-slate-700">
+                          {fl.project ? `${fl.project.code} — ${fl.project.title}` : <span className="text-slate-400 italic">General Overhead</span>}
+                        </td>
+                        <td className="p-3.5 text-right font-mono font-bold text-slate-900">
+                          {Number(fl.liters).toLocaleString()} L
+                        </td>
+                        <td className="p-3.5 text-right font-mono text-slate-600">
+                          {fl.meterReading ? `${Number(fl.meterReading).toLocaleString()} h` : '—'}
+                        </td>
+                        <td className="p-3.5 text-right font-mono font-bold text-amber-700">
+                          {formatFleetSAR(fl.totalCost, isRateMasked, 2)}
+                        </td>
+                        {canEdit && (
+                          <td className="p-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!window.confirm(`Delete fuel log ${fl.code}?`)) return;
+                                try {
+                                  await FleetAPI.deleteFuelLog(fl.id);
+                                  await loadData();
+                                } catch (err) {
+                                  setPageError(extractApiError(err, 'Failed to delete fuel log.'));
+                                }
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Delete Fuel Log"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>

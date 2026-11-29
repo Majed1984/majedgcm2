@@ -1285,9 +1285,18 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                               {payingBillId === bill.id ? "Settling..." : "Pay Bill"}
                             </button>
                           ) : bill.status === "PAID" ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                              <CheckCircle2 size={13} /> Paid
-                            </span>
+                            <div className="text-right">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                                <CheckCircle2 size={13} /> Paid
+                              </span>
+                              {(bill.bankAccount?.bankName || bill.paidAt) && (
+                                <div className="text-[10px] text-slate-500 font-mono">
+                                  {bill.bankAccount?.bankName ? `${bill.bankAccount.bankName}` : ""}
+                                  {bill.bankAccount?.bankName && bill.paidAt ? " • " : ""}
+                                  {bill.paidAt ? formatSafe(bill.paidAt, "yyyy-MM-dd") : ""}
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-[11px] text-slate-400 font-semibold">Pending Approval</span>
                           )}

@@ -411,13 +411,14 @@ export default function ProcurementModule() {
                   <th className="p-3.5">Category</th>
                   <th className="p-3.5">VAT / CR</th>
                   <th className="p-3.5">Contact</th>
+                  <th className="p-3.5 text-right">PO Activity</th>
                   <th className="p-3.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {suppliers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-slate-400">
+                    <td colSpan={7} className="p-8 text-center text-slate-400">
                       No vendors registered yet. Click &ldquo;+ Register Vendor&rdquo; to add an approved supplier.
                     </td>
                   </tr>
@@ -431,6 +432,14 @@ export default function ProcurementModule() {
                       <td className="p-3.5 text-slate-600">
                         <div>{s.contactPerson || "—"}</div>
                         <div className="text-[10px] text-slate-400">{s.email || s.phone || ""}</div>
+                      </td>
+                      <td className="p-3.5 text-right font-mono">
+                        <div className="font-bold text-slate-900">{s.poCount ?? 0} POs</div>
+                        <div className="text-[10px] text-slate-500">
+                          {isCostMasked || s.totalCommitted === "Restricted"
+                            ? "SAR [RESTRICTED]"
+                            : `SAR ${Number(s.totalCommitted || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        </div>
                       </td>
                       <td className="p-3.5">
                         <StatusBadge status={s.status || "ACTIVE"} variant={s.status === "ACTIVE" ? "success" : "neutral"} />
@@ -772,6 +781,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
     setSubmitting(true);
     try {
       await axios.post("/api/procurement/pos", {
+        vendorId: supplierId || undefined,
         supplierId: supplierId || undefined,
         supplierName: supplier.trim(),
         supplier: supplier.trim(),

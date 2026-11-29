@@ -304,6 +304,7 @@ apiRouter.get("/procurement/vendor-bills", async (req, res) => {
     const bills = await prisma.vendorBill.findMany({
       include: {
         billItems: true,
+        bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } },
         po: {
           include: {
             items: true,
@@ -412,10 +413,12 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
         data: { balance: { decrement: amount } },
       });
 
-      // Wave C3: Optional Treasury BankAccount balance sync on AP payment
+      // Wave C3/C5: Optional Treasury BankAccount balance sync & structural FK persistence on AP payment
+      let resolvedBankId: string | null = null;
       if (req.body?.bankAccountId) {
         const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
         if (bank) {
+          resolvedBankId = bank.id;
           await tx.bankAccount.update({
             where: { id: bank.id },
             data: { currentBalance: { decrement: amount } },
@@ -425,7 +428,14 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
 
       const updatedBill = await tx.vendorBill.update({
         where: { id: bill.id },
-        data: { status: "PAID" },
+        data: {
+          status: "PAID",
+          bankAccountId: resolvedBankId,
+          paidAt: paymentDate,
+        },
+        include: {
+          bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } },
+        },
       });
 
       await logAudit(

@@ -77,8 +77,15 @@ export function normalizeEquipmentCategory(rawType: string | null | undefined): 
 }
 
 async function generateUniqueFleetCode(
-  prefix: "EQ" | "MWO" | "EQA" | "EQU" | "PC" | "IRR",
-  model: "equipment" | "equipmentMaintenance" | "equipmentAssignment" | "equipmentUsage" | "projectCost" | "invoiceReadyRecord"
+  prefix: "EQ" | "MWO" | "EQA" | "EQU" | "PC" | "IRR" | "FLG",
+  model:
+    | "equipment"
+    | "equipmentMaintenance"
+    | "equipmentAssignment"
+    | "equipmentUsage"
+    | "projectCost"
+    | "invoiceReadyRecord"
+    | "equipmentFuelLog"
 ): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidate = await generateCode(prefix, "fleet");
@@ -272,6 +279,83 @@ router.get("/dashboard/action-items", async (req, res) => {
   }
 });
 
+function parseOptionalComplianceDate(val: unknown): Date | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null || val === "") return null;
+  const d = new Date(String(val));
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d;
+}
+
+function buildFleetComplianceAlerts(equipmentList: any[], now: Date) {
+  const docDefs: Array<{ field: string; label: string }> = [
+    { field: "istimaraExpiry", label: "Istimara (Vehicle Registration)" },
+    { field: "fahasExpiry", label: "Fahas (MVPI Inspection)" },
+    { field: "tuvCertExpiry", label: "TUV / Aramco Lifting Cert" },
+    { field: "insuranceExpiry", label: "Fleet Insurance Policy" },
+  ];
+  const alerts: Array<{
+    equipmentId: string;
+    equipmentCode: string;
+    equipmentName: string;
+    plateNumber: string | null;
+    docType: string;
+    docLabel: string;
+    expiryDate: string;
+    daysRemaining: number;
+    severity: "EXPIRED" | "EXPIRING_SOON" | "VALID";
+  }> = [];
+
+  let expiredCount = 0;
+  let expiringSoonCount = 0;
+  const assetsWithAlert = new Set<string>();
+
+  for (const eq of equipmentList) {
+    if (eq.status === "OUT_OF_SERVICE") continue;
+    for (const def of docDefs) {
+      const raw = eq[def.field];
+      if (!raw) continue;
+      const exp = new Date(raw);
+      if (Number.isNaN(exp.getTime())) continue;
+      const daysRemaining = Math.ceil((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+      let severity: "EXPIRED" | "EXPIRING_SOON" | "VALID" = "VALID";
+      if (daysRemaining < 0) {
+        severity = "EXPIRED";
+        expiredCount += 1;
+        assetsWithAlert.add(eq.id);
+      } else if (daysRemaining <= 30) {
+        severity = "EXPIRING_SOON";
+        expiringSoonCount += 1;
+        assetsWithAlert.add(eq.id);
+      }
+      if (severity !== "VALID") {
+        alerts.push({
+          equipmentId: eq.id,
+          equipmentCode: eq.code,
+          equipmentName: eq.name,
+          plateNumber: eq.plateNumber || null,
+          docType: def.field,
+          docLabel: def.label,
+          expiryDate: exp.toISOString().split("T")[0],
+          daysRemaining,
+          severity,
+        });
+      }
+    }
+  }
+
+  alerts.sort((a, b) => a.daysRemaining - b.daysRemaining);
+  return {
+    summary: {
+      expiredCount,
+      expiringSoonCount,
+      assetsWithAlerts: assetsWithAlert.size,
+      totalActiveAssets: equipmentList.filter((e) => e.status !== "OUT_OF_SERVICE").length,
+    },
+    alerts,
+  };
+}
+
 // ==========================================
 // 2. LIVE ASSET P&L & UTILIZATION ANALYTICS
 // ==========================================
@@ -286,14 +370,17 @@ router.get("/analytics", async (req, res) => {
     const maskFleet = shouldMask(role, "fleet_rates");
     const now = new Date();
 
-    const [equipmentList, assignments, usages, maintenances] = await Promise.all([
+    const [equipmentList, assignments, usages, maintenances, fuelLogs] = await Promise.all([
       prisma.equipment.findMany({ orderBy: { name: "asc" } }),
       prisma.equipmentAssignment.findMany({
         include: { project: true, client: true },
       }),
       prisma.equipmentUsage.findMany(),
       prisma.equipmentMaintenance.findMany(),
+      prisma.equipmentFuelLog.findMany(),
     ]);
+
+    const compliance = buildFleetComplianceAlerts(equipmentList, now);
 
     const categoryMap = new Map<
       string,
@@ -313,6 +400,8 @@ router.get("/analytics", async (req, res) => {
     let totalLoggedHours = 0;
     let totalRevenueEarned = 0;
     let totalMaintenanceSpend = 0;
+    let totalFuelSpend = 0;
+    let totalFuelLiters = 0;
     let availableCount = 0;
     let assignedCount = 0;
     let maintenanceCount = 0;
@@ -386,6 +475,10 @@ router.get("/analytics", async (req, res) => {
         }, 0)
       );
 
+      const eqFuel = fuelLogs.filter((f) => f.equipmentId === eq.id);
+      const fuelSpend = roundHalala(eqFuel.reduce((sum, f) => sum + (Number(f.totalCost) || 0), 0));
+      const fuelLiters = roundHalala(eqFuel.reduce((sum, f) => sum + (Number(f.liters) || 0), 0));
+
       const openWorkOrders = eqMaint.filter((m) =>
         ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"].includes(m.status)
       ).length;
@@ -398,10 +491,11 @@ router.get("/analytics", async (req, res) => {
           ? 0
           : Math.max(hoursUtil, Math.min(100, daysUtil), eq.status === "ASSIGNED" ? 75 : 0);
 
-      const netContribution = roundHalala(usageRevenue - maintenanceSpend);
+      const totalOpCost = roundHalala(maintenanceSpend + fuelSpend);
+      const netContribution = roundHalala(usageRevenue - totalOpCost);
       const roiPct =
-        maintenanceSpend > 0
-          ? Math.round((netContribution / maintenanceSpend) * 100)
+        totalOpCost > 0
+          ? Math.round((netContribution / totalOpCost) * 100)
           : usageRevenue > 0
             ? 100
             : 0;
@@ -409,6 +503,8 @@ router.get("/analytics", async (req, res) => {
       totalLoggedHours = roundHalala(totalLoggedHours + loggedHours);
       totalRevenueEarned = roundHalala(totalRevenueEarned + usageRevenue);
       totalMaintenanceSpend = roundHalala(totalMaintenanceSpend + maintenanceSpend);
+      totalFuelSpend = roundHalala(totalFuelSpend + fuelSpend);
+      totalFuelLiters = roundHalala(totalFuelLiters + fuelLiters);
       cat.revenueEarned = roundHalala(cat.revenueEarned + usageRevenue);
       cat.maintenanceSpend = roundHalala(cat.maintenanceSpend + maintenanceSpend);
       cat.loggedHours = roundHalala(cat.loggedHours + loggedHours);
@@ -420,12 +516,17 @@ router.get("/analytics", async (req, res) => {
         type: eq.type,
         category,
         status: eq.status,
+        plateNumber: eq.plateNumber || null,
+        ownershipType: eq.ownershipType || "OWNED",
+        meterHours: eq.meterHours || 0,
         dailyRate: maskFleet ? "Restricted" : eq.dailyRate,
         loggedHours,
         activeDays,
         utilizationPct,
         revenueEarned: maskFleet ? "Restricted" : usageRevenue,
         maintenanceSpend: maskFleet ? "Restricted" : maintenanceSpend,
+        fuelSpend: maskFleet ? "Restricted" : fuelSpend,
+        fuelLiters,
         netContribution: maskFleet ? "Restricted" : netContribution,
         roiPct: maskFleet ? null : roiPct,
         openWorkOrders,
@@ -449,10 +550,11 @@ router.get("/analytics", async (req, res) => {
     const operableAssets = Math.max(1, totalAssets - outOfServiceCount);
     const utilizationRatePct =
       totalAssets > 0 ? Math.round((assignedCount / operableAssets) * 100) : 0;
-    const netFleetContribution = roundHalala(totalRevenueEarned - totalMaintenanceSpend);
+    const totalFleetOpCost = roundHalala(totalMaintenanceSpend + totalFuelSpend);
+    const netFleetContribution = roundHalala(totalRevenueEarned - totalFleetOpCost);
     const fleetRoiPct =
-      totalMaintenanceSpend > 0
-        ? Math.round((netFleetContribution / totalMaintenanceSpend) * 100)
+      totalFleetOpCost > 0
+        ? Math.round((netFleetContribution / totalFleetOpCost) * 100)
         : totalRevenueEarned > 0
           ? 100
           : 0;
@@ -481,9 +583,13 @@ router.get("/analytics", async (req, res) => {
         totalLoggedHours,
         totalRevenueEarned: maskFleet ? "Restricted" : totalRevenueEarned,
         totalMaintenanceSpend: maskFleet ? "Restricted" : totalMaintenanceSpend,
+        totalFuelSpend: maskFleet ? "Restricted" : totalFuelSpend,
+        totalFuelLiters,
         netFleetContribution: maskFleet ? "Restricted" : netFleetContribution,
         fleetRoiPct: maskFleet ? null : fleetRoiPct,
+        complianceAlertsCount: compliance.summary.expiredCount + compliance.summary.expiringSoonCount,
       },
+      complianceSummary: compliance.summary,
       categoryBreakdown,
       assetProfitability,
     });
@@ -492,6 +598,197 @@ router.get("/analytics", async (req, res) => {
       console.error(e);
     }
     res.status(500).json({ error: "Failed to compute fleet analytics" });
+  }
+});
+
+// ==========================================
+// 2B. KSA FLEET COMPLIANCE ALERTS (Istimara / Fahas / TUV / Insurance)
+// ==========================================
+
+router.get("/compliance", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view fleet compliance." });
+  }
+  try {
+    const equipmentList = await prisma.equipment.findMany({ orderBy: { code: "asc" } });
+    res.json(buildFleetComplianceAlerts(equipmentList, new Date()));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to compute fleet KSA compliance alerts", details: e.message });
+  }
+});
+
+// ==========================================
+// 2C. FLEET FUEL LOGS & EFFICIENCY TRACKING (Auto-Posts ProjectCost)
+// ==========================================
+
+router.get("/fuel-logs", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view fleet fuel logs." });
+  }
+  try {
+    const maskFleet = shouldMask(role, "fleet_rates");
+    const where: any = {};
+    if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
+    if (req.query.projectId) where.projectId = String(req.query.projectId);
+
+    const logs = await prisma.equipmentFuelLog.findMany({
+      where,
+      include: {
+        equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
+        project: { select: { id: true, code: true, title: true } },
+      },
+      orderBy: { logDate: "desc" },
+    });
+
+    const sanitized = logs.map((l) => ({
+      ...l,
+      unitPrice: maskFleet ? "Restricted" : l.unitPrice,
+      totalCost: maskFleet ? "Restricted" : l.totalCost,
+    }));
+    res.json(sanitized);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load fleet fuel logs", details: e.message });
+  }
+});
+
+router.post("/fuel-logs", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "create") && !hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot log fleet fuel consumption." });
+  }
+  try {
+    const { equipmentId, projectId, logDate, liters, unitPrice, meterReading, operatorName, stationRef, notes } = req.body;
+    const parsedLiters = parseFloat(liters);
+    const parsedPrice = unitPrice !== undefined && unitPrice !== "" ? parseFloat(unitPrice) : 0;
+
+    if (!equipmentId || Number.isNaN(parsedLiters) || parsedLiters <= 0) {
+      return res.status(400).json({ error: "equipmentId and positive liters are required." });
+    }
+    if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      return res.status(400).json({ error: "unitPrice must be a non-negative number." });
+    }
+
+    const eq = await prisma.equipment.findUnique({ where: { id: String(equipmentId) } });
+    if (!eq) return res.status(404).json({ error: "Equipment asset not found." });
+
+    let resolvedProjectId: string | null = null;
+    if (projectId) {
+      const prj = await prisma.project.findUnique({ where: { id: String(projectId) }, select: { id: true } });
+      if (!prj) return res.status(404).json({ error: "Linked project not found." });
+      resolvedProjectId = prj.id;
+    }
+
+    const isMasked = shouldMask(role, "fleet_rates");
+    const effectivePrice = isMasked ? 0 : roundHalala(parsedPrice);
+    const totalCost = roundHalala(parsedLiters * effectivePrice);
+    const parsedMeter = meterReading !== undefined && meterReading !== "" && meterReading !== null ? parseFloat(meterReading) : null;
+    const dateVal = logDate ? new Date(logDate) : new Date();
+    if (Number.isNaN(dateVal.getTime())) {
+      return res.status(400).json({ error: "Invalid logDate provided." });
+    }
+
+    const code = await generateUniqueFleetCode("FLG", "equipmentFuelLog");
+
+    const created = await prisma.$transaction(async (tx) => {
+      const fuelLog = await tx.equipmentFuelLog.create({
+        data: {
+          code,
+          equipmentId: eq.id,
+          projectId: resolvedProjectId,
+          logDate: dateVal,
+          liters: roundHalala(parsedLiters),
+          unitPrice: effectivePrice,
+          totalCost,
+          meterReading: parsedMeter !== null && !Number.isNaN(parsedMeter) ? roundHalala(parsedMeter) : null,
+          operatorName: operatorName ? String(operatorName).trim() : null,
+          stationRef: stationRef ? String(stationRef).trim() : null,
+          notes: notes ? String(notes).trim() : null,
+        },
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
+          project: { select: { id: true, code: true, title: true } },
+        },
+      });
+
+      // Advance Equipment.meterHours if meterReading is higher than current meterHours
+      if (parsedMeter !== null && !Number.isNaN(parsedMeter) && parsedMeter > Number(eq.meterHours || 0)) {
+        await tx.equipment.update({
+          where: { id: eq.id },
+          data: { meterHours: roundHalala(parsedMeter) },
+        });
+      }
+
+      // Idempotently post fuel spend into ProjectCost when linked to a project
+      if (resolvedProjectId && totalCost > 0) {
+        const sourceKey = `FLEET-FUEL-${fuelLog.id}`;
+        const existingCost = await tx.projectCost.findFirst({ where: { sourceKey } });
+        if (!existingCost) {
+          const pcCode = await generateCode("PC", "projects", undefined, tx);
+          await tx.projectCost.create({
+            data: {
+              code: pcCode,
+              projectId: resolvedProjectId,
+              category: "Fuel",
+              description: `Fleet Fuel Refill ${fuelLog.code} — ${eq.code} ${eq.name} (${fuelLog.liters} L)`,
+              quantity: fuelLog.liters,
+              unit: "L",
+              unitCost: effectivePrice,
+              estimatedCost: totalCost,
+              actualCost: totalCost,
+              supplier: fuelLog.stationRef || "Fleet Fuel Station",
+              reference: fuelLog.code,
+              sourceModule: "FLEET",
+              sourceKey,
+              notes: fuelLog.notes || null,
+            },
+          });
+        }
+      }
+
+      await logAudit(
+        "CREATE",
+        "EquipmentFuelLog",
+        fuelLog.id,
+        `Logged ${fuelLog.liters}L fuel (${fuelLog.code}) for ${eq.code} ${eq.name} (SAR ${totalCost.toFixed(2)})`,
+        user || role,
+        tx
+      );
+
+      return fuelLog;
+    });
+
+    res.status(201).json({
+      ...created,
+      unitPrice: isMasked ? "Restricted" : created.unitPrice,
+      totalCost: isMasked ? "Restricted" : created.totalCost,
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to log fleet fuel consumption", details: e.message });
+  }
+});
+
+router.delete("/fuel-logs/:id", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot delete fleet fuel logs." });
+  }
+  try {
+    const existing = await prisma.equipmentFuelLog.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: "Fuel log not found." });
+
+    await prisma.$transaction([
+      prisma.projectCost.deleteMany({ where: { sourceKey: `FLEET-FUEL-${existing.id}` } }),
+      prisma.equipmentFuelLog.delete({ where: { id: existing.id } }),
+    ]);
+
+    await logAudit("DELETE", "EquipmentFuelLog", existing.id, `Deleted fleet fuel log ${existing.code}`, user || role);
+    res.json({ message: "Fuel log deleted successfully" });
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to delete fuel log", details: e.message });
   }
 });
 
@@ -538,6 +835,13 @@ router.post("/", async (req, res) => {
       code = await generateUniqueFleetCode("EQ", "equipment");
     }
 
+    const rawOwnership = req.body.ownershipType ? String(req.body.ownershipType).trim().toUpperCase() : "OWNED";
+    const ownershipType = ["OWNED", "RENTED_IN"].includes(rawOwnership) ? rawOwnership : "OWNED";
+    const parsedMeterHours =
+      req.body.meterHours !== undefined && req.body.meterHours !== "" && req.body.meterHours !== null
+        ? parseFloat(req.body.meterHours)
+        : 0;
+
     const eq = await prisma.equipment.create({
       data: {
         code,
@@ -545,6 +849,14 @@ router.post("/", async (req, res) => {
         type,
         dailyRate: roundHalala(parsedRate),
         status: normalizedStatus,
+        plateNumber: req.body.plateNumber ? String(req.body.plateNumber).trim() : null,
+        chassisVin: req.body.chassisVin ? String(req.body.chassisVin).trim() : null,
+        ownershipType,
+        meterHours: !Number.isNaN(parsedMeterHours) && parsedMeterHours >= 0 ? roundHalala(parsedMeterHours) : 0,
+        istimaraExpiry: parseOptionalComplianceDate(req.body.istimaraExpiry) ?? null,
+        fahasExpiry: parseOptionalComplianceDate(req.body.fahasExpiry) ?? null,
+        tuvCertExpiry: parseOptionalComplianceDate(req.body.tuvCertExpiry) ?? null,
+        insuranceExpiry: parseOptionalComplianceDate(req.body.insuranceExpiry) ?? null,
       },
     });
 
@@ -1999,6 +2311,28 @@ router.put("/:id", async (req, res) => {
       }
       data.status = normalizedStatus;
     }
+    if (req.body.plateNumber !== undefined) {
+      data.plateNumber = req.body.plateNumber ? String(req.body.plateNumber).trim() : null;
+    }
+    if (req.body.chassisVin !== undefined) {
+      data.chassisVin = req.body.chassisVin ? String(req.body.chassisVin).trim() : null;
+    }
+    if (req.body.ownershipType !== undefined) {
+      const own = String(req.body.ownershipType).trim().toUpperCase();
+      if (["OWNED", "RENTED_IN"].includes(own)) data.ownershipType = own;
+    }
+    if (req.body.meterHours !== undefined && req.body.meterHours !== "") {
+      const mh = parseFloat(req.body.meterHours);
+      if (!Number.isNaN(mh) && mh >= 0) data.meterHours = roundHalala(mh);
+    }
+    const istExp = parseOptionalComplianceDate(req.body.istimaraExpiry);
+    if (istExp !== undefined) data.istimaraExpiry = istExp;
+    const fahExp = parseOptionalComplianceDate(req.body.fahasExpiry);
+    if (fahExp !== undefined) data.fahasExpiry = fahExp;
+    const tuvExp = parseOptionalComplianceDate(req.body.tuvCertExpiry);
+    if (tuvExp !== undefined) data.tuvCertExpiry = tuvExp;
+    const insExp = parseOptionalComplianceDate(req.body.insuranceExpiry);
+    if (insExp !== undefined) data.insuranceExpiry = insExp;
 
     const updated = await prisma.equipment.update({
       where: { id: existing.id },

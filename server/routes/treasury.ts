@@ -100,7 +100,10 @@ router.get("/banks", async (req, res) => {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
     const banks = await prisma.bankAccount.findMany({
-      include: { glAccount: { select: { id: true, code: true, name: true, balance: true } } },
+      include: {
+        glAccount: { select: { id: true, code: true, name: true, balance: true } },
+        _count: { select: { payments: true, vendorBills: true, pdcs: true, reconciliations: true } },
+      },
       orderBy: { createdAt: "asc" },
     });
     res.json(maskEntity(banks, role));

@@ -672,7 +672,14 @@ router.get("/invoices", async (req, res) => {
     }
 
     const items = await prisma.financeInvoice.findMany({
-      include: { client: true, request: true, payments: true, lines: { orderBy: { lineNumber: "asc" } } },
+      include: {
+        client: true,
+        request: true,
+        payments: {
+          include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
+        },
+        lines: { orderBy: { lineNumber: "asc" } },
+      },
       orderBy: { createdAt: "desc" },
     });
     res.json(maskEntity(items, role));
@@ -1992,12 +1999,26 @@ router.post("/invoices/:id/payments", async (req, res) => {
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `PAYM-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
+      let resolvedBankId: string | null = null;
+      if (req.body?.bankAccountId) {
+        const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
+        if (bank) {
+          resolvedBankId = bank.id;
+        }
+      }
+
       const payment = await tx.payment.create({
         data: {
           code,
           invoiceId: inv.id,
+          bankAccountId: resolvedBankId,
           amount: paymentAmount,
+          paymentMethod: req.body?.paymentMethod ? String(req.body.paymentMethod).trim() : null,
+          reference: req.body?.reference ? String(req.body.reference).trim() : null,
           paymentDate,
+        },
+        include: {
+          bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } },
         },
       });
 
@@ -2052,15 +2073,12 @@ router.post("/invoices/:id/payments", async (req, res) => {
         data: { balance: { decrement: paymentAmount } },
       });
 
-      // Wave C3: Optional Treasury BankAccount balance sync on AR receipt
-      if (req.body?.bankAccountId) {
-        const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
-        if (bank) {
-          await tx.bankAccount.update({
-            where: { id: bank.id },
-            data: { currentBalance: { increment: paymentAmount } },
-          });
-        }
+      // Wave C3/C5: Treasury BankAccount balance sync on AR receipt (linked via Payment.bankAccountId FK)
+      if (resolvedBankId) {
+        await tx.bankAccount.update({
+          where: { id: resolvedBankId },
+          data: { currentBalance: { increment: paymentAmount } },
+        });
       }
 
       await logAudit(

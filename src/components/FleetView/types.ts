@@ -13,6 +13,53 @@ export interface FleetEquipment {
   status: FleetEquipmentStatus;
   dailyCostRate: NumericOrMasked;
   dailyRentalRate: NumericOrMasked;
+  plateNumber?: string | null;
+  chassisVin?: string | null;
+  ownershipType?: 'OWNED' | 'RENTED_IN';
+  meterHours?: number;
+  istimaraExpiry?: string | null;
+  fahasExpiry?: string | null;
+  tuvCertExpiry?: string | null;
+  insuranceExpiry?: string | null;
+}
+
+export interface FleetComplianceAlert {
+  equipmentId: string;
+  equipmentCode: string;
+  equipmentName: string;
+  plateNumber?: string | null;
+  docType: string;
+  docLabel: string;
+  expiryDate: string;
+  daysRemaining: number;
+  severity: 'EXPIRED' | 'EXPIRING_SOON' | 'VALID';
+}
+
+export interface FleetComplianceResponse {
+  summary: {
+    expiredCount: number;
+    expiringSoonCount: number;
+    assetsWithAlerts: number;
+    totalActiveAssets: number;
+  };
+  alerts: FleetComplianceAlert[];
+}
+
+export interface FleetFuelLog {
+  id: string;
+  code: string;
+  equipmentId: string;
+  projectId?: string | null;
+  logDate: string;
+  liters: number;
+  unitPrice: NumericOrMasked;
+  totalCost: NumericOrMasked;
+  meterReading?: number | null;
+  operatorName?: string | null;
+  stationRef?: string | null;
+  notes?: string | null;
+  equipment?: { id: string; code: string; name: string; type: string; plateNumber?: string | null; meterHours?: number };
+  project?: { id: string; code: string; title: string } | null;
 }
 
 export interface FleetAssignment {

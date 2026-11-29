@@ -86,12 +86,28 @@ export default function EquipmentTab({
     category: string;
     status: FleetEquipmentStatus;
     dailyRentalRate: string;
+    plateNumber: string;
+    chassisVin: string;
+    ownershipType: 'OWNED' | 'RENTED_IN';
+    meterHours: string;
+    istimaraExpiry: string;
+    fahasExpiry: string;
+    tuvCertExpiry: string;
+    insuranceExpiry: string;
   }>({
     name: '',
     code: '',
     category: 'Mobile Crane',
     status: 'Available',
     dailyRentalRate: '',
+    plateNumber: '',
+    chassisVin: '',
+    ownershipType: 'OWNED',
+    meterHours: '0',
+    istimaraExpiry: '',
+    fahasExpiry: '',
+    tuvCertExpiry: '',
+    insuranceExpiry: '',
   });
 
   // Edit Modal
@@ -102,6 +118,14 @@ export default function EquipmentTab({
     category: string;
     status: FleetEquipmentStatus;
     dailyRentalRate: string;
+    plateNumber: string;
+    chassisVin: string;
+    ownershipType: 'OWNED' | 'RENTED_IN';
+    meterHours: string;
+    istimaraExpiry: string;
+    fahasExpiry: string;
+    tuvCertExpiry: string;
+    insuranceExpiry: string;
   } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -156,6 +180,14 @@ export default function EquipmentTab({
         status: newEquipment.status,
         dailyCostRate: rateVal,
         dailyRentalRate: rateVal,
+        plateNumber: newEquipment.plateNumber.trim() || null,
+        chassisVin: newEquipment.chassisVin.trim() || null,
+        ownershipType: newEquipment.ownershipType,
+        meterHours: Number(newEquipment.meterHours) || 0,
+        istimaraExpiry: newEquipment.istimaraExpiry || null,
+        fahasExpiry: newEquipment.fahasExpiry || null,
+        tuvCertExpiry: newEquipment.tuvCertExpiry || null,
+        insuranceExpiry: newEquipment.insuranceExpiry || null,
       };
       await FleetAPI.addEquipment(item);
       await loadData();
@@ -166,6 +198,14 @@ export default function EquipmentTab({
         category: 'Mobile Crane',
         status: 'Available',
         dailyRentalRate: '',
+        plateNumber: '',
+        chassisVin: '',
+        ownershipType: 'OWNED',
+        meterHours: '0',
+        istimaraExpiry: '',
+        fahasExpiry: '',
+        tuvCertExpiry: '',
+        insuranceExpiry: '',
       });
     } catch (err) {
       setFormError(extractApiError(err, 'Failed to register equipment asset.'));
@@ -184,6 +224,14 @@ export default function EquipmentTab({
       status: eq.status,
       dailyRentalRate:
         eq.dailyRentalRate === 'Restricted' || isRateMasked ? '' : String(eq.dailyRentalRate ?? 0),
+      plateNumber: eq.plateNumber || '',
+      chassisVin: eq.chassisVin || '',
+      ownershipType: eq.ownershipType === 'RENTED_IN' ? 'RENTED_IN' : 'OWNED',
+      meterHours: String(eq.meterHours ?? 0),
+      istimaraExpiry: eq.istimaraExpiry || '',
+      fahasExpiry: eq.fahasExpiry || '',
+      tuvCertExpiry: eq.tuvCertExpiry || '',
+      insuranceExpiry: eq.insuranceExpiry || '',
     });
   };
 
@@ -204,6 +252,14 @@ export default function EquipmentTab({
         name: editingEquipment.name.trim(),
         category: editingEquipment.category.trim(),
         status: editingEquipment.status,
+        plateNumber: editingEquipment.plateNumber.trim() || null,
+        chassisVin: editingEquipment.chassisVin.trim() || null,
+        ownershipType: editingEquipment.ownershipType,
+        meterHours: Number(editingEquipment.meterHours) || 0,
+        istimaraExpiry: editingEquipment.istimaraExpiry || null,
+        fahasExpiry: editingEquipment.fahasExpiry || null,
+        tuvCertExpiry: editingEquipment.tuvCertExpiry || null,
+        insuranceExpiry: editingEquipment.insuranceExpiry || null,
       };
       if (!isRateMasked && editingEquipment.dailyRentalRate !== '') {
         const rate = Number(editingEquipment.dailyRentalRate);
@@ -405,7 +461,24 @@ export default function EquipmentTab({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="text-xs font-semibold text-slate-800">{eq.category}</div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">{normClass}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>{normClass}</span>
+                          {eq.plateNumber && (
+                            <span className="font-mono text-[10px] px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded border border-slate-200">
+                              {eq.plateNumber}
+                            </span>
+                          )}
+                          {eq.ownershipType === 'RENTED_IN' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 bg-amber-50 text-amber-800 rounded border border-amber-200">
+                              Hired-In
+                            </span>
+                          )}
+                          {Number(eq.meterHours || 0) > 0 && (
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {Number(eq.meterHours).toLocaleString()}h
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4">
                         {activeAssig ? (
@@ -610,6 +683,85 @@ export default function EquipmentTab({
                 </div>
               </div>
 
+              {/* KSA Compliance & Identification */}
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-brand-purple">
+                  KSA Compliance, Plate &amp; Expiry Tracking
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Plate Number</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. KSA-4821"
+                      value={newEquipment.plateNumber}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, plateNumber: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Ownership</label>
+                    <select
+                      value={newEquipment.ownershipType}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, ownershipType: e.target.value as 'OWNED' | 'RENTED_IN' })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="OWNED">Company Owned</option>
+                      <option value="RENTED_IN">Rented-In (3rd Party)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Meter Hours</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={newEquipment.meterHours}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, meterHours: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Istimara Expiry</label>
+                    <input
+                      type="date"
+                      value={newEquipment.istimaraExpiry}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, istimaraExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Fahas (MVPI) Expiry</label>
+                    <input
+                      type="date"
+                      value={newEquipment.fahasExpiry}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, fahasExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">TUV / Aramco Cert Expiry</label>
+                    <input
+                      type="date"
+                      value={newEquipment.tuvCertExpiry}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, tuvCertExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Insurance Expiry</label>
+                    <input
+                      type="date"
+                      value={newEquipment.insuranceExpiry}
+                      onChange={(e) => setNewEquipment({ ...newEquipment, insuranceExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <ActionButton type="button" variant="outline" onClick={() => setShowAddForm(false)}>
                   Cancel
@@ -715,6 +867,84 @@ export default function EquipmentTab({
                   />
                 </div>
               )}
+
+              {/* KSA Compliance & Identification */}
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-brand-purple">
+                  KSA Compliance, Plate &amp; Expiry Tracking
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Plate Number</label>
+                    <input
+                      type="text"
+                      value={editingEquipment.plateNumber}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, plateNumber: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Ownership</label>
+                    <select
+                      value={editingEquipment.ownershipType}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, ownershipType: e.target.value as 'OWNED' | 'RENTED_IN' })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="OWNED">Company Owned</option>
+                      <option value="RENTED_IN">Rented-In (3rd Party)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Meter Hours</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={editingEquipment.meterHours}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, meterHours: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Istimara Expiry</label>
+                    <input
+                      type="date"
+                      value={editingEquipment.istimaraExpiry}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, istimaraExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Fahas (MVPI) Expiry</label>
+                    <input
+                      type="date"
+                      value={editingEquipment.fahasExpiry}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, fahasExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">TUV / Aramco Cert Expiry</label>
+                    <input
+                      type="date"
+                      value={editingEquipment.tuvCertExpiry}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, tuvCertExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Insurance Expiry</label>
+                    <input
+                      type="date"
+                      value={editingEquipment.insuranceExpiry}
+                      onChange={(e) => setEditingEquipment({ ...editingEquipment, insuranceExpiry: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <ActionButton
