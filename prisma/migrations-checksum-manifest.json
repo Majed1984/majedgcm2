@@ -86,6 +86,11 @@
       "id": "M17",
       "name": "20261120000000_wave_c5_structural_fks_fleet_ksa_compliance",
       "sha256": "a42e81e221ee303446400d6d0e7a3758ec79c7c2bab5518d19cd49ee5f97cc58"
+    },
+    {
+      "id": "M18",
+      "name": "20261201000000_personnel_domain_hr_review",
+      "sha256": "b91363c398e5300d02588a946154f1dccfe57626ee6cc705bea2e66ff7e841ad"
     }
   ],
   "historicalMigrationCompatibility": {

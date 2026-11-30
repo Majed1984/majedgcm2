@@ -62,6 +62,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     // 1. Saudi National Employee (Basic 8,000 for 160h @ 50/hr + Housing 2,000 -> GOSI base 10,000)
     const saudiWorker = await prisma.worker.create({
       data: {
+        personnelDomain: "COMPANY_EMPLOYEE",
         code: `WRK-SA-${suffix}`,
         first_name: "Salman",
         last_name: `Al-Qahtani ${suffix}`,
@@ -90,6 +91,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     // 2. Expatriate Employee (Basic 4,000 for 160h @ 25/hr + Housing 1,000 -> Expat 2% employer hazard = 100)
     const expatWorker = await prisma.worker.create({
       data: {
+        personnelDomain: "COMPANY_EMPLOYEE",
         code: `WRK-EX-${suffix}`,
         first_name: "Imran",
         last_name: `Khan ${suffix}`,
@@ -118,6 +120,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     // 3. Freelancer (Basic 16,000 for 160h @ 100/hr; allowances excluded, GOSI=0, EOSB=0)
     const freelancer = await prisma.worker.create({
       data: {
+        personnelDomain: "COMPANY_EMPLOYEE",
         code: `WRK-FL-${suffix}`,
         first_name: "Tariq",
         last_name: `Consultant ${suffix}`,

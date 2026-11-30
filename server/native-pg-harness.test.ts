@@ -22,7 +22,7 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M17 inventory and preserves an M10 legacy record on upgrade", async () => {
+  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M18 inventory and preserves an M10 legacy record on upgrade", async () => {
     const migrations = loadMigrationManifest().migrations;
     for (const legacySeed of [false, true]) {
       const pg = new PGlite();
@@ -47,12 +47,12 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     }
   }, 60000);
 
-  it("1. Verifies all M1-M17 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("1. Verifies all M1-M18 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(17);
-    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 17 }, (_, i) => `M${i + 1}`));
+    expect(result.checkedCount).toBe(18);
+    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 18 }, (_, i) => `M${i + 1}`));
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );

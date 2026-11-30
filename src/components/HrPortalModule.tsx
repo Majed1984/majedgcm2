@@ -1,3 +1,4 @@
+import HrEmployeeRegistry from "./HrEmployeeRegistry";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { canAccessHrSection, hrSectionPath, resolveHrSection, loadHrSectionData, type HrSection } from "../lib/hrWorkspace";
 import React, { useState, useEffect, useCallback, useRef } from "react";
@@ -136,7 +137,7 @@ export default function HrPortalModule() {
       setAdjustments(Array.isArray(data.adjustments) ? data.adjustments : []);
       setContracts(Array.isArray(data.contracts) ? data.contracts : []);
       setEmailConflicts(data.conflicts || { count: 0, conflicts: [] });
-      if (activeTab === "GOSI_EOSB" && canStatutory) {
+      if (activeTab === "GOSI_EOSB" && canManage) {
         const eosbWorkerId = selectedEosbWorkerId || wList[0]?.id;
         if (eosbWorkerId) {
           if (!selectedEosbWorkerId) setSelectedEosbWorkerId(eosbWorkerId);
@@ -149,7 +150,7 @@ export default function HrPortalModule() {
     } finally {
       if (ownsResponse()) setLoading(false);
     }
-  }, [activeTab, currentRole, sessionToken, canAccessSection, canStatutory, selectedPortalWorkerId, selectedEosbWorkerId]);
+  }, [activeTab, currentRole, sessionToken, canAccessSection, canManage, selectedPortalWorkerId, selectedEosbWorkerId]);
 
   useEffect(() => {
     loadAll();
@@ -323,6 +324,8 @@ export default function HrPortalModule() {
   };
 
   const tabs: Array<{ id: TabId; label: string; icon: any; hrOnly?: boolean }> = [
+    { id: "EMPLOYEES", label: "Company Employees", icon: Users, hrOnly: true },
+    { id: "REVIEW", label: "Personnel Review Queue", icon: UserCheck, hrOnly: true },
     { id: "PORTAL", label: "Employee Self-Service Portal", icon: UserCheck },
     { id: "LEAVES", label: `Leave & Vacation Salary (${leaves.length})`, icon: Calendar },
     { id: "GOSI_EOSB", label: "Saudi GOSI & EOSB Compliance", icon: Calculator, hrOnly: true },
@@ -422,10 +425,12 @@ export default function HrPortalModule() {
         </div>
       ) : (
         <>
+          {activeTab === "EMPLOYEES" && canManage && <HrEmployeeRegistry key="employees" mode="employees" role={currentRole} />}
+          {activeTab === "REVIEW" && canManage && <HrEmployeeRegistry key="review" mode="review" role={currentRole} />}
           {/* TAB 1: EMPLOYEE SELF-SERVICE PORTAL */}
           {activeTab === "PORTAL" && (
             <div className="space-y-6">
-              {isHrOrAdmin && workers.length > 0 && (
+              {canManage && workers.length > 0 && (
                 <div className="bg-white rounded-2xl border border-brand-border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs font-bold text-slate-700">
                     HR / Admin Dossier Switcher (Preview any employee self-service portal):
@@ -802,8 +807,9 @@ export default function HrPortalModule() {
           {/* TAB 3: SAUDI GOSI & EOSB COMPLIANCE */}
           {activeTab === "GOSI_EOSB" && canStatutory && (
             <div className="space-y-6">
-              {/* EOSB Article 84/85 Calculator */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              {gosiReport?.summary?.classificationReviewRequired && <div role="alert" className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900">{gosiReport.summary.unclassifiedPersonnelCount} personnel records still require HR classification. These totals include reviewed company employees only. Complete the Personnel Review Queue before statutory export.</div>}
+              {/* EOSB dossiers require HR management, independently of statutory reporting. */}
+              {canManage && <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
@@ -854,6 +860,7 @@ export default function HrPortalModule() {
                 )}
               </div>
 
+              }
               {/* GOSI Monthly Schedule */}
               <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">

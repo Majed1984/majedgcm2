@@ -35,6 +35,164 @@ router.use((req, res, next) => {
   next();
 });
 
+const COMPANY_EMPLOYEE = "COMPANY_EMPLOYEE";
+const MANPOWER_WORKER = "MANPOWER_WORKER";
+const companyScope = { personnelDomain: COMPANY_EMPLOYEE };
+const activeCompanyScope = { ...companyScope, status: { not: "ARCHIVED" } };
+
+function hrError(message: string, httpStatus = 400) {
+  return Object.assign(new Error(message), { httpStatus });
+}
+async function companyEmployee(db: any, id: string, include?: any) {
+  const employee = await db.worker.findFirst({ where: { id, ...companyScope }, ...(include ? { include } : {}) });
+  if (!employee) throw hrError("Company employee not found. Review unclassified personnel before HR actions.", 404);
+  if (employee.status === "ARCHIVED") throw hrError("Employee is archived; new HR actions are disabled.", 409);
+  return employee;
+}
+function employeeInput(body: any, creating: boolean) {
+  const data: any = {};
+  for (const key of ["first_name", "last_name", "nationality", "passport_number", "iqama_number", "gender", "trade", "job_title", "phone", "emergency_contact_name", "emergency_contact_phone", "bank_name", "iban", "notes"]) {
+    if (body[key] !== undefined) data[key] = body[key] === null ? null : String(body[key]).trim();
+  }
+  if (creating && (!data.first_name || !data.last_name)) throw hrError("First and last name are required.");
+  for (const key of ["first_name", "last_name"]) if (key in data && !data[key]) throw hrError("First and last name cannot be empty.");
+  if (body.email !== undefined) {
+    if (!body.email) data.email = null;
+    else {
+      const checked = validateCanonicalEmail(body.email);
+      if (!checked.valid) throw hrError(checked.error || "Invalid email.");
+      data.email = checked.normalizedEmail;
+    }
+  }
+  for (const key of ["hireDate", "date_of_birth", "passport_expiry", "iqama_expiry"]) {
+    if (body[key] !== undefined) {
+      data[key] = body[key] ? new Date(body[key]) : null;
+      if (data[key] && Number.isNaN(data[key].getTime())) throw hrError(`Invalid ${key}.`);
+    }
+  }
+  for (const key of ["base_salary", "housing_allowance", "transportation_allowance", "other_allowances", "annualLeaveBalance"]) {
+    if (body[key] !== undefined) {
+      const value = Number(body[key]);
+      if (!Number.isFinite(value) || value < 0) throw hrError(`${key} must be a finite non-negative number.`);
+      data[key] = roundHalala(value);
+    }
+  }
+  for (const key of ["isSaudiNational", "allowanceEligible", "payroll_eligibility"]) {
+    if (body[key] !== undefined) {
+      if (typeof body[key] !== "boolean") throw hrError(`${key} must be a boolean.`);
+      data[key] = body[key];
+    }
+  }
+  // Domains and links can only change through their audited dedicated workflows.
+  for (const key of ["personnelDomain", "userId", "status"]) {
+    if (body[key] !== undefined) throw hrError(`${key} cannot be set through employee profile editing.`);
+  }
+  return data;
+}
+
+router.get("/employees", async (req, res) => {
+  if (!hasPermission((req as any).user.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.json(await prisma.worker.findMany({ where: companyScope, orderBy: { code: "asc" } }));
+  } catch { res.status(500).json({ error: "Failed to list company employees" }); }
+});
+router.post("/employees", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  try {
+    const input = employeeInput(req.body, true);
+    const employee = await withSerializableTransaction(async (tx) => {
+      const created = await tx.worker.create({ data: {
+        ...input, code: await generateCode("CompanyEmployee", "hr", undefined, tx),
+        full_name: `${input.first_name} ${input.last_name}`,
+        personnelDomain: COMPANY_EMPLOYEE, employmentType: "EMPLOYEE", status: "ACTIVE",
+        billing_eligibility: false, hourly_rate: 0, overtime_rate: 0,
+      } });
+      await logAudit("CREATE", "Worker", created.id, `Registered company employee ${created.code}`, actor, tx);
+      return created;
+    });
+    res.status(201).json(employee);
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to register employee" }); }
+});
+router.patch("/employees/:id", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  try {
+    const input = employeeInput(req.body, false);
+    const updated = await withSerializableTransaction(async (tx) => {
+      const employee = await companyEmployee(tx, req.params.id);
+      const changed = await tx.worker.update({ where: { id: employee.id }, data: {
+        ...input, full_name: `${input.first_name ?? employee.first_name} ${input.last_name ?? employee.last_name}`,
+      } });
+      await logAudit("UPDATE", "Worker", employee.id, `Updated company employee ${employee.code}`, actor, tx);
+      return changed;
+    });
+    res.json(updated);
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to update employee" }); }
+});
+router.delete("/employees/:id", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  try {
+    const result = await withSerializableTransaction(async (tx) => {
+      const employee = await companyEmployee(tx, req.params.id);
+      const activeAssignments = await tx.workerAssignment.count({ where: { worker_id: employee.id, status: { notIn: ["COMPLETED", "CANCELLED", "RELEASED", "DEMOBILIZED", "REPLACED", "TRANSFERRED"] } } });
+      const activeMemberships = await tx.deploymentGroupWorker.count({ where: { worker_id: employee.id, status: { notIn: ["RELEASED", "REMOVED", "COMPLETED", "CANCELLED", "REPLACED", "TRANSFERRED"] } } });
+      if (activeAssignments || activeMemberships) throw hrError("Release active assignments/deployments before archiving this employee.", 409);
+      let account = null;
+      if (employee.userId) {
+        account = await tx.user.findUnique({ where: { id: employee.userId } });
+        if (account && !["Viewer", "Supervisor"].includes(account.role)) throw hrError("Unlink the privileged user account in Administration before archiving.", 409);
+        if (account) await tx.user.update({ where: { id: account.id }, data: { isActive: false } });
+      }
+      const archived = await tx.worker.update({ where: { id: employee.id }, data: { status: "ARCHIVED", payroll_eligibility: false, billing_eligibility: false, userId: null } });
+      await logAudit("UPDATE", "Worker", employee.id, `Archived company employee ${employee.code}; historical payroll and financial records retained`, actor, tx);
+      return { employee: archived, account };
+    });
+    if (result.account) revokeUserSession(result.account.id, result.account.email);
+    res.json({ archived: true, employee: result.employee });
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to archive employee" }); }
+});
+router.get("/personnel-review", async (req, res) => {
+  if (!hasPermission((req as any).user.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.json(await prisma.worker.findMany({ where: { personnelDomain: null }, orderBy: { code: "asc" } }));
+  } catch { res.status(500).json({ error: "Failed to load personnel classification review" }); }
+});
+router.post("/personnel-review/:id/classify", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  const domain = req.body?.personnelDomain;
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) return res.status(400).json({ error: "A classification review reason is required." });
+  if (![COMPANY_EMPLOYEE, MANPOWER_WORKER].includes(domain)) return res.status(400).json({ error: "Choose COMPANY_EMPLOYEE or MANPOWER_WORKER explicitly." });
+  try {
+    const reviewed = await withSerializableTransaction(async (tx) => {
+      const worker = await tx.worker.findUnique({ where: { id: req.params.id } });
+      if (!worker) throw hrError("Personnel record not found.", 404);
+      if (worker.personnelDomain !== null) throw hrError("Personnel has already been classified; reassignment is not allowed here.", 409);
+      if (domain === COMPANY_EMPLOYEE) {
+        const assignments = await tx.workerAssignment.count({ where: { worker_id: worker.id, status: { notIn: ["COMPLETED", "CANCELLED", "RELEASED", "DEMOBILIZED", "REPLACED", "TRANSFERRED"] } } });
+        const memberships = await tx.deploymentGroupWorker.count({ where: { worker_id: worker.id, status: { notIn: ["RELEASED", "REMOVED", "COMPLETED", "CANCELLED", "REPLACED", "TRANSFERRED"] } } });
+        if (assignments || memberships) throw hrError("Release active manpower operations before classifying as a company employee.", 409);
+      } else {
+        const [contracts, leaves, loans, adjustments] = await Promise.all([
+          tx.employeeContract.count({ where: { workerId: worker.id, status: "ACTIVE" } }),
+          tx.leaveRequest.count({ where: { workerId: worker.id, status: "PENDING" } }),
+          tx.workerLoan.count({ where: { workerId: worker.id, status: { in: ["ACTIVE", "PAUSED"] } } }),
+          tx.payrollAdjustment.count({ where: { workerId: worker.id, status: "PENDING" } }),
+        ]);
+        if (worker.userId || contracts || leaves || loans || adjustments) throw hrError("Resolve active company HR obligations and portal links before manpower classification.", 409);
+      }
+      const changed = await tx.worker.updateMany({ where: { id: worker.id, personnelDomain: null }, data: { personnelDomain: domain } });
+      if (changed.count !== 1) throw hrError("Personnel was classified concurrently; reload the review.", 409);
+      await logAudit("UPDATE", "Worker", worker.id, `HR reviewed personnel classification: UNCLASSIFIED -> ${domain}; reason: ${reason}; historical records retained`, actor, tx);
+      return tx.worker.findUnique({ where: { id: worker.id } });
+    });
+    res.json(reviewed);
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to classify personnel" }); }
+});
+
 router.get("/workers", async (req, res) => {
   const role = (req as any).user.role;
   if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "hr", "statutory")) {
@@ -42,6 +200,7 @@ router.get("/workers", async (req, res) => {
   }
   try {
     res.json(await prisma.worker.findMany({
+      where: activeCompanyScope,
       select: { id: true, code: true, full_name: true, employmentType: true, userId: true, annualLeaveBalance: true },
       orderBy: { code: "asc" },
     }));
@@ -63,7 +222,7 @@ router.get("/portal/me", async (req, res) => {
     // Ownership uses the explicitly provisioned identity link, never an email coincidence.
     let worker = await prisma.worker.findFirst({
       where: {
-        userId: user.id,
+        userId: user.id, ...activeCompanyScope,
       },
       include: {
         hrContracts: { orderBy: { startDate: "desc" } },
@@ -93,8 +252,8 @@ router.get("/portal/me", async (req, res) => {
           });
         }
         inspectingOtherWorker = true;
-        worker = await prisma.worker.findUnique({
-          where: { id: requestedWorkerId },
+        worker = await prisma.worker.findFirst({
+          where: { id: requestedWorkerId, ...activeCompanyScope },
           include: {
             hrContracts: { orderBy: { startDate: "desc" } },
             leaveRequests: { orderBy: { createdAt: "desc" }, take: 20 },
@@ -153,7 +312,7 @@ router.get("/portal/me", async (req, res) => {
     };
     res.json(inspectingOtherWorker ? maskEntity(dossierPayload, user.role) : dossierPayload);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load Employee Portal dossier", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to load Employee Portal dossier", message: e.message });
   }
 });
 
@@ -199,7 +358,7 @@ router.post("/portal/provision-account", async (req, res) => {
     const passwordHash = await bcrypt.hash(rawPassword, 10);
 
     const provisioned = await withSerializableTransaction(async (tx) => {
-      const worker = await tx.worker.findUnique({ where: { id: String(workerId) } });
+      const worker = await companyEmployee(tx, String(workerId));
       if (!worker) {
         const err: any = new Error("Worker record not found.");
         err.httpStatus = 404;
@@ -258,7 +417,7 @@ router.post("/portal/revoke-account", async (req, res) => {
   if (!req.body?.workerId) return res.status(400).json({ error: "workerId is required." });
   try {
     const revoked = await withSerializableTransaction(async (tx) => {
-      const worker = await tx.worker.findUnique({ where: { id: String(req.body.workerId) } });
+      const worker = await companyEmployee(tx, String(req.body.workerId));
       if (!worker) throw Object.assign(new Error("Worker not found."), { httpStatus: 404 });
       if (!worker.userId) throw Object.assign(new Error("Worker has no linked portal account."), { httpStatus: 409 });
       const account = await tx.user.findUnique({ where: { id: worker.userId } });
@@ -290,7 +449,7 @@ router.get("/email-conflicts", async (req, res) => {
       conflicts: report.conflicts,
     });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to check email identity conflicts", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to check email identity conflicts", message: e.message });
   }
 });
 
@@ -303,9 +462,9 @@ router.get("/leaves", async (req, res) => {
     const role = user?.role as string;
     const isHrOrAdmin = hasPermission(role, "hr", "manage");
 
-    const where: any = {};
+    const where: any = { worker: companyScope };
     if (!isHrOrAdmin) {
-      const ownWorker = await prisma.worker.findFirst({ where: { userId: user.id } });
+      const ownWorker = await prisma.worker.findFirst({ where: { userId: user.id, ...activeCompanyScope } });
       if (!ownWorker) return res.json([]);
       where.workerId = ownWorker.id;
     }
@@ -317,7 +476,7 @@ router.get("/leaves", async (req, res) => {
     });
     res.json(maskEntity(leaves, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list leave requests", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to list leave requests", message: e.message });
   }
 });
 
@@ -329,7 +488,7 @@ router.post("/leaves", async (req, res) => {
 
     let resolvedWorkerId = workerId ? String(workerId) : null;
     if (!resolvedWorkerId) {
-      const ownWorker = await prisma.worker.findFirst({ where: { userId: user.id } });
+      const ownWorker = await prisma.worker.findFirst({ where: { userId: user.id, ...activeCompanyScope } });
       resolvedWorkerId = ownWorker?.id || null;
     }
     if (!resolvedWorkerId || !startDate || !endDate) {
@@ -347,7 +506,7 @@ router.post("/leaves", async (req, res) => {
       return res.status(400).json({ error: "Invalid leaveType. Allowed: ANNUAL, SICK, EMERGENCY, UNPAID." });
     }
 
-    const worker = await prisma.worker.findUnique({ where: { id: resolvedWorkerId } });
+    const worker = await companyEmployee(prisma, resolvedWorkerId);
     if (!worker) return res.status(404).json({ error: "Worker not found." });
 
     // Prevent IDOR: non-HR/Admin callers may only submit leave requests for their own linked worker profile
@@ -390,7 +549,7 @@ router.post("/leaves", async (req, res) => {
     await logAudit("CREATE", "LeaveRequest", leave.id, `Submitted ${type} leave request ${leave.code} for ${worker.full_name} (${days} days, est. salary SAR ${paidSalary.toFixed(2)})`, user || role);
     res.status(201).json(maskEntity(leave, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to submit leave request", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to submit leave request", message: e.message });
   }
 });
 
@@ -408,7 +567,7 @@ router.put("/leaves/:id/review", async (req, res) => {
     }
 
     const updated = await withSerializableTransaction(async (tx) => {
-      const leave = await tx.leaveRequest.findUnique({ where: { id: req.params.id }, include: { worker: true } });
+      const leave = await tx.leaveRequest.findFirst({ where: { id: req.params.id, worker: activeCompanyScope }, include: { worker: true } });
       if (!leave) {
         const err: any = new Error("Leave request not found.");
         err.httpStatus = 404;
@@ -556,12 +715,13 @@ router.get("/loans", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const loans = await prisma.workerLoan.findMany({
+      where: { worker: companyScope },
       include: { worker: { select: { id: true, code: true, full_name: true, trade: true } } },
       orderBy: { createdAt: "desc" },
     });
     res.json(maskEntity(loans, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list worker loans", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to list worker loans", message: e.message });
   }
 });
 
@@ -591,7 +751,7 @@ router.post("/loans", async (req, res) => {
     const result = await withSerializableTransaction(async (tx) => {
       await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
 
-      const worker = await tx.worker.findUnique({ where: { id: String(workerId) } });
+      const worker = await companyEmployee(tx, String(workerId));
       if (!worker) {
         const err: any = new Error("Worker not found.");
         err.httpStatus = 404;
@@ -667,7 +827,7 @@ router.put("/loans/:id", async (req, res) => {
     }
 
     const updated = await withSerializableTransaction(async (tx) => {
-      const loan = await tx.workerLoan.findUnique({ where: { id: req.params.id }, include: { worker: true } });
+      const loan = await tx.workerLoan.findFirst({ where: { id: req.params.id, worker: activeCompanyScope }, include: { worker: true } });
       if (!loan) {
         const err: any = new Error("Worker loan not found.");
         err.httpStatus = 404;
@@ -754,12 +914,13 @@ router.get("/adjustments", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const items = await prisma.payrollAdjustment.findMany({
+      where: { worker: companyScope },
       include: { worker: { select: { id: true, code: true, full_name: true } } },
       orderBy: { createdAt: "desc" },
     });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list payroll adjustments", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to list payroll adjustments", message: e.message });
   }
 });
 
@@ -778,6 +939,7 @@ router.post("/adjustments", async (req, res) => {
       return res.status(400).json({ error: "workerId, valid adjustmentType (PENALTY/DEDUCTION/BONUS/LEAVE_ENCASHMENT/LEAVE_SALARY), positive amount, and reason are required." });
     }
 
+    await companyEmployee(prisma, String(workerId));
     const code = await generateCode("PayrollAdj", "hr");
     const created = await prisma.payrollAdjustment.create({
       data: {
@@ -794,7 +956,7 @@ router.post("/adjustments", async (req, res) => {
     await logAudit("CREATE", "PayrollAdjustment", created.id, `Logged ${type} adjustment ${created.code} of SAR ${amt.toFixed(2)} for ${created.worker.full_name}: ${created.reason}`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to log payroll adjustment", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to log payroll adjustment", message: e.message });
   }
 });
 
@@ -808,12 +970,13 @@ router.get("/contracts", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const contracts = await prisma.employeeContract.findMany({
+      where: { worker: companyScope },
       include: { worker: { select: { id: true, code: true, full_name: true, employmentType: true, isSaudiNational: true } } },
       orderBy: { startDate: "desc" },
     });
     res.json(maskEntity(contracts, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list employment contracts", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to list employment contracts", message: e.message });
   }
 });
 
@@ -828,6 +991,7 @@ router.post("/contracts", async (req, res) => {
     if (!workerId || !startDate || Number(basicSalary || 0) <= 0) {
       return res.status(400).json({ error: "workerId, startDate, and positive basicSalary are required." });
     }
+    await companyEmployee(prisma, String(workerId));
     const contractStart = new Date(startDate);
     const contractEnd = endDate ? new Date(endDate) : null;
     const salaryAmounts = [Number(basicSalary), Number(housingAllowance || 0), Number(transportAllowance || 0)];
@@ -854,7 +1018,7 @@ router.post("/contracts", async (req, res) => {
     await logAudit("CREATE", "EmployeeContract", created.id, `Created HR Employment Contract ${created.code} for ${created.worker.full_name}`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create employment contract", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to create employment contract", message: e.message });
   }
 });
 
@@ -864,7 +1028,7 @@ router.get("/eosb/:workerId", async (req, res) => {
     if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const worker = await prisma.worker.findUnique({ where: { id: req.params.workerId } });
+    const worker = await companyEmployee(prisma, req.params.workerId);
     if (!worker) return res.status(404).json({ error: "Worker not found" });
 
     const monthlyWage = roundHalala(
@@ -882,7 +1046,7 @@ router.get("/eosb/:workerId", async (req, res) => {
 
     res.json(maskEntity({ worker: { id: worker.id, code: worker.code, full_name: worker.full_name, employmentType: worker.employmentType, hireDate: worker.hireDate || worker.createdAt }, eosb }, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to calculate EOSB", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to calculate EOSB", message: e.message });
   }
 });
 
@@ -893,12 +1057,13 @@ router.get("/gosi-report", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const workers = await prisma.worker.findMany({
-      where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } },
+      where: { ...companyScope, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
       orderBy: { code: "asc" },
     });
 
     let totalEmployeeGosi = 0;
     let totalEmployerGosi = 0;
+    const unclassifiedPersonnelCount = await prisma.worker.count({ where: { personnelDomain: null } });
     let saudiCount = 0;
     let expatCount = 0;
     let freelancerCount = 0;
@@ -939,6 +1104,9 @@ router.get("/gosi-report", async (req, res) => {
       maskEntity(
         {
           summary: {
+            personnelDomain: COMPANY_EMPLOYEE,
+            unclassifiedPersonnelCount,
+            classificationReviewRequired: unclassifiedPersonnelCount > 0,
             totalActiveWorkers: workers.length,
             saudiCount,
             expatCount,
@@ -953,7 +1121,7 @@ router.get("/gosi-report", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate GOSI statutory report", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to generate GOSI statutory report", message: e.message });
   }
 });
 
@@ -967,8 +1135,10 @@ router.get("/gosi-report/csv", async (req, res) => {
     ) {
       return res.status(403).json({ error: "Access denied: Payroll salary clearance required to export GOSI CSV." });
     }
+    const pendingReview = await prisma.worker.count({ where: { personnelDomain: null } });
+    if (pendingReview) return res.status(409).json({ error: "HR must review all unclassified personnel before exporting the company statutory report.", code: "PERSONNEL_REVIEW_REQUIRED", pendingReview });
     const workers = await prisma.worker.findMany({
-      where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } },
+      where: { ...companyScope, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
       orderBy: { code: "asc" },
     });
 
@@ -1018,7 +1188,7 @@ router.get("/gosi-report/csv", async (req, res) => {
     );
     res.send(csvContent);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to export GOSI CSV", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to export GOSI CSV", message: e.message });
   }
 });
 

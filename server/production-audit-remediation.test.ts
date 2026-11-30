@@ -1065,6 +1065,7 @@ describe("GCM Smart ERP3 — Production Release Blocker & Security Audit Remedia
     in45Days.setDate(in45Days.getDate() + 45);
     const worker = await prisma.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK-EXP-${Date.now().toString().slice(-5)}`,
         first_name: "Saleh",
         last_name: "Al-Yami",

@@ -56,7 +56,7 @@ function checkDocumentAccess(
     lowerType === "contract" ||
     lowerName.includes("proposal") ||
     lowerName.includes("contract");
-  if (isProposalOrContractDoc) {
+  if (isProposalOrContractDoc && !["worker", "hremployee", "employee", "employeecontract", "workercontract", "workercertification"].includes(lowerType)) {
     const mod = lowerType === "contract" || lowerName.includes("contract") ? "contracts" : "proposals";
     if (!hasPermission(role, mod, "view") || shouldMask(role, "finance_totals")) {
       return {
@@ -88,6 +88,30 @@ function checkDocumentAccess(
   return { allowed: true };
 }
 
+// Resolve personnel attachments by their actual record, not their client-supplied label.
+async function personnelDocumentAccess(role: string, doc: { entityType?: string | null; entityId?: string | null }, write = false) {
+  const type = String(doc.entityType || "").trim().toLowerCase();
+  const personnelType = ["worker", "hremployee", "employee", "workercontract", "employeecontract", "workercertification"].includes(type);
+  let worker: any = doc.entityId ? await prisma.worker.findUnique({ where: { id: doc.entityId } }) : null;
+  if (!worker && doc.entityId && type === "employeecontract") {
+    worker = (await prisma.employeeContract.findUnique({ where: { id: doc.entityId }, include: { worker: true } }))?.worker;
+  }
+  if (!worker && doc.entityId && type === "workercertification") {
+    worker = (await prisma.workerCertification.findUnique({ where: { id: doc.entityId }, include: { worker: true } }))?.worker;
+  }
+  if (!worker) {
+    const genericAccess = write
+      ? hasPermission(role, "documents", "create") || hasPermission(role, "projects", "edit") || hasPermission(role, "manpower", "create")
+      : hasPermission(role, "documents", "view") || hasPermission(role, "projects", "view");
+    return !personnelType && genericAccess && (role !== "HR / Payroll");
+  }
+  if (write && worker.status === "ARCHIVED") return false;
+  if (worker.personnelDomain === "COMPANY_EMPLOYEE") return hasPermission(role, "hr", "manage");
+  if (worker.personnelDomain === "MANPOWER_WORKER") return role !== "HR / Payroll" && hasPermission(role, "manpower", write ? "edit" : "view");
+  // Legacy dossiers remain available only to HR review; no new attachments until classified.
+  return !write && hasPermission(role, "hr", "manage");
+}
+
 function sanitizeDocumentRecord(doc: any) {
   if (!doc) return doc;
   const cleanSignedUrl =
@@ -103,7 +127,7 @@ function sanitizeDocumentRecord(doc: any) {
   router.get("/:id/download", async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
+      if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
         return res.status(403).json({ error: "Access denied" });
       }
 
@@ -125,6 +149,7 @@ function sanitizeDocumentRecord(doc: any) {
 
       // R03 / Workstream 3: Enforce module, record, and financial/salary/procurement clearance
       const access = checkDocumentAccess(role, doc);
+      if (!await personnelDocumentAccess(role, doc)) return res.status(403).json({ error: "Personnel dossier access denied" });
       if (!access.allowed) {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
@@ -186,10 +211,11 @@ function sanitizeDocumentRecord(doc: any) {
     let storageFilePath: string | null = null;
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "documents", "create") && !hasPermission(role, "projects", "edit") && !hasPermission(role, "manpower", "create")) {
+      if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "documents", "create") && !hasPermission(role, "projects", "edit") && !hasPermission(role, "manpower", "create")) {
         return res.status(403).json({ error: "Access denied" });
       }
 
+      if (!await personnelDocumentAccess(role, req.body, true)) return res.status(403).json({ error: "Personnel dossier access denied or HR classification required" });
       // R11: Reject missing/invalid content - explicit bytes required
       const fileBase64 = req.body.fileBase64 || req.body.fileData;
       const content = req.body.content;
@@ -310,7 +336,7 @@ function sanitizeDocumentRecord(doc: any) {
   router.get("/", async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view") && !hasPermission(role, "manpower", "view")) {
+      if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
         return res.status(403).json({ error: "Access denied" });
       }
       const where: any = {};
@@ -327,9 +353,8 @@ function sanitizeDocumentRecord(doc: any) {
         where,
         orderBy: { createdAt: "desc" }
       });
-      const filteredDocs = docs
-        .filter((d) => checkDocumentAccess(role, d).allowed)
-        .map(sanitizeDocumentRecord);
+      const visible = await Promise.all(docs.map(async d => checkDocumentAccess(role, d).allowed && await personnelDocumentAccess(role, d) ? sanitizeDocumentRecord(d) : null));
+      const filteredDocs = visible.filter(Boolean);
       res.json(filteredDocs);
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -341,7 +366,7 @@ function sanitizeDocumentRecord(doc: any) {
   router.get("/:id", async (req, res) => {
     try {
       const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
+      if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
         return res.status(403).json({ error: "Access denied" });
       }
       const doc = await prisma.document.findFirst({
@@ -355,6 +380,7 @@ function sanitizeDocumentRecord(doc: any) {
       if (!doc) return res.status(404).json({ error: "Document not found" });
 
       const access = checkDocumentAccess(role, doc);
+      if (!await personnelDocumentAccess(role, doc)) return res.status(403).json({ error: "Personnel dossier access denied" });
       if (!access.allowed) {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
@@ -383,11 +409,16 @@ function sanitizeDocumentRecord(doc: any) {
       });
       if (!existing) return res.status(404).json({ error: "Document not found" });
       const access = checkDocumentAccess(role, existing);
+      if (!await personnelDocumentAccess(role, existing, true)) return res.status(403).json({ error: "Personnel dossier access denied" });
       if (!access.allowed) {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
 
       const { name, expiry, entityType, entityId } = req.body;
+      // A dossier cannot be moved between people or modules by relabeling metadata.
+      if ((entityType !== undefined && entityType !== existing.entityType) || (entityId !== undefined && entityId !== existing.entityId)) {
+        return res.status(409).json({ error: "Document ownership is immutable; upload a separately authorized document instead" });
+      }
       const doc = await prisma.document.update({
         where: { id: existing.id },
         data: {
@@ -428,6 +459,7 @@ function sanitizeDocumentRecord(doc: any) {
       });
       if (!existing) return res.status(404).json({ error: "Document not found" });
       const access = checkDocumentAccess(role, existing);
+      if (!await personnelDocumentAccess(role, existing, true)) return res.status(403).json({ error: "Personnel dossier access denied" });
       if (!access.allowed) {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
@@ -464,7 +496,7 @@ function sanitizeDocumentRecord(doc: any) {
 
   router.get("/:entityType/:entityId", async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
+    if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const { entityType, entityId } = req.params;

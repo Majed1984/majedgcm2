@@ -38,6 +38,13 @@ describe('HR section data and privilege boundaries', () => {
     await expect(loadHrSectionData('GOSI_EOSB','Supervisor',get)).rejects.toThrow('Access denied');
     expect(get).not.toHaveBeenCalled();
   });
+  it('keeps company registry and review deep links restricted to HR administrators', () => {
+    for (const section of ['EMPLOYEES', 'REVIEW'] as const) {
+      expect(canAccessHrSection('HR / Payroll', section)).toBe(true);
+      expect(canAccessHrSection('Admin', section)).toBe(true);
+      for (const role of ['Manpower Manager', 'Viewer', 'Supervisor', 'Finance Manager']) expect(canAccessHrSection(role, section)).toBe(false);
+    }
+  });
   it('shows required HR failures instead of silently reporting empty successful sections', async () => {
     const get=vi.fn(async()=>{throw new Error('HR database unavailable');});
     await expect(loadHrSectionData('LEAVES','Viewer',get)).rejects.toThrow('HR database unavailable');

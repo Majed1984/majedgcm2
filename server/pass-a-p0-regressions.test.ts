@@ -29,7 +29,7 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
   let viewerAuth = "";
 
   beforeAll(async () => {
-    await seedOwnedWorkflowFixtures(prisma, "pass-a-p0-regressions");
+    await seedOwnedWorkflowFixtures(prisma, "pass-a-p0-regressions", "COMPANY_EMPLOYEE");
     await AccountingAutomationService.ensureChartOfAccounts();
 
     const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });

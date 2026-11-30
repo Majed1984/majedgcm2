@@ -1,6 +1,8 @@
 /** URL contract for the independent HR workspace. Legacy URLs remain aliases. */
 export const HR_WORKSPACE_BASE = '/hr';
 export const HR_SECTIONS = {
+  EMPLOYEES: 'employees',
+  REVIEW: 'personnel-review',
   PORTAL: 'self-service',
   LEAVES: 'leaves',
   GOSI_EOSB: 'statutory-payroll',
@@ -22,7 +24,7 @@ export function resolveHrSection(pathname: string): HrSection | null {
 
 import { hasPermission } from './erp-engines';
 export function canAccessHrSection(role: string, section: HrSection): boolean {
-  const action = section === 'CONTRACTS_PROVISION' ? 'manage'
+  const action = ['CONTRACTS_PROVISION', 'EMPLOYEES', 'REVIEW'].includes(section) ? 'manage'
     : section === 'GOSI_EOSB' || section === 'LOANS_ADJ' ? 'statutory' : 'view';
   return hasPermission(role, 'hr', action);
 }
@@ -31,7 +33,8 @@ export async function loadHrSectionData(section: HrSection, role: string, get: G
   if (!canAccessHrSection(role, section)) throw new Error('Access denied to this HR section.');
   const paths: Record<string, string> = {};
   const canManage = hasPermission(role, 'hr', 'manage');
-  const canInspect = canManage || hasPermission(role, 'hr', 'statutory');
+  const canLookup = canManage || hasPermission(role, 'hr', 'statutory');
+  const canInspect = canManage;
   if (workerId && !canInspect) throw new Error('Access denied to inspect another employee.');
   if (section === 'PORTAL' || section === 'LEAVES') {
     paths.portal = `/api/hr/portal/me${workerId ? `?workerId=${encodeURIComponent(workerId)}` : ''}`;
@@ -40,7 +43,7 @@ export async function loadHrSectionData(section: HrSection, role: string, get: G
   if (section === 'GOSI_EOSB') paths.gosi = '/api/hr/gosi-report';
   if (section === 'LOANS_ADJ') { paths.loans = '/api/hr/loans'; paths.adjustments = '/api/hr/adjustments'; }
   if (section === 'CONTRACTS_PROVISION') { paths.contracts = '/api/hr/contracts'; paths.conflicts = '/api/hr/email-conflicts'; }
-  if (canInspect && (section !== 'LEAVES' || canManage)) paths.workers = '/api/hr/workers';
+  if (canLookup && ['PORTAL', 'LEAVES', 'GOSI_EOSB', 'LOANS_ADJ', 'CONTRACTS_PROVISION'].includes(section) && (!['PORTAL', 'LEAVES'].includes(section) || canManage)) paths.workers = '/api/hr/workers';
   const entries = await Promise.all(Object.entries(paths).map(async ([key, path]) => [key, (await get(path)).data] as const));
   return Object.fromEntries(entries);
 }

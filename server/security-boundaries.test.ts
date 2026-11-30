@@ -287,6 +287,7 @@ describe("Security Boundaries — Reconciled Revision 19/20 Safeguards", () => {
       // Seed worker with distinctive non-trivial compensation sentinels
       const worker = await prisma.worker.create({
         data: {
+          personnelDomain: "MANPOWER_WORKER",
           code: `WRK-${suffix}`,
           first_name: "Tariq",
           last_name: "Sentinel",

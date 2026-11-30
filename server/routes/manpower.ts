@@ -9,6 +9,109 @@ import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payrol
 
 const router = express.Router();
 
+const MANPOWER_DOMAIN = "MANPOWER_WORKER";
+
+// Historical operational/financial links retain identity, never an HR dossier.
+function manpowerResponse(value: any): any {
+  if (Array.isArray(value)) return value.map(manpowerResponse);
+  if (!value || typeof value !== "object" || Object.prototype.toString.call(value) !== "[object Object]" || typeof value.toJSON === "function") return value;
+  if ("personnelDomain" in value && "first_name" in value && value.personnelDomain !== MANPOWER_DOMAIN) {
+    return { id: value.id, code: value.code, full_name: value.full_name, personnelDomain: value.personnelDomain, historicalRecord: true, requiresHrReview: value.personnelDomain === null };
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, manpowerResponse(item)]));
+}
+router.use((_req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = ((value: any) => json(manpowerResponse(value))) as typeof res.json;
+  next();
+});
+
+async function requireManpowerWorkers(ids: string[], db: any = prisma): Promise<void> {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (!uniqueIds.length) return;
+  const workers = await db.worker.findMany({ where: { id: { in: uniqueIds } }, select: { id: true, personnelDomain: true } });
+  if (workers.length !== uniqueIds.length) {
+    throw makeHttpError(404, "Worker not found", "WORKER_NOT_FOUND");
+  }
+  if (workers.some((worker: any) => worker.personnelDomain !== MANPOWER_DOMAIN)) {
+    throw makeHttpError(409, "Only classified manpower workers may be selected. Company employees belong to HR; unclassified records require HR review.", "PERSONNEL_DOMAIN_MISMATCH");
+  }
+}
+
+// Enforce domain ownership before any route-specific mutation. Financial history
+// GETs retain their existing authorization and records; new operational selections
+// cannot reuse a company employee or an unclassified legacy worker.
+router.use(async (req, res, next) => {
+  const role = (req as any).user?.role;
+  if (!["view", "create", "edit", "approve"].some(action => hasPermission(role, "manpower", action))) return next();
+  try {
+    const directWorker = req.path.match(/^\/workers\/([^/]+)(?:\/|$)/);
+    const crewWorker = req.path.match(/^\/deployment-groups\/[^/]+\/workers\/([^/]+)\/(?:replace|transfer)$/);
+    const cert = req.path.match(/^\/certifications\/([^/]+)$/);
+    if (directWorker) {
+      const worker = await prisma.worker.findFirst({ where: { id: decodeURIComponent(directWorker[1]), personnelDomain: MANPOWER_DOMAIN }, select: { id: true } });
+      if (!worker) return res.status(404).json({ error: "Worker not found", code: "WORKER_NOT_FOUND" });
+    }
+    if (cert) {
+      const certificate = await prisma.workerCertification.findFirst({ where: { id: decodeURIComponent(cert[1]), worker: { personnelDomain: MANPOWER_DOMAIN } }, select: { id: true } });
+      if (!certificate) return res.status(404).json({ error: "Certification not found" });
+    }
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    const workerIds: string[] = [];
+    const assignmentIds: string[] = [];
+    const collect = (value: any, depth = 0) => {
+      if (!value || typeof value !== "object" || depth > 20) return;
+      if (Array.isArray(value)) { value.forEach(item => collect(item, depth + 1)); return; }
+      for (const [key, entry] of Object.entries(value)) {
+        if (["worker_id", "workerId", "replacement_worker_id"].includes(key) && typeof entry === "string") workerIds.push(entry);
+        if (["worker_ids", "workerIds"].includes(key) && Array.isArray(entry)) workerIds.push(...entry.filter(id => typeof id === "string"));
+        if (["worker_assignment_id", "assignment_id"].includes(key) && typeof entry === "string") assignmentIds.push(entry);
+        collect(entry, depth + 1);
+      }
+    };
+    collect(req.body);
+    if (crewWorker) workerIds.push(decodeURIComponent(crewWorker[1]));
+    if (assignmentIds.length) {
+      const assignments = await prisma.workerAssignment.findMany({ where: { id: { in: assignmentIds } }, select: { worker_id: true } });
+      workerIds.push(...assignments.map(item => item.worker_id));
+    }
+    const mobilization = req.path.match(/^\/mobilizations\/([^/]+)$/);
+    if (mobilization) {
+      const item = await prisma.mobilizationRecord.findUnique({ where: { id: decodeURIComponent(mobilization[1]) }, include: { worker_assignment: { select: { worker_id: true } } } });
+      if (item?.worker_assignment) workerIds.push(item.worker_assignment.worker_id);
+    }
+    const bulkMobilization = req.path.match(/^\/requirements\/([^/]+)\/mobilization\/bulk$/);
+    if (bulkMobilization) {
+      const items = await prisma.mobilizationRecord.findMany({ where: {
+        worker_assignment: { manpower_requirement_id: decodeURIComponent(bulkMobilization[1]) },
+        ...(Array.isArray(req.body?.selectedIds) && req.body.selectedIds.length ? { id: { in: req.body.selectedIds } } : {}),
+      }, include: { worker_assignment: { select: { worker_id: true } } } });
+      workerIds.push(...items.flatMap(item => item.worker_assignment ? [item.worker_assignment.worker_id] : []));
+    }
+    const groupAction = req.path.match(/^\/deployment-groups\/([^/]+)\/(?:activate|dispatch|mobilize|attendance|generate-outputs)$/);
+    const isTimesheetWrite = /^(?:\/requirements\/[^/]+)?\/(?:group-timesheets|timesheets)(?:\/[^/]+(?:\/approve)?)?$/.test(req.path);
+    let groupId = groupAction ? decodeURIComponent(groupAction[1]) : (isTimesheetWrite || req.path === "/attendance" ? req.body?.deployment_group_id : null);
+    if (isTimesheetWrite && !groupId) {
+      const existingId = req.path.match(/^\/(?:group-timesheets|timesheets)\/([^/]+)/)?.[1];
+      if (existingId) groupId = (await prisma.groupTimesheet.findUnique({ where: { id: decodeURIComponent(existingId) }, select: { deployment_group_id: true } }))?.deployment_group_id;
+      const requirementId = req.path.match(/^\/requirements\/([^/]+)\/timesheets$/)?.[1] || req.body?.manpower_requirement_id;
+      if (requirementId && !groupId) {
+        const assignments = await prisma.workerAssignment.findMany({ where: { manpower_requirement_id: requirementId, status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } }, select: { worker_id: true } });
+        workerIds.push(...assignments.map(item => item.worker_id));
+      }
+    }
+    if (groupId) {
+      const members = await prisma.deploymentGroupWorker.findMany({ where: { deployment_group_id: groupId, status: "ACTIVE" }, select: { worker_id: true } });
+      workerIds.push(...members.map(item => item.worker_id));
+    }
+    await requireManpowerWorkers(workerIds);
+    next();
+  } catch (error: any) {
+    if (error?.httpStatus) return res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    next(error);
+  }
+});
+
 function isPostgresUrl(): boolean {
   const url = process.env.DATABASE_URL || "";
   return url.startsWith("postgres://") || url.startsWith("postgresql://");
@@ -197,8 +300,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       nextDeploymentStatus = "ALLOCATED";
     }
 
-    await tx.worker.update({
-      where: { id: workerId },
+    await tx.worker.updateMany({
+      where: { id: workerId, personnelDomain: MANPOWER_DOMAIN },
       data: { deploymentStatus: nextDeploymentStatus },
     });
   }
@@ -246,6 +349,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       alertCutoff.setDate(alertCutoff.getDate() + warningDays);
       const documentAlerts = await prisma.worker.count({
         where: {
+          personnelDomain: MANPOWER_DOMAIN,
           status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] },
           OR: [
             { iqama_expiry: { lte: alertCutoff } },
@@ -289,6 +393,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           include: { client: true, project: true }
         }), role),
         recentAssignments: maskEntity(await prisma.workerAssignment.findMany({
+          where: { worker: { personnelDomain: MANPOWER_DOMAIN } },
           take: 5,
           orderBy: { createdAt: 'desc' },
           include: { worker: true, deployment_group: true }
@@ -402,6 +507,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       // c. Worker documents expiring soon or already expired
       const workersWithExpiringDocs = await prisma.worker.findMany({
         where: {
+          personnelDomain: MANPOWER_DOMAIN,
           OR: [
             { iqama_expiry: { lte: in30Days } },
             { passport_expiry: { lte: in30Days } }
@@ -510,7 +616,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const status = req.query.status as string || "ALL";
       const deploymentStatus = req.query.deploymentStatus as string || "ALL";
       
-      const where: any = {};
+      const where: any = { personnelDomain: MANPOWER_DOMAIN };
       if (search) {
         where.OR = [
           { code: { contains: search } },
@@ -577,7 +683,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     }
     try {
       const worker = await prisma.worker.findUnique({
-        where: { id: req.params.id },
+        where: { id: req.params.id, personnelDomain: MANPOWER_DOMAIN },
         include: {
           assignments: {
             include: { deployment_group: true }
@@ -637,7 +743,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const worker = await prisma.worker.findUnique({ where: { id: req.params.id } });
+      const worker = await prisma.worker.findUnique({ where: { id: req.params.id, personnelDomain: MANPOWER_DOMAIN } });
       if (!worker) return res.status(404).json({ error: "Worker not found" });
 
       const certType = String(req.body.certType || "").trim().toUpperCase();
@@ -751,7 +857,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const now = new Date();
 
       const workers = await prisma.worker.findMany({
-        where: { status: { not: "TERMINATED" } },
+        where: { personnelDomain: MANPOWER_DOMAIN, status: { not: "TERMINATED" } },
         include: {
           certifications: true,
           assignments: {
@@ -856,6 +962,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       
       const newWorker = await prisma.worker.create({
         data: {
+          personnelDomain: MANPOWER_DOMAIN,
           code: data.code,
           first_name: data.first_name || "New",
           last_name: data.last_name || "Worker",
@@ -881,7 +988,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           transport_route: data.transport_route ?? null,
           payroll_eligibility: data.payroll_eligibility !== undefined ? Boolean(data.payroll_eligibility) : true,
           billing_eligibility: data.billing_eligibility !== undefined ? Boolean(data.billing_eligibility) : true,
-          employmentType: data.employmentType || "EMPLOYEE",
+          employmentType: data.employmentType || "FREELANCER",
           isSaudiNational: data.isSaudiNational !== undefined ? Boolean(data.isSaudiNational) : (String(data.nationality || "").toLowerCase().includes("saudi")),
           allowanceEligible: data.allowanceEligible !== undefined ? Boolean(data.allowanceEligible) : true,
           hireDate: data.hireDate ? new Date(data.hireDate) : new Date(),
@@ -3339,6 +3446,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       
       const matchingWorkers = await prisma.worker.findMany({
         where: {
+          personnelDomain: MANPOWER_DOMAIN,
           trade: { in: requestedTrades },
           status: { in: ["ACTIVE", "STANDBY", "AVAILABLE"] }
         }
@@ -3415,6 +3523,11 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
             let reused = false;
             if (worker) {
+              if (worker.personnelDomain !== MANPOWER_DOMAIN) {
+                results.blocked++;
+                results.errors.push({ worker: workerData.full_name || "Unknown", reason: "Existing identity belongs to HR or requires HR domain review." });
+                return;
+              }
               // Check if worker is already active on another requirement
               const activeAssignments = await tx.workerAssignment.findMany({
                 where: {
@@ -3435,6 +3548,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               const workerCode = await generateCode("WRK", "manpower", undefined, tx);
               worker = await tx.worker.create({
                 data: {
+                  personnelDomain: MANPOWER_DOMAIN,
+                  employmentType: "FREELANCER",
                   code: workerCode,
                   full_name: workerData.full_name,
                   first_name: workerData.full_name.split(" ")[0] || "Unknown",
@@ -3559,7 +3674,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }
 
       await prisma.worker.updateMany({
-        where: { id: { in: worker_ids } },
+        where: { id: { in: worker_ids }, personnelDomain: MANPOWER_DOMAIN },
         data: { deploymentStatus: "ALLOCATED" }
       });
 
@@ -3613,6 +3728,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       for (const line of record.lines) {
         const available = await prisma.worker.findMany({
           where: {
+            personnelDomain: MANPOWER_DOMAIN,
             trade: line.trade,
             status: { in: ["ACTIVE", "AVAILABLE", "STANDBY"] }
           },
@@ -4293,6 +4409,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           );
         }
 
+        await requireManpowerWorkers(attendances.map(att => att.worker_id), tx);
         for (const att of attendances) {
           const reg = parseNonNegativeFiniteHour(att.regular_hours);
           const ot = parseNonNegativeFiniteHour(att.overtime_hours);

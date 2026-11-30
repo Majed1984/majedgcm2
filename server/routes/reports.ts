@@ -361,11 +361,12 @@ router.get("/:reportType", async (req, res) => {
         status: e.status,
       }));
     } else if (reportType === "manpower") {
-      const workers = await prisma.worker.findMany();
+      const workers = await prisma.worker.findMany({ where: { personnelDomain: "MANPOWER_WORKER" } });
       const requirements = await prisma.manpowerRequirement.findMany({
         include: { client: true, project: true, lines: true },
       });
       const assignments = await prisma.workerAssignment.findMany({
+        where: { worker: { personnelDomain: "MANPOWER_WORKER" } },
         include: { worker: true },
       });
       const timesheets = await prisma.groupTimesheet.findMany();

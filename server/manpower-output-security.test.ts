@@ -362,6 +362,7 @@ async function seedDeploymentGroupFixture(
     const spec = workerSpecs[i];
     const w = await client.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK-T3-${tag}-${i + 1}`,
         first_name: `Worker${i + 1}`,
         last_name: tag,

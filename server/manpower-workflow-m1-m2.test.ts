@@ -96,6 +96,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const wMob = await prisma.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK-MOB-${suffix}`,
         first_name: "Tariq",
         last_name: "Al-Harbi",
@@ -118,6 +119,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const wStandby = await prisma.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK-STB-${suffix}`,
         first_name: "Rami",
         last_name: "Saleh",
@@ -140,6 +142,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const wTerm = await prisma.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK-TRM-${suffix}`,
         first_name: "Exited",
         last_name: "Worker",
@@ -162,17 +165,19 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
     }
   });
 
-  it("M1-2: GOSI report includes MOBILIZED and STANDBY workers while excluding TERMINATED", async () => {
-    const res = await fetch(`${baseUrl}/hr/gosi-report`, {
-      headers: { Authorization: adminAuth },
-    });
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    const list = data.rows || data.items || [];
-    const ids = list.map((r: any) => r.workerId || r.id);
-    expect(ids).toContain(createdIds.workerMobId);
-    expect(ids).toContain(createdIds.workerStandbyId);
-    expect(ids).not.toContain(createdIds.workerTermId);
+  it("M1-2: Company GOSI includes active company employees and excludes manpower workers", async () => {
+    const company = [];
+    for (const status of ["MOBILIZED", "STANDBY", "TERMINATED"]) company.push(await prisma.worker.create({ data: {
+      code: `HR-${status}-${suffix}`, first_name: "Company", last_name: status, full_name: `Company ${status}`,
+      personnelDomain: "COMPANY_EMPLOYEE", employmentType: "EMPLOYEE", status, base_salary: 5000,
+    } }));
+    try {
+      const res = await fetch(`${baseUrl}/hr/gosi-report`, { headers: { Authorization: adminAuth } });
+      expect(res.status).toBe(200);
+      const data = await res.json(); const ids = data.rows.map((r: any) => r.workerId);
+      expect(ids).toContain(company[0].id); expect(ids).toContain(company[1].id); expect(ids).not.toContain(company[2].id);
+      expect(ids).not.toContain(createdIds.workerMobId); expect(ids).not.toContain(createdIds.workerStandbyId);
+    } finally { await prisma.worker.deleteMany({ where: { id: { in: company.map(w => w.id) } } }); }
   });
 
   it("M1-3: Requirement approval enforces real user-ID SoD (blocks creator, allows second Manpower Manager)", async () => {

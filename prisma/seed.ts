@@ -795,6 +795,8 @@ async function main() {
     const worker = await prisma.worker.create({
       data: {
         code: `WRK-${1000 + i}`,
+        personnelDomain: "MANPOWER_WORKER",
+        employmentType: "FREELANCER",
         first_name: fn,
         last_name: ln,
         full_name: `${fn} ${ln}`,

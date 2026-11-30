@@ -1,8 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("core-erp-4pillars");
+});
 import express from "express";
 import http from "http";
 import jwt from "jsonwebtoken";
 import { prisma, authenticateToken } from "./utils";
+import { AccountingAutomationService } from "./services/accounting-automation.service";
 import procurementRouter from "./routes/procurement";
 import materialsRouter from "./routes/materials";
 import inventoryRouter from "./routes/inventory";
@@ -46,6 +51,7 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
   };
 
   beforeAll(async () => {
+    await AccountingAutomationService.ensureChartOfAccounts();
     const secret = process.env.JWT_SECRET || "test-suite-ephemeral-jwt-secret-for-vitest-only";
 
     const createUniqueUser = async (email: string, name: string, role: string) => {
@@ -154,6 +160,7 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
     // Seed Worker + active DeploymentGroup + Assignment for Wave C4 Leave -> Attendance & Loan tests
     const worker = await prisma.worker.create({
       data: {
+        personnelDomain: "COMPANY_EMPLOYEE",
         code: `WRK-${suffix}`,
         first_name: "Tariq",
         last_name: `Al-Otaibi ${suffix}`,
@@ -302,6 +309,8 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await prisma.$disconnect();
+    isolatedFixture.cleanup();
   });
 
   // ============================================================================
@@ -448,8 +457,8 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
         billItems: [{ poItemId: po.items[0].id, quantityBilled: 10, unitPrice: 250, description: mat.name }],
       }),
     });
-    expect(billRes.status).toBe(201);
     const billPayload = await billRes.json();
+    expect(billRes.status, JSON.stringify(billPayload)).toBe(201);
     const bill = billPayload.vendorBill;
     cleanup.vendorBillId = bill.id;
     expect(bill.status).toBe("APPROVED");

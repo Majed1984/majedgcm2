@@ -107,6 +107,7 @@ describe("Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertific
 
     const w1 = await prisma.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK1-${suffix}`,
         first_name: "Rashid",
         last_name: "Khan",
@@ -125,6 +126,7 @@ describe("Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertific
 
     const w2 = await prisma.worker.create({
       data: {
+        personnelDomain: "MANPOWER_WORKER",
         code: `WRK2-${suffix}`,
         first_name: "Jose",
         last_name: "Reyes",

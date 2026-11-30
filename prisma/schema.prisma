@@ -996,6 +996,8 @@ model Worker {
   emergency_contact_phone  String?
   status                   String    @default("ACTIVE")
   deploymentStatus         String    @default("BENCH") // BENCH, ALLOCATED, MOBILIZED, DEMOBILIZED
+  /// Null means HR review required; never infer historical classification from pay type.
+  personnelDomain          String?
   employmentType           String    @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
   isSaudiNational          Boolean   @default(false)
   allowanceEligible        Boolean   @default(true)
@@ -1032,6 +1034,8 @@ model Worker {
   payrollAdjustments           PayrollAdjustment[]
   hrContracts                  EmployeeContract[]
   certifications               WorkerCertification[]
+
+  @@index([personnelDomain])
 }
 
 model WorkerCertification {
