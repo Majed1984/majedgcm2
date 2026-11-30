@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useCallback } from "react";
+import { Link, Navigate, useLocation } from "react-router-dom";
+import { canAccessHrSection, hrSectionPath, resolveHrSection, loadHrSectionData, type HrSection } from "../lib/hrWorkspace";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import {
   UserCheck,
@@ -32,7 +34,7 @@ import {
   FormSuccess,
 } from "./SharedComponents";
 
-type TabId = "PORTAL" | "LEAVES" | "GOSI_EOSB" | "LOANS_ADJ" | "CONTRACTS_PROVISION";
+type TabId = HrSection;
 
 const formatSAR = (val: unknown) => {
   if (typeof val === "string" && val.toLowerCase().includes("restrict")) return "SAR [RESTRICTED]";
@@ -43,12 +45,16 @@ const formatSAR = (val: unknown) => {
 
 export default function HrPortalModule() {
   const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
-  const isHrOrAdmin =
-    hasPermission(currentRole, "admin", "view") ||
-    (hasPermission(currentRole, "payroll", "view") && !shouldMask(currentRole, "payroll_salaries")) ||
-    hasPermission(currentRole, "manpower", "edit");
+  const requestVersion = useRef(0);
+  const sessionToken = localStorage.getItem("gcm_token") || "";
+  const location = useLocation();
+  const requestedSection = resolveHrSection(location.pathname);
+  const activeTab = requestedSection || "PORTAL";
+  const canManage = hasPermission(currentRole, "hr", "manage");
+  const canStatutory = hasPermission(currentRole, "hr", "statutory");
+  const isHrOrAdmin = canManage || canStatutory;
+  const canAccessSection = Boolean(requestedSection && canAccessHrSection(currentRole, activeTab));
 
-  const [activeTab, setActiveTab] = useState<TabId>("PORTAL");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -104,69 +110,52 @@ export default function HrPortalModule() {
   const [provisionForm, setProvisionForm] = useState({
     workerId: "",
     email: "",
-    password: "Welcome@2026!",
+    password: "",
     portalRole: "Viewer",
   });
 
-  const loadPortal = useCallback(async (workerIdOverride?: string) => {
-    const query = workerIdOverride ? `?workerId=${encodeURIComponent(workerIdOverride)}` : "";
-    const res = await axios.get(`/api/hr/portal/me${query}`);
-    setPortalData(res.data);
-  }, []);
-
   const loadAll = useCallback(async () => {
+    const version = ++requestVersion.current;
+    const ownsResponse = () => requestVersion.current === version && (localStorage.getItem("gcm_token") || "") === sessionToken;
     setLoading(true);
     setError(null);
     try {
-      await loadPortal(selectedPortalWorkerId || undefined);
-
-      const reqs: Promise<any>[] = [
-        axios.get("/api/hr/leaves").catch(() => ({ data: [] })),
-      ];
-      if (isHrOrAdmin) {
-        reqs.push(
-          axios.get("/api/manpower/workers").catch(() => ({ data: [] })),
-          axios.get("/api/hr/gosi-report").catch(() => ({ data: null })),
-          axios.get("/api/hr/loans").catch(() => ({ data: [] })),
-          axios.get("/api/hr/adjustments").catch(() => ({ data: [] })),
-          axios.get("/api/hr/contracts").catch(() => ({ data: [] })),
-          axios.get("/api/hr/email-conflicts").catch(() => ({ data: { count: 0, conflicts: [] } }))
-        );
-      }
-      const results = await Promise.all(reqs);
-      setLeaves(Array.isArray(results[0]?.data) ? results[0].data : []);
-
-      if (isHrOrAdmin) {
-        const wList = Array.isArray(results[1]?.data) ? results[1].data : (results[1]?.data?.items || []);
-        setWorkers(wList);
-        setGosiReport(results[2]?.data || null);
-        setLoans(Array.isArray(results[3]?.data) ? results[3].data : []);
-        setAdjustments(Array.isArray(results[4]?.data) ? results[4].data : []);
-        setContracts(Array.isArray(results[5]?.data) ? results[5].data : []);
-        setEmailConflicts(results[6]?.data || { count: 0, conflicts: [] });
-
-        if (wList.length > 0 && !selectedEosbWorkerId) {
-          setSelectedEosbWorkerId(wList[0].id);
+      setPortalData(null);
+      setWorkers([]); setLeaves([]); setGosiReport(null); setLoans([]); setAdjustments([]);
+      setContracts([]); setEmailConflicts({ count: 0, conflicts: [] }); setEosbResult(null);
+      if (!canAccessSection) return;
+      const data = await loadHrSectionData(activeTab, currentRole, url => axios.get(url),
+        activeTab === "PORTAL" ? selectedPortalWorkerId || undefined : undefined);
+      if (!ownsResponse()) return;
+      setPortalData(data.portal || null);
+      setLeaves(Array.isArray(data.leaves) ? data.leaves : []);
+      const wList = Array.isArray(data.workers) ? data.workers : data.workers?.items || [];
+      setWorkers(wList);
+      setGosiReport(data.gosi || null);
+      setLoans(Array.isArray(data.loans) ? data.loans : []);
+      setAdjustments(Array.isArray(data.adjustments) ? data.adjustments : []);
+      setContracts(Array.isArray(data.contracts) ? data.contracts : []);
+      setEmailConflicts(data.conflicts || { count: 0, conflicts: [] });
+      if (activeTab === "GOSI_EOSB" && canStatutory) {
+        const eosbWorkerId = selectedEosbWorkerId || wList[0]?.id;
+        if (eosbWorkerId) {
+          if (!selectedEosbWorkerId) setSelectedEosbWorkerId(eosbWorkerId);
+          const eosb = await axios.get(`/api/hr/eosb/${encodeURIComponent(eosbWorkerId)}`);
+          if (ownsResponse()) setEosbResult(eosb.data);
         }
       }
     } catch (e: any) {
-      setError(e.response?.data?.error || "Failed to load HR & Employee Portal data.");
+      if (ownsResponse()) setError(e.response?.data?.error || "Failed to load HR & Employee Portal data.");
     } finally {
-      setLoading(false);
+      if (ownsResponse()) setLoading(false);
     }
-  }, [isHrOrAdmin, loadPortal, selectedPortalWorkerId, selectedEosbWorkerId]);
+  }, [activeTab, currentRole, sessionToken, canAccessSection, canStatutory, selectedPortalWorkerId, selectedEosbWorkerId]);
 
   useEffect(() => {
     loadAll();
+    return () => { requestVersion.current++; };
   }, [loadAll]);
-
-  useEffect(() => {
-    if (!selectedEosbWorkerId || !isHrOrAdmin) return;
-    axios
-      .get(`/api/hr/eosb/${selectedEosbWorkerId}`)
-      .then((res) => setEosbResult(res.data))
-      .catch(() => setEosbResult(null));
-  }, [selectedEosbWorkerId, isHrOrAdmin]);
+  useEffect(() => { setSelectedPortalWorkerId(""); }, [currentRole, sessionToken]);
 
   const handleDownloadPayslipPdf = async (payslipId: string) => {
     try {
@@ -315,10 +304,21 @@ export default function HrPortalModule() {
       const res = await axios.post("/api/hr/portal/provision-account", provisionForm);
       const channels = res.data?.notification?.channels?.map((c: any) => `${c.channel}:${c.status}`).join(", ");
       setSuccess(`Provisioned portal account ${res.data.user.email} for ${res.data.worker.full_name} (Notifications: ${channels || "in-app"}).`);
-      setProvisionForm((f) => ({ ...f, email: "", workerId: "" }));
+      setProvisionForm((f) => ({ ...f, email: "", workerId: "", password: "" }));
       loadAll();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to provision employee portal account.");
+    }
+  };
+
+  const handleRevokeAccount = async (workerId: string) => {
+    setError(null); setSuccess(null);
+    try {
+      await axios.post("/api/hr/portal/revoke-account", { workerId });
+      setSuccess("Employee portal account disabled and worker link removed.");
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to revoke employee portal access.");
     }
   };
 
@@ -331,6 +331,9 @@ export default function HrPortalModule() {
   ];
 
   const worker = portalData?.worker;
+  if (location.pathname === "/hr" || location.pathname === "/hr/") return <Navigate to={hrSectionPath("PORTAL")} replace />;
+  if (!requestedSection) return <FormError message="This HR workspace section does not exist." />;
+  if (!canAccessSection) return <FormError message="Access restricted: this HR section requires additional permission." />;
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -338,7 +341,7 @@ export default function HrPortalModule() {
         <div>
           <PageBreadcrumb
             items={[
-              { label: "Operations & HR", href: "/manpower" },
+              { label: "HR Workspace", href: "/hr" },
               { label: "HR & Employee Portal" },
             ]}
           />
@@ -346,7 +349,7 @@ export default function HrPortalModule() {
             HR Compliance, Statutory Payroll & Employee Self-Service Portal
           </h1>
           <p className="text-xs text-brand-text-secondary mt-1">
-            Saudi GOSI (9.75%/11.75% & 2% Expat Hazards) • Labor Law EOSB (Art. 84/85) • Leaves • Loans • Portal Provisioning
+            Employee self-service • Leave management • Statutory payroll calculations • Loans • Contracts & account access
           </p>
         </div>
         <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll}>
@@ -390,14 +393,15 @@ export default function HrPortalModule() {
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-brand-border pb-3">
         {tabs
-          .filter((t) => !t.hrOnly || isHrOrAdmin)
+          .filter((t) => canAccessHrSection(currentRole, t.id))
           .map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;
             return (
-              <button
+              <Link
                 key={t.id}
-                onClick={() => setActiveTab(t.id)}
+                to={hrSectionPath(t.id)}
+                aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   active
                     ? "bg-brand-purple text-white shadow-xs"
@@ -406,7 +410,7 @@ export default function HrPortalModule() {
               >
                 <Icon size={14} />
                 {t.label}
-              </button>
+              </Link>
             );
           })}
       </div>
@@ -659,7 +663,7 @@ export default function HrPortalModule() {
                 <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-2">
                   <Plus size={15} className="text-brand-purple" /> Submit Leave / Vacation Request
                 </h3>
-                {isHrOrAdmin && (
+                {canManage && (
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">Employee</label>
                     <select
@@ -740,7 +744,7 @@ export default function HrPortalModule() {
                         <th className="p-3">Type & Dates</th>
                         <th className="p-3">Vacation Salary</th>
                         <th className="p-3">Status</th>
-                        {isHrOrAdmin && <th className="p-3 text-right">Review</th>}
+                        {canManage && <th className="p-3 text-right">Review</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -764,7 +768,7 @@ export default function HrPortalModule() {
                               variant={lv.status === "APPROVED" ? "success" : lv.status === "REJECTED" ? "error" : "warning"}
                             />
                           </td>
-                          {isHrOrAdmin && (
+                          {canManage && (
                             <td className="p-3 text-right space-x-1">
                               {lv.status === "PENDING" ? (
                                 <>
@@ -796,7 +800,7 @@ export default function HrPortalModule() {
           )}
 
           {/* TAB 3: SAUDI GOSI & EOSB COMPLIANCE */}
-          {activeTab === "GOSI_EOSB" && isHrOrAdmin && (
+          {activeTab === "GOSI_EOSB" && canStatutory && (
             <div className="space-y-6">
               {/* EOSB Article 84/85 Calculator */}
               <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
@@ -925,7 +929,7 @@ export default function HrPortalModule() {
           )}
 
           {/* TAB 4: LOANS, ADVANCES & PENALTIES */}
-          {activeTab === "LOANS_ADJ" && isHrOrAdmin && (
+          {activeTab === "LOANS_ADJ" && canStatutory && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Loans */}
               <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
@@ -1105,7 +1109,7 @@ export default function HrPortalModule() {
           )}
 
           {/* TAB 5: HR CONTRACTS & PORTAL ACCOUNT PROVISIONING */}
-          {activeTab === "CONTRACTS_PROVISION" && isHrOrAdmin && (
+          {activeTab === "CONTRACTS_PROVISION" && canManage && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Provision Employee Portal Account */}
               <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
@@ -1139,7 +1143,7 @@ export default function HrPortalModule() {
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
-                      type="text"
+                      type="password"
                       placeholder="Temporary Password (min 8 chars)"
                       value={provisionForm.password}
                       onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
@@ -1159,6 +1163,18 @@ export default function HrPortalModule() {
                     Provision Portal Login & Notify Employee
                   </ActionButton>
                 </form>
+
+                <div className="space-y-2 border-t border-brand-border pt-3">
+                  <h4 className="font-bold text-xs">Linked employee portal accounts</h4>
+                  <p className="text-xs text-brand-text-secondary">Revocation disables the linked self-service account and removes the worker link. Privileged users are managed in Administration.</p>
+                  {workers.filter((w) => w.userId).map((w) => (
+                    <div key={w.id} className="flex items-center justify-between gap-3 text-xs">
+                      <span>{w.code} - {w.full_name}</span>
+                      <ActionButton variant="outline" onClick={() => handleRevokeAccount(w.id)}>Revoke portal access</ActionButton>
+                    </div>
+                  ))}
+                  {!workers.some((w) => w.userId) && <p className="text-xs text-brand-text-secondary">No linked portal accounts.</p>}
+                </div>
 
                 {/* Email Identity Conflict Monitor */}
                 <div className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2 text-xs">

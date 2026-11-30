@@ -231,6 +231,11 @@ export const PERMISSIONS: Record<string, Record<string, Role[]>> = {
     view: ["MD / Executive Director", "Admin", "System Admin"],
     edit: ["MD / Executive Director", "Admin", "System Admin"]
   },
+  hr: {
+    view: ROLES,
+    manage: ["HR / Payroll"],
+    statutory: ["HR / Payroll", "Finance Manager"]
+  },
   dashboard: {
     view: ROLES
   },

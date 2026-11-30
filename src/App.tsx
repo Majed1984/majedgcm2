@@ -1,6 +1,6 @@
 import Login from "./components/Login";
 import React, { useState, useEffect, useRef, Suspense, useCallback } from "react";
-import { BrowserRouter, Routes, Route, Link, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { isTokenExpired, clearAuthStorage } from "./lib/authUtils";
 import { installAuthAxiosInterceptors, shouldHandleAuthLogoutEvent } from "./lib/authSessionOwnership";
 import { 
@@ -56,6 +56,11 @@ const FleetModule = React.lazy(() => import("./components/FleetModule"));
 const ProcurementModule = React.lazy(() => import("./components/ProcurementModule"));
 
 const PayrollModule = React.lazy(() => import("./components/PayrollModule"));
+function LegacyHrRedirect() {
+  const location = useLocation();
+  return <Navigate replace to={"/hr" + location.pathname.slice("/hr-portal".length) + location.search + location.hash} />;
+}
+
 const HrPortalModule = React.lazy(() => import("./components/HrPortalModule"));
 const TreasuryGovernanceModule = React.lazy(() => import("./components/TreasuryGovernanceModule"));
 const MaterialsModule = React.lazy(() => import("./components/MaterialsModule"));
@@ -122,7 +127,7 @@ const ERP_QUICK_MODULES: Array<{
   { name: "Materials & Stock", path: "/materials", category: "Supply Chain", module: "materials", keywords: ["material", "stock", "warehouse", "inventory"] },
   { name: "Warehouses & Valuation", path: "/inventory", category: "Supply Chain", module: "materials", modules: ["materials", "finance", "rfqs"], keywords: ["warehouse", "inventory", "transfer", "cycle count", "wac", "valuation"] },
   { name: "Payroll & Compensation", path: "/payroll", category: "Finance", module: "payroll", keywords: ["payroll", "salary", "compensation", "wps", "batch", "gosi", "eosb"] },
-  { name: "HR & Employee Portal", path: "/hr-portal", category: "HR", module: "dashboard", keywords: ["hr", "portal", "leave", "loan", "advance", "eosb", "payslip", "self service"] },
+  { name: "HR Compliance & Employee Services", path: "/hr", category: "HR", module: "hr", keywords: ["hr", "portal", "leave", "loan", "advance", "eosb", "payslip", "self service"] },
   { name: "Billing Requests", path: "/invoice-requests", category: "Finance", module: "finance", keywords: ["billing", "invoice request", "claim", "milestone claim"] },
   { name: "Finance & ZATCA Invoices", path: "/finance", category: "Finance", module: "finance", keywords: ["finance", "invoice", "vat", "zatca", "tax", "journal", "general ledger"] },
   { name: "Treasury & Fiscal Governance", path: "/treasury", category: "Finance", module: "finance", keywords: ["treasury", "bank", "pdc", "cheque", "cod", "fx", "currency", "fiscal", "budget", "tax"] },
@@ -182,10 +187,15 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
       ]
     },
     {
+      label: t("nav.hr_section", "Human Resources"),
+      items: [
+        { name: t("nav.hr_module", "HR Compliance & Employee Services"), path: "/hr", icon: UserCheck, module: "hr" },
+      ]
+    },
+    {
       label: t("nav.finance", "Finance & Compliance"),
       items: [
         { name: t("nav.payroll", "Payroll & Comp"), path: "/payroll", icon: Banknote, module: "payroll" },
-        { name: t("nav.hr_portal", "HR & Employee Portal"), path: "/hr-portal", icon: UserCheck, module: "dashboard" },
         { name: t("nav.finance_invoices", "Finance & Invoices"), path: "/finance", icon: DollarSign, module: "finance" },
         { name: t("nav.treasury", "Treasury & Fiscal"), path: "/treasury", icon: Banknote, module: "finance" },
         { name: "Billing Requests", path: "/invoice-requests", icon: Receipt, module: "finance" },
@@ -837,8 +847,10 @@ export default function App() {
             <Route path="manpower/*" element={<ProtectedRoute module="manpower" role={role}><ManpowerModule /></ProtectedRoute>} />
             <Route path="payroll" element={<ProtectedRoute module="payroll" role={role}><PayrollModule /></ProtectedRoute>} />
             <Route path="payroll/*" element={<ProtectedRoute module="payroll" role={role}><PayrollModule /></ProtectedRoute>} />
-            <Route path="hr-portal" element={<HrPortalModule />} />
-            <Route path="hr-portal/*" element={<HrPortalModule />} />
+            {/* Independent HR workspace; legacy portal URLs remain supported. */}
+            <Route path="hr/*" element={<ProtectedRoute module="hr" role={role}><HrPortalModule /></ProtectedRoute>} />
+            <Route path="hr-portal" element={<ProtectedRoute module="hr" role={role}><LegacyHrRedirect /></ProtectedRoute>} />
+            <Route path="hr-portal/*" element={<ProtectedRoute module="hr" role={role}><LegacyHrRedirect /></ProtectedRoute>} />
             <Route path="fleet" element={<ProtectedRoute module="fleet" role={role}><FleetModule /></ProtectedRoute>} />
             <Route path="fleet/*" element={<ProtectedRoute module="fleet" role={role}><FleetModule /></ProtectedRoute>} />
             <Route path="procurement" element={<ProtectedRoute module="procurement" role={role}><ProcurementModule /></ProtectedRoute>} />

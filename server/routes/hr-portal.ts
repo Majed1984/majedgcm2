@@ -10,6 +10,7 @@ import {
   roundHalala,
   withSerializableTransaction,
   ROLES,
+  revokeUserSession,
 } from "../utils";
 import { normalizeRole } from "../../src/lib/erp-engines";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
@@ -28,6 +29,27 @@ import {
 
 const router = express.Router();
 
+// Fail closed even when this router is mounted without the global API guard.
+router.use((req, res, next) => {
+  if (!(req as any).user?.id) return res.status(401).json({ error: "Authentication required" });
+  next();
+});
+
+router.get("/workers", async (req, res) => {
+  const role = (req as any).user.role;
+  if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "hr", "statutory")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    res.json(await prisma.worker.findMany({
+      select: { id: true, code: true, full_name: true, employmentType: true, userId: true, annualLeaveBalance: true },
+      orderBy: { code: "asc" },
+    }));
+  } catch {
+    res.status(500).json({ error: "Failed to list HR workers" });
+  }
+});
+
 // ============================================================================
 // 1. EMPLOYEE SELF-SERVICE PORTAL (PROFILE, IQAMA, CONTRACT, PAYSLIPS, LEAVES, EOSB)
 // ============================================================================
@@ -38,13 +60,10 @@ router.get("/portal/me", async (req, res) => {
       return res.status(401).json({ error: "Authentication required" });
     }
 
-    // Look up linked worker by userId first, or fallback by email
+    // Ownership uses the explicitly provisioned identity link, never an email coincidence.
     let worker = await prisma.worker.findFirst({
       where: {
-        OR: [
-          { userId: user.id },
-          ...(user.email ? [{ email: user.email }] : []),
-        ],
+        userId: user.id,
       },
       include: {
         hrContracts: { orderBy: { startDate: "desc" } },
@@ -62,8 +81,7 @@ router.get("/portal/me", async (req, res) => {
     // If Admin/HR with unmasked payroll clearance inspects the portal with ?workerId=..., allow viewing that employee dossier
     const requestedWorkerId = req.query.workerId ? String(req.query.workerId) : null;
     const canInspectAnyWorker =
-      hasPermission(user.role, "admin", "view") ||
-      (hasPermission(user.role, "payroll", "view") && !shouldMask(user.role, "payroll_salaries"));
+      hasPermission(user.role, "hr", "manage");
 
     let inspectingOtherWorker = false;
     if (requestedWorkerId) {
@@ -144,7 +162,7 @@ router.post("/portal/provision-account", async (req, res) => {
   try {
     const actor = (req as any).user;
     const role = actor?.role as string;
-    if (!hasPermission(role, "admin", "edit") && !hasPermission(role, "payroll", "edit")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied: Admin or HR/Payroll permission required." });
     }
 
@@ -163,8 +181,7 @@ router.post("/portal/provision-account", async (req, res) => {
       });
     }
     const SAFE_EMPLOYEE_PORTAL_ROLES = new Set(["Viewer", "Supervisor"]);
-    const isAdminCaller = hasPermission(role, "admin", "edit");
-    if (!SAFE_EMPLOYEE_PORTAL_ROLES.has(canonicalPortalRole) && !isAdminCaller) {
+    if (!SAFE_EMPLOYEE_PORTAL_ROLES.has(canonicalPortalRole)) {
       return res.status(403).json({
         error: `Privilege escalation blocked: HR/Payroll may only provision Viewer or Supervisor portal accounts (requested '${canonicalPortalRole}').`,
       });
@@ -175,7 +192,7 @@ router.post("/portal/provision-account", async (req, res) => {
       return res.status(400).json({ error: emailCheck.error || "Invalid email address." });
     }
 
-    const rawPassword = String(password || "Welcome@2026!");
+    const rawPassword = String(password || "");
     if (rawPassword.length < 8) {
       return res.status(400).json({ error: "Initial password must be at least 8 characters." });
     }
@@ -235,10 +252,35 @@ router.post("/portal/provision-account", async (req, res) => {
   }
 });
 
+router.post("/portal/revoke-account", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  if (!req.body?.workerId) return res.status(400).json({ error: "workerId is required." });
+  try {
+    const revoked = await withSerializableTransaction(async (tx) => {
+      const worker = await tx.worker.findUnique({ where: { id: String(req.body.workerId) } });
+      if (!worker) throw Object.assign(new Error("Worker not found."), { httpStatus: 404 });
+      if (!worker.userId) throw Object.assign(new Error("Worker has no linked portal account."), { httpStatus: 409 });
+      const account = await tx.user.findUnique({ where: { id: worker.userId } });
+      if (!account || !["Viewer", "Supervisor"].includes(account.role)) {
+        throw Object.assign(new Error("Only employee portal accounts can be revoked here. Manage privileged accounts in Administration."), { httpStatus: 403 });
+      }
+      await tx.user.update({ where: { id: account.id }, data: { isActive: false } });
+      await tx.worker.update({ where: { id: worker.id }, data: { userId: null } });
+      await logAudit("UPDATE", "User", account.id, `Revoked Employee Portal account linked to Worker ${worker.code}`, actor, tx);
+      return { id: account.id, email: account.email };
+    });
+    revokeUserSession(revoked.id, revoked.email);
+    res.json({ revoked: true });
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to revoke portal account" });
+  }
+});
+
 router.get("/email-conflicts", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "admin", "view") && !hasPermission(role, "payroll", "view")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const report = await findEmailIdentityConflicts(prisma);
@@ -259,11 +301,11 @@ router.get("/leaves", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    const isHrOrAdmin = hasPermission(role, "payroll", "view") || hasPermission(role, "manpower", "view") || hasPermission(role, "admin", "view");
+    const isHrOrAdmin = hasPermission(role, "hr", "manage");
 
     const where: any = {};
     if (!isHrOrAdmin) {
-      const ownWorker = await prisma.worker.findFirst({ where: { OR: [{ userId: user?.id }, { email: user?.email }] } });
+      const ownWorker = await prisma.worker.findFirst({ where: { userId: user.id } });
       if (!ownWorker) return res.json([]);
       where.workerId = ownWorker.id;
     }
@@ -287,7 +329,7 @@ router.post("/leaves", async (req, res) => {
 
     let resolvedWorkerId = workerId ? String(workerId) : null;
     if (!resolvedWorkerId) {
-      const ownWorker = await prisma.worker.findFirst({ where: { OR: [{ userId: user?.id }, { email: user?.email }] } });
+      const ownWorker = await prisma.worker.findFirst({ where: { userId: user.id } });
       resolvedWorkerId = ownWorker?.id || null;
     }
     if (!resolvedWorkerId || !startDate || !endDate) {
@@ -310,13 +352,10 @@ router.post("/leaves", async (req, res) => {
 
     // Prevent IDOR: non-HR/Admin callers may only submit leave requests for their own linked worker profile
     const isSelfWorker = Boolean(
-      (worker.userId && worker.userId === user?.id) ||
-        (worker.email && user?.email && worker.email.toLowerCase() === String(user.email).toLowerCase())
+      worker.userId && worker.userId === user?.id
     );
     const canSubmitForOthers =
-      hasPermission(role, "payroll", "edit") ||
-      hasPermission(role, "manpower", "edit") ||
-      hasPermission(role, "admin", "edit");
+      hasPermission(role, "hr", "manage");
     if (!isSelfWorker && !canSubmitForOthers) {
       return res.status(403).json({
         error: "Access denied: you may only submit leave requests for your own employee profile.",
@@ -359,7 +398,7 @@ router.put("/leaves/:id/review", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "manpower", "edit") && !hasPermission(role, "admin", "edit")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied: HR/Payroll or Admin approval required." });
     }
 
@@ -513,7 +552,7 @@ router.put("/leaves/:id/review", async (req, res) => {
 router.get("/loans", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
+    if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const loans = await prisma.workerLoan.findMany({
@@ -530,14 +569,14 @@ router.post("/loans", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "finance", "edit")) {
+    if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
 
     const { workerId, loanType, principalAmount, monthlyInstallment, reason } = req.body;
     const principal = roundHalala(Number(principalAmount || 0));
     const installment = roundHalala(Number(monthlyInstallment || principal));
-    if (!workerId || principal <= 0 || installment <= 0) {
+    if (!workerId || !Number.isFinite(principal) || !Number.isFinite(installment) || principal <= 0 || installment <= 0) {
       return res.status(400).json({ error: "workerId, positive principalAmount, and positive monthlyInstallment are required." });
     }
 
@@ -618,7 +657,7 @@ router.put("/loans/:id", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "finance", "edit")) {
+    if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied: HR/Payroll or Finance permission required." });
     }
 
@@ -711,7 +750,7 @@ router.put("/loans/:id", async (req, res) => {
 router.get("/adjustments", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
+    if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const items = await prisma.payrollAdjustment.findMany({
@@ -728,14 +767,14 @@ router.post("/adjustments", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
 
     const { workerId, adjustmentType, amount, reason } = req.body;
     const type = String(adjustmentType || "PENALTY").toUpperCase();
     const amt = roundHalala(Number(amount || 0));
-    if (!workerId || !["PENALTY", "DEDUCTION", "BONUS", "LEAVE_ENCASHMENT", "LEAVE_SALARY"].includes(type) || amt <= 0 || !String(reason || "").trim()) {
+    if (!workerId || !["PENALTY", "DEDUCTION", "BONUS", "LEAVE_ENCASHMENT", "LEAVE_SALARY"].includes(type) || !Number.isFinite(amt) || amt <= 0 || !String(reason || "").trim()) {
       return res.status(400).json({ error: "workerId, valid adjustmentType (PENALTY/DEDUCTION/BONUS/LEAVE_ENCASHMENT/LEAVE_SALARY), positive amount, and reason are required." });
     }
 
@@ -765,7 +804,7 @@ router.post("/adjustments", async (req, res) => {
 router.get("/contracts", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "manpower", "view")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const contracts = await prisma.employeeContract.findMany({
@@ -782,12 +821,19 @@ router.post("/contracts", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "manpower", "edit")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const { workerId, contractType, startDate, endDate, basicSalary, housingAllowance, transportAllowance, notes } = req.body;
     if (!workerId || !startDate || Number(basicSalary || 0) <= 0) {
       return res.status(400).json({ error: "workerId, startDate, and positive basicSalary are required." });
+    }
+    const contractStart = new Date(startDate);
+    const contractEnd = endDate ? new Date(endDate) : null;
+    const salaryAmounts = [Number(basicSalary), Number(housingAllowance || 0), Number(transportAllowance || 0)];
+    if (Number.isNaN(contractStart.getTime()) || (contractEnd && (Number.isNaN(contractEnd.getTime()) || contractEnd < contractStart)) ||
+        salaryAmounts.some(value => !Number.isFinite(value) || value < 0)) {
+      return res.status(400).json({ error: "Valid contract dates and finite non-negative salary amounts are required." });
     }
     const code = await generateCode("EmpContract", "hr");
     const created = await prisma.employeeContract.create({
@@ -795,8 +841,8 @@ router.post("/contracts", async (req, res) => {
         code,
         workerId: String(workerId),
         contractType: String(contractType || "FIXED_TERM").toUpperCase(),
-        startDate: new Date(startDate),
-        endDate: endDate ? new Date(endDate) : null,
+        startDate: contractStart,
+        endDate: contractEnd,
         basicSalary: roundHalala(Number(basicSalary)),
         housingAllowance: roundHalala(Number(housingAllowance || 0)),
         transportAllowance: roundHalala(Number(transportAllowance || 0)),
@@ -815,7 +861,7 @@ router.post("/contracts", async (req, res) => {
 router.get("/eosb/:workerId", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "manpower", "view")) {
+    if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const worker = await prisma.worker.findUnique({ where: { id: req.params.workerId } });
@@ -843,7 +889,7 @@ router.get("/eosb/:workerId", async (req, res) => {
 router.get("/gosi-report", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
+    if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
     const workers = await prisma.worker.findMany({
@@ -916,7 +962,7 @@ router.get("/gosi-report/csv", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (
-      (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) ||
+      (!hasPermission(role, "hr", "statutory")) ||
       shouldMask(role, "payroll_salaries")
     ) {
       return res.status(403).json({ error: "Access denied: Payroll salary clearance required to export GOSI CSV." });

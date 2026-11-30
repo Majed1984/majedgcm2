@@ -193,7 +193,7 @@ export default function PayrollModule() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Link to="/hr-portal">
+          <Link to="/hr">
             <ActionButton variant="outline" icon={ExternalLink}>
               HR Portal &amp; GOSI
             </ActionButton>
@@ -276,7 +276,7 @@ export default function PayrollModule() {
                 variant={readiness.readyForRun ? "success" : "warning"}
               />
               <Link
-                to="/hr-portal"
+                to="/hr"
                 className="text-[11px] font-bold text-brand-purple hover:underline"
               >
                 Resolve in HR Portal →
