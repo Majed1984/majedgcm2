@@ -22,11 +22,37 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("1. Verifies all M1-M11 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M17 inventory and preserves an M10 legacy record on upgrade", async () => {
+    const migrations = loadMigrationManifest().migrations;
+    for (const legacySeed of [false, true]) {
+      const pg = new PGlite();
+      try {
+        for (const [index, migration] of migrations.entries()) {
+          await pg.exec(fs.readFileSync(path.join(process.cwd(), "prisma/migrations", migration.name, "migration.sql"), "utf8"));
+          if (legacySeed && index === 9) {
+            await pg.exec(`INSERT INTO "Client" (id, code, name, "createdAt", "updatedAt") VALUES ('manifest-upgrade-client', 'MANIFEST-CLI', 'Preserved M10 Client', NOW(), NOW());`);
+          }
+        }
+        const tables = await pg.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public'");
+        expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(["PayrollBatchSource", "SalesOrder", "PosSession", "WorkerLoan", "BankAccount", "WorkerCertification", "EquipmentFuelLog"]));
+        const constraints = await pg.query<{ conname: string }>("SELECT conname FROM pg_constraint WHERE contype='f'");
+        expect(constraints.rows.map(row => row.conname)).toEqual(expect.arrayContaining(["PurchaseOrder_vendorId_fkey", "Payment_bankAccountId_fkey", "VendorBill_bankAccountId_fkey"]));
+        if (legacySeed) {
+          const record = await pg.query<{ name: string }>("SELECT name FROM \"Client\" WHERE id='manifest-upgrade-client'");
+          expect(record.rows).toEqual([{ name: "Preserved M10 Client" }]);
+        }
+      } finally {
+        await pg.close();
+      }
+    }
+  }, 60000);
+
+  it("1. Verifies all M1-M17 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(11);
+    expect(result.checkedCount).toBe(17);
+    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 17 }, (_, i) => `M${i + 1}`));
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );
@@ -147,6 +173,14 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     try {
       const fakeM7 = path.join(tmpDir, "fake-m7.sql");
       fs.writeFileSync(fakeM7, "-- fake historical sql\nSELECT 1;\n", "utf8");
+      const preservedDir = path.join(tmpDir, "dest", "prisma");
+      fs.mkdirSync(preservedDir, { recursive: true });
+      const marker = path.join(preservedDir, "evidence.txt");
+      fs.writeFileSync(marker, "retain on rejected input");
+      expect(() => buildIsolatedHistoricalPrismaTree({ destDir: path.join(tmpDir, "dest"), stage: "m1_to_m7_historical", historicalM7Path: fakeM7 })).toThrow(/SHA-256 mismatch/);
+      expect(fs.readFileSync(marker, "utf8")).toBe("retain on rejected input");
+      expect(() => buildIsolatedHistoricalPrismaTree({ destDir: path.join(tmpDir, "dest"), stage: "invalid" as any })).toThrow(/Unsupported historical migration stage/);
+      expect(fs.readFileSync(marker, "utf8")).toBe("retain on rejected input");
       expect(verifyAuthenticHistoricalM7File(fakeM7).valid).toBe(false);
       expect(() =>
         buildIsolatedHistoricalPrismaTree({
@@ -408,21 +442,13 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     const fixtureSql = readLegacyM6FixtureSql(process.cwd());
 
     const resolvedHist = resolveAndVerifyHistoricalM7(undefined, process.cwd());
-    const useAuthenticRev8 = resolvedHist.found && resolvedHist.valid && Boolean(resolvedHist.path);
-    const m7SqlPath = useAuthenticRev8
-      ? resolvedHist.path!
-      : path.join(migrationsRoot, compat.migrationName, "migration.sql");
-    const m7Sql = fs.readFileSync(m7SqlPath, "utf8");
-    const m7RecordedChecksum = useAuthenticRev8
-      ? resolvedHist.actualSha256
-      : compat.currentRepositorySha256;
-    const m7SqlMode = useAuthenticRev8
-      ? "authentic-revision-8-m7"
-      : "simulated-repo-m7-only-authentic-rev8-absent";
-
-    expect(["authentic-revision-8-m7", "simulated-repo-m7-only-authentic-rev8-absent"]).toContain(
-      m7SqlMode
-    );
+    expect(resolvedHist.found, "Bundled authentic historical SQL is required").toBe(true);
+    expect(resolvedHist.valid).toBe(true);
+    expect(resolvedHist.actualSha256).toBe(compat.authenticRevision8Sha256);
+    const useAuthenticRev8 = true;
+    const m7Sql = fs.readFileSync(resolvedHist.path!, "utf8");
+    const m7RecordedChecksum = resolvedHist.actualSha256;
+    const m7SqlMode = "authentic-revision-8-m7";
 
     const applyRecordedMigration = async (
       pg: PGlite,
@@ -660,6 +686,8 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     expect(scriptContent).toContain("acc-hist-1200|100.00");
     expect(scriptContent).toContain("acc-hist-4010|100.00");
     expect(scriptContent).toContain("POST_IDX_COUNT");
+    expect(scriptContent).toContain('"${POST_MIG_COUNT}" != "${EXPECTED_MIGRATION_COUNT}"');
+    expect(scriptContent).not.toContain('"${POST_MIG_COUNT}" != "10"');
     expect(scriptContent).toContain("REDEPLOY_AUDIT_COUNT");
     expect(scriptContent).toContain('rehearse_historical_upgrade "m7_to_m10" "m1_to_m7_historical"');
     expect(scriptContent).toContain('rehearse_historical_upgrade "m8_to_m10" "m1_to_m8_historical"');
@@ -667,21 +695,22 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     // Executable check: when Docker is absent from PATH, --gate1-only exits 1 and records BOTH native gates BLOCKED
     const noDockerArtifacts = fs.mkdtempSync(path.join(os.tmpdir(), "gcm-no-docker-check-"));
     try {
+      // Keep Bash/curl/node available even when Docker shares /usr/bin or /bin.
+      // The deterministic shim models an installed CLI with an unavailable daemon.
+      const shimDir = path.join(noDockerArtifacts, "bin");
+      fs.mkdirSync(shimDir);
+      fs.writeFileSync(path.join(shimDir, "docker"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
       const noDockerRun = childProcess.spawnSync("bash", [scriptPath, "--gate1-only"], {
         cwd: process.cwd(),
         encoding: "utf8",
         env: {
           ...process.env,
           ARTIFACTS_DIR: noDockerArtifacts,
-          // Keep standard system bins (node/npm/curl) if docker is not installed; strip any docker dir if present
-          PATH: (process.env.PATH || "")
-            .split(path.delimiter)
-            .filter((dir) => !fs.existsSync(path.join(dir, "docker")))
-            .join(path.delimiter),
+          PATH: `${shimDir}${path.delimiter}${process.env.PATH || ""}`,
         },
       });
       expect(noDockerRun.status).toBe(1);
-      expect(noDockerRun.stderr).toContain("Required command 'docker' is not available");
+      expect(noDockerRun.stderr).toContain("Docker daemon is not reachable");
       const gateJson = JSON.parse(
         fs.readFileSync(path.join(noDockerArtifacts, "gate-results.json"), "utf8")
       );

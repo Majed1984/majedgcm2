@@ -1,3 +1,4 @@
+import { loadPayrollData } from "../lib/dashboardLoaders";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { 
@@ -23,7 +24,7 @@ import {
   FormError,
   FormSuccess
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
 
 // Strict SAR Currency Formatter
 const formatSAR = (amount: number) => {
@@ -82,6 +83,7 @@ export default function PayrollModule() {
   const pageSize = 15;
 
   const isCostMasked = shouldMask(currentRole, "payroll_salaries");
+  const canCreatePayroll = hasPermission(currentRole, "payroll", "create");
 
   useEffect(() => {
     fetchData();
@@ -95,11 +97,7 @@ export default function PayrollModule() {
     setLoading(true);
     setFormError(null);
     try {
-      const [batchesRes, timesheetsRes, readinessRes] = await Promise.all([
-        axios.get("/api/payroll/batches"),
-        axios.get("/api/manpower/timesheets"),
-        axios.get("/api/payroll/readiness").catch(() => ({ data: null }))
-      ]);
+      const [batchesRes, timesheetsRes, readinessRes] = await loadPayrollData(currentRole, url => axios.get(url));
       const bData = Array.isArray(batchesRes.data) ? batchesRes.data : (batchesRes.data?.items || []);
       const tData = Array.isArray(timesheetsRes.data) ? timesheetsRes.data : (timesheetsRes.data?.items || []);
       setBatches(bData);
@@ -136,6 +134,7 @@ export default function PayrollModule() {
   // Sub-routes dispatcher
   const path = location.pathname;
   if (path === "/payroll/batches/new") {
+    if (!canCreatePayroll) return <FormError message="Access denied: payroll creation permission is required." />;
     return (
       <CompileBatchForm 
         approvedTimesheets={approvedTimesheets} 
@@ -207,14 +206,14 @@ export default function PayrollModule() {
           >
             Refresh
           </ActionButton>
-          <Link to="/payroll/batches/new">
+          {hasPermission(currentRole, "payroll", "create") && <Link to="/payroll/batches/new">
             <ActionButton
               variant="primary"
               icon={Plus}
             >
               + Compile Payroll Batch
             </ActionButton>
-          </Link>
+          </Link>}
         </div>
       </div>
 
@@ -341,7 +340,7 @@ export default function PayrollModule() {
           </button>
         </div>
 
-        {activeTab === "READY_QUEUE" && approvedTimesheets.length > 0 && (
+        {canCreatePayroll && activeTab === "READY_QUEUE" && approvedTimesheets.length > 0 && (
           <Link to="/payroll/batches/new">
             <ActionButton variant="secondary" icon={ArrowUpRight} className="py-1.5 text-xs">
               Compile Selected Into Batch
@@ -445,13 +444,13 @@ export default function PayrollModule() {
                             ? `No payroll batch matching "${searchTerm}". Clear search or adjust filter.`
                             : "No payroll batches created yet. Compile approved timesheets to formulate a new batch."
                         }
-                        action={
+                        action={canCreatePayroll ? (
                           <Link to="/payroll/batches/new">
                             <ActionButton variant="primary" icon={Plus}>
                               Compile First Payroll Batch
                             </ActionButton>
                           </Link>
-                        }
+                        ) : undefined}
                       />
                     </td>
                   </tr>
@@ -550,7 +549,7 @@ export default function PayrollModule() {
                 Site timesheets verified by supervisors, signed off, and awaiting batch compilation into gross/net compensation liabilities.
               </p>
             </div>
-            {approvedTimesheets.length > 0 && (
+            {canCreatePayroll && approvedTimesheets.length > 0 && (
               <Link to="/payroll/batches/new">
                 <ActionButton variant="primary" icon={Plus}>
                   Compile Into New Batch
@@ -1220,7 +1219,7 @@ function BatchDetails({
             Export WPS (SIF)
           </ActionButton>
 
-          {batch.status === "DRAFT" && (
+          {batch.status === "DRAFT" && hasPermission(localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "", "payroll", "approve") && (
             <ActionButton
               variant="primary"
               icon={Check}
@@ -1230,7 +1229,7 @@ function BatchDetails({
             </ActionButton>
           )}
 
-          {batch.status === "APPROVED" && (
+          {batch.status === "APPROVED" && hasPermission(localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "", "payroll", "approve") && (
             <>
               {!batch.accrualJournalEntryId ? (
                 <ActionButton

@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("wave4-payroll-hr-portal");
+});
+import { seedOwnedWorkflowFixtures } from "./lib/test-isolated-database";
 import express from "express";
 import http from "http";
 import jwt from "jsonwebtoken";
@@ -25,11 +30,12 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
   let timesheetId = "";
 
   beforeAll(async () => {
+    await seedOwnedWorkflowFixtures(prisma, "wave4-payroll-hr-portal");
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const adminUser = await prisma.user.findFirst({ where: { role: "Admin" } });
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
     adminAuth = `Bearer ${jwt.sign(
-      { id: adminUser?.id || "admin-id", email: adminUser?.email || "admin@gcm.com", name: "HR Admin", role: "Admin" },
+      { id: adminUser.id, email: adminUser.email, name: "HR Admin", role: "Admin" },
       secret,
       { expiresIn: "1h" }
     )}`;
@@ -186,6 +192,8 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await prisma.$disconnect();
+    isolatedFixture.cleanup();
   });
 
   it("1. Pure statutory engine calculates Saudi GOSI (9.75%/11.75%, 45k cap), Expat 2% hazard, Freelancer exemption, and EOSB Art. 84/85 accurately", () => {

@@ -298,8 +298,9 @@ require_cmd node
 require_cmd npm
 require_cmd curl
 
-echo "[1/9] Verifying M1-M10 checksum manifest and validating historical M7 input before connecting to any database (mode=${VERIFY_MODE})..."
+echo "[1/9] Verifying approved migration checksum manifest and validating historical M7 input before connecting to any database (mode=${VERIFY_MODE})..."
 run_helper verify-manifest
+EXPECTED_MIGRATION_COUNT="$(node -e 'process.stdout.write(String(require("./prisma/migrations-checksum-manifest.json").migrations.length))')"
 
 # Load authoritative M7 metadata directly from prisma/migrations-checksum-manifest.json
 MANIFEST_COMPAT_JSON="$(run_helper manifest-compatibility-info)"
@@ -364,7 +365,7 @@ if ! docker info >/dev/null 2>&1; then
   echo "ERROR: ${GATE1_DETAIL}" >&2
   exit 1
 fi
-echo "OK: M1-M10 manifest verified (repo M7 = ${ACTUAL_M7_SHA}); legacy fixture = ${LEGACY_M6_FIXTURE_SQL}."
+echo "OK: Approved migration manifest verified (repo M7 = ${ACTUAL_M7_SHA}); legacy fixture = ${LEGACY_M6_FIXTURE_SQL}."
 
 # Generate distinct runtime secrets validated against server/init-env.ts validateProductionSecret()
 echo "[2/9] Generating cryptographically random JWT_SECRET, CRON_SECRET, and INITIAL_ADMIN_SETUP_TOKEN..."
@@ -648,7 +649,7 @@ fi
 echo "OK: Graceful SIGTERM shutdown exited cleanly (ExitCode=0) and released port ${FRESH_HOST_PORT}."
 
 GATE1_STATUS="PASS"
-GATE1_DETAIL="Fresh native PostgreSQL install (10 migrations), Dockerfile.prod build, non-root USER node, PostgreSQL schema & both Prisma clients, pending/invalid migration 503->200, repeat 0-migration deploy, real admin login + authorized API, DB outage 503->200 recovery, and graceful SIGTERM shutdown verified."
+GATE1_DETAIL="Fresh native PostgreSQL install (${EXPECTED_MIGRATION_COUNT} migrations), Dockerfile.prod build, non-root USER node, PostgreSQL schema & both Prisma clients, pending/invalid migration 503->200, repeat 0-migration deploy, real admin login + authorized API, DB outage 503->200 recovery, and graceful SIGTERM shutdown verified."
 echo "OK: Gate 1 PASSED."
 
 # ==============================================================================
@@ -793,9 +794,9 @@ SQL
 SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL;
 SQL
 )"
-  if [ "${POST_MIG_COUNT}" != "10" ]; then
+  if [ "${POST_MIG_COUNT}" != "${EXPECTED_MIGRATION_COUNT}" ]; then
     GATE2_STATUS="FAIL"
-    GATE2_DETAIL="Expected 10 applied migrations after ${label} upgrade, got ${POST_MIG_COUNT}."
+    GATE2_DETAIL="Expected ${EXPECTED_MIGRATION_COUNT} applied migrations after ${label} upgrade, got ${POST_MIG_COUNT}."
     echo "ERROR (Gate 2): ${GATE2_DETAIL}" >&2
     exit 1
   fi

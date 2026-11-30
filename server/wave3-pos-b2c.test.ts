@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("wave3-pos-b2c");
+});
+import { seedOwnedWorkflowFixtures } from "./lib/test-isolated-database";
 import express from "express";
 import http from "http";
 import jwt from "jsonwebtoken";
@@ -16,12 +21,13 @@ describe("Phase 1 Wave 3: Point of Sale (POS), Cashier Sessions, Split Payments,
   let materialId = "";
 
   beforeAll(async () => {
+    await seedOwnedWorkflowFixtures(prisma, "wave3-pos-b2c");
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const adminUser = await prisma.user.findFirst({ where: { role: "Admin" } });
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
     const secret = process.env.JWT_SECRET || "test-suite-ephemeral-jwt-secret-for-vitest-only";
     adminAuth = `Bearer ${jwt.sign(
-      { id: adminUser?.id || "admin-id", email: adminUser?.email || "admin@gcm.com", name: "POS Cashier", role: "Admin" },
+      { id: adminUser.id, email: adminUser.email, name: "POS Cashier", role: "Admin" },
       secret,
       { expiresIn: "1h" }
     )}`;
@@ -70,6 +76,8 @@ describe("Phase 1 Wave 3: Point of Sale (POS), Cashier Sessions, Split Payments,
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await prisma.$disconnect();
+    isolatedFixture.cleanup();
   });
 
   it("1. Runs complete POS lifecycle: Open Shift -> Split-Payment Checkout (Stock + Sales GL + COGS GL + ZATCA B2C 0200000) -> 80mm QR Receipt -> Refund (Restock + Contra GL + 381 Credit Note) -> Daily/Cashier Reports -> Close Shift & Cash Reconciliation", async () => {

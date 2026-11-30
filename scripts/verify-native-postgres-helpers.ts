@@ -317,6 +317,14 @@ export function buildIsolatedHistoricalPrismaTree(options: {
 } {
   const rootDir = options.rootDir || process.cwd();
   const manifest = loadMigrationManifest(rootDir);
+  if (!["m1_to_m6", "m1_to_m7_historical", "m1_to_m8_historical"].includes(options.stage)) {
+    throw new Error(`Unsupported historical migration stage: ${options.stage}`);
+  }
+  // Reject invalid input before removing destination evidence or invoking generators.
+  if (options.stage !== "m1_to_m6") {
+    const check = verifyAuthenticHistoricalM7File(options.historicalM7Path || "", rootDir);
+    if (!check.valid) throw new Error(check.error || "Invalid historical M7 SQL file");
+  }
   const repoMigrationsRoot = path.resolve(rootDir, "prisma", "migrations");
   const destPrismaDir = path.resolve(options.destDir, "prisma");
   const destMigrationsDir = path.join(destPrismaDir, "migrations");
@@ -338,18 +346,10 @@ export function buildIsolatedHistoricalPrismaTree(options: {
   }
 
   // Generate PostgreSQL schema via repository's supported prepare-prod-schema.ts
-  const localTsxBin = path.resolve(
-    rootDir,
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "tsx.cmd" : "tsx"
-  );
   const prepareScript = path.resolve(rootDir, "scripts", "prepare-prod-schema.ts");
   childProcess.execFileSync(
-    fs.existsSync(localTsxBin) ? localTsxBin : "npx",
-    fs.existsSync(localTsxBin)
-      ? [prepareScript, "--output", destSchemaPath, "--no-generate"]
-      : ["tsx", prepareScript, "--output", destSchemaPath, "--no-generate"],
+    process.execPath,
+    ["--import", "tsx", prepareScript, "--output", destSchemaPath, "--no-generate"],
     { cwd: rootDir, stdio: "pipe" }
   );
 

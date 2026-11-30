@@ -542,18 +542,21 @@ export const ai = new GoogleGenAI({
   });
 
   // --- Helper: Secure Masking & RBAC Enforcer ---
-  function maskEntity(entity: any, role: string, seen: WeakSet<object> = new WeakSet()): any {
+  function maskEntity(entity: any, role: string, seen: WeakMap<object, any> = new WeakMap()): any {
     if (!entity || typeof entity !== "object") return entity;
     if (entity instanceof Date) return entity;
-    if (seen.has(entity)) return entity;
-    seen.add(entity);
+    if (seen.has(entity)) return seen.get(entity);
     
     // If it's an array, map over it
     if (Array.isArray(entity)) {
-      return entity.map(item => maskEntity(item, role, seen));
+      const result: any[] = [];
+      seen.set(entity, result);
+      for (const item of entity) result.push(maskEntity(item, role, seen));
+      return result;
     }
 
     const copy = { ...entity };
+    seen.set(entity, copy);
     
     // finance gross totals
     if (shouldMask(role, "finance_totals")) {
@@ -569,7 +572,7 @@ export const ai = new GoogleGenAI({
         "totalIncVat", "allocatedValue",
         "totalReceivables", "totalPaid", "totalOutstanding",
         "client_regular_rate", "client_overtime_rate", "billing_amount", "total_billable_amount", "total_billing",
-        "calculated_billing_amount", "estimated_billing",
+        "calculated_billing_amount", "estimated_billing", "billing_rate", "regular_billing_amount", "overtime_billing_amount",
         // Wave 1-5 financial statement, sales, POS & treasury fields
         "netIncome", "totalRevenue", "totalExpenses", "totalAssets", "totalLiabilities", "totalEquity",
         "outputVat", "inputVat", "netVatPayable", "grossTotal", "vatTotal", "discountTotal",
@@ -596,7 +599,8 @@ export const ai = new GoogleGenAI({
         "hourlyRate", "overtimeRate", "baseSalary", "housingAllowance", "transportationAllowance", "transportAllowance", "otherAllowances",
         "basicSalary", "overtimeSalary", "allowances", "deductions", "netSalary",
         "worker_regular_cost_rate", "worker_overtime_cost_rate", "hourly_cost_rate", "overtime_cost_rate",
-        "calculated_cost_amount", "total_cost", "payroll_amount", "gross_pay_amount",
+        "calculated_cost_amount", "regular_cost_amount", "overtime_cost_amount",
+        "allowances_amount", "deductions_amount", "total_cost", "payroll_amount", "gross_pay_amount",
         "gosiEmployee", "gosiEmployer", "eosbAccrual", "eosbAmount", "loanDeduction",
         "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",

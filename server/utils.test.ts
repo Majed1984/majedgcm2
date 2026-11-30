@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeAll } from "vitest";
 
 let checkTransition: any;
+let maskEntity: any;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "test-secret-for-utils-test";
   const utils = await import("./utils");
   checkTransition = utils.checkTransition;
+  maskEntity = utils.maskEntity;
 });
 
 describe("checkTransition", () => {
@@ -142,5 +144,20 @@ describe("checkTransition", () => {
       expect(checkTransition("InvoiceRequest", "REJECTED", "APPROVED")).toBe(false);
       expect(checkTransition("InvoiceRequest", "REJECTED", "PENDING")).toBe(true);
     });
+  });
+});
+
+ describe("shared response masking", () => {
+  it("masks every alias of shared salary and billing records without mutating originals", () => {
+    const record = { hourly_rate: 47.25, regular_cost_amount: 100, billing_rate: 80 };
+    const rows = [record];
+    const result = maskEntity({ payroll_records: rows, payrollRecords: rows, other: record }, "Viewer");
+    for (const item of [result.payroll_records[0], result.payrollRecords[0], result.other]) {
+      expect(item.hourly_rate).toBe("Restricted");
+      expect(item.regular_cost_amount).toBe("Restricted");
+      expect(item.billing_rate).toBe("Restricted");
+    }
+    expect(record.hourly_rate).toBe(47.25);
+    expect(maskEntity(record, "Admin")).toEqual(record);
   });
 });

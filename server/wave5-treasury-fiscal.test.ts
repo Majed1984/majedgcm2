@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("wave5-treasury-fiscal");
+});
+import { seedOwnedWorkflowFixtures } from "./lib/test-isolated-database";
 import express from "express";
 import http from "http";
 import jwt from "jsonwebtoken";
@@ -16,11 +21,12 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
   const testFyYear = 2030 + (Date.now() % 40);
 
   beforeAll(async () => {
+    await seedOwnedWorkflowFixtures(prisma, "wave5-treasury-fiscal");
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const adminUser = await prisma.user.findFirst({ where: { role: "Admin" } });
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
     adminAuth = `Bearer ${jwt.sign(
-      { id: adminUser?.id || "admin-id", email: adminUser?.email || "admin@gcm.com", name: "Treasury Admin", role: "Admin" },
+      { id: adminUser.id, email: adminUser.email, name: "Treasury Admin", role: "Admin" },
       secret,
       { expiresIn: "1h" }
     )}`;
@@ -44,6 +50,8 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await prisma.$disconnect();
+    isolatedFixture.cleanup();
   });
 
   it("1. Runs complete Treasury workflow: Bank Account & Reconciliation Adjustment GL -> PDC Clear & Bounce Reversal -> COD Collect & Bank Settlement -> Customer Refund & Vendor Adjustment -> Multi-Currency FX Gain & FX Loss", async () => {
@@ -375,8 +383,8 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     });
     expect(taxRes.status).toBe(201);
 
-    const anyContract = await prisma.contract.findFirst();
-    const contractId = anyContract?.id || `con-${suffix}`;
+    const anyContract = await prisma.contract.findFirstOrThrow();
+    const contractId = anyContract.id;
 
     const advRes = await fetch(`${baseUrl}/treasury/contract-billing`, {
       method: "POST",

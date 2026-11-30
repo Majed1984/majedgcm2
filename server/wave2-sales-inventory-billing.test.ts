@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("wave2-sales-inventory-billing");
+});
+import { seedOwnedWorkflowFixtures } from "./lib/test-isolated-database";
 import express from "express";
 import http from "http";
 import jwt from "jsonwebtoken";
@@ -23,19 +28,20 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
   let zeroMatId = "";
 
   beforeAll(async () => {
+    await seedOwnedWorkflowFixtures(prisma, "wave2-sales-inventory-billing");
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const adminUser = await prisma.user.findFirst({ where: { role: "Admin" } });
-    const financeUser = await prisma.user.findFirst({ where: { role: "Finance Manager" } });
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
+    const financeUser = await prisma.user.findFirstOrThrow({ where: { role: "Finance Manager" } });
     const secret = process.env.JWT_SECRET || "test-suite-ephemeral-jwt-secret-for-vitest-only";
 
     adminAuth = `Bearer ${jwt.sign(
-      { id: adminUser?.id || "admin-id", email: adminUser?.email || "admin@gcm.com", role: "Admin" },
+      { id: adminUser.id, email: adminUser.email, role: "Admin" },
       secret,
       { expiresIn: "1h" }
     )}`;
     financeAuth = `Bearer ${jwt.sign(
-      { id: financeUser?.id || "fin-id", email: financeUser?.email || "finance@gcm.com", role: "Finance Manager" },
+      { id: financeUser.id, email: financeUser.email, role: "Finance Manager" },
       secret,
       { expiresIn: "1h" }
     )}`;
@@ -129,6 +135,8 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await prisma.$disconnect();
+    isolatedFixture.cleanup();
   });
 
   it("1. Executes multi-warehouse transfer, stock adjustment with GL posting, and cycle count reconciliation", async () => {

@@ -1,3 +1,4 @@
+import { loadFinanceData } from "../lib/dashboardLoaders";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { 
@@ -168,17 +169,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
       setActiveRole(role);
       
-      const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await Promise.all([
-        axios.get("/api/finance/invoices"),
-        axios.get("/api/invoice-ready"),
-        axios.get("/api/procurement/pos"),
-        axios.get("/api/audit"),
-        axios.get("/api/finance/accounts").catch(() => ({ data: [] })),
-        axios.get("/api/finance/journal-entries").catch(() => ({ data: [] })),
-        axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/banks").catch(() => ({ data: [] })),
-        axios.get("/api/finance/aging").catch(() => ({ data: null })),
-      ]);
+      const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await loadFinanceData(role, url => axios.get(url));
 
       setInvoices(Array.isArray(invRes.data) ? invRes.data : []);
       setInvoiceReadyRecords(Array.isArray(readyRes.data) ? readyRes.data : []);

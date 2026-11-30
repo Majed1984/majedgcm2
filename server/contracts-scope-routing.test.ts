@@ -10,6 +10,8 @@ let maskEntity: any;
 let adminToken: string;
 let viewerToken: string;
 let supervisorToken: string;
+let testAdminId: string;
+let testAdminEmail: string;
 
 let testClientId: string;
 let testActiveContractId: string;
@@ -81,6 +83,9 @@ beforeAll(async () => {
       isActive: true,
     },
   });
+
+  testAdminId = adminUser.id;
+  testAdminEmail = adminUser.email;
 
   adminToken = jwt.sign(
     { id: adminUser.id, username: "admin", role: "Admin", email: adminUser.email },
@@ -456,7 +461,13 @@ describe("Module 4: Commercial Contracts & Scope Routing Certification Suite", (
       expect(auditEntries.length).toBeGreaterThanOrEqual(1);
       const entry = auditEntries[0];
       expect(entry.action).toBe("contract_auto_partitioned");
-      expect(entry.details).toContain("Yanbu Industrial Standard Split");
+      // The audit contract records the actual allocation and authenticated actor,
+      // not an obsolete template marketing label absent from the request.
+      expect(entry.entityId).toBe(testActiveContractId);
+      expect(entry.details).toContain("Auto-partitioned budget");
+      expect(entry.details).toContain("40% Civil, 25% Manpower, 20% Fleet, 15% Materials");
+      expect(entry.details).toContain(testAdminEmail);
+      expect(entry.details).toContain(`id:${testAdminId}`);
       expect(entry.details).toContain("SAR 1000000.00");
     });
 

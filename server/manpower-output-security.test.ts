@@ -1055,6 +1055,10 @@ function registerManpowerOutputSecuritySuite(
             `${harness.worker1.apiBaseUrl}/manpower/outputs/payroll-ready?search=${encodeURIComponent(`DG-T3-DE-MASKING`)}`,
             { headers: { Authorization: harness.users[role].authHeader } }
           );
+          if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
+            expect(prRes.status).toBe(403);
+            expect((await prRes.json()).items).toBeUndefined();
+          } else {
           expect(prRes.status).toBe(200);
           const prBody = await prRes.json();
           expect(prBody.items.length).toBeGreaterThanOrEqual(2);
@@ -1071,6 +1075,7 @@ function registerManpowerOutputSecuritySuite(
             expect(prW1.payroll_amount).toBe(1042);
           }
 
+          }
           const irRes = await fetch(
             `${harness.worker1.apiBaseUrl}/manpower/outputs/invoice-ready?search=${encodeURIComponent(`DG-T3-DE-MASKING`)}`,
             { headers: { Authorization: harness.users[role].authHeader } }
@@ -1189,12 +1194,45 @@ function registerManpowerOutputSecuritySuite(
       expect(approveAuditCount).toBe(1);
     }, 45000);
 
+    it("preserves period filters and rejects partial attendance overlap without duplicate work", async () => {
+      const fix = await seedDeploymentGroupFixture(harness.client, "PERIOD-FILTER", harness.users["Admin"].id, { workDate: new Date("2026-11-01T08:00:00Z") });
+      const first = await harness.client.attendance.findFirst({ where: { deployment_group_id: fix.dgId } });
+      await harness.client.attendance.create({ data: {
+        code: `ATT-PERIOD-${fix.dgId}`, manpower_requirement_id: first.manpower_requirement_id,
+        deployment_group_id: fix.dgId, worker_assignment_id: first.worker_assignment_id,
+        worker_id: first.worker_id, work_date: new Date("2026-11-02T08:00:00Z"),
+        attendance_status: "PRESENT", regular_hours: 5, overtime_hours: 0, created_by: harness.users["Admin"].id,
+      } });
+      const generate = (body: any) => fetch(`${harness.worker1.apiBaseUrl}/manpower/deployment-groups/${fix.dgId}/generate-outputs`, {
+        method: "POST", headers: { Authorization: harness.users["Supervisor"].authHeader, "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      expect((await generate({ period_start: "bad-date" })).status).toBe(400);
+      const original = await generate({ period_start: "2026-11-01", period_end: "2026-11-01" });
+      expect(original.status).toBe(201);
+      const originalBody = await original.json();
+      expect(Number(originalBody.timesheet.total_regular_hours)).toBe(fix.workers.reduce((sum, row) => sum + row.regHours, 0));
+      expect((await generate({ period_start: "2026-11-01", period_end: "2026-11-01" })).status).toBe(200);
+      const overlapping = await generate({ period_start: "2026-11-01", period_end: "2026-11-02" });
+      expect(overlapping.status).toBe(409);
+      expect((await overlapping.json()).code).toBe("OVERLAPPING_TIMESHEET_OUTPUTS");
+      expect(await harness.client.groupTimesheet.count({ where: { deployment_group_id: fix.dgId } })).toBe(1);
+      const second = await generate({ period_start: "2026-11-02", period_end: "2026-11-02" });
+      expect(second.status).toBe(201);
+      expect(Number((await second.json()).timesheet.total_regular_hours)).toBe(5);
+    }, 30000);
+
     it("Scenario G: Real database failure triggers roll back ALL partial mutations atomically on both generation and approval, and recover cleanly after trigger removal", async () => {
       const fix = await seedDeploymentGroupFixture(
         harness.client,
         "G-ROLLBACK",
         harness.users["Admin"].id
       );
+
+      const project = await harness.client.project.create({ data: {
+        code: `PRJ-${fix.dgId}`, title: "Transactional manpower costing fixture",
+        status: "ACTIVE",
+      } });
+      await harness.client.deploymentGroup.update({ where: { id: fix.dgId }, data: { project_id: project.id } });
 
       // G1: Failure on GroupTimesheetWorker insert rolls back GroupTimesheet and AuditLog
       await installAbortTrigger(harness, "t3_fail_gtw_insert", "GroupTimesheetWorker");
@@ -1273,6 +1311,20 @@ function registerManpowerOutputSecuritySuite(
       expect(afterIrFail.payroll_records.length).toBe(0);
       expect(afterIrFail.invoice_records.length).toBe(0);
 
+      // ProjectCost is part of approval: failure after ready records must roll everything back.
+      await installAbortTrigger(harness, "t3_fail_pc_approve", "ProjectCost");
+      try {
+        const response = await fetch(`${harness.worker1.apiBaseUrl}/manpower/group-timesheets/${tsId}/approve`, {
+          method: "PUT", headers: { Authorization: harness.users["Manpower Manager"].authHeader, "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        expect(response.status).toBe(500);
+      } finally { await dropAbortTrigger(harness, "t3_fail_pc_approve", "ProjectCost"); }
+      expect((await harness.client.groupTimesheet.findUnique({ where: { id: tsId } })).status).toBe("PENDING_VERIFICATION");
+      expect(await harness.client.payrollReadyRecord.count({ where: { group_timesheet_id: tsId } })).toBe(0);
+      expect(await harness.client.invoiceReadyRecord.count({ where: { group_timesheet_id: tsId } })).toBe(0);
+      expect(await harness.client.projectCost.count({ where: { projectId: project.id } })).toBe(0);
+
       // G4: Failure on AuditLog insert during approval rolls back GroupTimesheet, PayrollReadyRecord, InvoiceReadyRecord
       await installAbortTrigger(harness, "t3_fail_audit_approve", "AuditLog");
       try {
@@ -1321,6 +1373,14 @@ function registerManpowerOutputSecuritySuite(
       expect(afterRecovery.status).toBe("APPROVED");
       expect(afterRecovery.payroll_records.length).toBe(fix.workers.length);
       expect(afterRecovery.invoice_records.length).toBe(fix.workers.length);
+      const costs = await harness.client.projectCost.findMany({ where: { projectId: project.id } });
+      expect(costs).toHaveLength(1);
+      expect(Number(costs[0].actualCost)).toBeCloseTo(afterRecovery.payroll_records.reduce((sum: number, row: any) => sum + Number(row.payroll_amount), 0), 2);
+      const repeat = await fetch(`${harness.worker1.apiBaseUrl}/manpower/group-timesheets/${tsId}/approve`, {
+        method: "PUT", headers: { Authorization: harness.users["Manpower Manager"].authHeader, "Content-Type": "application/json" }, body: "{}",
+      });
+      expect(repeat.status).toBe(200);
+      expect(await harness.client.projectCost.count({ where: { projectId: project.id } })).toBe(1);
     }, 45000);
 
     it("Scenarios H & I: Unapproved outputs are rejected by Task 2 payroll compilation & finance billing; after authorized approval, Task 2 compiles cleanly and repeat generation/approval preserves APPROVED/PROCESSED state and PayrollBatchSource provenance", async () => {

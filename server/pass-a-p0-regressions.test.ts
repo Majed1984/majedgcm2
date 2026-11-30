@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("pass-a-p0-regressions");
+});
+import { seedOwnedWorkflowFixtures } from "./lib/test-isolated-database";
 import express from "express";
 import http from "http";
 import jwt from "jsonwebtoken";
@@ -24,11 +29,12 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
   let viewerAuth = "";
 
   beforeAll(async () => {
+    await seedOwnedWorkflowFixtures(prisma, "pass-a-p0-regressions");
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const adminUser = await prisma.user.findFirst({ where: { role: "Admin" } });
-    const hrUser = await prisma.user.findFirst({ where: { role: "HR / Payroll" } });
-    const viewerUser = await prisma.user.findFirst({ where: { role: "Viewer" } });
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
+    const hrUser = await prisma.user.findFirstOrThrow({ where: { role: "HR / Payroll" } });
+    const viewerUser = await prisma.user.findFirstOrThrow({ where: { role: "Viewer" } });
 
     adminAuth = `Bearer ${jwt.sign({ id: adminUser!.id, email: adminUser!.email, name: adminUser!.name, role: "Admin" }, secret, { expiresIn: "1h" })}`;
     hrAuth = `Bearer ${jwt.sign({ id: hrUser!.id, email: hrUser!.email, name: hrUser!.name, role: "HR / Payroll" }, secret, { expiresIn: "1h" })}`;
@@ -58,6 +64,8 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await prisma.$disconnect();
+    isolatedFixture.cleanup();
   });
 
   it("P0-1, P0-2, P0-3: Blocks HR privilege escalation, invalid SiteSupervisor role, Viewer cross-worker PII/leave IDOR, and unsafe simulate-pipeline delete", async () => {

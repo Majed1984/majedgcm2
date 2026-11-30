@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "description": "Authoritative SHA-256 checksum manifest for GCM Smart ERP3 PostgreSQL migrations M1-M10 and approved historical Revision 8 M7 reference.",
+  "description": "Authoritative SHA-256 checksum manifest for GCM Smart ERP3 PostgreSQL migrations M1-M17 and approved historical Revision 8 M7 reference.",
   "migrations": [
     {
       "id": "M1",
@@ -56,6 +56,36 @@
       "id": "M11",
       "name": "20261114000000_payroll_batch_source_provenance",
       "sha256": "228590b699ec9f185264dda6df59f9177f2ed83ebafc931733f08cd0b7370afd"
+    },
+    {
+      "id": "M12",
+      "name": "20261115000000_wave2_sales_inventory_billing",
+      "sha256": "86eaf9c46735421ef04c9e6eaa8e7588535a7abf92822e93cf3c5d57f5704a69"
+    },
+    {
+      "id": "M13",
+      "name": "20261116000000_wave3_pos_b2c_reporting",
+      "sha256": "c5654f570c5fa7a20d181003f0fb89698c29b8e0051ac0f7243a150866396067"
+    },
+    {
+      "id": "M14",
+      "name": "20261117000000_wave4_payroll_hr_portal",
+      "sha256": "70ae428a2deacb34a95e445e83f713b66c51d84b42a29d5db40ae584cd9322e0"
+    },
+    {
+      "id": "M15",
+      "name": "20261118000000_wave5_treasury_fiscal_governance",
+      "sha256": "5a5c92cfef907ec429162c15fb3e19202b83544228d49517357da352173eae36"
+    },
+    {
+      "id": "M16",
+      "name": "20261119000000_manpower_m3_compliance_billing",
+      "sha256": "06c3f0890a7f5e15d605457be99897deca1cd67fb897a1938cd00659f4f016ce"
+    },
+    {
+      "id": "M17",
+      "name": "20261120000000_wave_c5_structural_fks_fleet_ksa_compliance",
+      "sha256": "a42e81e221ee303446400d6d0e7a3758ec79c7c2bab5518d19cd49ee5f97cc58"
     }
   ],
   "historicalMigrationCompatibility": {

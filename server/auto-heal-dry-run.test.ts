@@ -101,6 +101,9 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
       data: {
         code: "JV-TEST-DISC-001",
         description: "Test Discrepancy Entry 1",
+        // The reconciler selects earliest createdAt, then id; insertion order alone
+        // does not establish the primary when timestamps tie.
+        createdAt: new Date("2026-01-01T10:00:00.000Z"),
         referenceType: "TEST_RECONCILE",
         referenceId: "REF-DISC-12345",
         status: "POSTED",
@@ -119,6 +122,7 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
       data: {
         code: "JV-TEST-DISC-002",
         description: "Test Discrepancy Entry 2",
+        createdAt: new Date("2026-01-01T11:00:00.000Z"),
         referenceType: "TEST_RECONCILE",
         referenceId: "REF-DISC-12345", // duplicate reference
         status: "POSTED",
@@ -152,6 +156,8 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
     expect(candidateJv).not.toBeNull();
     expect(primaryJv?.lines).toHaveLength(2);
     expect(candidateJv?.lines).toHaveLength(2);
+    expect(primaryJv?.status).toBe("POSTED");
+    expect(primaryJv?.referenceType).toBe("TEST_RECONCILE");
     expect(candidateJv?.status).toBe("DISCREPANCY_REVIEW");
     expect(candidateJv?.referenceType).toBe("DISCREPANCY_TEST_RECONCILE");
 
@@ -170,6 +176,25 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
     const checkedAcc2 = await prisma.account.findUnique({ where: { id: acc2.id } });
     expect(checkedAcc1?.balance).toBe(500.0);
     expect(checkedAcc2?.balance).toBe(500.0);
+
+    // A second reconciliation must retain exactly the same journal evidence,
+    // quarantine state, audit count, and unresolved account balances.
+    const discrepancyAuditCount = await prisma.auditLog.count({
+      where: { entity: "JournalEntry", entityId: jv2.id, action: "DISCREPANCY_FLAGGED" },
+    });
+    expect(discrepancyAuditCount).toBe(1);
+    await runAutoHealAndReconcile({ execute: true, prisma });
+    const rerunJournals = await prisma.journalEntry.findMany({
+      where: { id: { in: [jv1.id, jv2.id] } },
+      include: { lines: true },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(rerunJournals).toEqual([primaryJv, candidateJv]);
+    expect(await prisma.auditLog.count({
+      where: { entity: "JournalEntry", entityId: jv2.id, action: "DISCREPANCY_FLAGGED" },
+    })).toBe(discrepancyAuditCount);
+    expect((await prisma.account.findUnique({ where: { id: acc1.id } }))?.balance).toBe(500.0);
+    expect((await prisma.account.findUnique({ where: { id: acc2.id } }))?.balance).toBe(500.0);
   });
 
   it("3. Proves economically equivalent duplicate is archived with audit log when executed", async () => {

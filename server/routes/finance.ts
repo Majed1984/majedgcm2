@@ -1080,10 +1080,81 @@ router.post("/invoices", async (req, res) => {
     const code = req.body.code || `INV-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
     const inv = await withSerializableTransaction(async (tx) => {
-      // Double-check duplicate inside transaction
-      if (requestId) {
+      // Re-read the live source graph in the same transaction that consumes it.
+      // A ready-record alone is not proof that its timesheet or request was approved.
+      const rejectSource = (message: string, code = "BILLING_SOURCE_NOT_APPROVED") => {
+        const err: any = new Error(message);
+        err.httpStatus = 400;
+        err.code = code;
+        throw err;
+      };
+      const isPostgres = /^postgres(?:ql)?:\/\//.test(process.env.DATABASE_URL || "");
+      if (isPostgres && resolvedIrrId) {
+        await tx.$queryRaw`SELECT "id" FROM "InvoiceReadyRecord" WHERE "id" = ${resolvedIrrId} FOR UPDATE`;
+      }
+      const liveIrr = resolvedIrrId
+        ? await tx.invoiceReadyRecord.findUnique({
+            where: { id: resolvedIrrId },
+            include: { group_timesheet: true, Project: { include: { contract: true } } },
+          })
+        : null;
+      if (resolvedIrrId && !liveIrr) rejectSource("Invoice-ready source no longer exists.");
+      if (liveIrr) {
+        if (isPostgres && liveIrr.group_timesheet_id) {
+          await tx.$queryRaw`SELECT "id" FROM "GroupTimesheet" WHERE "id" = ${liveIrr.group_timesheet_id} FOR UPDATE`;
+          liveIrr.group_timesheet = await tx.groupTimesheet.findUnique({ where: { id: liveIrr.group_timesheet_id } });
+        }
+        if (!["PENDING", "READY"].includes(liveIrr.status)) {
+          rejectSource("Invoice-ready source is no longer eligible for invoicing.");
+        }
+        if (liveIrr.group_timesheet_id &&
+            !["APPROVED", "PROCESSED"].includes(liveIrr.group_timesheet?.status)) {
+          rejectSource("The source timesheet must be approved before invoicing.");
+        }
+        const pairedRequest = liveIrr.source_key
+          ? await tx.invoiceRequest.findUnique({ where: { id: liveIrr.source_key } })
+          : null;
+        if (pairedRequest) {
+          if (resolvedRequestId && resolvedRequestId !== pairedRequest.id) {
+            rejectSource("The billing request does not match the invoice-ready source.");
+          }
+          resolvedRequestId = pairedRequest.id;
+        }
+      }
+      if (isPostgres && resolvedRequestId) {
+        await tx.$queryRaw`SELECT "id" FROM "InvoiceRequest" WHERE "id" = ${resolvedRequestId} FOR UPDATE`;
+      }
+      const liveRequest = resolvedRequestId
+        ? await tx.invoiceRequest.findUnique({
+            where: { id: resolvedRequestId },
+            include: { project: { include: { contract: true } } },
+          })
+        : null;
+      if (resolvedRequestId && (!liveRequest || liveRequest.status !== "APPROVED")) {
+        rejectSource("The source billing request must still be APPROVED before invoicing.");
+      }
+      const liveSources = [
+        ...(liveRequest ? [{
+          client: liveRequest.project?.clientId || liveRequest.project?.contract?.clientId,
+          amount: Number(liveRequest.amount || 0),
+        }] : []),
+        ...(liveIrr ? [{
+          client: liveIrr.clientId || liveIrr.client_id || liveIrr.Project?.clientId || liveIrr.Project?.contract?.clientId,
+          amount: Number(liveIrr.amount || liveIrr.billing_amount || liveIrr.total_billable_amount || liveIrr.total_billing || 0),
+        }] : []),
+      ];
+      for (const source of liveSources) {
+        if (source.client && source.client !== clientId) {
+          rejectSource("Invoice client does not match its current billing source.", "BILLING_SOURCE_CLIENT_MISMATCH");
+        }
+        if (source.amount > 0 && Math.abs(roundHalala(source.amount) - parsedAmount) > 0.01) {
+          rejectSource("Invoice amount does not match its current billing source.", "BILLING_SOURCE_AMOUNT_MISMATCH");
+        }
+      }
+      // Check the resolved identities, including sources discovered through pairing.
+      if (resolvedRequestId) {
         const dupReq = await tx.financeInvoice.findFirst({
-          where: { requestId, status: { not: "CANCELLED" } },
+          where: { requestId: resolvedRequestId, status: { not: "CANCELLED" } },
         });
         if (dupReq) {
           const err: any = new Error("An active invoice already exists for this billing request.");
@@ -1092,9 +1163,9 @@ router.post("/invoices", async (req, res) => {
           throw err;
         }
       }
-      if (invoiceReadyRecordId) {
+      if (resolvedIrrId) {
         const dupIrr = await tx.financeInvoice.findFirst({
-          where: { invoiceReadyRecordId, status: { not: "CANCELLED" } },
+          where: { invoiceReadyRecordId: resolvedIrrId, status: { not: "CANCELLED" } },
         });
         if (dupIrr) {
           const err: any = new Error("An active invoice already exists for this invoice-ready record.");
