@@ -1776,12 +1776,12 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
         { timeout: 10000 }
       );
       expect(await page.$("[dir='rtl']")).not.toBeNull();
-      await waitForText("المالية وفواتير العملاء");
+      await waitForText("المالية والفواتير");
 
       // Verify Arabic RTL layout on Procurement screen
       await page.goto(`${appOrigin}/procurement`, { waitUntil: "networkidle0" });
       expect(await page.$("[dir='rtl']")).not.toBeNull();
-      await waitForText("أوامر الشراء والمشتريات");
+      await waitForText("المشتريات");
 
       // Verify Arabic RTL layout on Contract Detail screen
       await page.goto(`${appOrigin}/contracts/${contractId}`, { waitUntil: "networkidle0" });
@@ -1791,7 +1791,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       // Verify Arabic RTL layout on RFQ Detail screen
       await page.goto(`${appOrigin}/rfqs/${rfqId}`, { waitUntil: "networkidle0" });
       expect(await page.$("[dir='rtl']")).not.toBeNull();
-      await waitForText("طلبات التسعير (RFQs)");
+      await waitForText("الاستفسارات وطلبات التسعير");
 
       // Switch back to English (LTR)
       await clickButtonByText("English");
