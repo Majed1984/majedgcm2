@@ -1,11 +1,11 @@
-import { hasPermission } from './erp-engines';
+import { hasPermission, shouldMask } from './erp-engines';
 type Get = (url: string) => Promise<{ data: any }>;
 const empty = () => Promise.resolve({ data: [] });
 export async function loadPayrollData(role: string, get: Get) {
   if (!hasPermission(role, 'payroll', 'view')) throw new Error('Payroll access denied');
   return Promise.all([
     get('/api/payroll/batches'),
-    hasPermission(role, 'manpower', 'view') ? get('/api/manpower/timesheets') : empty(),
+    !shouldMask(role, 'payroll_salaries') ? get('/api/payroll/sources') : empty(),
     get('/api/payroll/readiness'),
   ]);
 }

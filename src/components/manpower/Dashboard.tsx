@@ -23,17 +23,23 @@ export default function Dashboard() {
     alerts: any[];
   } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
 
   useEffect(() => {
+    let active = true;
     const fetchDashboardData = async () => {
+      setLoading(true); setError(null); setStats(null);
       try {
         const [dashRes, actRes, compRes] = await Promise.all([
           apiFetch('/api/manpower/dashboard', { headers: { "x-user-role": activeRole } }),
           apiFetch('/api/manpower/dashboard/action-items', { headers: { "x-user-role": activeRole } }),
           apiFetch('/api/manpower/compliance/expiring?days=45', { headers: { "x-user-role": activeRole } }),
         ]);
+        if (![dashRes, actRes, compRes].every(response => response.ok)) throw new Error("Unable to load the manpower workflow. Check your access or retry when the service is available.");
+        if (!active) return;
         if (dashRes.ok) {
           const data = await dashRes.json();
           setStats(data.stats);
@@ -51,15 +57,17 @@ export default function Dashboard() {
           const comp = await compRes.json();
           setComplianceRadar(comp);
         }
-      } catch (e) {
-        console.error(e);
+      } catch (e: any) {
+        if (active) setError(e.message || "Unable to load manpower workflow.");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchDashboardData();
-  }, [activeRole]);
+    return () => { active = false; };
+  }, [activeRole, retry]);
 
+  if (error) return <div role="alert" className="p-6 border border-red-200 bg-red-50 rounded-xl space-y-3"><p>{error}</p><button className="px-4 py-2 rounded bg-white border" onClick={() => setRetry(value => value + 1)}>Retry manpower dashboard</button></div>;
   if (loading || !stats) {
     return <div className="p-12 text-center text-slate-500">Loading manpower dashboard...</div>;
   }

@@ -1,3 +1,4 @@
+import CompanyMonthlyPayroll from "./CompanyMonthlyPayroll";
 import { loadPayrollData } from "../lib/dashboardLoaders";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
@@ -133,6 +134,9 @@ export default function PayrollModule() {
 
   // Sub-routes dispatcher
   const path = location.pathname;
+  if (path === "/payroll/company-monthly") {
+    return canCreatePayroll ? <CompanyMonthlyPayroll /> : <FormError message="Payroll creation permission required." />;
+  }
   if (path === "/payroll/batches/new") {
     if (!canCreatePayroll) return <FormError message="Access denied: payroll creation permission is required." />;
     return (
@@ -206,12 +210,13 @@ export default function PayrollModule() {
           >
             Refresh
           </ActionButton>
+          {canCreatePayroll && <Link to="/payroll/company-monthly"><ActionButton variant="primary">Company monthly salaries</ActionButton></Link>}
           {hasPermission(currentRole, "payroll", "create") && <Link to="/payroll/batches/new">
             <ActionButton
               variant="primary"
               icon={Plus}
             >
-              + Compile Payroll Batch
+              Compile manpower timesheets
             </ActionButton>
           </Link>}
         </div>
@@ -1167,6 +1172,7 @@ function BatchDetails({
       <FormError message={errorMsg} />
       <FormSuccess message={successMsg} />
 
+      {batch.companySources?.length > 0 && <section className="p-4 border border-indigo-200 bg-indigo-50 rounded-xl space-y-2"><h2 className="font-bold">Company monthly salaries — {batch.companySources[0].period}</h2><p>Basis: reviewed monthly salaries and HR adjustments. A different authorized approver must approve this run.</p><p className="whitespace-pre-wrap">HR review: {batch.companySources[0].reviewNote}</p></section>}
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>

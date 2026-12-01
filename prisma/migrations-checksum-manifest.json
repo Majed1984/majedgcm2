@@ -91,6 +91,11 @@
       "id": "M18",
       "name": "20261201000000_personnel_domain_hr_review",
       "sha256": "b91363c398e5300d02588a946154f1dccfe57626ee6cc705bea2e66ff7e841ad"
+    },
+    {
+      "id": "M19",
+      "name": "20261202000000_company_monthly_payroll",
+      "sha256": "d1d6292591bfa7cf0c731791567fa8b9385ea96c980cc0c19699064a494d5b83"
     }
   ],
   "historicalMigrationCompatibility": {

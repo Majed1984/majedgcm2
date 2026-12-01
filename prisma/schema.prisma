@@ -692,6 +692,7 @@ model PayrollBatch {
 
   payslips            Payslip[]
   sources             PayrollBatchSource[]
+  companySources      CompanyPayrollSource[]
   payrollReadyRecords PayrollReadyRecord[]
 }
 
@@ -1020,6 +1021,7 @@ model Worker {
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 
+  companyPayrollSources        CompanyPayrollSource[]
   user                         User?                   @relation(fields: [userId], references: [id])
   assignments                  WorkerAssignment[]
   mobilization_records         MobilizationRecord[]
@@ -2303,3 +2305,19 @@ model ContractBillingLedger {
   createdAt      DateTime @default(now())
 }
 
+
+// Monthly company salary provenance, separate from manpower timesheets.
+model CompanyPayrollSource {
+  id           String @id @default(uuid())
+  payrollBatchId String
+  workerId     String
+  period       String
+  activePeriod String?
+  reviewNote   String
+  snapshot     String
+  createdAt    DateTime @default(now())
+  payrollBatch PayrollBatch @relation(fields: [payrollBatchId], references: [id], onDelete: Restrict)
+  worker       Worker @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  @@unique([workerId, activePeriod])
+  @@index([payrollBatchId])
+}

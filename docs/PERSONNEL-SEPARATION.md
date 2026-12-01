@@ -22,6 +22,14 @@ Separate registries and access checks share the stable Worker identity table so 
 
 Archive an employee from the company registry. Archiving retains employment, financial and payroll history, disables payroll/billing eligibility, and disables/unlinks a linked low-privilege portal account. Existing sessions are revoked. Linked privileged accounts must be unlinked through Administration first. Active manpower assignments/deployments must be released before archival. No hard delete is performed.
 
+## Company monthly salary workflow
+
+Company administrative employees and engineers use `/payroll/company-monthly`: select month/employees, review a salary preview, confirm HR adjustments and loan installments, then create a draft for a different authorized approver. Post the approved company accrual before recording payment. M19 preserves company employee/month claims separately from manpower timesheets. Duplicate month claims and stale previews are rejected. Rejection before accrual releases the month and restores the exact reserved loan installments while retaining history.
+
+HR no longer has manpower operational permissions. Approved hourly-work source metadata is available to payroll through `/api/payroll/sources`. Normal paid leave continues monthly salary; unpaid leave deductions are allocated to the correct salary month. Explicit legacy LEAVE_SALARY adjustments require accounting review in a monthly run; they are not silently added to full salary. HR reviews proration rather than relying on invented attendance hours.
+
+See [the complete workflow review](WORKFLOW-REVIEW-AND-IMPROVEMENTS.md) for module owners, handoffs, gates and remaining release requirements.
+
 ## Deployment and verification
 
 Generate database clients after installing dependencies. Apply the new PostgreSQL forward migration through the existing deployment process; do not alter applied migrations. For SQLite preview, synchronize a disposable development database using the current schema. Back up production before deployment.

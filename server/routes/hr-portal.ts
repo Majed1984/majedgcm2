@@ -603,6 +603,7 @@ router.put("/leaves/:id/review", async (req, res) => {
       });
 
       let payrollAdjustmentCreated: any = null;
+      const payrollAdjustmentsCreated: any[] = [];
       let attendanceSyncedDays = 0;
 
       if (decision === "APPROVED") {
@@ -612,18 +613,23 @@ router.put("/leaves/:id/review", async (req, res) => {
         const dailyWage = workerBase > 0 ? roundHalala(workerBase / 30) : roundHalala(workerHourly * 8);
 
         if (leave.leaveType === "UNPAID" && dailyWage > 0 && leave.days > 0) {
-          const deductionAmt = roundHalala(dailyWage * leave.days);
-          const adjCode = await generateCode("PayrollAdjustment", "hr", undefined, tx);
-          payrollAdjustmentCreated = await tx.payrollAdjustment.create({
-            data: {
-              code: adjCode,
-              workerId: leave.workerId,
-              adjustmentType: "DEDUCTION",
-              amount: deductionAmt,
-              reason: `Approved Unpaid Leave (${leave.code}: ${leave.days} day${leave.days > 1 ? "s" : ""})`,
-              status: "PENDING",
-            },
-          });
+          // Allocate future/cross-month unpaid leave to its salary month, not approval day.
+          let cursor = new Date(leave.startDate); cursor.setUTCHours(0, 0, 0, 0);
+          const last = new Date(leave.endDate); last.setUTCHours(0, 0, 0, 0);
+          while (cursor <= last) {
+            const nextMonth = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1));
+            const segmentEnd = new Date(Math.min(last.getTime(), nextMonth.getTime() - 86400000));
+            const segmentDays = Math.round((segmentEnd.getTime() - cursor.getTime()) / 86400000) + 1;
+            const adjustment = await tx.payrollAdjustment.create({ data: {
+              code: await generateCode("PayrollAdjustment", "hr", undefined, tx), workerId: leave.workerId,
+              adjustmentType: "DEDUCTION", amount: roundHalala(dailyWage * segmentDays),
+              reason: `Approved Unpaid Leave (${leave.code}: ${segmentDays} days in ${cursor.toISOString().slice(0, 7)})`,
+              status: "PENDING", effectiveDate: cursor,
+            } });
+            payrollAdjustmentsCreated.push(adjustment);
+            cursor = nextMonth;
+          }
+          payrollAdjustmentCreated = payrollAdjustmentsCreated[0] || null;
         } else if (
           leave.leaveType === "ANNUAL" &&
           req.body?.encashLeaveSalary === true &&
@@ -637,6 +643,7 @@ router.put("/leaves/:id/review", async (req, res) => {
               workerId: leave.workerId,
               adjustmentType: "LEAVE_SALARY",
               amount: roundHalala(Number(leave.paidSalary)),
+              effectiveDate: leave.startDate,
               reason: `Approved Annual Vacation Encashment (${leave.code}: ${leave.days} day${leave.days > 1 ? "s" : ""})`,
               status: "PENDING",
             },
@@ -696,7 +703,7 @@ router.put("/leaves/:id/review", async (req, res) => {
       }
 
       await logAudit("UPDATE", "LeaveRequest", leave.id, `${decision} Leave Request ${leave.code} (${leave.days} days, SAR ${leave.paidSalary.toFixed(2)})${payrollAdjustmentCreated ? ` — PayrollAdj ${payrollAdjustmentCreated.code}` : ""}${attendanceSyncedDays > 0 ? ` — ${attendanceSyncedDays} ON_LEAVE attendance day(s)` : ""}`, user || role, tx);
-      return { ...resLeave, payrollAdjustment: payrollAdjustmentCreated, attendanceSyncedDays };
+      return { ...resLeave, payrollAdjustment: payrollAdjustmentCreated, payrollAdjustments: payrollAdjustmentsCreated.length ? payrollAdjustmentsCreated : payrollAdjustmentCreated ? [payrollAdjustmentCreated] : [], attendanceSyncedDays };
     });
 
     res.json(maskEntity(updated, role));
@@ -940,12 +947,15 @@ router.post("/adjustments", async (req, res) => {
     }
 
     await companyEmployee(prisma, String(workerId));
+    const effectiveDate = req.body.effectiveDate ? new Date(req.body.effectiveDate) : new Date();
+    if (!Number.isFinite(effectiveDate.getTime())) return res.status(400).json({ error: "Invalid adjustment effective date" });
     const code = await generateCode("PayrollAdj", "hr");
     const created = await prisma.payrollAdjustment.create({
       data: {
         code,
         workerId: String(workerId),
         adjustmentType: type,
+        effectiveDate,
         amount: amt,
         reason: String(reason).trim(),
         status: "PENDING",

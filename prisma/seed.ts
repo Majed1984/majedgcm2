@@ -143,6 +143,7 @@ async function main() {
     prisma.account.deleteMany(),
     prisma.invoiceReadyRecord.deleteMany(),
     prisma.invoiceRequest.deleteMany(),
+    prisma.companyPayrollSource.deleteMany(),
     prisma.payrollBatchSource.deleteMany(),
     prisma.payrollReadyRecord.deleteMany(),
     prisma.payslip.deleteMany(),

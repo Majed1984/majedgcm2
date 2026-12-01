@@ -2,10 +2,23 @@ import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard, isSameActor } from "../utils";
 import { sanitizeAuditLogsForRole } from "./audit";
 
 const router = express.Router();
+
+async function peopleWorkflowQueue(role: string, actor: any) {
+  const tasks: any[] = [], approvals: any[] = [];
+  if (hasPermission(role, "hr", "manage")) {
+    const pending = await prisma.worker.findMany({ where: { personnelDomain: null }, select: { id: true, code: true, full_name: true }, orderBy: { code: "asc" }, take: 20 });
+    for (const record of pending) tasks.push({ id: `hr-review-${record.id}`, taskType: "Personnel classification", sourceModule: "hr", sourceRecordCode: record.code, title: record.full_name, priority: "MEDIUM", route: "/hr/personnel-review", actionRequired: "HR must classify this record before new HR or manpower operations" });
+  }
+  if (hasPermission(role, "payroll", "approve") && !shouldMask(role, "payroll_salaries")) {
+    const drafts = await prisma.payrollBatch.findMany({ where: { status: "DRAFT", companySources: { some: {} } }, select: { id: true, code: true, name: true, createdBy: true }, orderBy: { createdAt: "asc" }, take: 20 });
+    for (const batch of drafts) if (!isSameActor(batch.createdBy, actor, role)) approvals.push({ id: batch.id, type: "Company salary run", sourceModule: "payroll", sourceRecordCode: batch.code, title: batch.name, priority: "MEDIUM", route: `/payroll/batches/${batch.id}`, actionRequired: "Review salary details and HR note, then approve or reject" });
+  }
+  return { tasks, approvals };
+}
 
 
   router.get("/charts", async (req, res) => {
@@ -68,7 +81,7 @@ const router = express.Router();
       let totalDeployedHours = 0;
       let totalAvailableHours = 0;
       if (canViewManpower) {
-        const activeWorkers = await prisma.worker.count({ where: { status: "ACTIVE" } });
+        const activeWorkers = await prisma.worker.count({ where: { personnelDomain: "MANPOWER_WORKER", status: "ACTIVE" } });
         const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
         const tsThisMonth = await prisma.groupTimesheet.aggregate({
           where: { period_start: { gte: currentMonthStart } },
@@ -895,8 +908,8 @@ const router = express.Router();
         where: { status: "PENDING" }
       });
 
-      const totalWorkers = await prisma.worker.count();
-      const activeWorkers = await prisma.worker.count({ where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } } });
+      const totalWorkers = await prisma.worker.count({ where: { personnelDomain: "MANPOWER_WORKER" } });
+      const activeWorkers = await prisma.worker.count({ where: { personnelDomain: "MANPOWER_WORKER", status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } } });
       const activeWorkerAssignmentsCount = await prisma.workerAssignment.count({ where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } } });
       const pendingTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: { in: ["PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED"] } } });
       const approvedTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: "APPROVED" } });
@@ -1053,6 +1066,8 @@ const router = express.Router();
       const quickActions: any[] = [];
       const tasks: any[] = [];
       const approvals: any[] = [];
+      const peopleQueue = await peopleWorkflowQueue(role, (req as any).user);
+      tasks.push(...peopleQueue.tasks); approvals.push(...peopleQueue.approvals);
       const followUps: any[] = [];
       const alerts: any[] = [];
       let recentRecords: any[] = [];
@@ -1220,12 +1235,17 @@ const router = express.Router();
           addAction("Add Worker", "UserPlus", "/manpower/workers/new", "manpower");
           addAction("Assign Worker", "UserCheck", "/manpower/assignments/new", "manpower");
           addAction("Create Timesheet", "Clock", "/manpower/group-timesheets/new", "manpower");
-          addAction("Approve Timesheet", "CheckSquare", "/manpower/attendance", "manpower");
+          addAction("Approve Timesheet", "CheckSquare", "/manpower/group-timesheets", "manpower");
           addAction("Send Payroll-Ready", "CheckCircle", "/manpower/payroll-ready", "manpower");
           addAction("Send Invoice-Ready", "FileSpreadsheet", "/manpower/invoice-ready", "manpower");
           break;
 
         case "HR / Payroll":
+          addKpi("Company Employees", await prisma.worker.count({ where: { personnelDomain: "COMPANY_EMPLOYEE", status: { not: "ARCHIVED" } } }), "Company administrative staff and engineers", "/hr/employees", "hr");
+          addKpi("Personnel Awaiting HR Review", await prisma.worker.count({ where: { personnelDomain: null } }), "Classification required before new operations", "/hr/personnel-review", "hr");
+          addAction("Register Company Employee", "UserPlus", "/hr/employees", "hr");
+          addAction("Review Personnel Classification", "UserCheck", "/hr/personnel-review", "hr");
+          addAction("Prepare Company Monthly Salaries", "Calendar", "/payroll/company-monthly", "payroll");
           addKpi("Payroll-Ready Records", payrollReadyTimesheetsCount, "Awaiting payroll batch", "/payroll", "payroll");
           addKpi("Payroll Batches Pending", pendingPayrollBatchesCount, "Draft status batches", "/payroll", "payroll");
           addKpi("Payslips Pending", pendingPayslipsCount, "Individual records", "/payroll", "payroll");
@@ -1236,8 +1256,8 @@ const router = express.Router();
           addAction("Create Payroll Batch", "PlusCircle", "/payroll/batches/new", "payroll");
           addAction("Review Payroll", "FolderOpen", "/payroll", "payroll");
           addAction("Generate Payslip", "Printer", "/payroll", "payroll");
-          addAction("Record Advance", "DollarSign", "/payroll", "payroll");
-          addAction("Record Deduction", "MinusCircle", "/payroll", "payroll");
+          addAction("Record Employee Loan", "DollarSign", "/hr/loans-adjustments", "hr");
+          addAction("Queue HR Adjustment", "MinusCircle", "/hr/loans-adjustments", "hr");
           addAction("Export WPS (SIF)", "Download", "/payroll", "payroll");
           break;
 
@@ -1509,6 +1529,9 @@ const router = express.Router();
 
       const tasks: any[] = [];
       const approvals: any[] = [];
+
+      const peopleQueue = await peopleWorkflowQueue(role, (req as any).user);
+      tasks.push(...peopleQueue.tasks); approvals.push(...peopleQueue.approvals);
 
       // Proposals pending
       const activeProposals = await prisma.proposal.findMany({

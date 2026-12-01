@@ -605,8 +605,8 @@ describe("Security Boundaries — Reconciled Revision 19/20 Safeguards", () => {
         const workerRes = await fetch(`${baseUrl}/api/manpower/workers/${createdWorkerId}`, {
           headers: { Authorization: `Bearer ${tokens[authKey]}` },
         });
-        if (authKey === "financeMgr") {
-          // Finance Manager has payroll.view but intentionally does not have manpower.view
+        if (authKey === "financeMgr" || authKey === "hrPayroll") {
+          // Finance and HR use payroll-purpose APIs, not the manpower workspace.
           expect(workerRes.status).toBe(403);
         } else {
           expect(workerRes.status).toBe(200);

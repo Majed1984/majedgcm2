@@ -12,7 +12,7 @@ import {
   type Role,
 } from "../src/lib/erp-engines";
 
-const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; executiveOnly?: boolean }> = [
+const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; modules?: string[]; executiveOnly?: boolean }> = [
   { path: "/dashboard/executive", module: "dashboard", executiveOnly: true },
   { path: "/dashboard/my", module: "dashboard" },
   { path: "/clients?type=CLIENT", module: "crm" },
@@ -21,27 +21,32 @@ const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; executiveOnl
   { path: "/proposals", module: "proposals" },
   { path: "/contracts", module: "contracts" },
   { path: "/transactions", module: "transactions" },
+  { path: "/sales", module: "rfqs", modules: ["rfqs", "finance"] },
+  { path: "/pos", module: "finance", modules: ["finance", "rfqs"] },
   { path: "/projects", module: "projects" },
   { path: "/manpower", module: "manpower" },
   { path: "/fleet", module: "fleet" },
   { path: "/procurement", module: "procurement" },
   { path: "/materials", module: "materials" },
+  { path: "/inventory", module: "materials", modules: ["materials", "finance", "rfqs"] },
+  { path: "/hr", module: "hr" },
   { path: "/payroll", module: "payroll" },
   { path: "/finance", module: "finance" },
+  { path: "/treasury", module: "finance" },
   { path: "/invoice-requests", module: "finance" },
   { path: "/admin/zatca", module: "admin" },
   { path: "/documents", module: "documents" },
   { path: "/reports", module: "reports" },
   { path: "/admin", module: "admin" },
   { path: "/audit", module: "admin" },
-  { path: "/ai-copilot", module: "reports" },
+  { path: "/ai-copilot", module: "ai" },
 ];
 
 function expectedSidebarPathsForRole(role: Role): string[] {
   const isExec = canAccessExecutiveDashboard(role);
   return EXPECTED_SIDEBAR_ITEMS.filter((item) => {
     if (item.executiveOnly && !isExec) return false;
-    return hasPermission(role, item.module, "read");
+    return item.modules ? item.modules.some(module => hasPermission(role, module, "read")) : hasPermission(role, item.module, "read");
   }).map((i) => i.path);
 }
 
@@ -109,6 +114,7 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
     app.use("/api/transactions", transactionsRouter);
     app.use("/api/contracts", contractsRouter);
     app.use("/api/projects", projectsRouter);
+    app.use("/api/hr", (await import("./routes/hr-portal")).default);
     app.use("/api/manpower", manpowerRouter);
     app.use("/api/payroll", payrollRouter);
     app.use("/api/fleet", fleetRouter);
@@ -214,6 +220,10 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
         allowed: (r) => hasPermission(r, "manpower", "create") || hasPermission(r, "manpower", "edit"),
         allowedStatuses: [200, 201, 400, 404],
       },
+      { name: "hr.employees", path: "/hr/employees", allowed: r => hasPermission(r, "hr", "manage") },
+      { name: "hr.personnel-review", path: "/hr/personnel-review", allowed: r => hasPermission(r, "hr", "manage") },
+      { name: "payroll.sources", path: "/payroll/sources", allowed: r => hasPermission(r, "payroll", "view") && !shouldMask(r, "payroll_salaries") },
+      { name: "payroll.company-monthly", path: "/payroll/company-monthly/employees", allowed: r => hasPermission(r, "payroll", "view") && !shouldMask(r, "payroll_salaries") && (hasPermission(r, "payroll", "create") || hasPermission(r, "payroll", "approve")) },
       { name: "payroll.batches", path: "/payroll/batches", allowed: (r) => hasPermission(r, "payroll", "view") },
       {
         name: "payroll.wps-export",
@@ -235,6 +245,7 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
         name: "documents",
         path: "/documents",
         allowed: (r) =>
+          hasPermission(r, "hr", "manage") ||
           hasPermission(r, "documents", "view") ||
           hasPermission(r, "projects", "view") ||
           hasPermission(r, "manpower", "view"),

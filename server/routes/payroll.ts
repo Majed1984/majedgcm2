@@ -1,3 +1,4 @@
+import companyPayrollRouter from "./company-payroll";
 import { format } from "date-fns";
 import crypto from "crypto";
 import express from "express";
@@ -5,13 +6,23 @@ import path from "path";
 import fs from "fs";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser, getSystemSettings } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser, getSystemSettings, isSameActor } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 
 const router = express.Router();
+router.use(companyPayrollRouter);
+
+  // Purpose-scoped source lookup: Finance need not enter the manpower workspace.
+  router.get("/sources", async (req, res) => {
+    const role = (req as any).user?.role;
+    if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) return res.status(403).json({ error: "Payroll salary clearance required" });
+    try {
+      res.json(await prisma.groupTimesheet.findMany({ where: { status: "APPROVED", payroll_batch_source: { is: null } }, select: { id: true, code: true, status: true, period_start: true, period_end: true, worker_count: true, total_approved_regular_hours: true, total_approved_overtime_hours: true }, orderBy: [{ period_start: "asc" }, { id: "asc" }] }));
+    } catch { res.status(500).json({ error: "Unable to load approved payroll sources" }); }
+  });
 
   // Wave C4: Pre-Run Payroll Readiness Checklist (Timesheets, Leaves, Adjustments, Loans, Missing IBANs)
   router.get("/readiness", async (req, res) => {
@@ -37,7 +48,7 @@ const router = express.Router();
         prisma.payrollAdjustment.count({ where: { status: "PENDING" } }),
         prisma.workerLoan.count({ where: { status: "ACTIVE", remainingBalance: { gt: 0 } } }),
         prisma.worker.findMany({
-          where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] }, payroll_eligibility: true },
+          where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] }, payroll_eligibility: true },
           select: { id: true, code: true, full_name: true, iban: true, bank_name: true },
         }),
       ]);
@@ -51,7 +62,7 @@ const router = express.Router();
         activeLoansCount,
         activeWorkersCount: activeWorkers.length,
         activeWorkersMissingIban: missingIbanWorkers.length,
-        missingIbanWorkers: missingIbanWorkers.slice(0, 10),
+        missingIbanWorkers: shouldMask(role, "payroll_salaries") ? [] : missingIbanWorkers.slice(0, 10),
         readyForRun: pendingLeaveRequests === 0 && missingIbanWorkers.length === 0,
       });
     } catch (e: any) {
@@ -93,6 +104,7 @@ const router = express.Router();
     }
     const items = await prisma.payrollBatch.findMany({
       include: {
+        companySources: !shouldMask(role, "payroll_salaries") ? { select: { workerId: true, period: true, activePeriod: true, reviewNote: true } } : false,
         payslips: { include: { worker: true } },
         sources: {
           include: {
@@ -192,7 +204,8 @@ const router = express.Router();
       | "MISSING_WORKER"
       | "NO_ELIGIBLE_WORKER_LINES"
       | "INVALID_APPROVED_HOURS"
-      | "INVALID_WORKER_RATE";
+      | "INVALID_WORKER_RATE"
+      | "MONTHLY_SALARY_ALREADY_CLAIMED";
     message: string;
     existingBatchId?: string | null;
     existingBatchCode?: string | null;
@@ -540,6 +553,13 @@ const router = express.Router();
               continue;
             }
 
+            const startMonth = new Date(ts.period_start).toISOString().slice(0, 7);
+            const endMonth = new Date(ts.period_end).toISOString().slice(0, 7);
+            if (await tx.companyPayrollSource.count({ where: { workerId: line.worker_id, activePeriod: { not: null }, period: { gte: startMonth, lte: endMonth } } })) {
+              tsHasLineError = true;
+              rejectionDetails.push({ id: ts.id, code: ts.code, status: ts.status, lineId: line.id, reason: "MONTHLY_SALARY_ALREADY_CLAIMED", message: `Worker ${line.worker.code} already has a company salary run for this period.` });
+              continue;
+            }
             // Validate approved hours strictly without ever substituting raw regular_hours/overtime_hours
             const regCheck = parseStrictApprovedHours(line.approved_regular_hours, "approved_regular_hours");
             if ("reason" in regCheck) {
@@ -1139,7 +1159,7 @@ const router = express.Router();
 
         const batch = await tx.payrollBatch.findUnique({
           where: { id: batchId },
-          include: { payslips: true }
+          include: { payslips: true, companySources: true }
         });
         if (!batch) {
           const err: any = new Error("Payroll batch not found.");
@@ -1148,6 +1168,8 @@ const router = express.Router();
           throw err;
         }
 
+        if (batch.companySources.length && batch.status === "REJECTED" && requestedStatus && requestedStatus !== "REJECTED") throw Object.assign(new Error("Rejected company salary runs cannot be reopened. Create a fresh reviewed run for the released month."), { httpStatus: 409, code: "SALARY_RUN_RECOMPILE_REQUIRED" });
+        if (batch.companySources.length && requestedStatus === "APPROVED" && isSameActor(batch.createdBy, actor, role)) throw Object.assign(new Error("A different authorized approver must approve this company salary run."), { httpStatus: 403, code: "SELF_APPROVAL_DENIED" });
         const isPrivilegedTarget = Boolean(
           requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus)
         );
@@ -1198,6 +1220,7 @@ const router = express.Router();
           throw err;
         }
 
+        if (batch.companySources.length && requestedStatus === "PAID" && !batch.accrualJournalEntryId) throw Object.assign(new Error("Post the approved company salary accrual before recording payment, so employee and employer liabilities are preserved."), { httpStatus: 409, code: "COMPANY_PAYROLL_ACCRUAL_REQUIRED" });
         const isDisbursement = requestedStatus === "PAID" && batch.status === "APPROVED";
         if (isDisbursement && roundHalala(batch.totalAmount) < 0) {
           const err: any = new Error("Cannot disburse a payroll batch with a negative total amount.");
@@ -1294,8 +1317,23 @@ const router = express.Router();
             data: { status: "PENDING", payrollBatchId: null },
           });
 
+          // Company salary snapshots identify the exact loans recovered by this batch.
+          const monthlyWorkerIds = new Set(batch.companySources.map(source => source.workerId));
+          for (const source of batch.companySources) {
+            if (!source.activePeriod) continue;
+            const snapshot = JSON.parse(source.snapshot);
+            for (const recovery of snapshot.recoveries || []) {
+              const loan = await tx.workerLoan.findUniqueOrThrow({ where: { id: recovery.loanId } });
+              const recovered = roundHalala(loan.recoveredAmount - recovery.installment);
+              const remaining = roundHalala(loan.remainingBalance + recovery.installment);
+              if (recovered < 0 || remaining > roundHalala(loan.principalAmount)) throw Object.assign(new Error("Loan history changed; accounting review is required before rejection."), { httpStatus: 409 });
+              await tx.workerLoan.update({ where: { id: loan.id }, data: { recoveredAmount: recovered, remainingBalance: remaining, status: loan.status === "PAUSED" ? "PAUSED" : "ACTIVE" } });
+            }
+          }
+          await tx.companyPayrollSource.updateMany({ where: { payrollBatchId: batch.id }, data: { activePeriod: null } });
           // Roll back worker loan installment recoveries applied when compiling this rejected batch
           for (const ps of batch.payslips || []) {
+            if (monthlyWorkerIds.has(ps.workerId)) continue;
             let toRestore = roundHalala(Number((ps as any).loanDeduction || 0));
             if (toRestore <= 0) continue;
             const workerLoans = await tx.workerLoan.findMany({

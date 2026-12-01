@@ -184,10 +184,10 @@ export const PERMISSIONS: Record<string, Record<string, Role[]>> = {
     approve: ["MD / Executive Director", "Admin", "System Admin"]
   },
   manpower: {
-    view: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager", "HR / Payroll", "Project Manager", "Team Lead", "Supervisor", "Reports User", "Viewer"],
-    create: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager", "HR / Payroll", "Project Manager", "Supervisor"],
-    edit: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager", "HR / Payroll", "Project Manager", "Supervisor"],
-    approve: ["MD / Executive Director", "Admin", "System Admin", "HR / Payroll", "Manpower Manager"]
+    view: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager", "Project Manager", "Team Lead", "Supervisor", "Reports User", "Viewer"],
+    create: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager", "Project Manager", "Supervisor"],
+    edit: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager", "Project Manager", "Supervisor"],
+    approve: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager"]
   },
   payroll: {
     view: ["MD / Executive Director", "Admin", "System Admin", "HR / Payroll", "Finance Manager", "Reports User", "Viewer"],

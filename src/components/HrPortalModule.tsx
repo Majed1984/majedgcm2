@@ -93,6 +93,7 @@ export default function HrPortalModule() {
   const [adjForm, setAdjForm] = useState({
     workerId: "",
     adjustmentType: "PENALTY",
+    effectiveDate: formatSafe(new Date(), "yyyy-MM-dd"),
     amount: "250",
     reason: "",
   });
@@ -230,10 +231,11 @@ export default function HrPortalModule() {
       const res = await axios.post("/api/hr/adjustments", {
         workerId: adjForm.workerId,
         adjustmentType: adjForm.adjustmentType,
+        effectiveDate: adjForm.effectiveDate,
         amount: Number(adjForm.amount),
         reason: adjForm.reason,
       });
-      setSuccess(`Logged ${res.data.adjustmentType} ${res.data.code} (${formatSAR(res.data.amount)}). Will auto-apply on next payroll compilation.`);
+      setSuccess(`Logged ${res.data.adjustmentType} ${res.data.code} (${formatSAR(res.data.amount)}). Will apply to an eligible reviewed payroll run on or after its effective date.`);
       setAdjForm((f) => ({ ...f, reason: "" }));
       loadAll();
     } catch (err: any) {
@@ -1081,7 +1083,8 @@ export default function HrPortalModule() {
                     className="px-3 py-2 text-xs border border-brand-border rounded-lg bg-white"
                     required
                   />
-                  <input
+                  <label className="block text-sm">Effective date<input aria-label="Adjustment effective date" type="date" value={adjForm.effectiveDate} onChange={e => setAdjForm({ ...adjForm, effectiveDate: e.target.value })} className="block border rounded p-2 w-full" /></label>
+                <input
                     type="text"
                     placeholder="Reason / Reference..."
                     value={adjForm.reason}

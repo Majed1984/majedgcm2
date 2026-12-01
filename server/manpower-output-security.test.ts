@@ -998,7 +998,7 @@ function registerManpowerOutputSecuritySuite(
 
       // 3. Repeat generate-outputs AFTER approval (returns existing timesheet + payrollRecords + invoiceRecords)
       //    Test EVERY role with manpower.edit: Supervisor, Manpower Manager, HR / Payroll, Admin, System Admin
-      for (const role of ["Supervisor", "Manpower Manager", "HR / Payroll", "Admin", "System Admin"] as RequiredRole[]) {
+      for (const role of REQUIRED_ROLES.filter(role => hasPermission(role, "manpower", "edit"))) {
         const repRes = await fetch(
           `${harness.worker1.apiBaseUrl}/manpower/deployment-groups/${fix.dgId}/generate-outputs`,
           {
@@ -1465,7 +1465,7 @@ function registerManpowerOutputSecuritySuite(
       // Remove synthetic stray test record before continuing
       await harness.client.invoiceReadyRecord.delete({ where: { id: strayIr.id } });
 
-      // 3. Authorized approver (HR / Payroll) approves with explicit zero hours for worker 2
+      // 3. Authorized approver (Manpower Manager) approves with explicit zero hours for worker 2
       const tsLines = await harness.client.groupTimesheetWorker.findMany({
         where: { group_timesheet_id: tsId },
       });
@@ -1477,7 +1477,7 @@ function registerManpowerOutputSecuritySuite(
         {
           method: "PUT",
           headers: {
-            Authorization: harness.users["HR / Payroll"].authHeader,
+            Authorization: harness.users["Manpower Manager"].authHeader,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
