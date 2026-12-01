@@ -2,6 +2,11 @@
 export function projectRequestProgress(record: any, now = new Date()) {
   const quantity = (value: number) => Math.round(value * 1e6) / 1e6;
   const details = typeof record.details === 'string' ? JSON.parse(record.details) : record.details;
+  if (record.fulfilmentMode === 'PROJECT') {
+    const lines = details.items.map((item: any) => ({ description: item.description, unit: item.unit, requested: item.quantity, fulfilled: item.fulfilledQuantity || 0, remaining: Math.max(0, quantity(item.quantity - (item.fulfilledQuantity || 0))) }));
+    const terminal = ['REJECTED', 'CANCELLED', 'FULFILLED'].includes(record.status);
+    return { phase: record.status, owner: 'Project Manager', nextAction: record.status === 'SUBMITTED' ? 'Project manager must approve or reject this independent request.' : terminal ? 'Review the recorded project decision and fulfilment history.' : 'Project manager records fulfilment with quantities and a supporting reference. Post approved costs separately through project cost controls.', overdue: !terminal && new Date(record.startDate).getTime() < Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()), lines };
+  }
   const status = record.manpower?.status || record.material?.status || record.status;
   const terminal = ['REJECTED', 'CANCELLED', 'CANCELED', 'CLOSED'].includes(status);
   const lines = details.items.map((item: any, index: number) => {

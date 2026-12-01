@@ -2306,6 +2306,17 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
 
         const targetStatus = rawStatus || ts.status;
+        if (targetStatus === 'APPROVED') {
+          const projectDayStart = new Date(ts.period_start); projectDayStart.setUTCHours(0, 0, 0, 0);
+          const projectDayEnd = new Date(ts.period_end); projectDayEnd.setUTCHours(23, 59, 59, 999);
+          const conflictingProjectTime = await tx.projectTimeEntry.findFirst({ where: {
+            workerId: { in: ts.workers.map((line: any) => line.worker_id) },
+            workDate: { gte: projectDayStart, lte: projectDayEnd }, status: { not: 'REJECTED' },
+            OR: [{ nativeTimesheetId: null }, { nativeTimesheetId: { not: ts.id } }],
+          }, select: { id: true } });
+          if (conflictingProjectTime) throw makeHttpError(409, 'Project time already covers a worker/date in this timesheet. Review the original project-linked record to prevent duplicate payroll.', 'DUPLICATE_PROJECT_TIME');
+        }
+
 
         // Preserve existing approval state and outputs on repeat approval without deleting or duplicating
         if (ts.status === "APPROVED") {

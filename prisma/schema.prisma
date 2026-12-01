@@ -190,6 +190,8 @@ model Project {
   audits                   ProjectAudit[]
   siteMaterialRequisitions SiteMaterialRequisition[]
   equipmentFuelLogs        EquipmentFuelLog[]
+  projectTimeEntries ProjectTimeEntry[]
+
 }
 
 model Milestone {
@@ -1046,6 +1048,8 @@ model Worker {
   certifications               WorkerCertification[]
 
   @@index([personnelDomain])
+  projectTimeEntries ProjectTimeEntry[]
+
 }
 
 model WorkerCertification {
@@ -1253,6 +1257,8 @@ model WorkerAssignment {
   contractId               String?
   Project                  Project?                @relation(fields: [projectId], references: [id])
   projectId                String?
+  projectTimeEntries ProjectTimeEntry[]
+
 }
 
 model MobilizationRecord {
@@ -1350,6 +1356,8 @@ model GroupTimesheet {
   invoice_records      InvoiceReadyRecord[]
   financeInvoices      FinanceInvoice[]
   payroll_batch_source PayrollBatchSource?
+  projectTimeEntries ProjectTimeEntry[]
+
 }
 
 model GroupTimesheetWorker {
@@ -2339,6 +2347,7 @@ model ProjectRequisition {
   code String @unique
   projectId String
   stageId String?
+  fulfilmentMode String @default("DEPARTMENT") // DEPARTMENT or PROJECT
   kind String
   title String
   details String
@@ -2376,4 +2385,30 @@ model ProjectEquipmentDispatch {
   assignment EquipmentAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
   commitment ProjectCost @relation(fields: [commitmentCostId], references: [id], onDelete: Restrict)
   @@index([requisitionId])
+}
+
+model ProjectTimeEntry {
+  id String @id @default(uuid())
+  code String @unique
+  projectId String
+  assignmentId String
+  workerId String
+  workDate DateTime
+  regularHours Float
+  overtimeHours Float @default(0)
+  notes String?
+  status String @default("SUBMITTED")
+  submittedById String
+  submittedBy String
+  reviewedBy String?
+  reviewedAt DateTime?
+  reviewNote String?
+  nativeTimesheetId String?
+  createdAt DateTime @default(now())
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  assignment WorkerAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  nativeTimesheet GroupTimesheet? @relation(fields: [nativeTimesheetId], references: [id], onDelete: Restrict)
+  @@unique([projectId, workerId, workDate])
+  @@index([workerId, workDate])
 }

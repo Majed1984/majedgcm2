@@ -95,3 +95,7 @@ No migration or financial-posting behavior changes are required for the implemen
 ### Workflow visibility verification (2026-12-01)
 
 TypeScript check and production build passed. The focused SQLite HTTP, embedded PostgreSQL TCP and progress calculation suites passed 13/13 tests across three files. Coverage includes partial equipment supply, native manpower line ordering, accepted material receipts, cancelled purchase orders, decimal quantities, terminal requests and due-date boundaries. The HTTP material lifecycle verifies the derived fulfilled phase after receipt. No browser walkthrough was completed in this pass; native production PostgreSQL and the previously documented release gates remain outstanding.
+
+## Project-managed option and personnel workspace
+
+The project page now supports an independent project-manager approval/fulfilment path alongside the department-linked default. See [the workflow guide](PROJECT-PERSONNEL-AND-REQUEST-WORKFLOW.md), including project timesheets and the M22 deployment requirement.

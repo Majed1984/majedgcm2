@@ -1,3 +1,4 @@
+import ProjectPersonnelTimesheets from "./projects/ProjectPersonnelTimesheets";
 import ProjectResourceRequests from "./projects/ProjectResourceRequests";
 import { useState, useEffect } from "react";
 import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
@@ -68,7 +69,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       ? "billing"
       : rawTab === "documents" || rawTab === "report"
       ? "documents"
-      : ["overview", "costs", "timeline", "requisitions"].includes(rawTab)
+      : ["overview", "costs", "timeline", "requisitions", "personnel"].includes(rawTab)
       ? rawTab
       : "overview";
 
@@ -136,6 +137,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   const workspaces = [
     { id: "overview", label: "1. Charter & Resources", icon: <HardHat size={15} /> },
+    { id: "personnel", label: "Personnel & Timesheets", icon: <Clock size={15} /> },
     { id: "requisitions", label: "Resource Requisitions", icon: <Truck size={15} /> },
     { id: "wbs", label: "2. WBS, BOQ & Schedule", icon: <List size={15} /> },
     { id: "costs", label: "3. Costs, EVM & Variations", icon: <DollarSign size={15} /> },
@@ -154,7 +156,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       subtitle: "Contract, PM & Site Teams",
       description: "Contract, PM & Site Teams",
       onClick: () => setActiveTab("overview"),
-      state: ["overview", "requisitions"].includes(activeWorkspace) ? "current" : "completed",
+      state: ["overview", "requisitions", "personnel"].includes(activeWorkspace) ? "current" : "completed",
     },
     {
       id: "wbs",
@@ -502,7 +504,8 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Active Workspace Pane */}
         <div className="p-6 bg-slate-50/40 min-h-[500px]">
-          {activeWorkspace === "requisitions" && <ProjectResourceRequests project={project} role={role} />}
+          {activeWorkspace === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
+          {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
           {activeWorkspace === "overview" && <OverviewTab project={project} />}
           {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={fetchProject} />}
           {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={fetchProject} />}

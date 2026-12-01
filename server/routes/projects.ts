@@ -1,3 +1,4 @@
+import { projectPersonnelRouter } from "./project-personnel";
 import { projectRequisitionsRouter } from "./project-requisitions";
 import express from "express";
 import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml } from "../utils";
@@ -133,6 +134,7 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId:
 
 const router = express.Router();
 router.use(projectRequisitionsRouter);
+router.use(projectPersonnelRouter);
 
 router.get("/", async (req, res) => {
   const role = (req as any).user?.role as string;

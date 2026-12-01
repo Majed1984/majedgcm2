@@ -111,3 +111,5 @@ See [the application review](docs/APP-DESIGN-AND-WORKFLOW-REVIEW.md) and its sta
 See [Commercial enquiry types](docs/COMMERCIAL-ENQUIRY-TYPES.md) for manpower, equipment, material and project classification and deployment requirements.
 
 See [User-agent workflow review](docs/USER-AGENT-WORKFLOW-REVIEW.md) for reviewer feedback, implemented safeguards and remaining acceptance gaps.
+
+See [Project personnel, timesheets and requisition workflows](docs/PROJECT-PERSONNEL-AND-REQUEST-WORKFLOW.md) for the project roster, native manpower time submission and independent project fulfilment options.
