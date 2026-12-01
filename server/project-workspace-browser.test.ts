@@ -75,6 +75,7 @@ describe('Project workspace browser acceptance', () => {
       expect((await prisma.projectRequisition.findUniqueOrThrow({ where: { id: request.id } })).status).toBe('PARTIALLY_FULFILLED');
       expect(await prisma.projectCost.count({ where: { projectId: project.id } })).toBe(0);
       await clickButton(page, 'Sign Out'); await page.goto(`${base}/projects/${project.id}?tab=personnel`); await login(page, 'admin@browser.invalid');
+      await page.waitForSelector(`[aria-label="Review note ${entry.code}"]`, { visible: true });
       await page.type(`[aria-label="Review note ${entry.code}"]`, 'Checked work record'); await clickButton(page, 'Approve time'); await waitText(page, 'Project time reviewed.');
       expect((await prisma.projectTimeEntry.findUniqueOrThrow({ where: { id: entry.id } })).status).toBe('APPROVED');
       expect(await prisma.payrollReadyRecord.count({ where: { worker_id: worker.id } })).toBe(0);
