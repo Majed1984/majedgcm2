@@ -107,3 +107,5 @@ Configure Google Cloud Scheduler triggering a Cloud Run Job or Cloud Function th
 ## Design and workflow review follow-up
 
 See [the application review](docs/APP-DESIGN-AND-WORKFLOW-REVIEW.md) and its static UI inventory for the current shared navigation, dashboard integrity, HR landing and language-switching changes, verification scope and remaining release gates.
+
+See [Commercial enquiry types](docs/COMMERCIAL-ENQUIRY-TYPES.md) for manpower, equipment, material and project classification and deployment requirements.

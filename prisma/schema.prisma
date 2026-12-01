@@ -77,6 +77,8 @@ model Rfq {
   code                  String    @unique
   clientId              String
   type                  String    @default("INBOUND") // INBOUND (From Client), OUTBOUND (To Client)
+  enquiryCategory       String? // MANPOWER, EQUIPMENT, MATERIAL, PROJECT; null for unreviewed legacy records
+  projectDiscipline     String? // Only for PROJECT enquiries
   title                 String
   description           String?
   requestedScope        String?

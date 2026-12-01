@@ -1,3 +1,4 @@
+import { enquiryClassificationLabel } from "../lib/enquiryClassification";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -337,6 +338,7 @@ export default function RfqDetail() {
         </div>
       </div>
 
+      <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm"><strong>Enquiry Type: </strong>{enquiryClassificationLabel(rfq)}</div>
       {/* Tab 1 Body: Scope, Requirements & AI Pre-Sales Estimation */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">

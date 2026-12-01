@@ -643,6 +643,8 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
         body: JSON.stringify({
           clientId: client.id,
           title: `Marine Pipeline Fabrication RFQ ${suffix}`,
+          enquiryCategory: "PROJECT",
+          projectDiscipline: "MECHANICAL",
           requestedScope: "Fabrication and NDT testing of 24-inch subsea pipeline spools",
         }),
       });
@@ -1427,6 +1429,9 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       // Navigate to /rfqs/new (RfqForm.tsx)
       await page.goto(`${appOrigin}/rfqs/new`, { waitUntil: "networkidle0" });
       await waitForText("Log New Commercial Enquiry");
+
+      await setReactInputValue('select[name="enquiryCategory"]', "PROJECT");
+      await setReactInputValue('select[name="projectDiscipline"]', "MECHANICAL");
 
       // Test RfqForm client-side validation (submit with whitespace title)
       await setReactInputValue('input[name="title"]', "   ");

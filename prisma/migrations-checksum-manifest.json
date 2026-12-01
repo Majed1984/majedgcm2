@@ -101,6 +101,11 @@
       "id": "M20",
       "name": "20261203000000_project_resource_requisitions",
       "sha256": "483902fad1ec0b95d1f362c7a25173febf5e027f0ae0a0c912fe57e60d8bdcec"
+    },
+    {
+      "id": "M21",
+      "name": "20261204000000_enquiry_classification",
+      "sha256": "e766461314ef9229a463b261fa79189b886cc10971107b1799c7748988350145"
     }
   ],
   "historicalMigrationCompatibility": {

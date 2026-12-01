@@ -1,3 +1,4 @@
+import { enquiryClassificationLabel } from "../lib/enquiryClassification";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -184,7 +185,7 @@ export default function ProposalDetail() {
               </span>
               {proposal.rfq && (
                 <Link to={`/rfqs/${proposal.rfq.id}`} className="hover:text-brand-purple font-mono underline">
-                  RFQ: {proposal.rfq.code}
+                  RFQ: {proposal.rfq.code} · {enquiryClassificationLabel(proposal.rfq)}
                 </Link>
               )}
               {proposal.validUntil && (

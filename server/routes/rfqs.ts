@@ -1,3 +1,4 @@
+import { classificationError, enquiryCategorySchema, projectDisciplineSchema } from "../../src/lib/enquiryClassification";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -15,6 +16,10 @@ const router = express.Router();
     const pageSize = parseInt(req.query.pageSize as string) || 25;
     const search = (req.query.search as string || "").trim();
     
+    const category = req.query.enquiryCategory;
+    const discipline = req.query.projectDiscipline;
+    if (category !== undefined && !enquiryCategorySchema.safeParse(category).success) return res.status(400).json({ error: "Invalid enquiry type" });
+    if (discipline !== undefined && !projectDisciplineSchema.safeParse(discipline).success) return res.status(400).json({ error: "Invalid project discipline" });
     const where: any = search ? {
       OR: [
         { title: { contains: search } },
@@ -23,6 +28,10 @@ const router = express.Router();
       ]
     } : {};
     
+    if (category) where.enquiryCategory = category;
+    if (discipline) where.projectDiscipline = discipline;
+    if (req.query.type) where.type = String(req.query.type);
+    if (req.query.status) where.status = String(req.query.status);
     const [rfqs, total] = await Promise.all([
       prisma.rfq.findMany({
         where,
@@ -45,6 +54,8 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const classificationIssue = classificationError(req.body.enquiryCategory, req.body.projectDiscipline);
+      if (!req.body.enquiryCategory || classificationIssue) return res.status(400).json({ error: classificationIssue || "Enquiry type is required" });
       if (!req.body.clientId) {
         return res.status(400).json({ error: "clientId is required" });
       }
@@ -82,7 +93,9 @@ const router = express.Router();
         data: {
           code,
           clientId,
-          type: type || "PROJECT",
+          type: type || "INBOUND",
+          enquiryCategory: req.body.enquiryCategory,
+          projectDiscipline: req.body.projectDiscipline ?? null,
           title: title || "New RFQ",
           description: description ?? null,
           requestedScope: requestedScope ?? null,
@@ -363,9 +376,15 @@ const router = express.Router();
         return res.status(400).json({ error: "Invalid status transition" });
       }
       
+      const nextCategory = validation.data.enquiryCategory ?? rfq.enquiryCategory;
+      const nextDiscipline = 'projectDiscipline' in validation.data
+        ? validation.data.projectDiscipline
+        : nextCategory === 'PROJECT' ? rfq.projectDiscipline : null;
+      const classificationIssue = classificationError(nextCategory, nextDiscipline);
+      if (classificationIssue) return res.status(400).json({ error: classificationIssue });
       const canApprove = hasPermission(role, "rfqs", "approve");
       const allowedRfqFields = [
-        "type", "title", "description", "requestedScope", "priority", "submissionDeadline",
+        "enquiryCategory", "projectDiscipline", "type", "title", "description", "requestedScope", "priority", "submissionDeadline",
         "status", "declineReason", "declinedBy", "declinedAt", "assignedTeamId", "assignedUserIds",
         "assignmentNotes", "assignedBy", "assignedAt", "sourcingDeadline", "aiAnalysis",
         "revisionCount", "followUpFrequencyDays", "notes", "clientId",
@@ -382,6 +401,7 @@ const router = express.Router();
         }
       }
 
+      if (nextCategory !== "PROJECT") updateData.projectDiscipline = null;
       const updated = await prisma.rfq.update({
         where: { id: req.params.id },
         data: updateData

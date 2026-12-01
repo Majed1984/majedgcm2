@@ -1,3 +1,4 @@
+import { enquiryClassificationLabel, ENQUIRY_CATEGORIES } from "../lib/enquiryClassification";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { 
@@ -23,6 +24,7 @@ export default function RfqList() {
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
   
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -35,7 +37,7 @@ export default function RfqList() {
   useEffect(() => {
     const timer = setTimeout(() => {
       setLoading(true);
-      axios.get(`/api/rfqs?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchQuery)}`)
+      axios.get("/api/rfqs", { params: { page: currentPage, pageSize, search: searchQuery, enquiryCategory: categoryFilter || undefined, type: typeFilter === "ALL" ? undefined : typeFilter, status: statusFilter === "ALL" ? undefined : statusFilter } })
         .then((res) => {
           if (res.data && res.data.items) {
             setRfqs(res.data.items);
@@ -53,11 +55,11 @@ export default function RfqList() {
         });
     }, 300);
     return () => clearTimeout(timer);
-  }, [currentPage, searchQuery]);
+  }, [currentPage, searchQuery, categoryFilter, typeFilter, statusFilter]);
   
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, typeFilter, statusFilter]);
+  }, [searchQuery, typeFilter, statusFilter, categoryFilter]);
 
   // Client-side filtering across the fetched items (or if total is small)
   const filteredRfqs = useMemo(() => {
@@ -103,6 +105,7 @@ export default function RfqList() {
 
   return (
     <div className="w-full space-y-6 animate-fade-in pb-12">
+      <div><label htmlFor="enquiry-category-filter" className="text-sm font-semibold me-3">Enquiry Type</label><select id="enquiry-category-filter" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="p-2 border border-slate-200 rounded-lg"><option value="">All enquiry types</option>{ENQUIRY_CATEGORIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></div>
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>
@@ -291,7 +294,7 @@ export default function RfqList() {
                         onClick={(e) => e.stopPropagation()}
                         className="font-extrabold text-slate-900 group-hover:text-brand-purple transition-colors block text-xs"
                       >
-                        {rfq.title}
+                        {rfq.title}<span className="block text-xs font-medium text-slate-500 mt-1">{enquiryClassificationLabel(rfq)}</span>
                       </Link>
                       {rfq.description && (
                         <span className="text-[11px] text-slate-400 truncate block max-w-sm mt-0.5">

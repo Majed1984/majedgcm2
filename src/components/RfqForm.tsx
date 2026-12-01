@@ -1,3 +1,4 @@
+import { ENQUIRY_CATEGORIES, PROJECT_DISCIPLINES, classificationError } from "../lib/enquiryClassification";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
 import { 
@@ -32,6 +33,8 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
     title: "",
     clientId: initialClientId,
     type: "INBOUND",
+    enquiryCategory: "",
+    projectDiscipline: "",
     priority: "Normal",
     status: "Pending Review",
     // Worksite & Location details
@@ -59,6 +62,8 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
           title: data.title || "",
           clientId: data.clientId || "",
           type: data.type || "INBOUND",
+          enquiryCategory: data.enquiryCategory || "",
+          projectDiscipline: data.projectDiscipline || "",
           priority: data.priority || "Normal",
           status: data.status || "Pending Review",
           worksiteCity: "Riyadh",
@@ -88,7 +93,7 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
   }, [isEdit, id, initialClientId]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    setFormData({ ...formData, [e.target.name]: e.target.value, ...(e.target.name === "enquiryCategory" && e.target.value !== "PROJECT" ? { projectDiscipline: "" } : {}) });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -98,6 +103,8 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
       return;
     }
 
+    const issue = classificationError(formData.enquiryCategory || null, formData.projectDiscipline || null);
+    if (!formData.enquiryCategory || issue) { setFormError(issue || "Select an enquiry type."); return; }
     setSaving(true);
     setFormError(null);
 
@@ -109,6 +116,8 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
         title: formData.title.trim(),
         clientId: formData.clientId,
         type: formData.type,
+        enquiryCategory: formData.enquiryCategory,
+        projectDiscipline: formData.enquiryCategory === "PROJECT" ? formData.projectDiscipline : null,
         priority: formData.priority,
         status: formData.status,
         description: formData.description.trim(),
@@ -294,6 +303,20 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
               />
             </div>
 
+            <div>
+              <label htmlFor="enquiryCategory" className="block text-sm font-semibold text-slate-600 mb-1.5">Enquiry Type *</label>
+              <select id="enquiryCategory" name="enquiryCategory" required value={formData.enquiryCategory} onChange={handleChange} className="w-full p-3 border border-slate-200 rounded-xl text-sm">
+                <option value="">Select enquiry type</option>
+                {ENQUIRY_CATEGORIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </div>
+            {formData.enquiryCategory === 'PROJECT' && <div>
+              <label htmlFor="projectDiscipline" className="block text-sm font-semibold text-slate-600 mb-1.5">Project Discipline *</label>
+              <select id="projectDiscipline" name="projectDiscipline" required value={formData.projectDiscipline} onChange={handleChange} className="w-full p-3 border border-slate-200 rounded-xl text-sm">
+                <option value="">Select project discipline</option>
+                {PROJECT_DISCIPLINES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </div>}
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
                 Source Direction *

@@ -1,3 +1,4 @@
+import { enquiryCategorySchema, projectDisciplineSchema } from "../src/lib/enquiryClassification";
 import express from "express";
 export const notificationsRouter = express.Router();
 
@@ -871,6 +872,8 @@ export async function updateSystemSettings(
 export { Type, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, ROLES, PERMISSIONS, normalizeRole, formatAuditUser, EXECUTIVE_DASHBOARD_ROLES, canAccessExecutiveDashboard };
 
 export const RfqUpdateSchema = z.object({
+  enquiryCategory: enquiryCategorySchema.optional(),
+  projectDiscipline: projectDisciplineSchema.nullable().optional(),
   type: z.string().optional(),
   title: z.string().optional(),
   description: z.string().optional().nullable(),
