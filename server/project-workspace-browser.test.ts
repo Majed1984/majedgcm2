@@ -31,7 +31,7 @@ async function replaceInput(page: Page, selector: string, text: string) {
   }, text);
 }
 async function login(page: Page, email: string) {
-  await page.waitForSelector('input[type="email"]'); await page.type('input[type="email"]', email); await page.type('input[type="password"]', password);
+  await replaceInput(page, 'input[type="email"]', email); await replaceInput(page, 'input[type="password"]', password);
   await clickButton(page, 'Sign In to ERP'); await page.waitForSelector('[data-testid="project-personnel-timesheets"]');
 }
 beforeAll(async () => {

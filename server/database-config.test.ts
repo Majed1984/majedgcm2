@@ -1746,9 +1746,9 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       await waitForText("DRAFT INVOICE");
       await waitForText("SAR 115,000.00");
 
-      // Issue & Post to GL (ZATCA Phase 2 clearance) via browser UI button
+      // This fixture uses the ZATCA sandbox simulation; never claim live clearance.
       await clickButtonByText("Issue & Post to GL (ZATCA)");
-      await waitForText("Invoice successfully issued, cleared by ZATCA Phase 2");
+      await waitForText("Invoice issued via ZATCA Sandbox Simulation.");
       await waitForText("OFFICIAL TAX INVOICE");
 
       // Record Partial Payment (50,000 SAR) via browser UI payment drawer
