@@ -45,6 +45,7 @@ jobs:
       - name: Run full Vitest suite (including Chromium browser checks & 17-role RBAC matrix)
         if: ${{ inputs.run_browser_checks != 'false' }}
         run: |
+          set -euo pipefail
           mkdir -p verification-artifacts
           env -u RUST_LOG npm test 2>&1 | tee verification-artifacts/vitest-full.log
           node -e '
@@ -62,6 +63,7 @@ jobs:
       - name: Record unexecuted browser checks explicitly when skipped
         if: ${{ inputs.run_browser_checks == 'false' }}
         run: |
+          set -euo pipefail
           mkdir -p verification-artifacts
           env -u RUST_LOG npx vitest run --no-file-parallelism server/native-pg-harness.test.ts server/schema-provider.test.ts 2>&1 | tee verification-artifacts/vitest-harness.log
           node -e '
