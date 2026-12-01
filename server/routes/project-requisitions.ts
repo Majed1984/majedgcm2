@@ -1,17 +1,19 @@
 import express from "express";
 import crypto from "node:crypto";
+import { projectRequestProgress } from "../services/project-request-progress";
 import { prisma, hasPermission, maskEntity, shouldMask, withSerializableTransaction, generateCode, logAudit, formatAuditUser, isSameActor, isUniqueConstraintViolation, roundHalala } from "../utils";
 import { SiteRequisitionService } from "../modules/procurement/site-requisition.service";
 export const projectRequisitionsRouter = express.Router();
 export const fleetRequisitionsRouter = express.Router();
 const err = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
 const fail = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "Request or asset was claimed concurrently; refresh and retry." : "Unable to process project requisition" });
-const include = { manpower: { include: { lines: true } }, material: { include: { items: true, purchaseOrders: { select: { id: true, code: true, status: true } } } }, dispatches: { include: { assignment: { include: { equipment: true, usages: { select: { id: true, status: true, cost: true, hoursUsed: true, date: true } } } }, commitment: true } } };
+const include = { manpower: { include: { lines: true } }, material: { include: { items: true, purchaseOrders: { select: { id: true, code: true, status: true, items: { select: { requisitionItemId: true, receivedQuantity: true } } } } } }, dispatches: { include: { assignment: { include: { equipment: true, usages: { select: { id: true, status: true, cost: true, hoursUsed: true, date: true } } } }, commitment: true } } };
 function display(record: any, role: string) {
   const result = maskEntity({ ...record, details: JSON.parse(record.details), status: record.manpower?.status || record.material?.status || record.status, destination: record.kind === "MANPOWER" ? "Manpower" : record.kind === "MATERIAL" ? "Procurement" : "Fleet" }, role);
   const permitted = !shouldMask(role, "projects") || !shouldMask(role, "fleet_rates");
   result.dispatches = result.dispatches.map((dispatch: any, index: number) => ({ ...dispatch, projectDailyRate: permitted ? record.dispatches[index].assignment.dailyRate : "Restricted", estimatedCommitment: permitted ? record.dispatches[index].commitment.estimatedCost : "Restricted", approvedActualCost: permitted ? roundHalala(record.dispatches[index].assignment.usages.filter((usage: any) => ["APPROVED", "INVOICE_READY", "INVOICED"].includes(usage.status)).reduce((sum: number, usage: any) => sum + usage.cost, 0)) : "Restricted" }));
   if (record.material) result.procurementEstimate = !shouldMask(role, "procurement_costs") || !shouldMask(role, "projects") ? roundHalala(record.material.items.reduce((sum: number, item: any) => sum + item.quantity * item.estimatedCost, 0)) : "Restricted";
+  result.workflow = projectRequestProgress(record);
   return result;
 }
 async function notification(tx: any, data: any) {

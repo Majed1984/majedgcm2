@@ -71,6 +71,9 @@ describe("Project-originated resource requisitions", () => {
     expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(200);
     const tracked: any[] = await (await request("Project Manager", `/projects/${p.id}/requisitions`)).json();
     expect(tracked.find(r => r.id === manpower.id).status).toBe("APPROVED"); expect(tracked.find(r => r.id === material.id).status).toBe("PO_CREATED"); expect(tracked.find(r => r.id === material.id).material.purchaseOrders).toHaveLength(1);
+    expect(tracked.find(r => r.id === material.id).workflow).toMatchObject({ phase: "FULFILLED", owner: "Procurement", overdue: false });
+    expect(tracked.find(r => r.id === material.id).workflow.lines[0]).toMatchObject({ requested: 1, fulfilled: 1, remaining: 0 });
+    expect(tracked.find(r => r.id === equipment.id).workflow.owner).toBe("Fleet");
   });
   it("does not grant project requesters department approval/dispatch permissions or trust client project/status overrides", async () => {
     const p = await project(), other = await project();

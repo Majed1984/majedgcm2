@@ -66,4 +66,32 @@ Main routes: `/api/projects/:projectId/requisitions`; `/api/fleet/requisitions`;
 
 The companion verification report contains commands/results and evidence links. New HTTP tests exercise three-way routing, permissions, project/contract binding, stage ownership, retries, price review/freeze, material PO/receipt/bill expense, rejection, partial dispatch, competing allocations, accepted-rate usage, duplicate approval and rollback on cost-posting failure. A separate embedded PostgreSQL TCP test rehearses all 20 migrations, routing, concurrent dispatch and actual cost posting.
 
-The desktop-browser connection expired before this task's visual walkthrough could complete. The existing automated Chromium/PDF launch limitation remains. Native PostgreSQL/Docker production verification, full browser/PDF checks and existing accounting release decisions remain required; embedded PostgreSQL and a successful build are not production sign-off. No production database was changed. These changes are local and have not been pushed.
+The desktop-browser connection expired before this task's visual walkthrough could complete. The existing automated Chromium/PDF launch limitation remains. Native PostgreSQL/Docker production verification, full browser/PDF checks and existing accounting release decisions remain required; embedded PostgreSQL and a successful build are not production sign-off. No production database was changed. The initial implementation was pushed in commit efd730c; subsequent workflow visibility improvements require their own commit.
+
+## Operational workflow review and improvements
+
+Project managers need one place to answer **what is missing, who acts next, and what is late**. The project tracker now derives a separate fulfilment phase from live department records while retaining the native approval status. Filters expose outstanding, overdue and resource-specific requests.
+
+| Resource | What counts as fulfilment | Next responsible action | Financial boundary |
+|---|---|---|---|
+| Manpower | Workers mobilized against each requested trade; reservation/assignment alone is insufficient | Manpower approves demand, then mobilizes outstanding workers | Worker timesheet approval and the established manpower costing flow; company HR monthly payroll stays separate |
+| Equipment | Units dispatched against each request line | Fleet reviews, dispatches outstanding units, then processes approved usage and returns | Dispatch commitment is an estimate; approved usage is actual expense |
+| Materials | Accepted quantities recorded on purchase order lines linked to each native requisition item | Procurement reviews prices, issues PO and records accepted receipt; Finance matches bills | PO creation is not delivery; receipt is not automatically a posted expense |
+
+The tracker displays quantities per line rather than adding incompatible trades, equipment types or material units. A request is overdue when the required calendar date has passed and at least one line remains outstanding; rejected/cancelled/closed requests are excluded. This is a date warning, not an agreed departmental SLA. Fulfilled means resource supply completed, not financial closure or project manager receipt sign-off. Equipment returns do not erase the dispatch history or approved costs.
+
+### Further development decisions
+
+These are review recommendations, not implemented controls:
+
+1. **Project receipt/acceptance:** add named site receiver and evidence for equipment arrival and worker mobilization, including rejected/short delivery. Keep dispatch and site acceptance distinct.
+2. **Controlled amendments and cancellation:** use department-reviewed change requests; preserve original quantities, accepted rates, commitments and posted expenses. Never silently cancel dispatched assets or received materials.
+3. **Budget exceptions:** compare the proposed commitment with the remaining stage budget and route exceptions to an authorized approver before dispatch/PO commitment. Define the budget owner and tolerance first.
+4. **Return and financial close:** reconcile outstanding usage, returns, unbilled receipts and commitment release before closing a request. Retain approved actuals and audit history.
+5. **Escalation:** agree department response/fulfilment SLAs and escalation recipients before implementing scheduled reminders. Current overdue indicators do not send escalation messages.
+
+No migration or financial-posting behavior changes are required for the implemented visibility improvements.
+
+### Workflow visibility verification (2026-12-01)
+
+TypeScript check and production build passed. The focused SQLite HTTP, embedded PostgreSQL TCP and progress calculation suites passed 13/13 tests across three files. Coverage includes partial equipment supply, native manpower line ordering, accepted material receipts, cancelled purchase orders, decimal quantities, terminal requests and due-date boundaries. The HTTP material lifecycle verifies the derived fulfilled phase after receipt. No browser walkthrough was completed in this pass; native production PostgreSQL and the previously documented release gates remain outstanding.
