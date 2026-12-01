@@ -1574,7 +1574,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       await page.goto(`${appOrigin}/procurement/pos/new?projectId=${projectId}`, { waitUntil: "networkidle0" });
       await waitForText("Draft New Purchase Order (PO)");
 
-      // Test NewPoForm validation with whitespace supplier
+      // Satisfy native required fields so submission reaches whitespace-supplier validation.
       const poInputs = await page.$$('form input[type="text"]');
       expect(poInputs.length).toBeGreaterThanOrEqual(2);
       await page.evaluate(() => {
@@ -1585,6 +1585,11 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
           setVal.call(inputs[0], "   ");
           inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
           inputs[0].dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (inputs[1] && setVal) {
+          setVal.call(inputs[1], "Validation fixture item");
+          inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
+          inputs[1].dispatchEvent(new Event("change", { bubbles: true }));
         }
       });
       await clickButtonByText("Create Purchase Order & Submit for Approval");

@@ -18,7 +18,7 @@ let server: Server, base: string, project: any, worker: any;
 const password = 'ProjectBrowserPassword#2026';
 async function clickButton(page: Page, label: string) {
   for (const button of await page.$$('button')) {
-    if (await button.boundingBox() && await button.evaluate(element => element.textContent?.trim() === label)) { await button.click(); return; }
+    if (await button.boundingBox() && await button.evaluate((element, expected) => element.textContent?.trim() === expected, label)) { await button.click(); return; }
   }
   throw new Error(`Visible workflow button not found: ${label}`);
 }

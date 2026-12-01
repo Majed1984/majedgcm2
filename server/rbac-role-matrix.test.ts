@@ -503,7 +503,8 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
           if (isExec) {
             expect(rtlText).toContain("لوحة القيادة التنفيذية");
           } else {
-            expect(rtlText).toContain("مركز العمليات الشخصي");
+            expect(rtlText).toContain("مساحة أعمالي");
+            expect(rtlText).toContain("مساحة عمل حسب الصلاحيات");
           }
 
           // Toggle back to English LTR cleanly
