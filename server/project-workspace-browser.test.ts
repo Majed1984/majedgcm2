@@ -17,6 +17,7 @@ import dashboard from './routes/dashboard';
 let server: Server, base: string, project: any, worker: any;
 const password = 'ProjectBrowserPassword#2026';
 async function clickButton(page: Page, label: string) {
+  await page.waitForFunction(expected => Array.from(document.querySelectorAll('button')).some(element => element.textContent?.trim() === expected && !element.matches(':disabled') && element.getClientRects().length > 0), {}, label);
   for (const button of await page.$$('button')) {
     if (await button.boundingBox() && await button.evaluate((element, expected) => element.textContent?.trim() === expected, label)) { await button.click(); return; }
   }
@@ -66,6 +67,7 @@ describe('Project workspace browser acceptance', () => {
       await replaceInput(page, '[aria-label="Line 1 quantity"]', '2');
       await clickButton(page, 'Create independent project request'); await waitText(page, 'created for project manager approval');
       const request = await prisma.projectRequisition.findFirstOrThrow({ where: { projectId: project.id, title: 'Browser independent barriers' } });
+      await page.waitForSelector(`[aria-label="Project review note ${request.code}"]`, { visible: true });
       await page.type(`[aria-label="Project review note ${request.code}"]`, 'Approved site requirement'); await clickButton(page, 'Approve project request'); await waitText(page, 'Record project fulfilment');
       await replaceInput(page, `[aria-label="Fulfil ${request.code} line 1"]`, '1');
       await page.type(`[aria-label="Project review note ${request.code}"]`, 'First delivery inspected'); await page.type(`[aria-label="Fulfilment reference ${request.code}"]`, 'DEL-BROWSER-1');
