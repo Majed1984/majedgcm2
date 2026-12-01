@@ -1,3 +1,4 @@
+import { partnerDirectoryType } from "../lib/navigation";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
@@ -375,7 +376,7 @@ export default function ClientsList() {
                       {/* Code Monospace Badge */}
                       <td className="px-6 py-4">
                         <Link 
-                          to={`/clients/${client.id}`} 
+                          to={`/clients/${client.id}?type=${partnerDirectoryType(client.type)}`}
                           className="font-mono text-xs font-black text-brand-purple hover:underline inline-flex items-center gap-1 bg-indigo-50/60 border border-indigo-100 px-2 py-0.5 rounded-md"
                         >
                           <Hash size={12} className="text-brand-purple/60" />
@@ -391,7 +392,7 @@ export default function ClientsList() {
                           </div>
                           <div>
                             <Link 
-                              to={`/clients/${client.id}`}
+                              to={`/clients/${client.id}?type=${partnerDirectoryType(client.type)}`}
                               className="font-extrabold text-brand-text-primary hover:text-brand-purple transition-colors block text-xs"
                             >
                               {client.name}
@@ -465,7 +466,7 @@ export default function ClientsList() {
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <Link 
-                            to={`/clients/${client.id}`}
+                            to={`/clients/${client.id}?type=${partnerDirectoryType(client.type)}`}
                             className="px-2.5 py-1 text-xs font-bold text-brand-purple bg-indigo-50/70 hover:bg-indigo-100 rounded-lg transition-colors border border-indigo-100"
                             title="View Dossier"
                           >
@@ -475,7 +476,7 @@ export default function ClientsList() {
                             <>
                               <button
                                 type="button"
-                                onClick={() => navigate(`/clients/${client.id}?addContact=true`)}
+                                onClick={() => navigate(`/clients/${client.id}?type=${partnerDirectoryType(client.type)}&addContact=true`)}
                                 className="p-1.5 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-lg transition-colors"
                                 title="+ Add Contact"
                               >

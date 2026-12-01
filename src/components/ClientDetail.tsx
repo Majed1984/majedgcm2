@@ -1,5 +1,6 @@
+import { partnerDirectoryType } from "../lib/navigation";
 import React, { useState, useEffect } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
   Building2, Hash, Mail, Phone, Calendar, 
   ExternalLink, Edit, Archive, RotateCcw, PlusCircle, 
@@ -35,6 +36,8 @@ export default function ClientDetail() {
   const navigate = useNavigate();
   const [role, setRole] = useState(getRole());
   const [client, setClient] = useState<any>(null);
+  const [directoryParams] = useSearchParams();
+  const partnerDirectory = `/clients?type=${partnerDirectoryType(client?.type || directoryParams.get("type"))}`;
   const [documents, setDocuments] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -195,7 +198,7 @@ export default function ClientDetail() {
         <AlertTriangle className="mx-auto text-red-600" size={32} />
         <h3 className="font-extrabold text-sm text-red-950">Partner Record Not Found</h3>
         <p className="text-xs text-red-700">The requested partner dossier could not be retrieved from the ledger.</p>
-        <Link to="/clients" className="inline-flex items-center gap-1.5 text-xs text-brand-purple font-bold hover:underline">
+        <Link to={partnerDirectory} className="inline-flex items-center gap-1.5 text-xs text-brand-purple font-bold hover:underline">
           <ArrowLeft size={14} /> Return to Partners Directory
         </Link>
       </div>
@@ -219,7 +222,7 @@ export default function ClientDetail() {
     if (activeTab === "vault" && stepNumber === 5) return "current";
     
     // Fallback progress state
-    if (stepNumber === 1) return "completed";
+    if (stepNumber === 1 && client.name && client.crNumber && client.vatNumber) return "completed";
     if (stepNumber === 2 && (client.contacts?.length > 0)) return "completed";
     if (stepNumber === 3 && (client.rfqs?.length > 0)) return "completed";
     if (stepNumber === 4 && (client.contracts?.length > 0 || client.proposals?.length > 0)) return "completed";
@@ -230,12 +233,12 @@ export default function ClientDetail() {
     {
       id: "kyc",
       stepNumber: 1,
-      label: "Partner KYC & VAT Registration",
-      title: "Partner KYC & VAT Registration",
-      subtitle: "Corporate registry & tax verification",
-      description: "Corporate registry & tax verification",
+      label: "Partner registration",
+      title: "Partner registration",
+      subtitle: "Corporate and tax details",
+      description: "Corporate and tax details",
       state: getStepState(1),
-      href: `/clients/${client.id}/edit`
+      href: `/clients/${client.id}/edit?type=${partnerDirectoryType(client.type)}`
     },
     {
       id: "contacts",
@@ -286,12 +289,12 @@ export default function ClientDetail() {
       {/* Breadcrumb Navigation */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <PageBreadcrumb items={[
-          { label: "Sales & CRM", href: "/clients" },
-          { label: "Clients & Vendors", href: "/clients" },
+          { label: "Sales & CRM", href: partnerDirectory },
+          { label: "Clients & Vendors", href: partnerDirectory },
           { label: client.name }
         ]} />
         <Link 
-          to="/clients" 
+          to={partnerDirectory}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-brand-purple transition-colors self-start sm:self-auto"
         >
           <ArrowLeft size={13} />
@@ -338,7 +341,7 @@ export default function ClientDetail() {
         {/* Quick Action Buttons */}
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
           {canEdit && (
-            <Link to={`/clients/${client.id}/edit`}>
+            <Link to={`/clients/${client.id}/edit?type=${partnerDirectoryType(client.type)}`}>
               <ActionButton variant="outline" icon={Edit}>
                 Edit Profile
               </ActionButton>

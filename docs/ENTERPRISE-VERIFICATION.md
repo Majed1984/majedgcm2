@@ -52,3 +52,7 @@ Implemented private GCS production writes, development-local storage, generation
 - No real documents migrated or deleted; tests and migration checks used disposable synthetic records/files. Source remains local and uncommitted.
 
 Operational handover, configuration, migration commands, compensation limitations, pending cleanup and required live evidence: `docs/DOCUMENT-STORAGE.md`.
+
+## Design and workflow review follow-up
+
+See [the application review](APP-DESIGN-AND-WORKFLOW-REVIEW.md) and its static UI inventory for the current shared navigation, dashboard integrity, HR landing and language-switching changes, verification scope and remaining release gates.

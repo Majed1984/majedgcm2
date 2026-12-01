@@ -28,6 +28,9 @@ export function canAccessHrSection(role: string, section: HrSection): boolean {
     : section === 'GOSI_EOSB' || section === 'LOANS_ADJ' ? 'statutory' : 'view';
   return hasPermission(role, 'hr', action);
 }
+export function defaultHrSection(role: string): HrSection {
+  return hasPermission(role, 'hr', 'manage') ? 'EMPLOYEES' : hasPermission(role, 'hr', 'statutory') ? 'GOSI_EOSB' : 'PORTAL';
+}
 type Get = (url: string) => Promise<{ data: any }>;
 export async function loadHrSectionData(section: HrSection, role: string, get: Get, workerId?: string): Promise<Record<string, any>> {
   if (!canAccessHrSection(role, section)) throw new Error('Access denied to this HR section.');

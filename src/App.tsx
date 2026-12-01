@@ -1,3 +1,4 @@
+import { navigationGroups, searchNavigation, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
 import React, { useState, useEffect, useRef, Suspense, useCallback } from "react";
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -100,45 +101,7 @@ const ENTERPRISE_ROLES = [
   "Viewer"
 ];
 
-const ERP_QUICK_MODULES: Array<{
-  name: string;
-  path: string;
-  category: string;
-  module: string;
-  modules?: string[];
-  executiveOnly?: boolean;
-  keywords: string[];
-}> = [
-  { name: "Executive Dashboard", path: "/dashboard/executive", category: "Overview", module: "dashboard", executiveOnly: true, keywords: ["executive", "dashboard", "kpi", "overview", "cfo", "md"] },
-  { name: "My Dashboard", path: "/dashboard/my", category: "Overview", module: "dashboard", keywords: ["my dashboard", "home", "tasks", "alerts"] },
-  { name: "Clients & CRM", path: "/clients?type=CLIENT", category: "CRM", module: "crm", keywords: ["client", "customer", "partner", "crm"] },
-  { name: "Vendors & Suppliers", path: "/clients?type=VENDOR", category: "CRM", module: "crm", keywords: ["vendor", "supplier", "subcontractor"] },
-  { name: "Enquiries & RFQs", path: "/rfqs", category: "Enquiries", module: "rfqs", keywords: ["rfq", "enquiry", "inquiry", "sourcing", "leads"] },
-  { name: "Proposals Matrix", path: "/proposals", category: "Commercial", module: "proposals", keywords: ["proposal", "bid", "tender", "commercial"] },
-  { name: "Enterprise Quotes", path: "/transactions", category: "Commercial", module: "transactions", keywords: ["quote", "quotation", "transaction", "pricing", "boq"] },
-  { name: "Contracts & Scope", path: "/contracts", category: "Commercial", module: "contracts", keywords: ["contract", "agreement", "scope", "routing"] },
-  { name: "Sales Orders & Delivery", path: "/sales", category: "Commercial", module: "rfqs", modules: ["rfqs", "finance"], keywords: ["sales", "order", "delivery note", "dn", "price list", "commission"] },
-  { name: "Point of Sale (POS)", path: "/pos", category: "Commercial", module: "finance", modules: ["finance", "rfqs"], keywords: ["pos", "point of sale", "cashier", "receipt", "b2c", "mada", "shift"] },
-  { name: "Projects Control", path: "/projects", category: "Operations", module: "projects", keywords: ["project", "site", "wbs", "milestone", "cost"] },
-  { name: "Manpower Logistics", path: "/manpower", category: "Operations", module: "manpower", keywords: ["manpower", "worker", "mobilization", "timesheet", "deployment"] },
-  { name: "Heavy Fleet Logistics", path: "/fleet", category: "Operations", module: "fleet", keywords: ["fleet", "machinery", "equipment", "fuel", "maintenance"] },
-  { name: "Log Equipment Usage", path: "/fleet?tab=usage&action=log", category: "Operations", module: "fleet", keywords: ["log", "usage", "fleet", "hours", "equipment"] },
-  { name: "Procurement & POs", path: "/procurement", category: "Supply Chain", module: "procurement", keywords: ["procurement", "po", "purchase order", "grn", "matching"] },
-  { name: "Materials & Stock", path: "/materials", category: "Supply Chain", module: "materials", keywords: ["material", "stock", "warehouse", "inventory"] },
-  { name: "Warehouses & Valuation", path: "/inventory", category: "Supply Chain", module: "materials", modules: ["materials", "finance", "rfqs"], keywords: ["warehouse", "inventory", "transfer", "cycle count", "wac", "valuation"] },
-  { name: "Payroll & Compensation", path: "/payroll", category: "Finance", module: "payroll", keywords: ["payroll", "salary", "compensation", "wps", "batch", "gosi", "eosb"] },
-  { name: "HR Compliance & Employee Services", path: "/hr", category: "HR", module: "hr", keywords: ["hr", "portal", "leave", "loan", "advance", "eosb", "payslip", "self service"] },
-  { name: "Billing Requests", path: "/invoice-requests", category: "Finance", module: "finance", keywords: ["billing", "invoice request", "claim", "milestone claim"] },
-  { name: "Finance & ZATCA Invoices", path: "/finance", category: "Finance", module: "finance", keywords: ["finance", "invoice", "vat", "zatca", "tax", "journal", "general ledger"] },
-  { name: "Treasury & Fiscal Governance", path: "/treasury", category: "Finance", module: "finance", keywords: ["treasury", "bank", "pdc", "cheque", "cod", "fx", "currency", "fiscal", "budget", "tax"] },
-  { name: "ZATCA EGS Compliance", path: "/admin/zatca", category: "Compliance", module: "admin", keywords: ["zatca", "egs", "csid", "fatoora", "clearance", "compliance"] },
-  { name: "Scope Documents", path: "/documents", category: "System", module: "documents", keywords: ["document", "file", "attachment", "drawing"] },
-  { name: "Executive Reports", path: "/reports", category: "System", module: "reports", keywords: ["report", "analytics", "kpi", "export"] },
-  { name: "SOCPA Audit Trail", path: "/audit", category: "System", module: "admin", keywords: ["audit", "log", "trail", "socpa", "compliance"] },
-  { name: "Master Admin Console", path: "/admin", category: "System", module: "admin", keywords: ["admin", "users", "settings", "roles", "backup"] },
-  { name: "Pipeline Simulator & UAT", path: "/admin/simulator", category: "System", module: "admin", keywords: ["simulator", "pipeline", "uat", "test", "lifecycle", "simulation", "e2e", "yanbu"] },
-  { name: "ERP AI Copilot", path: "/ai-copilot", category: "System", module: "ai", keywords: ["ai", "copilot", "assistant", "advisor"] }
-];
+const NAV_ICONS: Record<string, React.ComponentType<any>> = { LayoutDashboard, Users, Building2, FileText, FileCode2, Briefcase, Receipt, ShoppingBag, CreditCard, HardHat, UserCog, Truck, Package, UserCheck, Banknote, DollarSign, ShieldCheck, FolderOpen, History, Settings, Bot };
 
 
 interface SidebarProps {
@@ -152,80 +115,25 @@ interface SidebarProps {
 function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRoleChange }: SidebarProps) {
   const location = useLocation();
   const { t, isRtl } = useLanguage();
-  const isExecutiveAllowed = canAccessExecutiveDashboard(role);
-  
-  const rawNavGroups = [
-    {
-      label: t("nav.overview", "Overview"),
-      items: [
-        ...(isExecutiveAllowed ? [{ name: t("nav.executive_dashboard", "Executive Dashboard"), path: "/dashboard/executive", icon: LayoutDashboard, module: "dashboard" }] : []),
-        { name: t("nav.my_dashboard", "My Dashboard"), path: "/dashboard/my", icon: LayoutDashboard, module: "dashboard" },
-      ]
-    },
-    {
-      label: t("nav.sales_crm", "Sales & CRM"),
-      items: [
-        { name: t("nav.clients", "Clients"), path: "/clients?type=CLIENT", icon: Users, module: "crm" },
-        { name: t("nav.vendors", "Vendors"), path: "/clients?type=VENDOR", icon: Building2, module: "crm" },
-        { name: t("nav.rfqs", "Enquiries & RFQs"), path: "/rfqs", icon: FileText, module: "rfqs" },
-        { name: t("nav.proposals", "Proposals Matrix"), path: "/proposals", icon: FileCode2, module: "proposals" },
-        { name: t("nav.contracts", "Contracts & Scope"), path: "/contracts", icon: Briefcase, module: "contracts" },
-        { name: t("nav.transactions", "Enterprise Quotes"), path: "/transactions", icon: Receipt, module: "transactions" },
-        { name: t("nav.sales_orders", "Sales Orders & Delivery"), path: "/sales", icon: ShoppingBag, module: "rfqs", modules: ["rfqs", "finance"] },
-        { name: t("nav.pos", "Point of Sale (POS)"), path: "/pos", icon: CreditCard, module: "finance", modules: ["finance", "rfqs"] },
-      ]
-    },
-    {
-      label: t("nav.operations", "Operations & Logistics"),
-      items: [
-        { name: t("nav.projects", "Projects Control"), path: "/projects", icon: HardHat, module: "projects" },
-        { name: t("nav.manpower", "Manpower Logistics"), path: "/manpower", icon: UserCog, module: "manpower" },
-        { name: t("nav.fleet", "Heavy Fleet Logistics"), path: "/fleet", icon: Truck, module: "fleet" },
-        { name: t("nav.procurement", "Procurement POs"), path: "/procurement", icon: ShoppingBag, module: "procurement" },
-        { name: t("nav.materials", "Materials & Stock"), path: "/materials", icon: Package, module: "materials" },
-        { name: t("nav.inventory_hub", "Warehouses & Valuation"), path: "/inventory", icon: Building2, module: "materials", modules: ["materials", "finance", "rfqs"] },
-      ]
-    },
-    {
-      label: t("nav.hr_section", "Human Resources"),
-      items: [
-        { name: t("nav.hr_module", "HR Compliance & Employee Services"), path: "/hr", icon: UserCheck, module: "hr" },
-      ]
-    },
-    {
-      label: t("nav.finance", "Finance & Compliance"),
-      items: [
-        { name: t("nav.payroll", "Payroll & Comp"), path: "/payroll", icon: Banknote, module: "payroll" },
-        { name: t("nav.finance_invoices", "Finance & Invoices"), path: "/finance", icon: DollarSign, module: "finance" },
-        { name: t("nav.treasury", "Treasury & Fiscal"), path: "/treasury", icon: Banknote, module: "finance" },
-        { name: "Billing Requests", path: "/invoice-requests", icon: Receipt, module: "finance" },
-        { name: t("nav.zatca", "ZATCA EGS Compliance"), path: "/admin/zatca", icon: ShieldCheck, module: "admin" },
-      ]
-    },
-    {
-      label: t("nav.system", "System & Admin"),
-      items: [
-        { name: t("nav.documents", "Scope Documents"), path: "/documents", icon: FolderOpen, module: "documents" },
-        { name: t("nav.reports", "System Reports"), path: "/reports", icon: History, module: "reports" },
-        { name: t("nav.admin", "Master Admin Console"), path: "/admin", icon: Settings, module: "admin" },
-        { name: "SOCPA Audit Trail", path: "/audit", icon: History, module: "admin" },
-        { name: t("nav.ai_copilot", "ERP AI Copilot"), path: "/ai-copilot", icon: Bot, module: "ai" },
-      ]
-    }
-  ];
-
-  const navGroups = rawNavGroups
-    .map(group => ({
-      ...group,
-      items: group.items.filter((item: any) =>
-        Array.isArray(item.modules)
-          ? item.modules.some((mod: string) => hasPermission(role, mod, "read"))
-          : hasPermission(role, item.module, "read")
-      )
-    }))
-    .filter(group => group.items.length > 0);
-
-  const currentFullUrl = location.pathname + location.search;
+  const navRef = useRef<HTMLDivElement>(null);
+  const menuWasOpen = useRef(false);
+  useEffect(() => {
+    if (isMobileMenuOpen && window.matchMedia("(max-width: 767px)").matches) navRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    else if (menuWasOpen.current) document.getElementById("main-menu-trigger")?.focus();
+    menuWasOpen.current = !!isMobileMenuOpen;
+  }, [isMobileMenuOpen]);
+  const handleNavKeyDown = (event: React.KeyboardEvent) => {
+    if (!isMobileMenuOpen || !window.matchMedia("(max-width: 767px)").matches) return;
+    if (event.key === "Escape") { setIsMobileMenuOpen?.(false); return; }
+    if (event.key !== "Tab") return;
+    const controls = navRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])');
+    if (!controls?.length) return;
+    const first = controls[0], last = controls[controls.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  };
+  const navGroups = navigationGroups(role).map(group => ({ ...group, label: isRtl ? group.arabicName : group.name, items: group.items.map(item => ({ ...item, name: isRtl ? item.arabicName : item.name, icon: NAV_ICONS[item.icon] || FileText })) }));
+  const activePath = activeNavigationPath(role, location.pathname, location.search);
 
   return (
     <>
@@ -236,10 +144,11 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
           onClick={() => setIsMobileMenuOpen?.(false)}
         />
       )}
-      <div className={clsx(
-        "w-64 bg-white h-screen flex flex-col shrink-0 shadow-xs z-30 transition-transform duration-300 ease-in-out",
+      <div ref={navRef} onKeyDown={handleNavKeyDown} className={clsx(
+        "app-sidebar w-[17rem] bg-white h-dvh flex flex-col shrink-0 shadow-xs z-30 transition-transform duration-300 ease-in-out",
         isRtl ? "border-l border-brand-border" : "border-r border-brand-border",
         "fixed md:relative inset-y-0",
+        !isMobileMenuOpen && "invisible md:visible",
         isRtl ? "right-0" : "left-0",
         isMobileMenuOpen 
           ? "translate-x-0" 
@@ -255,6 +164,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
           <button 
             className="md:hidden text-brand-text-secondary hover:text-brand-text-primary"
             onClick={() => setIsMobileMenuOpen?.(false)}
+            aria-label={isRtl ? "إغلاق القائمة" : "Close navigation"}
           >
             <X size={20} />
           </button>
@@ -277,29 +187,23 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
           </div>
         </div>
 
-        <nav data-testid="sidebar-nav" className="flex-1 overflow-y-auto p-4 space-y-6">
+        <nav aria-label={isRtl ? "التنقل الرئيسي" : "Main navigation"} data-testid="sidebar-nav" className="flex-1 overflow-y-auto p-4 space-y-6">
           {navGroups.map((group, groupIdx) => (
             <div key={groupIdx} className="space-y-1.5">
-              <p className="px-2 text-[9px] font-extrabold text-brand-text-secondary uppercase tracking-wider mb-2">
+              <p className="px-2 text-[11px] font-semibold text-brand-text-secondary uppercase tracking-wider mb-2">
                 {group.label}
               </p>
               {group.items.map((item) => {
-                const allNavPaths = navGroups.flatMap(g => g.items.map(i => i.path));
-                const hasMoreSpecificSibling = allNavPaths.some(
-                  p => p !== item.path && p.startsWith(item.path + "/") && (location.pathname === p || location.pathname.startsWith(p + "/"))
-                );
-                const isActive = item.path.includes("?") 
-                  ? currentFullUrl === item.path 
-                  : (!hasMoreSpecificSibling && (location.pathname === item.path || (location.pathname.startsWith(item.path + "/") && !item.path.includes("?")))) ||
-                    (location.pathname === "/" && ((isExecutiveAllowed && item.path === "/dashboard/executive") || (!isExecutiveAllowed && item.path === "/dashboard/my")));
+                const isActive = item.path === activePath;
 
                 return (
                   <Link 
                     key={item.path} 
                     to={item.path}
+                    aria-current={isActive ? "page" : undefined}
                     onClick={() => setIsMobileMenuOpen?.(false)}
                     className={clsx(
-                      "flex items-center gap-3 px-3 py-2 rounded-xl font-bold text-xs transition-all duration-200",
+                      "app-nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg font-medium text-[13px] leading-5 transition-colors duration-150",
                       isActive 
                         ? "bg-indigo-50 text-brand-purple shadow-xs border border-indigo-100" 
                         : "text-brand-text-secondary hover:bg-slate-50 hover:text-brand-text-primary"
@@ -341,11 +245,20 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [mobileViewport, setMobileViewport] = useState(() => window.matchMedia("(max-width: 767px)").matches);
   const [previewMode, setPreviewMode] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { language, toggleLanguage, isRtl, t } = useLanguage();
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const update = () => setMobileViewport(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
 
   useEffect(() => {
     let active = true;
@@ -368,7 +281,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     setIsMobileMenuOpen(false);
     setIsSearchOpen(false);
     setSearchQuery("");
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
   // Click outside listener for search dropdown
   useEffect(() => {
@@ -381,19 +294,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const filteredModules = searchQuery.trim() === "" 
-    ? [] 
-    : ERP_QUICK_MODULES.filter(m => {
-        if (m.executiveOnly && !canAccessExecutiveDashboard(role)) return false;
-        const allowed = Array.isArray(m.modules)
-          ? m.modules.some(mod => hasPermission(role, mod, "read"))
-          : hasPermission(role, m.module, "read");
-        if (!allowed) return false;
-        const q = searchQuery.toLowerCase();
-        return m.name.toLowerCase().includes(q) || 
-               m.category.toLowerCase().includes(q) || 
-               m.keywords.some(k => k.toLowerCase().includes(q));
-      });
+  const filteredModules = searchNavigation(role, searchQuery, language);
 
   const handleSearchSelect = (path: string) => {
     navigate(path);
@@ -402,11 +303,12 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && filteredModules.length > 0) {
-      handleSearchSelect(filteredModules[0].path);
-    } else if (e.key === "Escape") {
-      setIsSearchOpen(false);
-    }
+    if (["ArrowDown", "ArrowUp"].includes(e.key) && filteredModules.length) {
+      e.preventDefault(); setIsSearchOpen(true);
+      setSearchIndex(index => (index + (e.key === "ArrowDown" ? 1 : -1) + filteredModules.length) % filteredModules.length);
+    } else if (e.key === "Enter" && filteredModules.length > 0) {
+      e.preventDefault(); handleSearchSelect(filteredModules[Math.min(searchIndex, filteredModules.length - 1)].path);
+    } else if (e.key === "Escape") setIsSearchOpen(false);
   };
 
   const displayName = user?.name || "System User";
@@ -420,7 +322,8 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     .toUpperCase() || "US";
 
   return (
-    <div className="flex h-screen bg-brand-bg text-brand-text-primary font-sans overflow-hidden" dir={isRtl ? "rtl" : "ltr"}>
+    <div className="app-shell flex h-dvh bg-brand-bg text-brand-text-primary font-sans overflow-hidden" dir={isRtl ? "rtl" : "ltr"}>
+      <a href="#main-content" className="skip-link">{isRtl ? "الانتقال إلى المحتوى" : "Skip to content"}</a>
       <Sidebar 
         role={role} 
         onLogout={onLogout} 
@@ -429,7 +332,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
         setIsMobileMenuOpen={setIsMobileMenuOpen} 
       />
       
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div inert={mobileViewport && isMobileMenuOpen ? true : undefined} className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {previewMode && (
           <div
             data-testid="ephemeral-preview-banner"
@@ -450,25 +353,35 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
         )}
         {/* Professional Top Header */}
         <header className="h-16 border-b border-brand-border bg-white px-4 md:px-8 flex items-center justify-between shrink-0 shadow-xs z-20">
-          <div className="flex items-center gap-3 w-full md:w-96 relative" ref={searchRef}>
+          <div className="flex items-center gap-3 min-w-0 flex-1 max-w-xl relative" ref={searchRef}>
             <button 
               className="md:hidden p-2 -ml-2 text-brand-text-secondary hover:text-brand-text-primary rounded-lg hover:bg-slate-50 transition-colors"
               onClick={() => setIsMobileMenuOpen(true)}
+              id="main-menu-trigger"
+              aria-label={isRtl ? "فتح القائمة" : "Open navigation"}
+              aria-expanded={isMobileMenuOpen}
             >
               <Menu size={20} />
             </button>
             <div className="relative w-full">
               <Search size={16} className={clsx("absolute top-1/2 -translate-y-1/2 text-brand-text-secondary", isRtl ? "right-3.5" : "left-3.5")} />
               <input 
-                type="text" 
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls="module-search-results"
+                aria-expanded={isSearchOpen && searchQuery.trim() !== ""}
+                aria-activedescendant={isSearchOpen && filteredModules.length ? `module-search-${Math.min(searchIndex, filteredModules.length - 1)}` : undefined}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setSearchIndex(0);
                   setIsSearchOpen(true);
                 }}
                 onFocus={() => setIsSearchOpen(true)}
                 onKeyDown={handleSearchKeyDown}
-                placeholder={t("common.search", "Global ERP Search (RFQs, clients, POs, projects...)")} 
+                placeholder={isRtl ? "ابحث عن وحدة أو إجراء…" : "Find a module or action…"}
+                aria-label={isRtl ? "البحث في الوحدات والإجراءات" : "Find a module or action"}
                 className={clsx(
                   "w-full py-2 bg-slate-50 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary placeholder-brand-text-secondary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple transition-all",
                   isRtl ? "pr-10 pl-4" : "pl-10 pr-4"
@@ -479,16 +392,20 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
               {isSearchOpen && searchQuery.trim() !== "" && (
                 <div className="absolute top-full mt-1.5 left-0 w-full md:w-[420px] bg-white border border-brand-border rounded-xl shadow-xl z-50 overflow-hidden animate-fade-in">
                   <div className="p-2 border-b border-slate-100 flex items-center justify-between bg-slate-50 text-[11px] font-bold text-slate-500">
-                    <span>Quick Jump ({filteredModules.length} found)</span>
-                    <span className="text-[10px] text-slate-400">Press Enter to Jump</span>
+                    <span>{isRtl ? `الوصول السريع (${filteredModules.length})` : `Quick jump (${filteredModules.length})`}</span>
+                    <span className="text-[10px] text-slate-400">{isRtl ? "اضغط Enter للفتح" : "Press Enter to open"}</span>
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  <div id="module-search-results" role="listbox" aria-label={isRtl ? "نتائج البحث" : "Module search results"} className="max-h-72 overflow-y-auto divide-y divide-slate-100">
                     {filteredModules.length > 0 ? (
-                      filteredModules.map((item) => (
+                      filteredModules.map((item, index) => (
                         <button
                           key={item.path}
+                          id={`module-search-${index}`}
+                          role="option"
+                          aria-selected={index === searchIndex}
+                          onMouseEnter={() => setSearchIndex(index)}
                           onClick={() => handleSearchSelect(item.path)}
-                          className="w-full px-3.5 py-2.5 text-left flex items-center justify-between hover:bg-indigo-50/60 transition-colors group cursor-pointer"
+                          className={clsx("w-full px-3.5 py-2.5 text-start flex items-center justify-between hover:bg-indigo-50/60 transition-colors group cursor-pointer", index === searchIndex && "bg-indigo-50")}
                         >
                           <div>
                             <p className="text-xs font-bold text-slate-900 group-hover:text-brand-purple">{item.name}</p>
@@ -501,7 +418,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
                       ))
                     ) : (
                       <div className="p-4 text-center text-xs text-slate-400">
-                        No ERP modules found matching "{searchQuery}"
+                        {isRtl ? "لا توجد وحدات مطابقة" : "No matching modules"}
                       </div>
                     )}
                   </div>
@@ -525,7 +442,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
             <NotificationsPanel />
 
             {/* Profile context & Sign Out */}
-            <div className={clsx("flex items-center gap-2.5", isRtl ? "border-r border-brand-border pr-2 md:pr-4" : "border-l border-brand-border pl-2 md:pl-4")}>
+            <div className={clsx("hidden sm:flex items-center gap-2.5", isRtl ? "border-r border-brand-border pr-2 md:pr-4" : "border-l border-brand-border pl-2 md:pl-4")}>
               <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple font-bold text-xs shrink-0 shadow-xs">
                 {initials}
               </div>
@@ -546,7 +463,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
         </header>
 
         {/* Content area */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8">
+        <main id="main-content" tabIndex={-1} className="app-content flex-1 overflow-y-auto p-4 md:p-8">
           {children}
         </main>
       </div>

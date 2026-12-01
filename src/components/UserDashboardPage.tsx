@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
@@ -48,7 +48,7 @@ import {
 import { clsx } from "clsx";
 import { PageBreadcrumb } from "./SharedComponents";
 import { useLanguage, translateTerm } from "../lib/i18n";
-import { canAccessExecutiveDashboard } from "../lib/erp-engines";
+import { canAccessExecutiveDashboard, normalizeRole } from "../lib/erp-engines";
 
 // Dynamic Icon Resolution Helper
 const getIconComponent = (iconName: string) => {
@@ -179,11 +179,11 @@ export function UserDashboardHeader({
         ]} />
         <div className="flex items-center gap-2.5 mt-1">
           <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-extrabold text-[10px] uppercase tracking-wide border border-indigo-100">
-            {isRtl ? "مركز العمليات الشخصي" : "Personal Command Center"}
+            {isRtl ? "مساحة أعمالي" : "My workspace"}
           </span>
-          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping"></span>
+          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
           <span className="text-[10px] text-emerald-600 font-bold uppercase">
-            {isRtl ? "مزامنة الصلاحيات النشطة" : "Active Role-Based Sync"}
+            {isRtl ? "مساحة عمل حسب الصلاحيات" : "Role-based workspace"}
           </span>
         </div>
         <h2 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1.5">
@@ -193,7 +193,7 @@ export function UserDashboardHeader({
           {isRtl ? "الدور الوظيفي: " : "Role: "}
           <span className="font-bold text-brand-text-primary">{isRtl ? translateTerm(user.role, language) : user.role}</span>
           {" • "}
-          {isRtl ? "مستوى الأمان: مساحة عمل معتمدة" : "Security Level: Authorized Workspace"}
+          {isRtl ? "الوصول حسب الدور المعين" : "Access is based on your assigned role"}
         </p>
       </div>
 
@@ -231,7 +231,7 @@ export function UserRoleSummary({ user }: { user: any }) {
             {isRtl ? "نطاق الوصول" : "Access Scope"}
           </span>
           <h3 className="text-base font-bold text-slate-900 mt-1">
-            {isRtl ? "بيانات اعتماد مساحة العمل" : "Workspace Credentials"}
+            {isRtl ? "صلاحيات حسابك" : "Your access"}
           </h3>
         </div>
         <div className="p-2 bg-indigo-50 border border-indigo-100 rounded-xl">
@@ -241,8 +241,8 @@ export function UserRoleSummary({ user }: { user: any }) {
 
       <div className="mt-5 space-y-2.5 text-xs relative z-10">
         <div className="flex justify-between border-b border-slate-100 pb-2">
-          <span className="text-slate-500 font-medium">{isRtl ? "معرف المستخدم:" : "User ID:"}</span>
-          <span className="font-mono font-bold text-slate-800">{user.id}</span>
+          <span className="text-slate-500 font-medium">{isRtl ? "الحساب:" : "Account:"}</span>
+          <span className="font-medium text-slate-800 break-all text-end max-w-[70%]">{user.email || user.name}</span>
         </div>
         <div className="flex justify-between border-b border-slate-100 pb-2">
           <span className="text-slate-500 font-medium">{isRtl ? "الدور المعتمد:" : "Authorized Role:"}</span>
@@ -280,14 +280,14 @@ export function UserKpiGrid({ kpis }: { kpis: any[] }) {
             className="bg-white p-5 rounded-2xl border border-brand-border hover:border-slate-300 shadow-xs hover:shadow-md transition flex flex-col justify-between group"
           >
             <div>
-              <span className="text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider block">
+              <span className="text-[11px] font-semibold text-brand-text-secondary uppercase tracking-wider block">
                 {isRtl ? translateTerm(kpi.title, language) : kpi.title}
               </span>
               <div className="mt-2 flex items-baseline">
                 {isRestricted ? (
                   <UserRestrictedValue />
                 ) : (
-                  <span className="text-2xl font-mono tabular-nums font-bold text-brand-text-primary tracking-tight">
+                  <span className="text-2xl tabular-nums font-semibold text-brand-text-primary tracking-tight">
                     {displayVal}
                   </span>
                 )}
@@ -481,6 +481,7 @@ export function UserAlertPanel({ alerts }: { alerts: any[] }) {
 
 // Quick Actions Widget
 export function UserQuickActions({ actions }: { actions: any[] }) {
+  const { language, isRtl } = useLanguage();
   if (!actions || actions.length === 0) return null;
 
   return (
@@ -493,13 +494,13 @@ export function UserQuickActions({ actions }: { actions: any[] }) {
             <Link
               key={idx}
               to={act.route}
-              className="flex items-center justify-between p-3 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50/50 hover:bg-slate-50 group transition text-left"
+              className="flex items-center justify-between p-3 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50/50 hover:bg-slate-50 group transition text-start"
             >
-              <div className="flex items-center gap-3 truncate">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
                   <Icon size={14} />
                 </div>
-                <span className="text-xs font-bold text-slate-700 truncate">{act.title}</span>
+                <span className="text-xs leading-5 font-semibold text-slate-700 whitespace-normal">{translateTerm(act.title, language)}</span>
               </div>
               <ArrowRight size={14} className="text-slate-400 group-hover:translate-x-1 transition-transform" />
             </Link>
@@ -549,28 +550,23 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const [activeSubTab, setActiveSubTab] = useState(initialTab || "tasks");
   const navigate = useNavigate();
 
-  const fetchDashboardData = () => {
-    setLoading(true);
-    setError(null);
-    axios.get("/api/dashboard/my", {
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem("gcm_token")}`
-      }
-    })
-      .then((res) => {
-        setData(res.data);
-        setLoading(false);
+  const generation = useRef(0);
+  const sessionToken = localStorage.getItem("gcm_token");
+  const fetchDashboardData = useCallback(() => {
+    const request = ++generation.current;
+    setLoading(true); setError(null); setData(null);
+    axios.get("/api/dashboard/my", { headers: { Authorization: `Bearer ${sessionToken}` } })
+      .then(res => {
+        if (request !== generation.current || sessionToken !== localStorage.getItem("gcm_token")) return;
+        if (!res.data?.user || normalizeRole(res.data.user.role) !== normalizeRole(role)) throw new Error("Your role changed. Reload the workspace to continue.");
+        setData(res.data); setLoading(false);
       })
-      .catch((err) => {
-        console.warn("Failed to load personalized dashboard", err);
-        setError("Failed to fetch custom workspace state. Please verify your role assignments.");
-        setLoading(false);
+      .catch(err => {
+        if (request !== generation.current || sessionToken !== localStorage.getItem("gcm_token")) return;
+        setError(err.response?.data?.error || err.message || "Workspace data could not be loaded. Retry to continue."); setLoading(false);
       });
-  };
-
-  useEffect(() => {
-    fetchDashboardData();
-  }, [role]);
+  }, [role, sessionToken]);
+  useEffect(() => { fetchDashboardData(); return () => { generation.current++; }; }, [fetchDashboardData]);
 
   if (loading) return <UserDashboardLoading />;
   if (error || !data) return <UserDashboardError message={error || "Synchronisation gap"} onRetry={fetchDashboardData} />;

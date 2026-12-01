@@ -1,4 +1,5 @@
 import React from "react";
+import { statusTone, statusLabel } from "../lib/statusPresentation";
 import { Link } from "react-router-dom";
 import { 
   Search, ShieldAlert, EyeOff, Loader2, AlertCircle, CheckCircle, Download, Trash2, FileText, 
@@ -23,7 +24,7 @@ export function PageBreadcrumb({ items }: PageBreadcrumbProps) {
   const { language, isRtl } = useLanguage();
   if (!items || items.length === 0) return null;
   return (
-    <nav className="flex items-center gap-2 text-xs font-medium text-brand-text-secondary mb-3">
+    <nav aria-label={isRtl ? "مسار التنقل" : "Breadcrumb"} className="flex flex-wrap items-center gap-2 text-xs font-medium text-brand-text-secondary mb-3">
       <Link to="/" className="hover:text-brand-purple transition-colors">
         {isRtl ? "الرئيسية" : "ERP"}
       </Link>
@@ -35,7 +36,7 @@ export function PageBreadcrumb({ items }: PageBreadcrumbProps) {
               {translateTerm(item.label, language)}
             </Link>
           ) : (
-            <span className="text-brand-text-primary font-semibold">
+            <span aria-current={idx === items.length - 1 ? "page" : undefined} className="text-brand-text-primary font-semibold">
               {translateTerm(item.label, language)}
             </span>
           )}
@@ -58,10 +59,10 @@ interface ModuleHeaderProps {
 export function ModuleHeader({ title, subtitle, breadcrumb, actions }: ModuleHeaderProps) {
   const { language, isRtl } = useLanguage();
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5 mb-6">
+    <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-brand-border pb-5 mb-6">
       <div>
         <PageBreadcrumb items={breadcrumb} />
-        <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+        <h1 className="text-2xl md:text-[28px] leading-tight font-semibold tracking-tight text-brand-text-primary">
           {isRtl ? translateTerm(title, language) : title}
         </h1>
         {subtitle && (
@@ -70,7 +71,7 @@ export function ModuleHeader({ title, subtitle, breadcrumb, actions }: ModuleHea
           </p>
         )}
       </div>
-      {actions && <div className="flex items-center gap-2.5 shrink-0">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
     </div>
   );
 }
@@ -149,7 +150,7 @@ export function SummaryCard({ title, value, icon: Icon, trend, color = "purple" 
         <span className="text-xs font-semibold uppercase tracking-wider text-brand-text-secondary">
           {translateTerm(title, language)}
         </span>
-        <div className="text-2xl font-bold text-brand-text-primary">{value}</div>
+        <div className="text-2xl font-semibold tabular-nums tracking-tight text-brand-text-primary">{value}</div>
         
         {trend && (
           <div className="flex items-center gap-1.5 mt-1">
@@ -230,6 +231,7 @@ export function ActionButton({
   return (
     <button
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={clsx(baseStyle, variants[variant], className)}
       {...props}
     >
@@ -328,11 +330,11 @@ export function DataTable({ headers, data, renderRow, loading, emptyMessage = "N
   return (
     <div className="bg-brand-card rounded-xl border border-brand-border shadow-xs overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full text-start border-collapse">
+        <table aria-busy={loading || undefined} className="w-full text-start border-collapse">
           <thead>
             <tr className="bg-slate-50 border-b border-brand-border">
               {headers.map((header, idx) => (
-                <th key={idx} className="px-6 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider text-start">
+                <th key={idx} scope="col" className="px-6 py-3.5 text-xs font-semibold text-brand-text-secondary uppercase tracking-wider text-start">
                   {isRtl ? translateTerm(header, language) : header}
                 </th>
               ))}
@@ -374,7 +376,7 @@ interface StatusBadgeProps {
   variant?: "success" | "warning" | "error" | "info" | "purple" | "neutral";
 }
 
-export function StatusBadge({ status, variant = "neutral" }: StatusBadgeProps) {
+export function StatusBadge({ status, variant }: StatusBadgeProps) {
   const { language, isRtl } = useLanguage();
   const styles = {
     success: "bg-emerald-50 text-emerald-700 border-emerald-100",
@@ -390,10 +392,10 @@ export function StatusBadge({ status, variant = "neutral" }: StatusBadgeProps) {
       title={status}
       className={clsx(
         "inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border",
-        styles[variant] || styles.neutral
+        styles[variant || statusTone(status)] || styles.neutral
       )}
     >
-      {isRtl ? translateTerm(status, language) : status}
+      {isRtl ? translateTerm(status, language) : statusLabel(status)}
     </span>
   );
 }
@@ -872,7 +874,7 @@ export function Pagination({ currentPage, totalPages, totalItems, pageSize, onPa
   const endItem = Math.min(currentPage * pageSize, totalItems);
 
   return (
-    <div className="flex items-center justify-between px-5 py-4 border-t border-brand-border bg-white rounded-b-2xl">
+    <div className="flex flex-wrap gap-3 items-center justify-between px-5 py-4 border-t border-brand-border bg-white rounded-b-2xl">
       <div className="text-xs text-brand-text-secondary">
         {isRtl ? (
           <>عرض <span className="font-bold text-brand-text-primary">{startItem}</span> إلى <span className="font-bold text-brand-text-primary">{endItem}</span> من أصل <span className="font-bold text-brand-text-primary">{totalItems}</span> سجل</>
@@ -882,8 +884,8 @@ export function Pagination({ currentPage, totalPages, totalItems, pageSize, onPa
       </div>
       <div className="flex gap-2">
         <button
-          onClick={() => onPageChange(currentPage - 1)}
-          disabled={currentPage === 1}
+          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+          disabled={currentPage <= 1}
           className="px-3 py-1.5 text-xs font-bold text-brand-text-primary bg-white border border-brand-border rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           {isRtl ? "السابق" : "Previous"}
@@ -906,7 +908,7 @@ export function Pagination({ currentPage, totalPages, totalItems, pageSize, onPa
 export function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <div className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-100 rounded-lg text-red-700 text-xs font-semibold">
+    <div role="alert" className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-100 rounded-lg text-red-700 text-xs font-semibold">
       <AlertCircle size={14} className="shrink-0" />
       {message}
     </div>
@@ -915,7 +917,7 @@ export function FormError({ message }: { message: string | null }) {
 export function FormSuccess({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <div className="flex items-start gap-2 px-4 py-3 bg-emerald-50 border border-emerald-100 rounded-lg text-emerald-700 text-xs font-semibold whitespace-pre-wrap select-text">
+    <div role="status" aria-live="polite" className="flex items-start gap-2 px-4 py-3 bg-emerald-50 border border-emerald-100 rounded-lg text-emerald-700 text-xs font-semibold whitespace-pre-wrap select-text">
       <CheckCircle size={14} className="shrink-0 mt-0.5" />
       <div className="flex-1">{message}</div>
     </div>
@@ -1040,7 +1042,7 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
             );
 
             return (
-              <li key={step.id || idx} className="flex items-center gap-2 sm:gap-3 flex-1">
+              <li key={step.id || idx} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2 sm:gap-3 flex-1">
                 {step.href ? (
                   <Link to={step.href} className="block w-full focus:outline-none focus:ring-2 focus:ring-brand-purple/30 rounded-xl">
                     {content}

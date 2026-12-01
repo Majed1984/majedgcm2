@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { format } from "date-fns";
 import { Link } from "react-router-dom";
@@ -13,18 +13,21 @@ import {
   Tooltip, ResponsiveContainer, Legend
 } from "recharts";
 import { clsx } from "clsx";
-import { PageBreadcrumb } from "./SharedComponents";
+import { PageBreadcrumb, ErrorPanel } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 import { useLanguage, translateTerm } from "../lib/i18n";
 
 export default function ExecutiveDashboard({ role }: { role: string }) {
   const { language, isRtl } = useLanguage();
   const [summary, setSummary] = useState<any>(null);
+  const requestGeneration = useRef(0);
+  const [chartsError, setChartsError] = useState(false);
   const [charts, setCharts] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
 
+  const sessionToken = localStorage.getItem("gcm_token");
   const isFinanceMasked = shouldMask(role, "finance_totals");
 
   const renderCurrency = (val: any) => {
@@ -44,9 +47,11 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
   };
 
   const loadDashboardData = React.useCallback(() => {
+    const request = ++requestGeneration.current;
     setLoading(true);
+    setSummary(null); setCharts(null); setChartsError(false);
     setError(null);
-    const token = localStorage.getItem("gcm_token");
+    const token = sessionToken;
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
     Promise.all([
@@ -54,11 +59,15 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
       axios.get("/api/dashboard/charts", { headers }).catch(e => { console.warn("Failed to load charts", e); return { data: null }; })
     ])
       .then(([summaryRes, chartsRes]) => {
+        if (request !== requestGeneration.current || token !== localStorage.getItem("gcm_token")) return;
+        if (!summaryRes.data?.kpis) throw new Error("Dashboard response is incomplete. Retry to refresh the workspace.");
+        setChartsError(chartsRes.data === null);
         setSummary(summaryRes.data);
         setCharts(chartsRes.data);
         setLoading(false);
       })
       .catch((err) => {
+        if (request !== requestGeneration.current || token !== localStorage.getItem("gcm_token")) return;
         console.warn("Failed to load dashboard summary", err);
         const status = err?.response?.status;
         if (status === 401) {
@@ -70,10 +79,11 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         }
         setLoading(false);
       });
-  }, [role]);
+  }, [role, sessionToken]);
 
   useEffect(() => {
     loadDashboardData();
+    return () => { requestGeneration.current++; };
   }, [loadDashboardData]);
 
   if (loading) {
@@ -170,7 +180,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             : "text-slate-600 bg-slate-50 border-slate-200";
     const pctNum = Math.min(100, Math.max(0, parseInt(String(value), 10) || 0));
     return (
-    <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col justify-between h-28 hover:shadow-md transition-shadow">
+    <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col justify-between min-h-40 gap-2 hover:shadow-md transition-shadow">
       <div className="flex justify-between items-start">
         <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
           {isRtl ? translateTerm(label, language) : label}
@@ -182,7 +192,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
       </div>
       <div className="flex items-center justify-between mt-auto pt-2">
         <div className={clsx("inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded border", toneClass)}>
-          {subtitle || (isRtl ? "بيانات مباشرة" : "Live DB")}
+          {subtitle || (isRtl ? "بيانات مباشرة" : "Current snapshot")}
         </div>
         {chartType === "progress" && (
           <div className="w-6 h-6">
@@ -222,10 +232,10 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           </h1>
           <p className="text-xs font-medium text-brand-text-secondary mt-1 flex items-center gap-2">
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
-            {isRtl ? "مؤشرات أداء المشاريع، اعتمادات هيئة الزكاة، تشغيل القوى العاملة والسيولة المباشرة." : "Real-time multi-project performance, ZATCA clearance, workforce deployment, and cash telemetry."}
+            {isRtl ? "ملخص التشغيل والتحصيل والتكاليف المعتمدة" : "Operational decisions, approved cost activity and collection performance."}
           </p>
         </div>
         <div className="flex items-center gap-3 relative z-10 flex-wrap">
@@ -249,8 +259,8 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
 
       <div className="space-y-6">
         {/* Row 1 KPIs */}
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
-          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle="Live Pipeline" badgeTone="emerald" />
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7 gap-4">
+          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle="Pipeline snapshot" badgeTone="emerald" />
           <KpiSparkline label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} subtitle="In Queue" badgeTone="amber" />
           <KpiSparkline label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} subtitle="DOA Review" badgeTone="amber" />
           <KpiSparkline label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} subtitle="Approved" badgeTone="emerald" />
@@ -260,7 +270,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         </div>
 
         {/* Row 2 KPIs */}
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7 gap-4">
           <KpiSparkline label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} subtitle={`${winRatePct}% Win Rate`} badgeTone="emerald" />
           <KpiSparkline label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} subtitle={`${100 - winRatePct}% Loss`} badgeTone={Number(kpis.closedLost || 0) > 0 ? "rose" : "slate"} />
           <KpiSparkline label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} subtitle="Open Pipeline" badgeTone="emerald" />
@@ -275,7 +285,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-2">
               <DollarSign size={16} className="text-brand-purple" />
-              {isRtl ? "القياسات المالية والإيرادات التنفيذية" : "Executive Financial & Revenue Telemetry"}
+              {isRtl ? "القياسات المالية والإيرادات التنفيذية" : "Collections & Operating Costs"}
             </h3>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -297,7 +307,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
               })()}
               <div className="flex items-center gap-1.5 mt-2 text-[11px] font-medium">
                  <span className="flex items-center text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-100">
-                   Live AP Ledger
+                   Open payables
                  </span>
                  <span className="text-slate-400">approved vendor payables</span>
               </div>
@@ -327,7 +337,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                  <span className="flex items-center text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-100">
                    <TrendingUp size={12} className="mr-1" /> {netMarginPct}% Net Margin
                  </span>
-                 <span className="text-slate-400">live YTD billing</span>
+                 <span className="text-slate-400">year-to-date collections</span>
               </div>
             </div>
             <div className="w-12 h-12 bg-gradient-to-br from-emerald-50 to-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center shadow-inner relative z-10 border border-emerald-200/50">
@@ -355,7 +365,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                  <span className="flex items-center text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-md border border-rose-100">
                    {expenseRatioPct}% of Revenue
                  </span>
-                 <span className="text-slate-400">live YTD spend</span>
+                 <span className="text-slate-400">year-to-date approved costs</span>
               </div>
             </div>
             <div className="w-12 h-12 bg-gradient-to-br from-rose-50 to-rose-100 text-rose-600 rounded-xl flex items-center justify-center shadow-inner relative z-10 border border-rose-200/50">
@@ -366,14 +376,14 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         </div>
 
         {/* Charts Row */}
-        <div className="space-y-3">
+        {chartsError ? <ErrorPanel message={isRtl ? "تعذر تحميل الرسوم البيانية. أعد المحاولة." : "Analytics could not be loaded. Retry to restore the charts."} onRetry={loadDashboardData} /> : <div className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-2">
               <TrendingUp size={16} className="text-blue-600" />
-              {isRtl ? "منحنى الأداء المالي والميداني للمشاريع" : "Multi-Project Physical & Financial S-Curve Performance"}
+              {isRtl ? "مسار الأعمال واستغلال الموارد" : "Operational pipeline & resource utilization"}
             </h3>
             <span className="text-[11px] font-extrabold text-brand-purple uppercase tracking-wider hidden sm:inline">
-              {isRtl ? "نسب تشغيل وتوجيه الموارد في ينبع" : "Yanbu Industrial Resource Mobilization Ratios"}
+              {isRtl ? "مؤشرات التشغيل الحالية" : "Current operational indicators"}
             </span>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
@@ -409,7 +419,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           </div>
 
           <div className="bg-white p-5 rounded-xl border border-slate-200 flex flex-col hover:shadow-md transition-shadow lg:col-span-1">
-            <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-6">Project Progress By Business Scope</span>
+            <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-6">Resource utilization by module</span>
             <div className="flex-1 space-y-5">
               {projectProgressData.map((item, idx) => (
                 <div key={idx}>
@@ -513,10 +523,11 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         </div>
         </div>
 
+        }
         {/* Bottom Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 bg-white p-6 rounded-xl border border-slate-200 flex flex-col hover:shadow-md transition-shadow">
-            <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-6">Finance Overview (YTD)</span>
+            <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-6">Collections & operating costs · Rolling 12 months</span>
             
             <div className="grid grid-cols-4 gap-4 mb-8">
               <div>
@@ -554,7 +565,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             </div>
 
             <div className="flex-1 min-h-[250px]">
-              <ResponsiveContainer width="100%" height="100%">
+              {chartsError ? <p role="status" className="text-sm text-brand-text-secondary">{isRtl ? "الرسم المالي غير متاح حالياً" : "Financial chart currently unavailable."}</p> : <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={financeOverviewData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
@@ -579,7 +590,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                   <Area type="monotone" dataKey="Expenses" stroke="#3b82f6" strokeWidth={2} fillOpacity={1} fill="url(#colorExpenses)" />
                   <Legend verticalAlign="top" height={36} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: '10px', fontWeight: 'bold', color: '#64748b', paddingBottom: '20px' }} />
                 </AreaChart>
-              </ResponsiveContainer>
+              </ResponsiveContainer>}
             </div>
             <Link to="/finance/reports" className="text-[10px] font-bold text-brand-purple hover:underline mt-4 flex items-center justify-between">
               <span>{isRtl ? "التقارير المالية والضريبية (ZATCA)" : "Finance Reports"}</span>
@@ -733,10 +744,10 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
               <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                 <Activity size={16} className="text-indigo-600" />
-                Live Operations Timeline
+                Recent operations
               </span>
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
               </span>
             </div>

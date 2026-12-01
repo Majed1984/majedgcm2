@@ -103,3 +103,7 @@ psql -h <db_host> -U <db_user> -d <database_name> -f backups/gcm-erp-backup-YYYY
 
 ### Automated Cloud Scheduling (GCP / Cloud Run)
 Configure Google Cloud Scheduler triggering a Cloud Run Job or Cloud Function that executes `npm run backup-db` and uploads the resulting dump to a regional Google Cloud Storage (GCS) cold-line bucket in Dammam (`me-central2`).
+
+## Design and workflow review follow-up
+
+See [the application review](docs/APP-DESIGN-AND-WORKFLOW-REVIEW.md) and its static UI inventory for the current shared navigation, dashboard integrity, HR landing and language-switching changes, verification scope and remaining release gates.

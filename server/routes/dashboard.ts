@@ -1,3 +1,4 @@
+import { readableDocuments } from "../services/document-access";
 import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -125,7 +126,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       if (canViewProcurement) {
         const approvedVendorBillsStats = await prisma.vendorBill.aggregate({
-          where: { status: "APPROVED" },
+          where: { status: { in: ["APPROVED", "PAID"] } },
           _sum: { totalAmount: true }
         });
         const activeProcurement = approvedVendorBillsStats._sum.totalAmount || 0;
@@ -176,7 +177,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           ]
         : [];
 
-      // e. financeOverview (Accrued & Verified Expenses from APPROVED VendorBills, Non-Draft Fleet Usages, and PAID Payslips)
+      // e. financeOverview (Accrued & Verified Expenses from APPROVED VendorBills, Approved Fleet Usages, and PAID Payslips)
       let financeOverview = [];
       if (!canViewFinance || maskFinance || maskProcurement || maskPayroll) {
         financeOverview = [];
@@ -200,7 +201,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         });
 
         const approvedBills = await prisma.vendorBill.findMany({
-          where: { createdAt: { gte: twelveMonthsAgo }, status: "APPROVED" },
+          where: { createdAt: { gte: twelveMonthsAgo }, status: { in: ["APPROVED", "PAID"] } },
           select: { createdAt: true, totalAmount: true }
         });
         approvedBills.forEach(vb => {
@@ -211,7 +212,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         });
 
         const usages = await prisma.equipmentUsage.findMany({
-          where: { date: { gte: twelveMonthsAgo }, status: { not: "DRAFT" } },
+          where: { date: { gte: twelveMonthsAgo }, status: { in: ["APPROVED", "INVOICE_READY", "INVOICED"] } },
           select: { date: true, cost: true }
         });
         usages.forEach(u => {
@@ -529,7 +530,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         totalIncomeYtdRaw = roundHalala(payments.reduce((sum, p) => sum + p.amount, 0));
       }
 
-      // Total Expenses YTD (Sum of APPROVED VendorBills YTD + Non-Draft Fleet Usages YTD + PAID Payslips YTD)
+      // Total Expenses YTD (Sum of APPROVED VendorBills YTD + Approved Fleet Usages YTD + PAID Payslips YTD)
       let totalExpensesYtdRaw = 0;
       if (canViewFinance || canViewProcurement || canViewPayroll) {
         let vendorBillExpense = 0;
@@ -537,7 +538,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           const approvedBillsYtd = await prisma.vendorBill.findMany({
             where: {
               createdAt: { gte: startOfYear },
-              status: "APPROVED"
+              status: { in: ["APPROVED", "PAID"] }
             },
             select: { totalAmount: true }
           });
@@ -549,7 +550,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           const usages = await prisma.equipmentUsage.findMany({
             where: {
               date: { gte: startOfYear },
-              status: { not: "DRAFT" }
+              status: { in: ["APPROVED", "INVOICE_READY", "INVOICED"] }
             },
             select: { cost: true }
           });
@@ -718,10 +719,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       }
 
       if (canViewDocuments) {
-        const expiringDocs = await prisma.document.findMany({
-          where: { expiry: { not: null } },
-          take: 12
-        });
+        const expiringDocs = (await readableDocuments(role, await prisma.document.findMany({ where: { expiry: { not: null } }, orderBy: { expiry: 'asc' } }))).slice(0, 12);
         const settings = await getSystemSettings();
         const warningDays = Number(settings.iqamaExpiryWarningDays ?? 30);
         const now = new Date();
@@ -918,7 +916,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const pendingPayslipsCount = await prisma.payslip.count({ where: { status: { not: "PAID" } } });
       const latestPayrollBatch = await prisma.payrollBatch.findFirst({
         orderBy: { createdAt: "desc" },
-        select: { status: true }
+        select: { id: true, code: true, status: true }
       });
       const latestPayrollStatus = latestPayrollBatch?.status || "NO_BATCHES";
 
@@ -975,13 +973,11 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const lowStockMaterialsCount = materialsList.filter(m => m.quantity <= m.minStock).length;
 
       const now = new Date();
-      const totalDocsCount = await prisma.document.count();
-      const expiredDocsCount = await prisma.document.count({
-        where: { expiry: { lt: now } }
-      });
-      const expiringDocsCount = await prisma.document.count({
-        where: { expiry: { gte: now, lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) } }
-      });
+      const visibleDocs = hasPermission(role, "documents", "view") ? await readableDocuments(role, await prisma.document.findMany()) : [];
+      const totalDocsCount = visibleDocs.length;
+      const expiredDocsCount = visibleDocs.filter(doc => doc.expiry && doc.expiry < now).length;
+      const expiringDocsCount = visibleDocs.filter(doc => doc.expiry && doc.expiry >= now && doc.expiry.getTime() <= now.getTime() + 30 * 86400000).length;
+      const documentsUploadedThisWeek = visibleDocs.filter(doc => doc.createdAt.getTime() >= now.getTime() - 7 * 86400000).length;
 
       const totalLogsCount = await prisma.auditLog.count();
 
@@ -1011,14 +1007,14 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
       const accountsPayableRaw = roundHalala(approvedBillsAll.reduce((sum, vb) => sum + vb.totalAmount, 0));
 
-      // Real rolled-up YTD expenses from APPROVED vendor bills + non-DRAFT fleet usages + PAID payroll disbursements
+      // Real rolled-up YTD expenses from APPROVED vendor bills + approved fleet usages + PAID payroll disbursements
       const [vendorBillsYtdAgg, usagesYtdAgg, payslipsYtdAgg] = await Promise.all([
         prisma.vendorBill.aggregate({
-          where: { createdAt: { gte: startOfYear }, status: "APPROVED" },
+          where: { createdAt: { gte: startOfYear }, status: { in: ["APPROVED", "PAID"] } },
           _sum: { totalAmount: true }
         }),
         prisma.equipmentUsage.aggregate({
-          where: { date: { gte: startOfYear }, status: { not: "DRAFT" } },
+          where: { date: { gte: startOfYear }, status: { in: ["APPROVED", "INVOICE_READY", "INVOICED"] } },
           _sum: { cost: true }
         }),
         prisma.payslip.aggregate({
@@ -1033,7 +1029,10 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       );
       const activeSequencesCount = await prisma.numberingSequence.count();
       const totalUsersCount = await prisma.user.count({ where: { isActive: true } });
-      const recentDownloadsCount = await prisma.auditLog.count({ where: { action: "document downloaded" } });
+      let recentDownloadsCount = 0;
+      for (let index = 0; index < visibleDocs.length; index += 500) {
+        recentDownloadsCount += await prisma.auditLog.count({ where: { action: "document downloaded", entity: "Document", entityId: { in: visibleDocs.slice(index, index + 500).map(doc => doc.id) }, createdAt: { gte: new Date(now.getTime() - 7 * 86400000) } } });
+      }
       const recentExportsCount = await prisma.auditLog.count({ where: { action: "export_report" } });
       const realPermissionChangesCount = await prisma.auditLog.count({
         where: {
@@ -1198,7 +1197,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           addKpi("Progress Submissions", pendingInvoiceRequestsCount, "Awaiting review", "/projects", "projects");
           addKpi("Cost Breakdown Status", isProcurementMasked ? "Restricted" : "On Track", "Aggregated actual costs", "/projects", "projects", isProcurementMasked);
           addKpi("Invoice Requests Pending", pendingInvoiceRequestsCount, "Claims processing", "/projects", "projects");
-          addKpi("Documents Missing", expiringDocsCount, "Missing compliance", "/documents", "documents");
+          addKpi("Document Access Expiring", expiringDocsCount, "Access expires within 30 days", "/documents", "documents");
 
           addAction("Create Milestone", "PlusCircle", "/projects", "projects");
           addAction("Create Stage", "PlusSquare", "/projects", "projects");
@@ -1251,7 +1250,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           addKpi("Payslips Pending", pendingPayslipsCount, "Individual records", "/payroll", "payroll");
           addKpi("Advances Logged", isPayrollMasked ? "Restricted" : `SAR ${advancesYtdRaw.toLocaleString()}`, "Worker advances YTD", "/payroll", "payroll", isPayrollMasked);
           addKpi("Deductions Logged", isPayrollMasked ? "Restricted" : `SAR ${deductionsYtdRaw.toLocaleString()}`, "Standard deductions YTD", "/payroll", "payroll", isPayrollMasked);
-          addKpi("Payroll Approval Status", latestPayrollStatus, "Current cycle state", "/payroll", "payroll");
+          addKpi("Latest Payroll Batch", latestPayrollStatus, latestPayrollBatch?.code || "No payroll batches recorded", latestPayrollBatch ? `/payroll/batches/${latestPayrollBatch.id}` : "/payroll", "payroll");
 
           addAction("Create Payroll Batch", "PlusCircle", "/payroll/batches/new", "payroll");
           addAction("Review Payroll", "FolderOpen", "/payroll", "payroll");
@@ -1331,12 +1330,11 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           break;
 
         case "Document Controller":
-          addKpi("Uploaded This Week", totalDocsCount, "Doc registry", "/documents", "documents");
-          addKpi("Missing Required", expiringDocsCount, "Compliance issues", "/documents", "documents");
-          addKpi("Expiring Documents", expiringDocsCount, "Expires in 30 days", "/documents", "documents");
-          addKpi("Expired Documents", expiredDocsCount, "Requires immediate renewal", "/documents", "documents");
-          addKpi("Recent Downloads", recentDownloadsCount, "Audited operations", "/documents", "documents");
-          addKpi("Pending Review", totalDocsCount, "Upload queue", "/documents", "documents");
+          addKpi("Uploaded This Week", documentsUploadedThisWeek, "Uploads in the last seven days", "/documents", "documents");
+          addKpi("Document Access Expiring", expiringDocsCount, "Access expires within 30 days", "/documents", "documents");
+          addKpi("Document Access Expired", expiredDocsCount, "Review access expiry", "/documents", "documents");
+          addKpi("Recent Downloads", recentDownloadsCount, "Visible documents in the last seven days", "/documents", "documents");
+          addKpi("Registered Documents", totalDocsCount, "Records visible to your role", "/documents", "documents");
 
           addAction("Upload Document", "Upload", "/documents", "documents");
           addAction("Open Document", "FolderOpen", "/documents", "documents");
@@ -1635,9 +1633,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
 
       // Documents expiring
-      const documentsExpiringCount = await prisma.document.count({
-        where: { expiry: { lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) } }
-      });
+      const documentsExpiringCount = hasPermission(role, "documents", "view") ? (await readableDocuments(role, await prisma.document.findMany({ where: { expiry: { lte: new Date(Date.now() + 30 * 86400000) } } }))).length : 0;
 
       // System failures / diagnostics for System Admin or Admin
       const isSysAdmin = normalized === "SYSTEM ADMIN" || normalized === "ADMIN";
@@ -1670,7 +1666,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           category: "documents",
           code: "DOC-EXP",
           title: "Expiring Document Compliance",
-          message: `${documentsExpiringCount} agreements or worker permits expire in 30 days.`,
+          message: `${documentsExpiringCount} visible documents have expired or approaching access expiry.`,
           route: "/documents"
         });
       }

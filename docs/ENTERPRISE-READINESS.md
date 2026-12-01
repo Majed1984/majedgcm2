@@ -118,3 +118,7 @@ A release record must identify commit SHA, migration checksums, test commands/co
 - Personnel records: `docs/PERSONNEL-SEPARATION.md`.
 - Accounting decision: `ACCOUNTING_POLICY_DECISION_RECORD.md`.
 - CI evidence: automatic `enterprise-ci.yml` and manual native PostgreSQL verification workflow artifacts.
+
+## Design and workflow review follow-up
+
+See [the application review](APP-DESIGN-AND-WORKFLOW-REVIEW.md) and its static UI inventory for the current shared navigation, dashboard integrity, HR landing and language-switching changes, verification scope and remaining release gates.

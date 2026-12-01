@@ -5,12 +5,12 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   
-  --color-brand-bg: #F3F6FA;
+  --color-brand-bg: #F4F6FA;
   --color-brand-card: #FFFFFF;
   --color-brand-sidebar: #E6EBF2;
-  --color-brand-border: #D6DEE9;
+  --color-brand-border: #DEE4EE;
   --color-brand-text-primary: #1F2A44;
-  --color-brand-text-secondary: #71809A;
+  --color-brand-text-secondary: #52627A;
   --color-brand-purple: #6B3FD4;
   --color-brand-blue: #2F6BFF;
 }
@@ -18,3 +18,40 @@
 .font-arabic {
   font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
 }
+
+@layer base {
+  html { color-scheme: light; }
+  body { margin: 0; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font: inherit; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid #5b43c4;
+    outline-offset: 3px;
+  }
+  ::selection { background: #e3dcff; color: #242040; }
+}
+
+.app-shell { line-height: 1.5; }
+.app-sidebar { box-shadow: 1px 0 0 rgb(24 39 62 / 3%); }
+.app-sidebar nav { scrollbar-width: thin; scrollbar-color: #c6cedb transparent; }
+.app-nav-link { min-height: 42px; }
+.app-content { scroll-behavior: smooth; scroll-padding-block: 1.5rem; }
+.app-content > * { min-width: 0; }
+.skip-link {
+  position: fixed; inset-block-start: .75rem; inset-inline-start: 1rem;
+  z-index: 100; padding: .65rem 1rem; background: #fff; color: #372279;
+  border: 1px solid #cfc4f4; border-radius: .5rem;
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: translateY(0); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+html[lang="ar"] .app-shell,
+html[lang="ar"] .app-shell .font-sans {
+  font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+  letter-spacing: normal;
+}
+html[lang="ar"] .app-nav-link { font-size: .875rem; line-height: 1.7; }

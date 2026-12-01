@@ -1,6 +1,6 @@
 import HrEmployeeRegistry from "./HrEmployeeRegistry";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { canAccessHrSection, hrSectionPath, resolveHrSection, loadHrSectionData, type HrSection } from "../lib/hrWorkspace";
+import { canAccessHrSection, defaultHrSection, hrSectionPath, resolveHrSection, loadHrSectionData, type HrSection } from "../lib/hrWorkspace";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import {
@@ -50,11 +50,12 @@ export default function HrPortalModule() {
   const sessionToken = localStorage.getItem("gcm_token") || "";
   const location = useLocation();
   const requestedSection = resolveHrSection(location.pathname);
-  const activeTab = requestedSection || "PORTAL";
+  const isWorkspaceRoot = location.pathname === "/hr" || location.pathname === "/hr/";
+  const activeTab = isWorkspaceRoot ? defaultHrSection(currentRole) : requestedSection || "PORTAL";
   const canManage = hasPermission(currentRole, "hr", "manage");
   const canStatutory = hasPermission(currentRole, "hr", "statutory");
   const isHrOrAdmin = canManage || canStatutory;
-  const canAccessSection = Boolean(requestedSection && canAccessHrSection(currentRole, activeTab));
+  const canAccessSection = Boolean(!isWorkspaceRoot && requestedSection && canAccessHrSection(currentRole, activeTab));
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -330,13 +331,13 @@ export default function HrPortalModule() {
     { id: "REVIEW", label: "Personnel Review Queue", icon: UserCheck, hrOnly: true },
     { id: "PORTAL", label: "Employee Self-Service Portal", icon: UserCheck },
     { id: "LEAVES", label: `Leave & Vacation Salary (${leaves.length})`, icon: Calendar },
-    { id: "GOSI_EOSB", label: "Saudi GOSI & EOSB Compliance", icon: Calculator, hrOnly: true },
+    { id: "GOSI_EOSB", label: "Statutory Payroll: GOSI & EOSB", icon: Calculator, hrOnly: true },
     { id: "LOANS_ADJ", label: `Loans, Advances & Penalties (${loans.length + adjustments.length})`, icon: Wallet, hrOnly: true },
     { id: "CONTRACTS_PROVISION", label: "HR Contracts & Portal Access", icon: KeyRound, hrOnly: true },
   ];
 
   const worker = portalData?.worker;
-  if (location.pathname === "/hr" || location.pathname === "/hr/") return <Navigate to={hrSectionPath("PORTAL")} replace />;
+  if (location.pathname === "/hr" || location.pathname === "/hr/") return <Navigate to={hrSectionPath(defaultHrSection(currentRole))} replace />;
   if (!requestedSection) return <FormError message="This HR workspace section does not exist." />;
   if (!canAccessSection) return <FormError message="Access restricted: this HR section requires additional permission." />;
 
@@ -351,10 +352,10 @@ export default function HrPortalModule() {
             ]}
           />
           <h1 className="text-2xl font-extrabold text-brand-text-primary tracking-tight mt-1">
-            HR Compliance, Statutory Payroll & Employee Self-Service Portal
+            Company HR & Employee Services
           </h1>
           <p className="text-xs text-brand-text-secondary mt-1">
-            Employee self-service • Leave management • Statutory payroll calculations • Loans • Contracts & account access
+            Company employees, leave, statutory payroll, contracts and self-service.
           </p>
         </div>
         <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll}>
@@ -396,7 +397,7 @@ export default function HrPortalModule() {
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-brand-border pb-3">
+      <div className="flex flex-nowrap overflow-x-auto gap-2 border-b border-brand-border pb-3">
         {tabs
           .filter((t) => canAccessHrSection(currentRole, t.id))
           .map((t) => {
@@ -407,7 +408,7 @@ export default function HrPortalModule() {
                 key={t.id}
                 to={hrSectionPath(t.id)}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`flex shrink-0 whitespace-nowrap items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   active
                     ? "bg-brand-purple text-white shadow-xs"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"

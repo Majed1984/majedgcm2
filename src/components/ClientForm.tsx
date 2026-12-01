@@ -1,3 +1,4 @@
+import { partnerDirectoryType } from "../lib/navigation";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
 import { 
@@ -124,7 +125,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
       }
 
       const clientRecord = res.data;
-      navigate(`/clients/${clientRecord.id || id}`);
+      navigate(`/clients/${clientRecord.id || id}?type=${partnerDirectoryType(clientRecord.type || formData.type)}`);
     } catch (err: any) {
       if (err.response?.data?.warning) {
         setDuplicateWarning(err.response.data.warning);
@@ -163,7 +164,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
       subtitle: "Add focal persons & representatives",
       description: "Add focal persons & representatives",
       state: isEdit ? "completed" : "upcoming",
-      href: "/clients"
+      href: `/clients?type=${partnerDirectoryType(formData.type)}`
     },
     {
       id: "rfqs",
@@ -216,8 +217,8 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-5">
         <div>
           <PageBreadcrumb items={[
-            { label: "Sales & CRM", href: "/clients" },
-            { label: "Clients & Vendors", href: "/clients" },
+            { label: "Sales & CRM", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
+            { label: "Clients & Vendors", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
             { label: isEdit ? "Edit Partner Dossier" : "Register New Partner" }
           ]} />
           <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
@@ -230,7 +231,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         </div>
 
         <Link 
-          to="/clients" 
+          to={`/clients?type=${partnerDirectoryType(formData.type)}`}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-brand-purple transition-colors self-start sm:self-auto"
         >
           <ArrowLeft size={14} />
@@ -537,7 +538,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
         {/* Footer Actions */}
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-brand-border">
-          <Link to="/clients">
+          <Link to={`/clients?type=${partnerDirectoryType(formData.type)}`}>
             <button
               type="button"
               className="px-5 py-2.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"

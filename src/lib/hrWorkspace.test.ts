@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { HR_SECTIONS, hrSectionPath, resolveHrSection } from './hrWorkspace';
+import { HR_SECTIONS, hrSectionPath, resolveHrSection, defaultHrSection } from './hrWorkspace';
 describe('Independent HR workspace URL contract', () => {
+  it('opens the appropriate workspace for HR managers, Finance and employees', () => {
+    expect(defaultHrSection('HR / Payroll')).toBe('EMPLOYEES'); expect(defaultHrSection('Admin')).toBe('EMPLOYEES'); expect(defaultHrSection('Finance Manager')).toBe('GOSI_EOSB'); expect(defaultHrSection('Viewer')).toBe('PORTAL'); expect(defaultHrSection('Manpower Manager')).toBe('PORTAL');
+  });
   it('supports every section as a stable reloadable deep link', () => {
     for (const section of Object.keys(HR_SECTIONS) as Array<keyof typeof HR_SECTIONS>) {
       expect(resolveHrSection(hrSectionPath(section))).toBe(section);

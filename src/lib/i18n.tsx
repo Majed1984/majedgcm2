@@ -1,3 +1,4 @@
+import { localizedText, type TranslationSnapshot } from "./localizedText";
 import React, { createContext, useContext, useState, useEffect } from "react";
 
 export type Language = "en" | "ar";
@@ -14,6 +15,59 @@ interface LanguageContextType {
 
 // Comprehensive Business Terms Dictionary for Arabic Localization
 export const ARABIC_TERMS: Record<string, string> = {
+  "Company employee registry": "سجل موظفي الشركة",
+  "Manage company-employed office, administration and engineering staff here. Manpower supply, freelance and hourly workforce records remain in the separate Manpower workspace.": "إدارة موظفي الشركة الإداريين والمهندسين. تبقى سجلات العمالة المستقلة وبالساعة في مساحة تشغيل القوى العاملة المنفصلة.",
+  "The company-employee classification is assigned by this HR registration flow. Portal accounts are managed separately under Contracts & Portal Access.": "يُصنف المسجلون هنا كموظفي شركة. تُدار حسابات الدخول من قسم عقود الموظفين والوصول للبوابة.",
+  "Show archived": "عرض المؤرشفين",
+  "Refresh records": "تحديث السجلات",
+  "Search name, code or job title": "البحث بالاسم أو الرمز أو المسمى الوظيفي",
+  "Job / status": "الوظيفة والحالة",
+  "No matching records.": "لا توجد سجلات مطابقة.",
+  "First name": "الاسم الأول",
+  "Last name": "اسم العائلة",
+  "Employment start date": "تاريخ بدء العمل",
+  "Monthly basic salary": "الراتب الأساسي الشهري",
+  "Housing allowance": "بدل السكن",
+  "Transport allowance": "بدل النقل",
+  "Other allowances": "البدلات الأخرى",
+  "Annual leave balance (days)": "رصيد الإجازة السنوية بالأيام",
+  "Company HR & Employee Services": "الموارد البشرية وخدمات الموظفين",
+  "Company employees, leave, statutory payroll, contracts and self-service.": "موظفو الشركة والإجازات والرواتب النظامية والعقود والخدمة الذاتية.",
+  "HR Workspace": "مساحة الموارد البشرية",
+  "HR & Employee Portal": "الموارد البشرية وبوابة الموظف",
+  "Refresh HR Data": "تحديث بيانات الموارد البشرية",
+  "Company Employees": "موظفو الشركة",
+  "Personnel Review Queue": "قائمة مراجعة تصنيف الأفراد",
+  "Employee Self-Service Portal": "الخدمة الذاتية للموظف",
+  "Leave & Vacation Salary": "الإجازات ومستحقاتها",
+  "Statutory Payroll: GOSI & EOSB": "الرواتب النظامية والتأمينات ونهاية الخدمة",
+  "Loans, Advances & Penalties": "القروض والسلف والجزاءات",
+  "HR Contracts & Portal Access": "عقود الموظفين والوصول للبوابة",
+  "Employee Profile Not Linked": "ملف الموظف غير مرتبط",
+  "Operational Metrics": "مؤشرات التشغيل",
+  "Quick Workflows": "إجراءات سريعة",
+  "Company administrative staff and engineers": "الموظفون الإداريون والمهندسون بالشركة",
+  "Personnel Awaiting HR Review": "أفراد بانتظار مراجعة الموارد البشرية",
+  "Classification required before new operations": "يلزم التصنيف قبل العمليات الجديدة",
+  "Payroll-Ready Records": "سجلات جاهزة للرواتب",
+  "Awaiting payroll batch": "بانتظار دفعة الرواتب",
+  "Payroll Batches Pending": "دفعات رواتب معلقة",
+  "Draft status batches": "دفعات في حالة مسودة",
+  "Payslips Pending": "قسائم رواتب معلقة",
+  "Individual records": "سجلات فردية",
+  "Advances Logged": "السلف المسجلة",
+  "Worker advances YTD": "سلف العمال منذ بداية العام",
+  "Deductions Logged": "الخصومات المسجلة",
+  "Standard deductions YTD": "الخصومات منذ بداية العام",
+  "Latest Payroll Batch": "أحدث دفعة رواتب",
+  "No payroll batches recorded": "لا توجد دفعات رواتب مسجلة",
+  "Register Company Employee": "تسجيل موظف بالشركة",
+  "Review Personnel Classification": "مراجعة تصنيف الأفراد",
+  "Prepare Company Monthly Salaries": "إعداد رواتب موظفي الشركة الشهرية",
+  "Queue HR Adjustment": "إضافة تسوية للموارد البشرية",
+  "Document Access Expiring": "صلاحية وصول مستندات قاربت الانتهاء",
+  "Document Access Expired": "صلاحية وصول مستندات منتهية",
+  "Registered Documents": "المستندات المسجلة",
   // Navigation & Breadcrumbs
   "ERP": "الرئيسية",
   "Commercial & Sales": "الشؤون التجارية والمبيعات",
@@ -1275,7 +1329,8 @@ const LanguageContext = createContext<LanguageContextType>({
 });
 
 // WeakMap to track original English text of Text nodes for seamless bi-directional switching
-const originalTextNodes = new WeakMap<Node, string>();
+const originalTextNodes = new WeakMap<Node, TranslationSnapshot>();
+const originalPlaceholders = new WeakMap<Element, TranslationSnapshot>();
 
 function shouldSkipNode(node: Node): boolean {
   const parent = node.parentElement;
@@ -1303,60 +1358,18 @@ function shouldSkipNode(node: Node): boolean {
 }
 
 function processTextNode(node: Node, lang: Language) {
-  if (shouldSkipNode(node)) return;
-  const currentVal = node.nodeValue;
-  if (!currentVal) return;
-
-  const trimmed = currentVal.trim();
-  if (!trimmed) return;
-
-  // If purely digits, punctuation, symbols, or already pure Arabic text without English letters
-  if (/^[0-9\s.,:%()\-+/\\#@$*=<>|&_`~^'"]+$/.test(trimmed)) return;
-  if (/[\u0600-\u06FF]/.test(trimmed) && !/[a-zA-Z]/.test(trimmed)) return;
-
-  if (lang === "ar") {
-    if (!originalTextNodes.has(node)) {
-      originalTextNodes.set(node, currentVal);
-    }
-    const orig = originalTextNodes.get(node) || currentVal;
-    const origTrimmed = orig.trim();
-    const translated = translateTerm(origTrimmed, "ar");
-    if (translated && translated !== origTrimmed) {
-      const leading = orig.match(/^\s*/)?.[0] || "";
-      const trailing = orig.match(/\s*$/)?.[0] || "";
-      const newVal = leading + translated + trailing;
-      if (node.nodeValue !== newVal) {
-        node.nodeValue = newVal;
-      }
-    }
-  } else {
-    // English restoration
-    if (originalTextNodes.has(node)) {
-      const orig = originalTextNodes.get(node)!;
-      if (node.nodeValue !== orig) {
-        node.nodeValue = orig;
-      }
-    }
-  }
+  if (shouldSkipNode(node) || !node.nodeValue) return;
+  const result = localizedText(node.nodeValue, lang, originalTextNodes.get(node), value => translateTerm(value, "ar"));
+  if (result.snapshot) originalTextNodes.set(node, result.snapshot); else originalTextNodes.delete(node);
+  if (node.nodeValue !== result.text) node.nodeValue = result.text;
 }
 
 function processPlaceholders(root: Element | Document, lang: Language) {
   const inputs = root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input[placeholder], textarea[placeholder]");
-  inputs.forEach((el) => {
-    if (lang === "ar") {
-      if (!el.dataset.origPlaceholder) {
-        el.dataset.origPlaceholder = el.placeholder;
-      }
-      const orig = el.dataset.origPlaceholder;
-      const translated = translateTerm(orig, "ar");
-      if (translated && translated !== orig && el.placeholder !== translated) {
-        el.placeholder = translated;
-      }
-    } else {
-      if (el.dataset.origPlaceholder && el.placeholder !== el.dataset.origPlaceholder) {
-        el.placeholder = el.dataset.origPlaceholder;
-      }
-    }
+  inputs.forEach(el => {
+    const result = localizedText(el.placeholder, lang, originalPlaceholders.get(el), value => translateTerm(value, "ar"));
+    if (result.snapshot) originalPlaceholders.set(el, result.snapshot); else originalPlaceholders.delete(el);
+    if (el.placeholder !== result.text) el.placeholder = result.text;
   });
 }
 
