@@ -1,0 +1,149 @@
+import express from "express";
+import crypto from "node:crypto";
+import { prisma, hasPermission, maskEntity, shouldMask, withSerializableTransaction, generateCode, logAudit, formatAuditUser, isSameActor, isUniqueConstraintViolation, roundHalala } from "../utils";
+import { SiteRequisitionService } from "../modules/procurement/site-requisition.service";
+export const projectRequisitionsRouter = express.Router();
+export const fleetRequisitionsRouter = express.Router();
+const err = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
+const fail = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "Request or asset was claimed concurrently; refresh and retry." : "Unable to process project requisition" });
+const include = { manpower: { include: { lines: true } }, material: { include: { items: true, purchaseOrders: { select: { id: true, code: true, status: true } } } }, dispatches: { include: { assignment: { include: { equipment: true, usages: { select: { id: true, status: true, cost: true, hoursUsed: true, date: true } } } }, commitment: true } } };
+function display(record: any, role: string) {
+  const result = maskEntity({ ...record, details: JSON.parse(record.details), status: record.manpower?.status || record.material?.status || record.status, destination: record.kind === "MANPOWER" ? "Manpower" : record.kind === "MATERIAL" ? "Procurement" : "Fleet" }, role);
+  const permitted = !shouldMask(role, "projects") || !shouldMask(role, "fleet_rates");
+  result.dispatches = result.dispatches.map((dispatch: any, index: number) => ({ ...dispatch, projectDailyRate: permitted ? record.dispatches[index].assignment.dailyRate : "Restricted", estimatedCommitment: permitted ? record.dispatches[index].commitment.estimatedCost : "Restricted", approvedActualCost: permitted ? roundHalala(record.dispatches[index].assignment.usages.filter((usage: any) => ["APPROVED", "INVOICE_READY", "INVOICED"].includes(usage.status)).reduce((sum: number, usage: any) => sum + usage.cost, 0)) : "Restricted" }));
+  if (record.material) result.procurementEstimate = !shouldMask(role, "procurement_costs") || !shouldMask(role, "projects") ? roundHalala(record.material.items.reduce((sum: number, item: any) => sum + item.quantity * item.estimatedCost, 0)) : "Restricted";
+  return result;
+}
+async function notification(tx: any, data: any) {
+  await tx.notification.create({ data: { code: await generateCode("ProjectRequisitionNotification", "projects", undefined, tx), ...data } });
+}
+function date(raw: unknown, label: string) {
+  if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw err(`Valid ${label} is required (YYYY-MM-DD).`);
+  const value = new Date(raw + "T00:00:00.000Z");
+  if (!Number.isFinite(value.getTime()) || value.toISOString().slice(0, 10) !== raw) throw err(`Valid ${label} is required.`);
+  return value;
+}
+function input(body: any) {
+  const kind = String(body.kind || "").toUpperCase();
+  if (!["MANPOWER", "EQUIPMENT", "MATERIAL"].includes(kind)) throw err("Choose manpower, equipment or material.");
+  const title = String(body.title || "").trim(); if (!title || title.length > 200) throw err("Request title is required (up to 200 characters).");
+  const startDate = date(body.startDate, "required/start date");
+  const endDate = body.endDate ? date(body.endDate, "end date") : null;
+  if (kind === "EQUIPMENT" && !endDate) throw err("Equipment needs a planned end date for its estimated commitment.");
+  if (endDate && (endDate < startDate || endDate.getTime() - startDate.getTime() > 3660 * 86400000)) throw err("Invalid request date range.");
+  if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) throw err("Provide 1–50 request lines.");
+  const items = body.items.map((line: any) => {
+    const description = String(line.description || "").trim(); const quantity = Number(line.quantity); const estimatedCost = line.estimatedCost === undefined || line.estimatedCost === "" ? 0 : Number(line.estimatedCost);
+    if (!description || description.length > 500 || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100000 || (kind !== "MATERIAL" && !Number.isInteger(quantity)) || !Number.isFinite(estimatedCost) || estimatedCost < 0 || !Number.isSafeInteger(Math.round(quantity * estimatedCost * 100))) throw err("Each line needs a description, valid positive quantity and non-negative estimate. Worker/equipment quantities are whole numbers.");
+    return { description, quantity, unit: String(line.unit || (kind === "MANPOWER" ? "PERSON" : kind === "EQUIPMENT" ? "UNIT" : "PCS")).trim().slice(0, 30), estimatedCost: roundHalala(estimatedCost), materialId: typeof line.materialId === "string" && line.materialId ? line.materialId : undefined };
+  });
+  return { kind, title, startDate, endDate, stageId: typeof body.stageId === "string" && body.stageId ? body.stageId : null, notes: String(body.notes || "").trim().slice(0, 4000), items };
+}
+projectRequisitionsRouter.get("/:projectId/requisitions", async (req, res) => {
+  const actor = (req as any).user;
+  if (!actor?.id || !hasPermission(actor.role, "projects", "view")) return res.status(403).json({ error: "Project access required" });
+  try {
+    if (!await prisma.project.findUnique({ where: { id: req.params.projectId }, select: { id: true } })) return res.status(404).json({ error: "Project not found" });
+    const records = await prisma.projectRequisition.findMany({ where: { projectId: req.params.projectId }, include, orderBy: { createdAt: "desc" } });
+    res.json(records.map(record => display(record, actor.role)));
+  } catch (e) { fail(res, e); }
+});
+projectRequisitionsRouter.post("/:projectId/requisitions", async (req, res) => {
+  const actor = (req as any).user;
+  if (!actor?.id || !hasPermission(actor.role, "projects", "edit")) return res.status(403).json({ error: "Project requisition submission permission required" });
+  try {
+    const data = input(req.body);
+    const key = String(req.get("Idempotency-Key") || ""); if (!/^[A-Za-z0-9_-]{8,100}$/.test(key)) throw err("A stable Idempotency-Key is required for safe submission.");
+    if (req.body.projectId && req.body.projectId !== req.params.projectId) throw err("Request project does not match this project.");
+    const idempotencyKey = crypto.createHash("sha256").update(JSON.stringify([req.params.projectId, actor.id, key])).digest("hex");
+    const payloadHash = crypto.createHash("sha256").update(JSON.stringify(data)).digest("hex");
+    const result = await withSerializableTransaction(async tx => {
+      const existing = await tx.projectRequisition.findUnique({ where: { idempotencyKey }, include });
+      if (existing) { if (existing.payloadHash !== payloadHash) throw err("Submission key already belongs to a different request.", 409); return { record: existing, replay: true }; }
+      const project = await tx.project.findUnique({ where: { id: req.params.projectId }, include: { contract: true } });
+      if (!project) throw err("Project not found", 404);
+      if (["COMPLETED", "CLOSED", "CANCELLED", "ARCHIVED"].includes(project.status)) throw err("Closed projects cannot request new resources.", 409);
+      if (data.stageId && !await tx.stage.findFirst({ where: { id: data.stageId, milestone: { projectId: project.id } } })) throw err("Stage does not belong to this project.");
+      const requester = formatAuditUser(actor);
+      let manpowerId: string | null = null, materialId: string | null = null;
+      if (data.kind === "MANPOWER") {
+        if (!project.contract || project.contract.status !== "ACTIVE") throw err("Link an active contract before requesting manpower.", 409);
+        const code = await generateCode("ProjectManpowerRequirement", "manpower", undefined, tx);
+        const native = await tx.manpowerRequirement.create({ data: { code, project_id: project.id, client_id: project.contract.clientId, contract_id: project.contract.id, request_title: data.title, request_description: data.notes, site_location: project.site || project.location, request_date: new Date(), required_start_date: data.startDate, expected_end_date: data.endDate, requested_by: requester, submitted_by: requester, submitted_at: new Date(), status: "PENDING_APPROVAL", billing_type: "HOURLY", standard_hours_per_day: 8, lines: { create: data.items.map((line: any, index: number) => ({ code: `${code}-L${index + 1}`, trade: line.description, job_title: line.description, required_quantity: line.quantity, remaining_quantity: line.quantity, start_date: data.startDate })) } } });
+        manpowerId = native.id;
+      } else if (data.kind === "MATERIAL") {
+        for (const line of data.items) if (line.materialId && !await tx.material.findUnique({ where: { id: line.materialId }, select: { id: true } })) throw err("Selected material does not exist.");
+        const native = await new SiteRequisitionService(tx as any).createRequisition({ projectId: project.id, stageId: data.stageId || undefined, requestedBy: requester, requiredDate: data.startDate, notes: `${data.title}\n${data.notes}`, items: data.items }, true);
+        materialId = native.id;
+      }
+      const record = await tx.projectRequisition.create({ data: { code: await generateCode("ProjectRequisition", "projects", undefined, tx), projectId: project.id, stageId: data.stageId, kind: data.kind, title: data.title, details: JSON.stringify({ notes: data.notes, items: data.items }), startDate: data.startDate, endDate: data.endDate, requesterId: actor.id, requestedBy: requester, idempotencyKey, payloadHash, manpowerId, materialId }, include });
+      const destination = data.kind === "EQUIPMENT" ? "Fleet Manager" : data.kind === "MANPOWER" ? "Manpower Manager" : "Procurement Manager";
+      await notification(tx, { role: destination, title: `New project ${data.kind.toLowerCase()} requisition`, message: `${record.code}: ${data.title} — project ${project.code}. Review in your departmental request queue.` });
+      await logAudit("CREATE", "ProjectRequisition", record.id, `Submitted ${data.kind} request ${record.code} from project ${project.code} to ${destination}`, actor, tx);
+      return { record, replay: false };
+    });
+    res.status(result.replay ? 200 : 201).json(display(result.record, actor.role));
+  } catch (e) { fail(res, e); }
+});
+fleetRequisitionsRouter.use("/requisitions", (req, res, next) => {
+  const actor = (req as any).user;
+  if (!actor?.id || !hasPermission(actor.role, "fleet", "view") || (!hasPermission(actor.role, "fleet", "create") && !hasPermission(actor.role, "fleet", "approve"))) return res.status(403).json({ error: "Fleet requisition authority required" });
+  next();
+});
+fleetRequisitionsRouter.get("/requisitions", async (req, res) => {
+  try { const records = await prisma.projectRequisition.findMany({ where: { kind: "EQUIPMENT" }, include: { ...include, project: { select: { id: true, code: true, title: true } } }, orderBy: { createdAt: "desc" } }); res.json(records.map(record => display(record, (req as any).user.role))); } catch (e) { fail(res, e); }
+});
+fleetRequisitionsRouter.post("/requisitions/:id/review", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "fleet", "approve")) return res.status(403).json({ error: "Fleet approval authority required" });
+  try {
+    const decision = req.body.decision; const note = String(req.body.note || "").trim();
+    if (!["ACCEPTED", "REJECTED"].includes(decision) || !note) throw err("Choose accepted/rejected and supply the review note.");
+    const record = await withSerializableTransaction(async tx => {
+      const request = await tx.projectRequisition.findFirst({ where: { id: req.params.id, kind: "EQUIPMENT" } });
+      if (!request) throw err("Equipment requisition not found", 404);
+      if (isSameActor(request.requestedBy, actor, actor.role)) throw err("A different Fleet approver must review the project request.", 403);
+      if (request.status === decision) return tx.projectRequisition.findUniqueOrThrow({ where: { id: request.id }, include });
+      if (request.status !== "SUBMITTED") throw err("Only submitted requests can be reviewed.", 409);
+      const claim = await tx.projectRequisition.updateMany({ where: { id: request.id, status: "SUBMITTED" }, data: { status: decision, reviewedBy: formatAuditUser(actor), reviewedAt: new Date(), reviewNote: note } });
+      if (claim.count !== 1) throw err("Request was reviewed concurrently.", 409);
+      await notification(tx, { userId: request.requesterId, title: `Equipment request ${decision.toLowerCase()}`, message: `${request.code}: ${note}` });
+      await logAudit("UPDATE", "ProjectRequisition", request.id, `${decision}: ${note}`, actor, tx);
+      return tx.projectRequisition.findUniqueOrThrow({ where: { id: request.id }, include });
+    }); res.json(display(record, actor.role));
+  } catch (e) { fail(res, e); }
+});
+fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor.role, "fleet", "create")) return res.status(403).json({ error: "Fleet dispatch authority required" });
+  try {
+    const { equipmentId } = req.body; const itemIndex = Number(req.body.itemIndex), dailyRate = Number(req.body.dailyRate);
+    if (req.body.dailyRate === "" || req.body.dailyRate === null || req.body.dailyRate === undefined || typeof equipmentId !== "string" || !Number.isInteger(itemIndex) || itemIndex < 0 || !Number.isFinite(dailyRate) || dailyRate < 0) throw err("Choose an asset, request line and valid daily rate.");
+    const record = await withSerializableTransaction(async tx => {
+      const request = await tx.projectRequisition.findFirst({ where: { id: req.params.id, kind: "EQUIPMENT" }, include });
+      if (!request) throw err("Equipment requisition not found", 404);
+      const replay = request.dispatches.find(d => d.assignment.equipmentId === equipmentId);
+      if (replay) { if (replay.itemIndex !== itemIndex || roundHalala(replay.assignment.dailyRate) !== roundHalala(dailyRate)) throw err("Asset already dispatched with different terms.", 409); return request; }
+      if (!["ACCEPTED", "PARTIALLY_DISPATCHED"].includes(request.status)) throw err("Fleet must accept the request before dispatch.", 409);
+      const project = await tx.project.findUniqueOrThrow({ where: { id: request.projectId } });
+      if (["COMPLETED", "CLOSED", "CANCELLED", "ARCHIVED"].includes(project.status)) throw err("The project is closed.", 409);
+      const line = JSON.parse(request.details).items[itemIndex];
+      if (!line || request.dispatches.filter(d => d.itemIndex === itemIndex).length >= line.quantity) throw err("Request line is already fulfilled or invalid.", 409);
+      const equipment = await tx.equipment.findUnique({ where: { id: equipmentId } });
+      if (!equipment || !["AVAILABLE", "READY", "STANDBY"].includes(equipment.status)) throw err("Equipment is not available for dispatch.", 409);
+      if (await tx.equipmentAssignment.count({ where: { equipmentId, status: { in: ["ACTIVE", "Active"] } } })) throw err("Equipment already has an active assignment.", 409);
+      const claimed = await tx.equipment.updateMany({ where: { id: equipment.id, status: equipment.status }, data: { status: "ASSIGNED" } });
+      if (claimed.count !== 1) throw err("Equipment was allocated concurrently.", 409);
+      const assignment = await tx.equipmentAssignment.create({ data: { code: await generateCode("ProjectEquipmentAssignment", "fleet", undefined, tx), equipmentId, assignmentType: "PROJECT", projectId: request.projectId, startDate: request.startDate, endDate: request.endDate, dailyRate: roundHalala(dailyRate), status: "ACTIVE" } });
+      const days = Math.ceil((request.endDate!.getTime() - request.startDate.getTime()) / 86400000) + 1;
+      if (!Number.isSafeInteger(Math.round(days * roundHalala(dailyRate) * 100))) throw err("Commitment is outside the supported currency range.");
+      const commitment = await tx.projectCost.create({ data: { code: await generateCode("EquipmentCommitment", "projects", undefined, tx), projectId: request.projectId, stageId: request.stageId, category: "Equipment", description: `Equipment commitment: ${equipment.name} (${equipment.code}) — ${request.code}`, quantity: days, unit: "day", unitCost: roundHalala(dailyRate), estimatedCost: roundHalala(days * roundHalala(dailyRate)), actualCost: 0, sourceModule: "FLEET_COMMITMENT", sourceKey: `REQ-${request.id}-${equipment.id}`, reference: assignment.code, notes: "Estimate only. Actual expense is posted from approved equipment usage; do not add this estimate to actual expenses." } });
+      await tx.projectEquipmentDispatch.create({ data: { requisitionId: request.id, itemIndex, assignmentId: assignment.id, commitmentCostId: commitment.id } });
+      const required = JSON.parse(request.details).items.reduce((sum: number, item: any) => sum + item.quantity, 0);
+      await tx.projectRequisition.update({ where: { id: request.id }, data: { status: request.dispatches.length + 1 >= required ? "DISPATCHED" : "PARTIALLY_DISPATCHED" } });
+      await notification(tx, { userId: request.requesterId, title: "Equipment dispatched to project", message: `${request.code}: ${equipment.code} dispatched at SAR ${roundHalala(dailyRate)}/day. Commitment recorded; actual cost follows approved usage.` });
+      await logAudit("CREATE", "EquipmentAssignment", assignment.id, `Project requisition ${request.code}: dispatched ${equipment.code} at ${dailyRate}/day; estimated commitment ${commitment.estimatedCost}`, actor, tx);
+      return tx.projectRequisition.findUniqueOrThrow({ where: { id: request.id }, include });
+    }); res.json(display(record, actor.role));
+  } catch (e) { fail(res, e); }
+});

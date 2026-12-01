@@ -96,6 +96,11 @@
       "id": "M19",
       "name": "20261202000000_company_monthly_payroll",
       "sha256": "d1d6292591bfa7cf0c731791567fa8b9385ea96c980cc0c19699064a494d5b83"
+    },
+    {
+      "id": "M20",
+      "name": "20261203000000_project_resource_requisitions",
+      "sha256": "483902fad1ec0b95d1f362c7a25173febf5e027f0ae0a0c912fe57e60d8bdcec"
     }
   ],
   "historicalMigrationCompatibility": {

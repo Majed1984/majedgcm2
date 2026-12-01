@@ -98,6 +98,8 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.projectEquipmentDispatch.deleteMany(),
+    prisma.projectRequisition.deleteMany(),
     prisma.contractBillingLedger.deleteMany(),
     prisma.taxCode.deleteMany(),
     prisma.glBudget.deleteMany(),

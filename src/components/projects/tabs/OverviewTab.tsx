@@ -196,7 +196,7 @@ export default function OverviewTab({ project }: { project: any }) {
             </h3>
           </div>
           <Link
-            to={`/manpower/requirements/new?projectId=${project.id}${project.contractId ? `&contractId=${project.contractId}` : ""}`}
+            to={`/projects/${project.id}?tab=requisitions&kind=MANPOWER`}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-purple text-white text-xs font-bold hover:opacity-90 transition-opacity"
           >
             <Plus size={14} />
@@ -252,7 +252,7 @@ export default function OverviewTab({ project }: { project: any }) {
           <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500 flex items-center justify-between gap-3">
             <span>No manpower requisitions or site crews are linked to this project yet.</span>
             <Link
-              to={`/manpower/requirements/new?projectId=${project.id}${project.contractId ? `&contractId=${project.contractId}` : ""}`}
+              to={`/projects/${project.id}?tab=requisitions&kind=MANPOWER`}
               className="text-brand-purple font-bold hover:underline shrink-0"
             >
               Create first demand →
@@ -273,10 +273,10 @@ export default function OverviewTab({ project }: { project: any }) {
               </h3>
             </div>
             <Link
-              to="/fleet"
+              to={`/projects/${project.id}?tab=requisitions&kind=EQUIPMENT`}
               className="text-xs font-bold text-brand-purple hover:underline"
             >
-              Manage Fleet →
+              Request Heavy Equipment →
             </Link>
           </div>
           {Array.isArray(project.equipmentAssignments) && project.equipmentAssignments.length > 0 ? (
@@ -311,10 +311,10 @@ export default function OverviewTab({ project }: { project: any }) {
               </h3>
             </div>
             <Link
-              to="/procurement"
+              to={`/projects/${project.id}?tab=requisitions&kind=MATERIAL`}
               className="text-xs font-bold text-brand-purple hover:underline"
             >
-              Procurement Hub →
+              Request Site Materials →
             </Link>
           </div>
           {Array.isArray(project.siteMaterialRequisitions) && project.siteMaterialRequisitions.length > 0 ? (

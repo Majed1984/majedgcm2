@@ -191,6 +191,7 @@ export class SiteRequisitionService {
 
     const updated = await this.prisma.$transaction(
       async (tx) => {
+        await tx.siteMaterialRequisition.updateMany({ where: { id: requisitionId }, data: { updatedAt: new Date() } });
         const requisition = await tx.siteMaterialRequisition.findUnique({
           where: { id: requisitionId },
           include: { items: true, stage: true },
@@ -275,6 +276,7 @@ export class SiteRequisitionService {
           });
         }
 
+        const projectOrigin = await tx.projectRequisition.findUnique({ where: { materialId: requisition.id }, select: { id: true } });
         // Record commitment in ProjectCost
         await tx.projectCost.create({
           data: {
@@ -287,7 +289,7 @@ export class SiteRequisitionService {
             unit: "LOT",
             unitCost: totalRequestedCost,
             estimatedCost: totalRequestedCost,
-            actualCost: totalRequestedCost,
+            actualCost: projectOrigin ? 0 : totalRequestedCost,
             sourceModule: "SMR",
             sourceKey: requisition.code,
             notes: `Approved by user ${approverName} on ${new Date().toISOString()}`,

@@ -1262,6 +1262,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           break;
 
         case "Fleet Manager":
+          addKpi("Project Equipment Requests", await prisma.projectRequisition.count({ where: { kind: "EQUIPMENT", status: "SUBMITTED" } }), "Awaiting Fleet acceptance", "/fleet?tab=requisitions", "fleet");
+          addAction("Review Project Equipment Requests", "Truck", "/fleet?tab=requisitions", "fleet");
           addKpi("Active Assets", totalAssets - maintenanceAssets, "Operational assets", "/fleet", "fleet");
           addKpi("Assigned Assets", assignedAssets, "Allocated to projects", "/fleet", "fleet");
           addKpi("Available Assets", availableAssets, "Yard reserve", "/fleet", "fleet");

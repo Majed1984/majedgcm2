@@ -1,8 +1,10 @@
+import ProjectResourceRequests from "./projects/ProjectResourceRequests";
 import { useState, useEffect } from "react";
 import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
 import { 
   ArrowLeft, 
-  HardHat, 
+  HardHat,
+  Truck,
   FileText, 
   List, 
   DollarSign, 
@@ -58,7 +60,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   const queryParams = new URLSearchParams(location.search);
   const rawTab = queryParams.get("tab") || "overview";
-  // Map all legacy 9-tab query parameters seamlessly onto the 6 consolidated workspaces
+  // Preserve legacy tabs while exposing project-originated resource requests.
   const activeWorkspace =
     rawTab === "scope" || rawTab === "milestones" || rawTab === "wbs"
       ? "wbs"
@@ -66,7 +68,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       ? "billing"
       : rawTab === "documents" || rawTab === "report"
       ? "documents"
-      : ["overview", "costs", "timeline"].includes(rawTab)
+      : ["overview", "costs", "timeline", "requisitions"].includes(rawTab)
       ? rawTab
       : "overview";
 
@@ -134,6 +136,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   const workspaces = [
     { id: "overview", label: "1. Charter & Resources", icon: <HardHat size={15} /> },
+    { id: "requisitions", label: "Resource Requisitions", icon: <Truck size={15} /> },
     { id: "wbs", label: "2. WBS, BOQ & Schedule", icon: <List size={15} /> },
     { id: "costs", label: "3. Costs, EVM & Variations", icon: <DollarSign size={15} /> },
     { id: "billing", label: "4. IPC Billing & Approvals", icon: <FileText size={15} />, badge: totalPendingApprovals },
@@ -151,7 +154,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       subtitle: "Contract, PM & Site Teams",
       description: "Contract, PM & Site Teams",
       onClick: () => setActiveTab("overview"),
-      state: activeWorkspace === "overview" ? "current" : "completed",
+      state: ["overview", "requisitions"].includes(activeWorkspace) ? "current" : "completed",
     },
     {
       id: "wbs",
@@ -499,6 +502,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Active Workspace Pane */}
         <div className="p-6 bg-slate-50/40 min-h-[500px]">
+          {activeWorkspace === "requisitions" && <ProjectResourceRequests project={project} role={role} />}
           {activeWorkspace === "overview" && <OverviewTab project={project} />}
           {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={fetchProject} />}
           {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={fetchProject} />}

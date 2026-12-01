@@ -4,6 +4,7 @@ import {
   Receipt, Plus, CheckCircle2, AlertTriangle, AlertCircle, 
   Trash2, Building, RefreshCw, ShoppingBag, X, Calendar, DollarSign
 } from "lucide-react";
+import { hasPermission } from "../../lib/erp-engines";
 import { formatSafe } from "../../lib/dateUtils";
 import { ActionButton, StatusBadge, EmptyState } from "../SharedComponents";
 
@@ -14,6 +15,16 @@ interface SiteRequisitionsTabProps {
 }
 
 export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPos }: SiteRequisitionsTabProps) {
+  const [priceReview, setPriceReview] = useState<any | null>(null);
+  const [priceNote, setPriceNote] = useState("");
+  const [savingPrices, setSavingPrices] = useState(false);
+  const savePrices = async () => {
+    if (!priceReview || !priceNote.trim()) return;
+    setSavingPrices(true); setError(null);
+    try { await axios.patch(`/api/procurement/requisitions/${priceReview.id}/estimates`, { note: priceNote, items: priceReview.items.map((item: any) => ({ id: item.id, estimatedCost: item.estimatedCost })) }); setPriceReview(null); setPriceNote(""); setSuccess("Unit estimates reviewed. Check the budget and approve the request before creating a PO."); await fetchSmrs(); }
+    catch (e: any) { setError(e.response?.data?.error || "Unable to save reviewed estimates."); }
+    finally { setSavingPrices(false); }
+  };
   const [smrs, setSmrs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -238,6 +249,8 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
           </ActionButton>
         </div>
       </div>
+
+      {priceReview && <section className="border rounded-xl p-5 bg-white space-y-3"><h3 className="font-bold">Procurement price review — {priceReview.code}</h3><p>Project quantities and specifications stay unchanged. Review unit estimates before budget approval and purchase order creation.</p>{priceReview.items.map((item: any, index: number) => <label key={item.id} className="block">{item.quantity} {item.unit}: {item.description}<input aria-label={`Reviewed unit estimate ${index + 1}`} type="number" min="0" step="0.01" value={item.estimatedCost} onChange={e => setPriceReview({ ...priceReview, items: priceReview.items.map((line: any, i: number) => i === index ? { ...line, estimatedCost: e.target.value } : line) })} className="block border rounded p-2" /></label>)}<label className="block">Quote / review reference<textarea aria-label="Procurement price review note" value={priceNote} onChange={e => setPriceNote(e.target.value)} className="block border rounded p-2 w-full" /></label><div className="flex gap-3"><ActionButton variant="primary" disabled={savingPrices || !priceNote.trim()} onClick={savePrices}>Save reviewed estimates</ActionButton><ActionButton variant="outline" disabled={savingPrices} onClick={() => setPriceReview(null)}>Cancel review</ActionButton></div></section>}
 
       {/* Inline New SMR Enterprise Card (3-Section Layout) */}
       {showModal && (
@@ -580,7 +593,8 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
                         />
                       </td>
                       <td className="p-3.5 text-right space-x-1.5">
-                        {r.status === "PENDING_APPROVAL" && (
+                        {["DRAFT", "PENDING_APPROVAL"].includes(r.status) && hasPermission(currentRole, "procurement", "edit") && <button onClick={() => { setPriceReview({ ...r, items: r.items.map((item: any) => ({ ...item, estimatedCost: typeof item.estimatedCost === "number" ? String(item.estimatedCost) : "" })) }); setPriceNote(""); }} className="px-2.5 py-1.5 border rounded font-bold text-brand-purple">Review unit estimates</button>}
+                        {r.status === "PENDING_APPROVAL" && (hasPermission(currentRole, "procurement", "approve") || hasPermission(currentRole, "finance", "approve")) && (
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               onClick={() => handleApproveSmr(r.id)}
@@ -596,7 +610,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
                             </button>
                           </div>
                         )}
-                        {r.status === "APPROVED" && (
+                        {r.status === "APPROVED" && (hasPermission(currentRole, "procurement", "edit") || hasPermission(currentRole, "procurement", "approve")) && (
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               onClick={() => {

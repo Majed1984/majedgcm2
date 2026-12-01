@@ -11,6 +11,36 @@ import { executeDurableInvoiceIssuance } from "../finance";
 
 const apiRouter = express.Router();
 
+function procurementRequisitionView(record: any, role: string): any {
+  if (Array.isArray(record)) return record.map(item => procurementRequisitionView(item, role));
+  const result = maskEntity(record, role);
+  if (record?.items && !shouldMask(role, "procurement_costs")) result.items = result.items.map((item: any, index: number) => ({ ...item, estimatedCost: record.items[index].estimatedCost }));
+  return result;
+}
+apiRouter.patch("/procurement/requisitions/:id/estimates", async (req, res) => {
+  const actor = (req as any).user;
+  if (!actor?.id || !hasPermission(actor.role, "procurement", "edit") || shouldMask(actor.role, "procurement_costs")) return res.status(403).json({ error: "Procurement price-review authority required" });
+  try {
+    const note = typeof req.body.note === "string" ? req.body.note.trim() : "";
+    if (!note || note.length > 2000 || !Array.isArray(req.body.items)) return res.status(400).json({ error: "A price-review note and all line estimates are required" });
+    const updated = await withSerializableTransaction(async tx => {
+      await tx.siteMaterialRequisition.updateMany({ where: { id: req.params.id }, data: { updatedAt: new Date() } });
+      const record = await tx.siteMaterialRequisition.findUnique({ where: { id: req.params.id }, include: { items: true } });
+      if (!record) throw Object.assign(new Error("Requisition not found"), { httpStatus: 404 });
+      if (!["DRAFT", "PENDING_APPROVAL"].includes(record.status)) throw Object.assign(new Error("Approved/processed material prices cannot be rewritten; use an approved amendment."), { httpStatus: 409 });
+      if (req.body.items.length !== record.items.length || new Set(req.body.items.map((item: any) => item.id)).size !== record.items.length) throw Object.assign(new Error("Review every original request line exactly once"), { httpStatus: 400 });
+      for (const item of req.body.items) {
+        const original = record.items.find(line => line.id === item.id); const value = Number(item.estimatedCost);
+        if (!original || item.estimatedCost === "" || item.estimatedCost === null || !Number.isFinite(value) || value < 0 || !Number.isSafeInteger(Math.round(original.quantity * value * 100))) throw Object.assign(new Error("Invalid material unit estimate"), { httpStatus: 400 });
+        await tx.siteMaterialRequisitionItem.update({ where: { id: original.id }, data: { estimatedCost: roundHalala(value) } });
+      }
+      await logAudit("UPDATE", "SiteMaterialRequisition", record.id, `Procurement reviewed unit estimates for ${record.code}: ${note}`, actor, tx);
+      return tx.siteMaterialRequisition.findUniqueOrThrow({ where: { id: record.id }, include: { items: true } });
+    });
+    res.json(procurementRequisitionView(updated, actor.role));
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Unable to update material estimates" }); }
+});
+
 // ============================================================================
 // 1. POST /api/procurement/requisitions: Create and submit material requisition
 // ============================================================================
@@ -86,7 +116,7 @@ apiRouter.get("/procurement/requisitions", async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
 
-    res.json(maskEntity(requisitions, role));
+    res.json(procurementRequisitionView(requisitions, role));
   } catch (e: any) {
     res.status(500).json({ error: "Failed to list requisitions", details: e.message });
   }
@@ -120,7 +150,7 @@ apiRouter.get("/procurement/requisitions/:id", async (req, res) => {
     }
 
     res.json({
-      requisition: maskEntity(requisition, role),
+      requisition: procurementRequisitionView(requisition, role),
       budgetCheck: maskEntity(budgetCheck, role),
     });
   } catch (e: any) {

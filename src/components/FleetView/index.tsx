@@ -1,3 +1,4 @@
+import RequisitionsTab from "./RequisitionsTab";
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Truck, Activity, Layers, MapPin, Clock, ShieldCheck, Plus } from 'lucide-react';
@@ -9,7 +10,7 @@ import AssignmentTab from './AssignmentTab';
 import UsageTab from './UsageTab';
 import MaintenanceTab from './MaintenanceTab';
 
-type FleetTab = 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance';
+type FleetTab = 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance' | 'requisitions';
 
 export default function FleetView() {
   const [searchParams] = useSearchParams();
@@ -24,7 +25,9 @@ export default function FleetView() {
     const contractId = searchParams.get('contractId');
     const projectId = searchParams.get('projectId');
 
-    if (tabParam === 'mobilization' || tabParam === 'assignments' || contractId || projectId) {
+    if (tabParam === 'requisitions') {
+      setActiveTab('requisitions');
+    } else if (tabParam === 'mobilization' || tabParam === 'assignments' || contractId || projectId) {
       setActiveTab('assignments');
       setInitialAction('mobilize');
     } else if (tabParam === 'usage') {
@@ -41,6 +44,7 @@ export default function FleetView() {
 
   const tabs: { id: FleetTab; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[] = [
     { id: 'dashboard', label: 'Control Tower & Alerts', icon: Activity },
+    ...((canCreate || hasPermission(currentRole, 'fleet', 'approve')) ? [{ id: 'requisitions' as FleetTab, label: 'Project Requisitions', icon: Truck }] : []),
     { id: 'equipment', label: 'Asset Registry', icon: Layers },
     { id: 'assignments', label: 'Mobilization & Rentals', icon: MapPin },
     { id: 'usage', label: 'Shift Usage & Billing', icon: Clock },
@@ -114,6 +118,7 @@ export default function FleetView() {
       </div>
 
       <div className="w-full">
+        {activeTab === 'requisitions' && <RequisitionsTab role={currentRole} />}
         {activeTab === 'dashboard' && <DashboardTab onSelectTab={setActiveTab} />}
         {activeTab === 'equipment' && (
           <EquipmentTab

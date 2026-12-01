@@ -1,3 +1,4 @@
+import { fleetRequisitionsRouter } from "./project-requisitions";
 import { format } from "date-fns";
 import express from "express";
 import {
@@ -11,10 +12,12 @@ import {
   getSystemSettings,
   roundHalala,
   escapeHtml,
+  withSerializableTransaction,
 } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 
 const router = express.Router();
+router.use(fleetRequisitionsRouter);
 
 /**
  * Normalize diverse equipment types (e.g. "Mobile Crane", "Excavator", "Dump Truck")
@@ -85,11 +88,12 @@ async function generateUniqueFleetCode(
     | "equipmentUsage"
     | "projectCost"
     | "invoiceReadyRecord"
-    | "equipmentFuelLog"
+    | "equipmentFuelLog",
+  db: any = prisma
 ): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const candidate = await generateCode(prefix, "fleet");
-    const existing = await (prisma as any)[model].findUnique({
+    const candidate = await generateCode(prefix, "fleet", undefined, db);
+    const existing = await db[model].findUnique({
       where: { code: candidate },
       select: { id: true },
     });
@@ -813,7 +817,7 @@ router.post("/", async (req, res) => {
       req.body.dailyRate !== undefined && req.body.dailyRate !== ""
         ? parseFloat(req.body.dailyRate)
         : 0;
-    if (Number.isNaN(parsedRate) || parsedRate < 0) {
+    if (!Number.isFinite(parsedRate) || parsedRate < 0) {
       return res.status(400).json({ error: "dailyRate must be a valid non-negative number." });
     }
 
@@ -971,14 +975,18 @@ router.post("/usage", async (req, res) => {
     const activeAssig = eq.assignments?.[0] || null;
     const isMasked = shouldMask(role, "fleet_rates");
 
+    const dispatch = activeAssig ? await prisma.projectEquipmentDispatch.findUnique({ where: { assignmentId: activeAssig.id } }) : null;
+    if (dispatch && (usageDate < activeAssig.startDate || (activeAssig.endDate && usageDate.getTime() > activeAssig.endDate.getTime() + 86399999))) return res.status(400).json({ error: "Usage date is outside the dispatched request period." });
     // Derive hourly rate from active assignment dailyRate first, falling back to asset base dailyRate
     let hourlyRate: number;
     if (!isMasked && req.body.rate !== undefined && req.body.rate !== "" && req.body.rate !== "Restricted") {
       const parsedRate = parseFloat(req.body.rate);
-      if (Number.isNaN(parsedRate) || parsedRate < 0) {
+      if (!Number.isFinite(parsedRate) || parsedRate < 0) {
         return res.status(400).json({ error: "Hourly rate must be a non-negative number." });
       }
       hourlyRate = parsedRate;
+    } else if (dispatch && activeAssig) {
+      hourlyRate = Number(activeAssig.dailyRate) / 8;
     } else if (activeAssig && Number(activeAssig.dailyRate) > 0) {
       hourlyRate = Number(activeAssig.dailyRate) / 8;
     } else {
@@ -990,12 +998,14 @@ router.post("/usage", async (req, res) => {
     const requestedStatus = String(req.body.status || "SUBMITTED").trim().toUpperCase();
     const canApprove =
       hasPermission(role, "fleet", "approve") || hasPermission(role, "finance", "approve");
-    if (!["DRAFT", "SUBMITTED"].includes(requestedStatus) && !canApprove) {
+    if (!["DRAFT", "SUBMITTED"].includes(requestedStatus)) {
       return res.status(403).json({
         error: "New equipment usage logs must start in DRAFT or SUBMITTED status.",
       });
     }
 
+    if (activeAssig?.assignmentType === "PROJECT" && req.body.projectId && req.body.projectId !== activeAssig.projectId) return res.status(400).json({ error: "Usage project must match the active equipment assignment." });
+    if (dispatch && Math.abs(hourlyRate - Number(activeAssig.dailyRate) / 8) > 0.000001) return res.status(409).json({ error: "Usage must use the daily rate accepted at requisition dispatch (8-hour conversion)." });
     const resolvedProjectId =
       req.body.projectId ||
       (activeAssig?.assignmentType === "PROJECT" ? activeAssig.projectId : null) ||
@@ -1008,6 +1018,7 @@ router.post("/usage", async (req, res) => {
         code,
         equipmentId: eq.id,
         projectId: resolvedProjectId,
+        assignmentId: activeAssig?.id || null,
         date: usageDate,
         hoursUsed: hours,
         cost,
@@ -1052,9 +1063,9 @@ router.put("/usage/:id", async (req, res) => {
     });
     if (!usageBefore) return res.status(404).json({ error: "Usage record not found" });
 
-    const nextStatus = req.body.status
-      ? String(req.body.status).trim().toUpperCase()
-      : usageBefore.status;
+    const nextStatus = req.body.status ? String(req.body.status).trim().toUpperCase() : usageBefore.status;
+    if (req.body.status && !["DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "INVOICE_READY", "INVOICED"].includes(nextStatus)) return res.status(400).json({ error: "Invalid equipment usage status." });
+    if (nextStatus === "INVOICED" && !["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status)) return res.status(400).json({ error: "Usage must be approved before invoicing." });
 
     if (
       ["INVOICED", "INVOICE_READY", "APPROVED"].includes(usageBefore.status) &&
@@ -1096,7 +1107,7 @@ router.put("/usage/:id", async (req, res) => {
       req.body.cost !== "Restricted"
     ) {
       const parsedCost = parseFloat(req.body.cost);
-      if (Number.isNaN(parsedCost) || parsedCost < 0) {
+      if (!Number.isFinite(parsedCost) || parsedCost < 0) {
         return res.status(400).json({ error: "cost must be a non-negative number." });
       }
       nextCost = roundHalala(parsedCost);
@@ -1105,7 +1116,16 @@ router.put("/usage/:id", async (req, res) => {
       nextCost = roundHalala(nextHours * impliedRate);
     }
 
-    const usage = await prisma.equipmentUsage.update({
+    if (["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status) && (nextHours !== usageBefore.hoursUsed || nextCost !== usageBefore.cost)) return res.status(409).json({ error: "Approved usage amounts are immutable; use an authorized correction/reversal workflow." });
+    const sourceAssignment = usageBefore.assignmentId ? await prisma.equipmentAssignment.findUnique({ where: { id: usageBefore.assignmentId }, include: { requisitionDispatch: { include: { requisition: true } } } }) : await prisma.equipmentAssignment.findFirst({ where: { equipmentId: usageBefore.equipmentId, projectId: usageBefore.projectId, assignmentType: "PROJECT", startDate: { lte: usageBefore.date }, OR: [{ endDate: null }, { endDate: { gte: usageBefore.date } }] }, include: { requisitionDispatch: { include: { requisition: true } } }, orderBy: { createdAt: "desc" } });
+    if (sourceAssignment?.requisitionDispatch && Math.abs(nextCost - roundHalala(nextHours * sourceAssignment.dailyRate / 8)) > 0.001) return res.status(409).json({ error: "Cost must match the requisition dispatch rate and usage hours." });
+    const approvalSettings = await getSystemSettings();
+    const approvalVatRate = Number(approvalSettings.vatRate ?? 0.15);
+    const result = await withSerializableTransaction(async tx => {
+      if (/^postgres(?:ql)?:/.test(process.env.DATABASE_URL || "")) await tx.$executeRaw`SELECT id FROM "EquipmentUsage" WHERE id = ${usageBefore.id} FOR UPDATE`;
+      const fresh = await tx.equipmentUsage.findUniqueOrThrow({ where: { id: usageBefore.id } });
+      if (fresh.updatedAt.getTime() !== usageBefore.updatedAt.getTime() || fresh.status !== usageBefore.status) throw Object.assign(new Error("Usage changed concurrently; refresh before approval."), { httpStatus: 409 });
+    const usage = await tx.equipmentUsage.update({
       where: { id: req.params.id },
       data: {
         status: nextStatus,
@@ -1129,23 +1149,23 @@ router.put("/usage/:id", async (req, res) => {
 
     if (newlyApproved) {
       const deterministicSourceKey = `FLEET-USAGE-${usage.id}`;
-      const settings = await getSystemSettings();
-      const vatRate = Number(settings.vatRate ?? 0.15);
+      const vatRate = approvalVatRate;
 
       // A. Internal Project Cost Posting + Project Contract Billing
       if (usageBefore.projectId) {
         try {
-          const existingCost = await prisma.projectCost.findFirst({
+          const existingCost = await tx.projectCost.findFirst({
             where: { sourceKey: deterministicSourceKey },
           });
           if (!existingCost) {
-            const pcCode = await generateUniqueFleetCode("PC", "projectCost");
+            const pcCode = await generateUniqueFleetCode("PC", "projectCost", tx);
             const unitCost =
               usage.hoursUsed > 0 ? roundHalala(usage.cost / usage.hoursUsed) : usage.cost;
-            await prisma.projectCost.create({
+            await tx.projectCost.create({
               data: {
                 code: pcCode,
                 projectId: usageBefore.projectId,
+                stageId: sourceAssignment?.requisitionDispatch?.requisition.stageId || null,
                 category: "Equipment",
                 description: `Fleet Plant Usage: ${usageBefore.equipment.name} (${usageBefore.equipment.code}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
                 quantity: usage.hoursUsed,
@@ -1163,25 +1183,25 @@ router.put("/usage/:id", async (req, res) => {
             projectCostPosted = true;
           }
         } catch (pcErr) {
-          console.error("Failed to auto-post ProjectCost for Fleet Usage:", pcErr);
+          throw pcErr;
         }
 
         try {
-          const existingIrr = await prisma.invoiceReadyRecord.findFirst({
+          const existingIrr = await tx.invoiceReadyRecord.findFirst({
             where: { source_key: deterministicSourceKey },
           });
           if (!existingIrr) {
-            const project = await prisma.project.findUnique({
+            const project = await tx.project.findUnique({
               where: { id: usageBefore.projectId },
               include: { contract: true },
             });
             if (project && project.contract) {
-              const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord");
+              const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
               const billingAmount = roundHalala(usage.cost);
               const vatAmount = roundHalala(billingAmount * vatRate);
               const totalAmount = roundHalala(billingAmount + vatAmount);
 
-              await prisma.invoiceReadyRecord.create({
+              await tx.invoiceReadyRecord.create({
                 data: {
                   code: irrCode,
                   sourceModule: "equipment",
@@ -1210,17 +1230,17 @@ router.put("/usage/:id", async (req, res) => {
             }
           }
         } catch (irrError) {
-          console.error("Failed to auto-create Project InvoiceReadyRecord for Fleet Usage:", irrError);
+          throw irrError;
         }
       } else {
         // B. External Commercial Client Rental Billing (projectId is null -> resolve active/overlapping RENTAL assignment)
         try {
-          const existingIrr = await prisma.invoiceReadyRecord.findFirst({
+          const existingIrr = await tx.invoiceReadyRecord.findFirst({
             where: { source_key: deterministicSourceKey },
           });
           if (!existingIrr) {
             const rentalAssignment =
-              (await prisma.equipmentAssignment.findFirst({
+              (await tx.equipmentAssignment.findFirst({
                 where: {
                   equipmentId: usageBefore.equipmentId,
                   assignmentType: "RENTAL",
@@ -1230,7 +1250,7 @@ router.put("/usage/:id", async (req, res) => {
                 orderBy: { startDate: "desc" },
                 include: { client: true },
               })) ||
-              (await prisma.equipmentAssignment.findFirst({
+              (await tx.equipmentAssignment.findFirst({
                 where: {
                   equipmentId: usageBefore.equipmentId,
                   assignmentType: "RENTAL",
@@ -1241,12 +1261,12 @@ router.put("/usage/:id", async (req, res) => {
               }));
 
             if (rentalAssignment && rentalAssignment.clientId) {
-              const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord");
+              const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
               const billingAmount = roundHalala(usage.cost);
               const vatAmount = roundHalala(billingAmount * vatRate);
               const totalAmount = roundHalala(billingAmount + vatAmount);
 
-              await prisma.invoiceReadyRecord.create({
+              await tx.invoiceReadyRecord.create({
                 data: {
                   code: irrCode,
                   sourceModule: "equipment",
@@ -1275,7 +1295,7 @@ router.put("/usage/:id", async (req, res) => {
             }
           }
         } catch (rentalIrrErr) {
-          console.error("Failed to auto-create Rental InvoiceReadyRecord:", rentalIrrErr);
+          throw rentalIrrErr;
         }
       }
     }
@@ -1285,24 +1305,31 @@ router.put("/usage/:id", async (req, res) => {
       "EquipmentUsage",
       usage.id,
       `Updated fleet usage ${usage.code} status to ${usage.status} for ${usageBefore.equipment.name}${projectCostPosted ? " (ProjectCost posted)" : ""}${invoiceReadyCreated ? " (InvoiceReady created)" : ""}`,
-      user || role
+      user || role, tx
     );
 
-    res.json(
-      maskEntity(
-        {
-          ...usage,
-          projectCostPosted,
-          invoiceReadyCreated,
-        },
-        role
-      )
-    );
+    if (projectCostPosted && usageBefore.projectId) {
+      const costs = await tx.projectCost.aggregate({ where: { projectId: usageBefore.projectId }, _sum: { actualCost: true } });
+      const lines = await tx.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId: usageBefore.projectId } }, isActual: true } });
+      const actual = roundHalala(Number(costs._sum.actualCost || 0) + lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0));
+      await tx.project.update({ where: { id: usageBefore.projectId }, data: { actualCost: actual } });
+      if (sourceAssignment?.requisitionDispatch?.requisition.stageId) {
+        const stageId = sourceAssignment.requisitionDispatch.requisition.stageId;
+        const stageCosts = await tx.projectCost.findMany({ where: { stageId } });
+        const stageLines = lines.filter(line => line.stageId === stageId);
+        const updatedStage = await tx.stage.update({ where: { id: stageId }, data: { actualCost: roundHalala(stageCosts.reduce((sum, cost) => sum + cost.actualCost, 0) + stageLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)), actEquipment: roundHalala(stageCosts.filter(cost => cost.category.toLowerCase() === "equipment").reduce((sum, cost) => sum + cost.actualCost, 0) + stageLines.filter(line => line.category.toLowerCase() === "equipment").reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)) } });
+        const milestoneCosts = await tx.stage.aggregate({ where: { milestoneId: updatedStage.milestoneId }, _sum: { actualCost: true } });
+        await tx.milestone.update({ where: { id: updatedStage.milestoneId }, data: { actualCost: roundHalala(milestoneCosts._sum.actualCost || 0) } });
+      }
+    }
+    return { ...usage, projectCostPosted, invoiceReadyCreated };
+    });
+    res.json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to update fleet usage" });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to update fleet usage" });
   }
 });
 
@@ -1446,10 +1473,8 @@ router.post("/assignments", async (req, res) => {
       });
 
       if (normalizedStatus === "ACTIVE") {
-        await tx.equipment.update({
-          where: { id: equipmentId },
-          data: { status: "ASSIGNED" },
-        });
+        const claimed = await tx.equipment.updateMany({ where: { id: equipmentId, status: eq.status }, data: { status: "ASSIGNED" } });
+        if (claimed.count !== 1) throw Object.assign(new Error("Equipment was allocated concurrently."), { statusCode: 409 });
       }
 
       return created;
@@ -1496,6 +1521,8 @@ router.put("/assignments/:id", async (req, res) => {
     }
 
     const { status, assignmentType, projectId, clientId, startDate, endDate, dailyRate } = req.body;
+    const requestDispatch = await prisma.projectEquipmentDispatch.findUnique({ where: { assignmentId: existing.id } });
+    if (requestDispatch && ((dailyRate !== undefined && Number(dailyRate) !== existing.dailyRate) || (projectId !== undefined && projectId !== existing.projectId) || (assignmentType !== undefined && String(assignmentType).toUpperCase() !== "PROJECT"))) return res.status(409).json({ error: "Accepted requisition rate and project identity cannot be reassigned. Submit an amended request." });
     const isMasked = shouldMask(role, "fleet_rates");
     const dataToUpdate: Record<string, any> = {};
 
@@ -1521,7 +1548,7 @@ router.put("/assignments/:id", async (req, res) => {
     }
     if (!isMasked && dailyRate !== undefined && dailyRate !== "Restricted" && dailyRate !== "") {
       const parsedRate = parseFloat(dailyRate);
-      if (Number.isNaN(parsedRate) || parsedRate < 0) {
+      if (!Number.isFinite(parsedRate) || parsedRate < 0) {
         return res.status(400).json({ error: "dailyRate must be a non-negative number." });
       }
       dataToUpdate.dailyRate = roundHalala(parsedRate);
@@ -2299,7 +2326,7 @@ router.put("/:id", async (req, res) => {
     }
     if (!isMasked && req.body.dailyRate !== undefined && req.body.dailyRate !== "" && req.body.dailyRate !== "Restricted") {
       const parsedRate = parseFloat(req.body.dailyRate);
-      if (Number.isNaN(parsedRate) || parsedRate < 0) {
+      if (!Number.isFinite(parsedRate) || parsedRate < 0) {
         return res.status(400).json({ error: "dailyRate must be a non-negative number." });
       }
       data.dailyRate = roundHalala(parsedRate);

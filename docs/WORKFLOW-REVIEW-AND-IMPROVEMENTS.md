@@ -68,3 +68,8 @@ Each lifecycle needs an owner, input record, approval gate, output record and re
 ## Verification evidence
 
 Executable evidence is captured in the companion verification report and logs. Key suites: company-monthly-payroll, company-monthly-postgres, hr-module-isolation, personnel domain/file/manpower isolation, payroll compilation/payment atomicity, manpower output security, procurement/ZATCA, inventory, POS, projects/fleet, RBAC and PostgreSQL reconciliation. M19 is a forward addition; M1–M18 are unchanged. No production database was modified, and this development pass has not been pushed.
+
+
+## Project-originated department requests
+
+Project managers can now raise and track manpower, heavy equipment and site material requests from the project's Resource Requisitions workspace. Fleet accepts and dispatches equipment with a project rate and estimated commitment; approved usage posts actual cost. Procurement can review unknown material prices before approval and PO creation. See [the project requisition workflow](PROJECT-RESOURCE-REQUISITIONS.md) for controls and verification scope.

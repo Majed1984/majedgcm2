@@ -663,6 +663,7 @@ export class ThreeWayMatchingService {
           data: { balance: { increment: totalAmount } },
         });
 
+        const projectOrigin = po.requisitionId ? await tx.projectRequisition.findUnique({ where: { materialId: po.requisitionId }, select: { stageId: true } }) : null;
         // Wave C1: Auto-post approved project-linked Vendor Bill into ProjectCost idempotently
         if (po.projectId && subtotal > 0) {
           const pcSourceKey = `PROC-VB-${createdBill.id}`;
@@ -675,6 +676,7 @@ export class ThreeWayMatchingService {
               data: {
                 code: pcCode,
                 projectId: po.projectId,
+                stageId: projectOrigin?.stageId || null,
                 category: "Materials",
                 description: `Procurement Vendor Bill ${createdBill.code} (${cleanBillNo}) — PO ${po.code} (${createdBill.supplierName})`,
                 quantity: 1,
@@ -689,6 +691,17 @@ export class ThreeWayMatchingService {
                 notes: `3-Way Matched against PO ${po.code}`,
               },
             });
+          }
+        }
+        if (po.projectId && projectOrigin) {
+          const ledger = await tx.projectCost.findMany({ where: { projectId: po.projectId } });
+          const lines = await tx.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId: po.projectId } }, isActual: true } });
+          await tx.project.update({ where: { id: po.projectId }, data: { actualCost: roundHalala(ledger.reduce((sum, cost) => sum + cost.actualCost, 0) + lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)) } });
+          if (projectOrigin.stageId) {
+            const stageId = projectOrigin.stageId;
+            const stage = await tx.stage.update({ where: { id: stageId }, data: { actualCost: roundHalala(ledger.filter(cost => cost.stageId === stageId).reduce((sum, cost) => sum + cost.actualCost, 0) + lines.filter(line => line.stageId === stageId).reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)) } });
+            const total = await tx.stage.aggregate({ where: { milestoneId: stage.milestoneId }, _sum: { actualCost: true } });
+            await tx.milestone.update({ where: { id: stage.milestoneId }, data: { actualCost: roundHalala(total._sum.actualCost || 0) } });
           }
         }
       }

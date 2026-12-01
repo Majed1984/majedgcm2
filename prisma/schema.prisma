@@ -17,6 +17,7 @@ model User {
   createdAt    DateTime @default(now())
 
   worker Worker?
+  projectRequisitions ProjectRequisition[]
 }
 
 model Client {
@@ -171,6 +172,7 @@ model Project {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  resourceRequisitions     ProjectRequisition[]
   contract                 Contract?                 @relation(fields: [contractId], references: [id])
   client                   Client?                   @relation(fields: [clientId], references: [id])
   milestones               Milestone[]
@@ -258,6 +260,7 @@ model Stage {
   costs                    ProjectCost[]
   costLineItems            StageCostLineItem[]
   siteMaterialRequisitions SiteMaterialRequisition[]
+  resourceRequisitions ProjectRequisition[]
 }
 
 model StageCostLineItem {
@@ -529,6 +532,8 @@ model EquipmentUsage {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  assignmentId String?
+  assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
   equipment Equipment @relation(fields: [equipmentId], references: [id])
 }
 
@@ -596,6 +601,7 @@ model SiteMaterialRequisition {
   stage          Stage?                        @relation(fields: [stageId], references: [id])
   items          SiteMaterialRequisitionItem[]
   purchaseOrders PurchaseOrder[]
+  projectRequisition ProjectRequisition?
 }
 
 model SiteMaterialRequisitionItem {
@@ -1107,6 +1113,7 @@ model ManpowerRequirement {
   invoice_records          InvoiceReadyRecord[]
   mobilization_records     MobilizationRecord[]
   deployment_group_workers DeploymentGroupWorker[]
+  projectRequisition ProjectRequisition?
 }
 
 model ManpowerRequirementLine {
@@ -1495,6 +1502,8 @@ model EquipmentAssignment {
   equipment Equipment @relation(fields: [equipmentId], references: [id])
   project   Project?  @relation(fields: [projectId], references: [id])
   client    Client?   @relation(fields: [clientId], references: [id])
+  requisitionDispatch ProjectEquipmentDispatch?
+  usages EquipmentUsage[]
 }
 
 model ContractScopeRoute {
@@ -1548,6 +1557,7 @@ model ProjectCost {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   stage   Stage?  @relation(fields: [stageId], references: [id])
+  requisitionDispatch ProjectEquipmentDispatch?
 }
 
 model ProjectAmendment {
@@ -2320,4 +2330,48 @@ model CompanyPayrollSource {
   worker       Worker @relation(fields: [workerId], references: [id], onDelete: Restrict)
   @@unique([workerId, activePeriod])
   @@index([payrollBatchId])
+}
+
+model ProjectRequisition {
+  id String @id @default(uuid())
+  code String @unique
+  projectId String
+  stageId String?
+  kind String
+  title String
+  details String
+  startDate DateTime
+  endDate DateTime?
+  status String @default("SUBMITTED")
+  requesterId String
+  requestedBy String
+  reviewedBy String?
+  reviewedAt DateTime?
+  reviewNote String?
+  idempotencyKey String @unique
+  payloadHash String
+  manpowerId String? @unique
+  materialId String? @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  stage Stage? @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  requester User @relation(fields: [requesterId], references: [id], onDelete: Restrict)
+  manpower ManpowerRequirement? @relation(fields: [manpowerId], references: [id], onDelete: Restrict)
+  material SiteMaterialRequisition? @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  dispatches ProjectEquipmentDispatch[]
+  @@index([projectId, createdAt])
+  @@index([kind, status])
+}
+model ProjectEquipmentDispatch {
+  id String @id @default(uuid())
+  requisitionId String
+  itemIndex Int
+  assignmentId String @unique
+  commitmentCostId String @unique
+  createdAt DateTime @default(now())
+  requisition ProjectRequisition @relation(fields: [requisitionId], references: [id], onDelete: Restrict)
+  assignment EquipmentAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  commitment ProjectCost @relation(fields: [commitmentCostId], references: [id], onDelete: Restrict)
+  @@index([requisitionId])
 }
