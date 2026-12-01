@@ -19,6 +19,23 @@ import { generatePdfFromHtml } from "../lib/pdfGenerator";
 const router = express.Router();
 router.use(fleetRequisitionsRouter);
 
+/** Consume the complete decimal input; parseFloat silently accepted e.g. "8hours". */
+function fleetNumber(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return NaN;
+  const parsed = Number(value.trim());
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+async function validateDailyEquipmentHours(tx: any, equipmentId: string, date: Date, hours: number, status: string, excludingId?: string) {
+  if (status === 'REJECTED') return;
+  const start = new Date(date); start.setUTCHours(0, 0, 0, 0);
+  const end = new Date(start.getTime() + 86400000);
+  const recorded = await tx.equipmentUsage.aggregate({ where: {
+    equipmentId, date: { gte: start, lt: end }, status: { not: 'REJECTED' }, ...(excludingId ? { id: { not: excludingId } } : {}),
+  }, _sum: { hoursUsed: true } });
+  if (Number(recorded._sum.hoursUsed || 0) + hours > 24 + 1e-9) throw Object.assign(new Error('Equipment usage exceeds 24 total hours for this asset on the UTC work date. Reject or correct overlapping logs first.'), { httpStatus: 409 });
+}
+
 /**
  * Normalize diverse equipment types (e.g. "Mobile Crane", "Excavator", "Dump Truck")
  * into consistent industrial fleet categories for dashboards and P&L analytics.
@@ -962,8 +979,8 @@ router.post("/usage", async (req, res) => {
     });
     if (!eq) return res.status(404).json({ error: "Equipment asset not found" });
 
-    const hours = parseFloat(req.body.hoursUsed);
-    if (Number.isNaN(hours) || hours <= 0 || hours > 24) {
+    const hours = fleetNumber(req.body.hoursUsed);
+    if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
       return res.status(400).json({ error: "hoursUsed must be a positive number between 0 and 24." });
     }
 
@@ -980,7 +997,7 @@ router.post("/usage", async (req, res) => {
     // Derive hourly rate from active assignment dailyRate first, falling back to asset base dailyRate
     let hourlyRate: number;
     if (!isMasked && req.body.rate !== undefined && req.body.rate !== "" && req.body.rate !== "Restricted") {
-      const parsedRate = parseFloat(req.body.rate);
+      const parsedRate = fleetNumber(req.body.rate);
       if (!Number.isFinite(parsedRate) || parsedRate < 0) {
         return res.status(400).json({ error: "Hourly rate must be a non-negative number." });
       }
@@ -994,6 +1011,7 @@ router.post("/usage", async (req, res) => {
     }
 
     const cost = roundHalala(hours * hourlyRate);
+    if (!Number.isFinite(cost) || !Number.isSafeInteger(Math.round(cost * 100))) return res.status(400).json({ error: "Usage cost is outside the supported currency range." });
 
     const requestedStatus = String(req.body.status || "SUBMITTED").trim().toUpperCase();
     const canApprove =
@@ -1011,9 +1029,14 @@ router.post("/usage", async (req, res) => {
       (activeAssig?.assignmentType === "PROJECT" ? activeAssig.projectId : null) ||
       null;
 
-    const code = await generateUniqueFleetCode("EQU", "equipmentUsage");
-
-    const usage = await prisma.equipmentUsage.create({
+    const usage = await withSerializableTransaction(async tx => {
+      // All logs for an asset/day share this lock, not only a per-log approval lock.
+      await tx.equipment.update({ where: { id: eq.id }, data: { updatedAt: new Date() } });
+      const currentAssignment = await tx.equipmentAssignment.findFirst({ where: { equipmentId: eq.id, status: 'ACTIVE' }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+      if ((currentAssignment?.id || null) !== (activeAssig?.id || null)) throw Object.assign(new Error('Equipment assignment changed; refresh before recording usage.'), { httpStatus: 409 });
+      await validateDailyEquipmentHours(tx, eq.id, usageDate, hours, requestedStatus);
+      const code = await generateUniqueFleetCode('EQU', 'equipmentUsage', tx);
+      const created = await tx.equipmentUsage.create({
       data: {
         code,
         equipmentId: eq.id,
@@ -1031,17 +1054,20 @@ router.post("/usage", async (req, res) => {
     await logAudit(
       "CREATE",
       "EquipmentUsage",
-      usage.id,
-      `Logged ${hours}h usage (${usage.code}) for ${eq.name} (${eq.code}) on ${format(usageDate, "yyyy-MM-dd")}`,
-      user || role
+      created.id,
+      `Logged ${hours}h usage (${created.code}) for ${eq.name} (${eq.code}) on ${format(usageDate, "yyyy-MM-dd")}`,
+      user || role,
+      tx
     );
+      return created;
+    });
 
     res.status(201).json(maskEntity(usage, role));
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to log equipment usage" });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to log equipment usage" });
   }
 });
 
@@ -1094,8 +1120,8 @@ router.put("/usage/:id", async (req, res) => {
 
     const isMasked = shouldMask(role, "fleet_rates");
     const nextHours =
-      req.body.hoursUsed !== undefined ? parseFloat(req.body.hoursUsed) : usageBefore.hoursUsed;
-    if (Number.isNaN(nextHours) || nextHours <= 0 || nextHours > 24) {
+      req.body.hoursUsed !== undefined ? fleetNumber(req.body.hoursUsed) : usageBefore.hoursUsed;
+    if (!Number.isFinite(nextHours) || nextHours <= 0 || nextHours > 24) {
       return res.status(400).json({ error: "hoursUsed must be between 0 and 24." });
     }
 
@@ -1106,7 +1132,7 @@ router.put("/usage/:id", async (req, res) => {
       req.body.cost !== "" &&
       req.body.cost !== "Restricted"
     ) {
-      const parsedCost = parseFloat(req.body.cost);
+      const parsedCost = fleetNumber(req.body.cost);
       if (!Number.isFinite(parsedCost) || parsedCost < 0) {
         return res.status(400).json({ error: "cost must be a non-negative number." });
       }
@@ -1116,15 +1142,18 @@ router.put("/usage/:id", async (req, res) => {
       nextCost = roundHalala(nextHours * impliedRate);
     }
 
+    if (!Number.isFinite(nextCost) || !Number.isSafeInteger(Math.round(nextCost * 100))) return res.status(400).json({ error: "Usage cost is outside the supported currency range." });
     if (["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status) && (nextHours !== usageBefore.hoursUsed || nextCost !== usageBefore.cost)) return res.status(409).json({ error: "Approved usage amounts are immutable; use an authorized correction/reversal workflow." });
     const sourceAssignment = usageBefore.assignmentId ? await prisma.equipmentAssignment.findUnique({ where: { id: usageBefore.assignmentId }, include: { requisitionDispatch: { include: { requisition: true } } } }) : await prisma.equipmentAssignment.findFirst({ where: { equipmentId: usageBefore.equipmentId, projectId: usageBefore.projectId, assignmentType: "PROJECT", startDate: { lte: usageBefore.date }, OR: [{ endDate: null }, { endDate: { gte: usageBefore.date } }] }, include: { requisitionDispatch: { include: { requisition: true } } }, orderBy: { createdAt: "desc" } });
     if (sourceAssignment?.requisitionDispatch && Math.abs(nextCost - roundHalala(nextHours * sourceAssignment.dailyRate / 8)) > 0.001) return res.status(409).json({ error: "Cost must match the requisition dispatch rate and usage hours." });
     const approvalSettings = await getSystemSettings();
     const approvalVatRate = Number(approvalSettings.vatRate ?? 0.15);
     const result = await withSerializableTransaction(async tx => {
+      await tx.equipment.update({ where: { id: usageBefore.equipmentId }, data: { updatedAt: new Date() } });
       if (/^postgres(?:ql)?:/.test(process.env.DATABASE_URL || "")) await tx.$executeRaw`SELECT id FROM "EquipmentUsage" WHERE id = ${usageBefore.id} FOR UPDATE`;
       const fresh = await tx.equipmentUsage.findUniqueOrThrow({ where: { id: usageBefore.id } });
-      if (fresh.updatedAt.getTime() !== usageBefore.updatedAt.getTime() || fresh.status !== usageBefore.status) throw Object.assign(new Error("Usage changed concurrently; refresh before approval."), { httpStatus: 409 });
+      if (fresh.updatedAt.getTime() !== usageBefore.updatedAt.getTime() || fresh.status !== usageBefore.status || fresh.hoursUsed !== usageBefore.hoursUsed || fresh.cost !== usageBefore.cost) throw Object.assign(new Error("Usage changed concurrently; refresh before approval."), { httpStatus: 409 });
+    await validateDailyEquipmentHours(tx, usageBefore.equipmentId, usageBefore.date, nextHours, nextStatus, usageBefore.id);
     const usage = await tx.equipmentUsage.update({
       where: { id: req.params.id },
       data: {

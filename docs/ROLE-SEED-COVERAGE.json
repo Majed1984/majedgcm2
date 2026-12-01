@@ -1,0 +1,347 @@
+{
+  "kind": "disposable synthetic role sandbox",
+  "modelsChecked": 109,
+  "activeRoles": [
+    "Admin",
+    "Collector",
+    "Document Controller",
+    "Finance Manager",
+    "Fleet Manager",
+    "HR / Payroll",
+    "MD / Executive Director",
+    "Manpower Manager",
+    "Procurement Manager",
+    "Project Manager",
+    "Reports User",
+    "Sales Manager",
+    "Salesperson",
+    "Supervisor",
+    "System Admin",
+    "Team Lead",
+    "Viewer"
+  ],
+  "verifiedDemoCredentials": 17,
+  "foreignKeyViolations": 0,
+  "moduleCoverage": [
+    {
+      "module": "Administration & governance",
+      "models": {
+        "User": 17,
+        "SystemSetting": 1,
+        "Notification": 210,
+        "AuditLog": 520,
+        "NumberingSequence": 19
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "CRM & commercial",
+      "models": {
+        "Client": 56,
+        "Contact": 110,
+        "Rfq": 120,
+        "RfqMessage": 240,
+        "Proposal": 120,
+        "ProposalVersion": 128,
+        "ProposalApproval": 120,
+        "ProposalFollowUp": 120,
+        "Contract": 66,
+        "ContractScopeRoute": 195
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Quotation transactions",
+      "models": {
+        "TransactionHeader": 55,
+        "TransactionParty": 110,
+        "TransactionLineItem": 165,
+        "TransactionFinancialSummary": 55,
+        "TransactionTerms": 55,
+        "TransactionClientResponsibility": 55,
+        "TransactionVersion": 55
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Projects & resource requests",
+      "models": {
+        "Project": 66,
+        "Milestone": 195,
+        "Stage": 390,
+        "StageCostLineItem": 195,
+        "ProjectScope": 65,
+        "ProjectCost": 66,
+        "ProjectAmendment": 25,
+        "ProjectDocument": 65,
+        "ProjectAudit": 65,
+        "ProjectRequisition": 2,
+        "ProjectEquipmentDispatch": 1,
+        "ProjectTimeEntry": 1
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Manpower & attendance",
+      "models": {
+        "Worker": 122,
+        "WorkerCertification": 100,
+        "ManpowerRequirement": 56,
+        "ManpowerRequirementLine": 55,
+        "DeploymentGroup": 55,
+        "DeploymentGroupWorker": 220,
+        "WorkerAssignment": 222,
+        "MobilizationRecord": 220,
+        "Attendance": 220,
+        "GroupTimesheet": 56,
+        "GroupTimesheetWorker": 221,
+        "PayrollReadyRecord": 220,
+        "InvoiceReadyRecord": 55
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Company HR & self-service",
+      "models": {
+        "LeaveRequest": 3,
+        "WorkerLoan": 3,
+        "PayrollAdjustment": 2,
+        "EmployeeContract": 4
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Payroll & salary sources",
+      "models": {
+        "PayrollBatch": 8,
+        "PayrollBatchSource": 1,
+        "Payslip": 122,
+        "CompanyPayrollSource": 1
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Fleet",
+      "models": {
+        "Equipment": 36,
+        "EquipmentAssignment": 24,
+        "EquipmentUsage": 35,
+        "EquipmentMaintenance": 18,
+        "EquipmentFuelLog": 1
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Procurement",
+      "models": {
+        "PurchaseOrder": 35,
+        "PoItem": 35,
+        "Grn": 24,
+        "SiteMaterialRequisition": 25,
+        "SiteMaterialRequisitionItem": 25,
+        "VendorBill": 20,
+        "VendorBillItem": 20
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Materials & warehouses",
+      "models": {
+        "Material": 105,
+        "MaterialMovement": 105,
+        "Warehouse": 2,
+        "WarehouseStock": 50,
+        "StockTransfer": 1,
+        "StockAdjustment": 1,
+        "CycleCount": 1,
+        "CycleCountItem": 1
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Sales & delivery",
+      "models": {
+        "PriceList": 2,
+        "PriceListItem": 20,
+        "ClientPriceOverride": 1,
+        "SalesOrder": 4,
+        "SalesOrderItem": 4,
+        "DeliveryNote": 3,
+        "DeliveryNoteItem": 3
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Point of sale",
+      "models": {
+        "PosSession": 1,
+        "PosSale": 1,
+        "PosSaleItem": 1,
+        "PosPayment": 2
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Finance & invoicing",
+      "models": {
+        "InvoiceRequest": 50,
+        "FinanceInvoice": 50,
+        "FinanceInvoiceLine": 50,
+        "Payment": 22,
+        "Account": 29,
+        "JournalEntry": 18,
+        "JournalEntryLine": 47,
+        "ContractBillingLedger": 1
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Treasury & fiscal controls",
+      "models": {
+        "BankAccount": 3,
+        "BankReconciliation": 1,
+        "BankReconciliationLine": 3,
+        "PostDatedCheque": 1,
+        "CodShipment": 1,
+        "FinancialAdjustment": 1,
+        "CurrencyRate": 5,
+        "FxSettlement": 1,
+        "FiscalYear": 1,
+        "AccountingPeriod": 12,
+        "GlBudget": 3,
+        "TaxCode": 7
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Documents",
+      "models": {
+        "Document": 105
+      },
+      "expectedEmpty": false
+    },
+    {
+      "module": "Security & payment retry state",
+      "models": {
+        "ConsumedDownloadToken": 0,
+        "PaymentIdempotencyRecord": 0
+      },
+      "expectedEmpty": true
+    }
+  ],
+  "counts": {
+    "User": 17,
+    "Client": 56,
+    "Contact": 110,
+    "Rfq": 120,
+    "Proposal": 120,
+    "Contract": 66,
+    "Project": 66,
+    "Milestone": 195,
+    "Stage": 390,
+    "StageCostLineItem": 195,
+    "InvoiceRequest": 50,
+    "FinanceInvoice": 50,
+    "FinanceInvoiceLine": 50,
+    "Payment": 22,
+    "PaymentIdempotencyRecord": 0,
+    "SystemSetting": 1,
+    "Notification": 210,
+    "AuditLog": 520,
+    "Equipment": 36,
+    "EquipmentFuelLog": 1,
+    "EquipmentMaintenance": 18,
+    "EquipmentUsage": 35,
+    "PurchaseOrder": 35,
+    "PoItem": 35,
+    "Grn": 24,
+    "SiteMaterialRequisition": 25,
+    "SiteMaterialRequisitionItem": 25,
+    "VendorBill": 20,
+    "VendorBillItem": 20,
+    "Document": 105,
+    "NumberingSequence": 19,
+    "PayrollBatch": 8,
+    "PayrollBatchSource": 1,
+    "Payslip": 122,
+    "Material": 105,
+    "MaterialMovement": 105,
+    "RfqMessage": 240,
+    "ProposalVersion": 128,
+    "ProposalApproval": 120,
+    "ProposalFollowUp": 120,
+    "TransactionHeader": 55,
+    "TransactionParty": 110,
+    "TransactionLineItem": 165,
+    "TransactionFinancialSummary": 55,
+    "TransactionTerms": 55,
+    "TransactionClientResponsibility": 55,
+    "TransactionVersion": 55,
+    "Worker": 122,
+    "WorkerCertification": 100,
+    "ManpowerRequirement": 56,
+    "ManpowerRequirementLine": 55,
+    "DeploymentGroup": 55,
+    "DeploymentGroupWorker": 220,
+    "WorkerAssignment": 222,
+    "MobilizationRecord": 220,
+    "Attendance": 220,
+    "GroupTimesheet": 56,
+    "GroupTimesheetWorker": 221,
+    "PayrollReadyRecord": 220,
+    "InvoiceReadyRecord": 55,
+    "EquipmentAssignment": 24,
+    "ContractScopeRoute": 195,
+    "ProjectScope": 65,
+    "ProjectCost": 66,
+    "ProjectAmendment": 25,
+    "ProjectDocument": 65,
+    "ProjectAudit": 65,
+    "Account": 29,
+    "JournalEntry": 18,
+    "JournalEntryLine": 47,
+    "ConsumedDownloadToken": 0,
+    "Warehouse": 2,
+    "WarehouseStock": 50,
+    "StockTransfer": 1,
+    "StockAdjustment": 1,
+    "CycleCount": 1,
+    "CycleCountItem": 1,
+    "PriceList": 2,
+    "PriceListItem": 20,
+    "ClientPriceOverride": 1,
+    "SalesOrder": 4,
+    "SalesOrderItem": 4,
+    "DeliveryNote": 3,
+    "DeliveryNoteItem": 3,
+    "PosSession": 1,
+    "PosSale": 1,
+    "PosSaleItem": 1,
+    "PosPayment": 2,
+    "LeaveRequest": 3,
+    "WorkerLoan": 3,
+    "PayrollAdjustment": 2,
+    "EmployeeContract": 4,
+    "BankAccount": 3,
+    "BankReconciliation": 1,
+    "BankReconciliationLine": 3,
+    "PostDatedCheque": 1,
+    "CodShipment": 1,
+    "FinancialAdjustment": 1,
+    "CurrencyRate": 5,
+    "FxSettlement": 1,
+    "FiscalYear": 1,
+    "AccountingPeriod": 12,
+    "GlBudget": 3,
+    "TaxCode": 7,
+    "ContractBillingLedger": 1,
+    "CompanyPayrollSource": 1,
+    "ProjectRequisition": 2,
+    "ProjectEquipmentDispatch": 1,
+    "ProjectTimeEntry": 1
+  },
+  "emptyModels": [
+    "PaymentIdempotencyRecord",
+    "ConsumedDownloadToken"
+  ]
+}

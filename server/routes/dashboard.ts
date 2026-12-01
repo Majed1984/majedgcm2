@@ -965,6 +965,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       const unpaidInvoicesCount = await prisma.financeInvoice.count({ where: { status: "UNPAID", isIssued: true } });
       const overdueInvoicesCount = await prisma.financeInvoice.count({ where: { status: "OVERDUE", isIssued: true } });
+      const overdueClientsCount = (await prisma.financeInvoice.groupBy({ by: ["clientId"], where: { status: "OVERDUE", isIssued: true } })).length;
       const partialInvoicesCount = await prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } });
       const issuedInvoicesCount = await prisma.financeInvoice.count({ where: { isIssued: true } });
       const invoiceReadyCount = await prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } });
@@ -1033,7 +1034,6 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       for (let index = 0; index < visibleDocs.length; index += 500) {
         recentDownloadsCount += await prisma.auditLog.count({ where: { action: "document downloaded", entity: "Document", entityId: { in: visibleDocs.slice(index, index + 500).map(doc => doc.id) }, createdAt: { gte: new Date(now.getTime() - 7 * 86400000) } } });
       }
-      const recentExportsCount = await prisma.auditLog.count({ where: { action: "export_report" } });
       const realPermissionChangesCount = await prisma.auditLog.count({
         where: {
           OR: [
@@ -1319,8 +1319,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           addKpi("Overdue Invoices", overdueInvoicesCount, "Immediate action needed", "/finance", "finance");
           addKpi("Unpaid Invoices", unpaidInvoicesCount, "Payment monitoring", "/finance", "finance");
           addKpi("Partially Paid Invoices", partialInvoicesCount, "Under payment plan", "/finance", "finance");
-          addKpi("Collection Follow-ups Due", overdueInvoicesCount, "Reminders due today", "/finance", "finance");
-          addKpi("Clients Overdue Balances", overdueInvoicesCount, "High-risk accounts", "/finance", "finance");
+          addKpi("Invoices Requiring Follow-up", overdueInvoicesCount, "Issued overdue invoices", "/finance", "finance");
+          addKpi("Clients Overdue Balances", overdueClientsCount, "Clients with issued overdue invoices", "/finance", "finance");
           addKpi("Recent Payments", isFinanceMasked ? "Restricted" : `SAR ${totalIncomeYtdRaw.toLocaleString()}`, "Settled invoices", "/finance", "finance", isFinanceMasked);
 
           addAction("Open Invoice", "FileText", "/finance", "finance");
@@ -1344,8 +1344,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           break;
 
         case "Reports User":
-          addKpi("Available Reports", 9, "Full ERP suite reports", "/reports", "reports");
-          addKpi("Recent Exports", recentExportsCount, "My generated reports", "/reports", "reports");
+          addKpi("Report Catalog", "View", "Reports subject to access clearance", "/reports", "reports");
+          addKpi("Export History", "View", "Open authorized export history", "/reports", "reports");
           addKpi("Scheduled Reports", "Unavailable", "Automation scheduler not modeled", "/reports", "reports");
           addKpi("Report Filters", "Active", "Query definitions", "/reports", "reports");
 

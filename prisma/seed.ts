@@ -1,3 +1,4 @@
+import { seedRoleWorkflows } from "./seed-role-workflows";
 import fs from 'fs';
 import path from 'path';
 import { PrismaClient, Prisma } from '@prisma/client';
@@ -98,6 +99,7 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.projectTimeEntry.deleteMany(),
     prisma.projectEquipmentDispatch.deleteMany(),
     prisma.projectRequisition.deleteMany(),
     prisma.contractBillingLedger.deleteMany(),
@@ -321,17 +323,22 @@ async function main() {
 
   for (let i = 0; i < RFQ_TOTAL; i++) {
     const client = directClients[i % directClients.length];
+    const enquiryCategory = ["MANPOWER", "EQUIPMENT", "MATERIAL", "PROJECT"][i % 4];
+    const discipline = ["ELECTRICAL", "CIVIL", "MECHANICAL"][Math.floor(i / 4) % 3];
+    const enquiryTitle = enquiryCategory === "PROJECT" ? `${discipline} project works` : enquiryCategory === "MANPOWER" ? "Certified manpower supply" : enquiryCategory === "EQUIPMENT" ? "Heavy equipment support" : "Site material supply";
     const rfq = await prisma.rfq.create({
       data: {
         code: `RFQ-2026-${String(1000 + i).padStart(6, '0')}`,
         clientId: client.id,
         type: i % 4 === 0 ? "OUTBOUND" : "INBOUND",
-        title: `${randEl(["Turnaround Manpower Supply", "Heavy Crane & Rigging Support", "Industrial Civil Works", "Electro-Mechanical Installation", "Plant Maintenance Pipeline", "Structural Steel Erection", "Substation EPC Engineering"])} - ${client.name.split(" ")[0]} #${i + 1}`,
+        enquiryCategory,
+        projectDiscipline: enquiryCategory === "PROJECT" ? discipline : null,
+        title: `${enquiryTitle} - ${client.name.split(" ")[0]} #${i + 1}`,
         description: `Comprehensive project execution requirements including certified engineering personnel, inspected heavy equipment fleet, and rigorous QA/QC deliverables.`,
         requestedScope: "Provision of multi-disciplinary teams, tooling, safety supervision, and operational logistical coordination.",
         priority: randEl(["High", "Medium", "Critical"]),
         submissionDeadline: faker.date.future(),
-        status: randEl(["Pending Review", "Accepted", "On Sourcing", "Proposal Preparation", "Proposal Submitted", "Closed Won"]),
+        status: randEl(["Pending Review", "Accepted", "On Sourcing", "Proposal Preparation", "Submitted", "Closed Won"]),
         revisionCount: randInt(0, 2),
         adminApproved: true,
         teamLeadApproved: true,
@@ -2332,7 +2339,33 @@ async function main() {
     });
   }
 
+  // Distinct company-employee fixture: preserve every existing manpower classification.
+  // Link the canonical Viewer only when it does not already own a personnel record.
+  const portalViewer = users.find(user => user.email === "viewer@gcm.com");
+  const viewerAlreadyLinked = portalViewer ? await prisma.worker.findUnique({ where: { userId: portalViewer.id } }) : null;
+  const employeeHireDate = new Date(); employeeHireDate.setUTCFullYear(employeeHireDate.getUTCFullYear() - 1);
+  employeeHireDate.setUTCHours(0, 0, 0, 0);
+  const companyEmployee = await prisma.worker.create({ data: {
+    code: "EMP-DEMO-0001", first_name: "Demo", last_name: "Company Engineer", full_name: "Demo Company Engineer",
+    personnelDomain: "COMPANY_EMPLOYEE", employmentType: "EMPLOYEE", status: "ACTIVE", trade: "Civil Engineer",
+    isSaudiNational: true, nationality: "Saudi Arabia", hireDate: employeeHireDate, annualLeaveBalance: 21,
+    base_salary: 6500, housing_allowance: 1500, transportation_allowance: 600, other_allowances: 0,
+    payroll_eligibility: true, billing_eligibility: false,
+    ...(portalViewer && !viewerAlreadyLinked ? { userId: portalViewer.id } : {}),
+    notes: "Synthetic company employee for HR monthly salary preview, self-service and project-time testing. Not an hourly manpower worker.",
+  } });
+  await prisma.employeeContract.create({ data: {
+    code: "EC-DEMO-COMPANY-0001", workerId: companyEmployee.id, contractType: "INDEFINITE", startDate: employeeHireDate,
+    basicSalary: 6500, housingAllowance: 1500, transportAllowance: 600, status: "ACTIVE",
+    notes: "Synthetic company contract matching profile compensation. HR must review any monthly salary run before compilation.",
+  } });
+  if (projects[0]) await prisma.workerAssignment.create({ data: {
+    code: "WA-DEMO-COMPANY-0001", worker_id: companyEmployee.id, projectId: projects[0].id, project_id: projects[0].id,
+    start_date: employeeHireDate, status: "ACTIVE", notes: "Synthetic company engineer project assignment; project time remains separate from monthly payroll.",
+  } });
+
   console.log("\n================================================================");
+  await seedRoleWorkflows(prisma, companyEmployee, users);
   console.log("📊 MODEL RECORD SUMMARY COUNTS (ALL PRISMA MODELS)");
   console.log("================================================================");
   const models = Prisma.dmmf.datamodel.models.map(m => m.name);
@@ -2357,7 +2390,7 @@ async function main() {
   });
 
   console.log("\n================================================================");
-  console.log("✅ ALL ~50 PRISMA MODELS SEEDED SUCCESSFULLY WITH ZERO GAPS!");
+  console.log("✅ DEMO FIXTURES SEEDED; REVIEW MODEL COUNTS AND RUN WORKFLOW VERIFICATION.");
   console.log("================================================================");
 }
 

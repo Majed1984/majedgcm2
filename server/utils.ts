@@ -1,3 +1,4 @@
+import { roundHalala } from "../src/lib/money";
 import { enquiryCategorySchema, projectDisciplineSchema } from "../src/lib/enquiryClassification";
 import express from "express";
 export const notificationsRouter = express.Router();
@@ -38,10 +39,7 @@ import {
 /**
  * Exact 2-decimal Saudi Halala rounding (0.01 SAR) per ZATCA Fatoora BR-KSA-DEC-01 & SOCPA GL rules.
  */
-export function roundHalala(val: number | string | null | undefined): number {
-  const num = Number(val) || 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
-}
+export { roundHalala } from "../src/lib/money";
 
 // In-memory revocation set for instant session invalidation upon user deactivation
 const revokedUserIds = new Set<string>();

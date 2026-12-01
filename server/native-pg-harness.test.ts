@@ -22,7 +22,7 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M20 inventory and preserves an M10 legacy record on upgrade", async () => {
+  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M22 inventory and preserves an M10 legacy record on upgrade", async () => {
     const migrations = loadMigrationManifest().migrations;
     for (const legacySeed of [false, true]) {
       const pg = new PGlite();
@@ -34,7 +34,7 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
           }
         }
         const tables = await pg.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public'");
-        expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(["PayrollBatchSource", "SalesOrder", "PosSession", "WorkerLoan", "BankAccount", "WorkerCertification", "EquipmentFuelLog"]));
+        expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(["PayrollBatchSource", "SalesOrder", "PosSession", "WorkerLoan", "BankAccount", "WorkerCertification", "EquipmentFuelLog", "ProjectTimeEntry"]));
         const constraints = await pg.query<{ conname: string }>("SELECT conname FROM pg_constraint WHERE contype='f'");
         expect(constraints.rows.map(row => row.conname)).toEqual(expect.arrayContaining(["PurchaseOrder_vendorId_fkey", "Payment_bankAccountId_fkey", "VendorBill_bankAccountId_fkey"]));
         if (legacySeed) {
@@ -47,12 +47,12 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     }
   }, 60000);
 
-  it("1. Verifies all M1-M20 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("1. Verifies all M1-M22 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(20);
-    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 20 }, (_, i) => `M${i + 1}`));
+    expect(result.checkedCount).toBe(22);
+    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 22 }, (_, i) => `M${i + 1}`));
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );

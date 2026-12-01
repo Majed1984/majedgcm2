@@ -1,7 +1,7 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, formatAuditUser } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, formatAuditUser, withSerializableTransaction } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateProposalHtml } from "../lib/templates/proposalPdfTemplate";
 
@@ -666,12 +666,19 @@ export async function validateProposalAwardForContract(
       const original = await prisma.proposal.findUnique({ where: { id: req.params.id } });
       if (!original) return res.status(404).json({ error: "Not found" });
 
+      for (const field of ['clientId', 'rfqId']) {
+        if (req.body[field] !== undefined && (typeof req.body[field] !== 'string' || !req.body[field].trim())) {
+          return res.status(400).json({ error: `${field} must identify an existing commercial record.` });
+        }
+      }
       const requestedStatus = req.body.status;
       const valueChanged =
         req.body.value !== undefined && Math.abs(parseFloat(req.body.value) - Number(original.value)) > 0.001;
       const titleChanged = req.body.title !== undefined && String(req.body.title) !== String(original.title);
       const clientChanged = req.body.clientId !== undefined && String(req.body.clientId) !== String(original.clientId);
-      const commercialModified = valueChanged || titleChanged || clientChanged;
+      const rfqChanged = req.body.rfqId !== undefined && req.body.rfqId !== original.rfqId;
+      const sourceChanged = clientChanged || rfqChanged;
+      const commercialModified = valueChanged || titleChanged || sourceChanged;
 
       if (commercialModified && ["WON", "LOST", "SUBMITTED", "CANCELLED"].includes(original.status)) {
         return res.status(400).json({
@@ -776,7 +783,29 @@ export async function validateProposalAwardForContract(
         }
       }
 
-      const prop = await prisma.$transaction(async (tx) => {
+      const prop = await withSerializableTransaction(async (tx) => {
+        if (sourceChanged) {
+          // Lock the source revision before checking its approval/quotation provenance.
+          const claimed = await tx.proposal.updateMany({ where: { id: original.id, updatedAt: original.updatedAt }, data: { updatedAt: new Date() } });
+          if (claimed.count !== 1) throw Object.assign(new Error('Proposal changed concurrently. Refresh before changing its source.'), { httpStatus: 409 });
+          const [approvals, versions, transaction] = await Promise.all([
+            tx.proposalApproval.count({ where: { proposalId: original.id } }),
+            tx.proposalVersion.count({ where: { proposalId: original.id } }),
+            tx.transactionHeader.findFirst({ where: { OR: [{ proposalId: original.id }, { rfqId: original.rfqId }] }, select: { id: true } }),
+          ]);
+          if (!['DRAFT', 'COSTING'].includes(original.status) || approvals || versions || transaction) {
+            throw Object.assign(new Error('Proposal source is locked after approval, version or quotation activity. Create a new proposal for a different enquiry/client.'), { httpStatus: 409 });
+          }
+          const nextClientId = req.body.clientId ?? original.clientId;
+          const nextRfqId = req.body.rfqId ?? original.rfqId;
+          const [client, enquiry] = await Promise.all([
+            tx.client.findUnique({ where: { id: nextClientId }, select: { id: true, status: true } }),
+            tx.rfq.findUnique({ where: { id: nextRfqId }, select: { id: true, clientId: true, status: true } }),
+          ]);
+          if (!client || !enquiry) throw Object.assign(new Error('Referenced client or enquiry not found.'), { httpStatus: 404 });
+          if (client.status === 'ARCHIVED' || enquiry.status === 'Declined') throw Object.assign(new Error('Cannot use an archived client or declined enquiry.'), { httpStatus: 400 });
+          if (enquiry.clientId !== client.id) throw Object.assign(new Error('Proposal clientId must match the selected enquiry client.'), { httpStatus: 400 });
+        }
         // If commercial terms changed after approvals existed, invalidate prior approvals and require re-approval
         if (commercialModified) {
           const existingApprovals = await tx.proposalApproval.count({ where: { proposalId: original.id } });
@@ -836,7 +865,7 @@ export async function validateProposalAwardForContract(
       res.json(maskEntity(prop, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to update Proposal" });
+      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to update Proposal" });
     }
   });
 

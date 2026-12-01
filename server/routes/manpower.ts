@@ -1,3 +1,4 @@
+import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import crypto from "crypto";
 import { format } from "date-fns";
 import express from "express";
@@ -2311,8 +2312,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           const projectDayEnd = new Date(ts.period_end); projectDayEnd.setUTCHours(23, 59, 59, 999);
           const conflictingProjectTime = await tx.projectTimeEntry.findFirst({ where: {
             workerId: { in: ts.workers.map((line: any) => line.worker_id) },
-            workDate: { gte: projectDayStart, lte: projectDayEnd }, status: { not: 'REJECTED' },
-            OR: [{ nativeTimesheetId: null }, { nativeTimesheetId: { not: ts.id } }],
+            workDate: { gte: projectDayStart, lte: projectDayEnd },
+            AND: [effectiveProjectTimeWhere, { OR: [{ nativeTimesheetId: null }, { nativeTimesheetId: { not: ts.id } }] }],
           }, select: { id: true } });
           if (conflictingProjectTime) throw makeHttpError(409, 'Project time already covers a worker/date in this timesheet. Review the original project-linked record to prevent duplicate payroll.', 'DUPLICATE_PROJECT_TIME');
         }

@@ -12,6 +12,8 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   Proposal: "proposals",
   Contract: "contracts",
   Project: "projects",
+  ProjectRequisition: "projects",
+  ProjectTimeEntry: "projects",
   Milestone: "projects",
   Stage: "projects",
   Amendment: "projects",

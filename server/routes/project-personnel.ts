@@ -1,3 +1,4 @@
+import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import { PROJECT_ACTIVE_ASSIGNMENT_STATUSES } from "../../src/lib/projectPersonnel";
 import express from 'express';
 import { prisma, hasPermission, withSerializableTransaction, generateCode, logAudit, formatAuditUser } from '../utils';
@@ -102,10 +103,11 @@ projectPersonnelRouter.post('/:projectId/timesheets', async (req, res) => {
         const lastDay = new Date(workDate.getTime() + 86400000 - 1);
         if (!PROJECT_ACTIVE_ASSIGNMENT_STATUSES.includes(assignment.status) || assignment.start_date > lastDay || (assignment.end_date && assignment.end_date < workDate) || !['ACTIVE', 'Active'].includes(worker.status) || !['COMPANY_EMPLOYEE', 'MANPOWER_WORKER'].includes(worker.personnelDomain)) throw fault('Person must have an active, reviewed assignment covering the work date.', 409);
         await tx.worker.update({ where: { id: worker.id }, data: { updatedAt: new Date() } });
-        const prior = await tx.projectTimeEntry.findUnique({ where: { projectId_workerId_workDate: { projectId: req.params.projectId, workerId: worker.id, workDate } } });
+        const prior = await tx.projectTimeEntry.findUnique({ where: { projectId_workerId_workDate: { projectId: req.params.projectId, workerId: worker.id, workDate } }, include: { nativeTimesheet: { select: { status: true } } } });
         if (prior) {
+          if (prior.nativeTimesheet?.status === "REJECTED") throw fault("Department time was rejected. Revise and resubmit the original Manpower timesheet; this retry cannot confirm rejected time.", 409);
           if (prior.status === 'REJECTED' && !prior.nativeTimesheetId) {
-            const others = await tx.projectTimeEntry.aggregate({ where: { id: { not: prior.id }, workerId: worker.id, workDate, status: { not: 'REJECTED' } }, _sum: { regularHours: true, overtimeHours: true } });
+            const others = await tx.projectTimeEntry.aggregate({ where: { id: { not: prior.id }, workerId: worker.id, workDate, ...effectiveProjectTimeWhere }, _sum: { regularHours: true, overtimeHours: true } });
             if (Number(others._sum.regularHours || 0) + Number(others._sum.overtimeHours || 0) + input.regularHours + input.overtimeHours > 24) throw fault('Total project hours exceed 24 on the work date.', 409);
             const revised = await tx.projectTimeEntry.update({ where: { id: prior.id }, data: { assignmentId: assignment.id, regularHours: input.regularHours, overtimeHours: input.overtimeHours, notes: input.notes, status: 'SUBMITTED', submittedById: actor.id, submittedBy: formatAuditUser(actor), reviewedBy: null, reviewedAt: null, reviewNote: null }, include: entryInclude });
             await logAudit('UPDATE', 'ProjectTimeEntry', prior.id, `Resubmitted rejected operational time with ${input.regularHours}+${input.overtimeHours} hours. Prior decision retained in audit history.`, actor, tx);
@@ -114,7 +116,7 @@ projectPersonnelRouter.post('/:projectId/timesheets', async (req, res) => {
           if (prior.assignmentId !== assignment.id || prior.regularHours !== input.regularHours || prior.overtimeHours !== input.overtimeHours || (prior.notes || '') !== input.notes) throw fault('Time already exists for this person/date. A retry may not replace recorded hours.', 409);
           result.push(await tx.projectTimeEntry.findUniqueOrThrow({ where: { id: prior.id }, include: entryInclude })); continue;
         }
-        const otherTime = await tx.projectTimeEntry.aggregate({ where: { workerId: worker.id, workDate, status: { not: 'REJECTED' } }, _sum: { regularHours: true, overtimeHours: true } });
+        const otherTime = await tx.projectTimeEntry.aggregate({ where: { workerId: worker.id, workDate, ...effectiveProjectTimeWhere }, _sum: { regularHours: true, overtimeHours: true } });
         if (Number(otherTime._sum.regularHours || 0) + Number(otherTime._sum.overtimeHours || 0) + input.regularHours + input.overtimeHours > 24) throw fault('Total project hours for this person exceed 24 on the work date.', 409);
         let nativeTimesheetId: string | null = null;
         if (worker.personnelDomain === 'MANPOWER_WORKER' && assignment.manpower_requirement_id) {

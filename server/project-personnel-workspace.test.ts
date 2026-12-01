@@ -105,6 +105,16 @@ describe('project personnel, timesheets and independent requisitions', () => {
     expect((await call('Manpower Manager', `/manpower/group-timesheets/${other.id}/approve`, { status: 'APPROVED' }, 'PUT')).status).toBe(409);
     expect(await prisma.payrollReadyRecord.count({ where: { worker_id: worker.id } })).toBe(1);
   });
+  it('releases capacity for rejected department time without falsely confirming a retry', async () => {
+    const first = await setup('MANPOWER_WORKER'), second = await setup();
+    const req = await prisma.manpowerRequirement.create({ data: { code: 'PW-REJECTED-REQ', project_id: first.project.id, client_id: first.client.id, contract_id: first.contract.id, request_title: 'Rejected shift', request_date: new Date('2026-11-01'), required_start_date: new Date('2026-11-01'), requested_by: 'Fixture', status: 'ACTIVE' } });
+    const native = await prisma.groupTimesheet.create({ data: { code: 'PW-REJECTED-TS', manpower_requirement_id: req.id, client_id: first.client.id, contract_id: first.contract.id, project_id: first.project.id, period_start: new Date('2026-11-15'), period_end: new Date('2026-11-15T23:59:59Z'), status: 'REJECTED' } });
+    await prisma.projectTimeEntry.create({ data: { code: 'PW-REJECTED-TIME', projectId: first.project.id, assignmentId: first.assignment.id, workerId: first.worker.id, workDate: new Date('2026-11-15'), regularHours: 19, overtimeHours: 0, submittedById: users['Project Manager'].id, submittedBy: 'Fixture', nativeTimesheetId: native.id, status: 'SUBMITTED' } });
+    const otherAssignment = await call('Project Manager', `/projects/${second.project.id}/personnel`, { workerId: first.worker.id, startDate: '2026-11-01' }, 'POST'); expect(otherAssignment.status).toBe(201);
+    expect((await call('Project Manager', `/projects/${second.project.id}/timesheets`, time(otherAssignment.data.id), 'POST')).status).toBe(201);
+    expect((await call('Project Manager', `/projects/${first.project.id}/timesheets`, time(first.assignment.id, 18), 'POST')).status).toBe(409);
+    expect(await prisma.projectTimeEntry.count({ where: { workerId: first.worker.id } })).toBe(2);
+  });
   it('keeps independent requests in the project, with manager approval and replay-safe partial fulfilment', async () => {
     const { project } = await setup();
     for (const kind of ['MANPOWER', 'EQUIPMENT', 'MATERIAL']) {

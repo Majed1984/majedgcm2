@@ -1,4 +1,4 @@
-import { roundHalala } from "../utils";
+import { roundHalala } from "../../src/lib/money";
 
 export const GOSI_MONTHLY_CAP_SAR = 45000;
 export const SAUDI_GOSI_EMPLOYEE_RATE = 0.0975; // 9% Annuities + 0.75% SANED
