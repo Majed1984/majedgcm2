@@ -1,25 +1,31 @@
 import express from "express";
-import fs from "fs";
-import path from "path";
-import crypto from "crypto";
-import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, shouldMask, logAudit, withSerializableTransaction } from "../utils";
+import { documentStorage, documentMetadata, deletionPending, storageError, type StorageReference } from "../services/document-storage";
+import { MAX_DOCUMENT_BYTES } from "../../src/lib/document-policy";
 
 const router = express.Router();
-
-const UPLOAD_DIR = path.join(process.cwd(), "uploads", "documents");
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+router.use((req, res, next) => {
+  if (["POST", "PUT"].includes(req.method) && (!req.body || typeof req.body !== "object" || Array.isArray(req.body))) return res.status(400).json({ error: "A document JSON object is required." });
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  next();
+});
+function documentLinks(doc: { id: string; code: string }) { return [doc.id, doc.code].map(value => `/api/documents/${encodeURIComponent(value)}/download?raw=true`); }
+function expiryDate(raw: unknown): Date | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string") throw storageError("Invalid document expiry date.", 400);
+  const value = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T23:59:59.999Z` : raw);
+  if (!Number.isFinite(value.getTime()) || (/^\d{4}-\d{2}-\d{2}$/.test(raw) && value.toISOString().slice(0, 10) !== raw)) throw storageError("Invalid document expiry date.", 400);
+  return value;
 }
 
 function checkDocumentAccess(
   role: string,
   doc: { entityType?: string | null; name?: string | null }
 ): { allowed: boolean; reason?: string } {
-  const entityType = (doc.entityType || "").trim();
+  const entityType = typeof doc.entityType === "string" ? doc.entityType.trim() : "";
   const lowerType = entityType.toLowerCase();
-  const lowerName = (doc.name || "").toLowerCase();
+  const lowerName = typeof doc.name === "string" ? doc.name.toLowerCase() : "";
 
   const isPayrollDoc =
     lowerType === "payroll" ||
@@ -114,219 +120,94 @@ async function personnelDocumentAccess(role: string, doc: { entityType?: string 
 
 function sanitizeDocumentRecord(doc: any) {
   if (!doc) return doc;
-  const cleanSignedUrl =
-    typeof doc.signedUrl === "string"
-      ? doc.signedUrl.replace(/\?token=[^&]+(&|$)/, "").replace(/\?$/, "")
-      : `/api/documents/${doc.id}/download`;
-  return {
-    ...doc,
-    signedUrl: cleanSignedUrl,
-  };
+  let safeMetadata: any = {};
+  try {
+    const metadata = documentMetadata(doc);
+    safeMetadata = { storageType: metadata.storageType, sha256: metadata.sha256, md5: metadata.md5, byteLength: metadata.byteLength, deletionPending: metadata.deletionPending === true };
+  } catch { safeMetadata.storageUnavailable = true; }
+  const url = `/api/documents/${encodeURIComponent(doc.id)}/download?raw=true`;
+  return { ...doc, url, signedUrl: url, uploadMetadata: JSON.stringify(safeMetadata), deletionPending: deletionPending(doc) };
 }
 
-  router.get("/:id/download", async (req, res) => {
-    try {
-      const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) {
-        return res.status(403).json({ error: "Access denied" });
-      }
-
-      // Standardize ID and code lookup
-      const doc = await prisma.document.findFirst({
-        where: {
-          OR: [
-            { id: req.params.id },
-            { code: req.params.id }
-          ]
-        }
-      });
-      if (!doc) return res.status(404).json({ error: "Document not found" });
-
-      // R11: Check link expiry
-      if (doc.expiry && new Date(doc.expiry).getTime() < Date.now()) {
-        return res.status(410).json({ error: "Document download access has expired.", code: "DOCUMENT_EXPIRED" });
-      }
-
-      // R03 / Workstream 3: Enforce module, record, and financial/salary/procurement clearance
-      const access = checkDocumentAccess(role, doc);
-      if (!await personnelDocumentAccess(role, doc)) return res.status(403).json({ error: "Personnel dossier access denied" });
-      if (!access.allowed) {
-        return res.status(403).json({ error: access.reason || "Access denied" });
-      }
-
-      const downloadDetails = getDocumentDownloadUrl(doc.code);
-      
-      await logAudit(
-        "document downloaded",
-        "Document",
-        doc.id,
-        `Downloaded document ${doc.name} (${doc.code})`,
-        role
-      );
-
-      // Parse storage metadata to get sha256 and storagePath
-      let sha256 = "";
-      let storagePath = "";
-      if (doc.uploadMetadata) {
-        try {
-          const meta = JSON.parse(doc.uploadMetadata);
-          sha256 = meta.sha256 || "";
-          storagePath = meta.storagePath || "";
-        } catch {}
-      }
-
-      // If storagePath does not exist, check fallback under UPLOAD_DIR
-      if (!storagePath || !fs.existsSync(storagePath)) {
-        const fallbackPath = path.join(UPLOAD_DIR, `${doc.code}.dat`);
-        if (fs.existsSync(fallbackPath)) {
-          storagePath = fallbackPath;
-        }
-      }
-
-      if (storagePath && fs.existsSync(storagePath)) {
-        if (req.query.raw === "true" || req.query.download === "true" || req.headers.accept?.includes("application/octet-stream")) {
-          res.setHeader("Content-Disposition", `attachment; filename="${doc.name || doc.code}"`);
-          res.setHeader("Content-Type", doc.fileType || "application/octet-stream");
-          if (sha256) res.setHeader("x-checksum-sha256", sha256);
-          res.setHeader("Content-Length", String(fs.statSync(storagePath).size));
-          return res.sendFile(storagePath);
-        }
-      }
-
-      res.json({
-        document: sanitizeDocumentRecord(doc),
-        sha256Checksum: sha256 || undefined,
-        rawDownloadUrl: `/api/documents/${doc.id}/download?raw=true`,
-        codeDownloadUrl: `/api/documents/${doc.code}/download?raw=true`,
-        ...downloadDetails
-      });
-    } catch (e: any) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to retrieve download link" });
+router.get("/:id/download", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view") && !hasPermission(role, "projects", "view")) return res.status(403).json({ error: "Access denied" });
+    const doc = await prisma.document.findFirst({ where: { OR: [{ id: req.params.id }, { code: req.params.id }] } });
+    if (!doc || deletionPending(doc)) return res.status(404).json({ error: "Document not found" });
+    if (doc.expiry && doc.expiry.getTime() < Date.now()) return res.status(410).json({ error: "Document download access has expired.", code: "DOCUMENT_EXPIRED" });
+    const access = checkDocumentAccess(role, doc);
+    if (!await personnelDocumentAccess(role, doc)) return res.status(403).json({ error: "Personnel dossier access denied" });
+    if (!access.allowed) return res.status(403).json({ error: access.reason || "Access denied" });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const metadata = documentMetadata(doc);
+    if (req.query.raw === "true" || req.query.download === "true" || req.headers.accept?.includes("application/octet-stream")) {
+      const bytes = await documentStorage.read(doc);
+      await logAudit("document downloaded", "Document", doc.id, `Downloaded document ${doc.name} (${doc.code})`, (req as any).user);
+      res.attachment(doc.name || doc.code);
+      res.setHeader("Content-Type", /^[\w.+-]+\/[\w.+-]+$/.test(doc.fileType || "") ? doc.fileType! : "application/octet-stream");
+      if (metadata.sha256) res.setHeader("x-checksum-sha256", metadata.sha256);
+      return res.send(bytes);
     }
-  });
+    res.json({ document: sanitizeDocumentRecord(doc), sha256Checksum: metadata.sha256, rawDownloadUrl: `/api/documents/${doc.id}/download?raw=true`, codeDownloadUrl: `/api/documents/${doc.code}/download?raw=true`, signedUrl: `/api/documents/${doc.id}/download?raw=true`, expiry: doc.expiry, status: "Download through the authenticated document endpoint." });
+  } catch (error: any) {
+    res.status(error.httpStatus || 503).json({ error: error.httpStatus ? error.message : "Document storage is unavailable. Try again later." });
+  }
+});
 
-
-  const handleUpload = async (req: express.Request, res: express.Response) => {
-    let storageFilePath: string | null = null;
-    try {
-      const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "documents", "create") && !hasPermission(role, "projects", "edit") && !hasPermission(role, "manpower", "create")) {
-        return res.status(403).json({ error: "Access denied" });
-      }
-
-      if (!await personnelDocumentAccess(role, req.body, true)) return res.status(403).json({ error: "Personnel dossier access denied or HR classification required" });
-      // R11: Reject missing/invalid content - explicit bytes required
-      const fileBase64 = req.body.fileBase64 || req.body.fileData;
-      const content = req.body.content;
-
-      if (!fileBase64 && !content) {
-        return res.status(400).json({
-          error: "Missing document file payload. Explicit file bytes (fileBase64 or content) are required."
-        });
-      }
-
-      let buffer: Buffer;
-      if (fileBase64) {
-        try {
-          buffer = Buffer.from(fileBase64, "base64");
-        } catch {
-          return res.status(400).json({ error: "Invalid Base64 file encoding." });
-        }
-      } else {
-        buffer = Buffer.from(content, "utf-8");
-      }
-
-      if (buffer.length === 0) {
-        return res.status(400).json({ error: "Document content is empty (0 bytes received)." });
-      }
-
-      const code = await generateCode("Document", "documents");
-      const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-      const md5 = crypto.createHash("md5").update(buffer).digest("hex");
-      storageFilePath = path.join(UPLOAD_DIR, `${code}.dat`);
-      fs.writeFileSync(storageFilePath, buffer);
-
-      const uploadMetadata = JSON.stringify({
-        uploadedBy: role,
-        ipAddress: req.ip,
-        storageType: "filesystem",
-        storagePath: storageFilePath,
-        sha256,
-        md5,
-        byteLength: buffer.length
-      });
-
-      const name = req.body.name || req.body.title || "Document";
-      const fileUrl = `/api/documents/${code}/download?raw=true`;
-      const entityType = req.body.entityType;
-      const entityId = req.body.entityId;
-
-      let doc: any;
-      try {
-        doc = await prisma.document.create({
-          data: {
-            code,
-            name,
-            fileType: req.body.fileType || "application/pdf",
-            fileSize: buffer.length,
-            url: fileUrl,
-            entityType,
-            entityId,
-            uploadMetadata,
-            signedUrl: `/api/documents/${code}/download?raw=true`,
-            expiry: new Date(Date.now() + 24 * 60 * 60 * 1000)
-          }
-        });
-      } catch (dbErr) {
-        // Storage cleanup: delete written file on DB error
-        if (storageFilePath && fs.existsSync(storageFilePath)) {
-          try { fs.unlinkSync(storageFilePath); } catch {}
-        }
-        throw dbErr;
-      }
-
-      if (entityType === "Project" && entityId) {
-        try {
-          await prisma.projectDocument.create({
-            data: {
-              code: await generateCode("PDOC", "ProjectDocument"),
-              projectId: entityId,
-              category: req.body.category || "General",
-              title: name,
-              fileUrl,
-              notes: req.body.notes || null
-            }
-          });
-        } catch (err) {
-          console.warn("Could not mirror to projectDocument:", err);
-        }
-      }
-
-      await logAudit(
-        "document uploaded",
-        "Document",
-        doc.id,
-        `Uploaded document ${doc.name} (${doc.code})`,
-        role
-      );
-
-      res.status(201).json({
-        ...sanitizeDocumentRecord(doc),
-        sha256Checksum: sha256,
-        md5Checksum: md5,
-        byteLength: buffer.length,
-        rawDownloadUrl: `/api/documents/${doc.id}/download?raw=true`,
-        status: "Document stored securely on filesystem."
-      });
-    } catch (e: any) {
-      if (storageFilePath && fs.existsSync(storageFilePath)) {
-        try { fs.unlinkSync(storageFilePath); } catch {}
-      }
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to register/upload document" });
+const handleUpload = async (req: express.Request, res: express.Response) => {
+  let staged: StorageReference | undefined, code = "", committed = false;
+  try {
+    const actor = (req as any).user; const role = actor?.role as string;
+    if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "documents", "create") && !hasPermission(role, "projects", "edit") && !hasPermission(role, "manpower", "create")) return res.status(403).json({ error: "Access denied" });
+    let { entityType, entityId } = req.body;
+    if (typeof entityType !== "string" || !entityType.trim() || entityType.length > 100 || typeof entityId !== "string" || !entityId.trim() || entityId.length > 255) throw storageError("A document owner type and record reference are required.", 400);
+    const rawName = req.body.name || req.body.title || "Document";
+    if (typeof rawName !== "string") throw storageError("Provide a valid document name.", 400);
+    const name = rawName.trim();
+    if (!name || name.length > 255 || /[\r\n\0]/.test(name)) throw storageError("Provide a valid document name (up to 255 characters).", 400);
+    if (!await personnelDocumentAccess(role, { entityType, entityId }, true)) return res.status(403).json({ error: "Personnel dossier access denied or HR classification required" });
+    const access = checkDocumentAccess(role, { entityType, name });
+    if (!access.allowed) return res.status(403).json({ error: access.reason || "Access denied" });
+    if (entityType.toLowerCase() === "project") {
+      const project = await prisma.project.findFirst({ where: { OR: [{ id: entityId }, { code: entityId }] }, select: { id: true } });
+      if (!project) throw storageError("Target project does not exist.", 400);
+      entityType = "Project"; entityId = project.id;
     }
-  };
+    const fileBase64 = req.body.fileBase64 || req.body.fileData, content = req.body.content;
+    let bytes: Buffer;
+    if (fileBase64) {
+      if (typeof fileBase64 !== "string") throw storageError("Invalid Base64 file encoding.", 400);
+      if (fileBase64.length > Math.ceil(MAX_DOCUMENT_BYTES / 3) * 4) throw storageError("Document exceeds the 10 MiB limit.", 413);
+      const padding = fileBase64.indexOf("=");
+      if (fileBase64.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(fileBase64) || (padding !== -1 && (padding < fileBase64.length - 2 || !/^={1,2}$/.test(fileBase64.slice(padding))))) throw storageError("Invalid Base64 file encoding.", 400);
+      bytes = Buffer.from(fileBase64, "base64");
+      if (bytes.toString("base64") !== fileBase64) throw storageError("Invalid Base64 file encoding.", 400);
+    } else if (typeof content === "string" && content) bytes = Buffer.from(content, "utf8");
+    else throw storageError("Missing document file payload. Explicit file bytes (fileBase64 or content) are required.", 400);
+    if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES) throw storageError("Documents must contain 1 byte to 10 MiB.", 413);
+    const expiry = expiryDate(req.body.expiry);
+    const fileType = typeof req.body.fileType === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(req.body.fileType) ? req.body.fileType : "application/octet-stream";
+    code = await generateCode("Document", "documents");
+    try { staged = await documentStorage.put(bytes, fileType); } catch (error: any) { throw error.httpStatus ? error : storageError("Document storage is unavailable. Try again later."); }
+    const url = `/api/documents/${code}/download?raw=true`;
+    const doc = await withSerializableTransaction(async tx => {
+      const created = await tx.document.create({ data: { code, name, fileType, fileSize: bytes.length, url, entityType, entityId, uploadMetadata: JSON.stringify(staged), signedUrl: url, expiry } });
+      if (entityType === "Project") await tx.projectDocument.create({ data: { code: await generateCode("PDOC", "ProjectDocument", undefined, tx), projectId: entityId, category: req.body.category || "General", title: name, fileUrl: url, notes: req.body.notes || null } });
+      await logAudit("document uploaded", "Document", created.id, `Uploaded document ${name} (${code})`, actor, tx);
+      return created;
+    });
+    committed = true;
+    res.status(201).json({ ...sanitizeDocumentRecord(doc), sha256Checksum: staged.sha256, md5Checksum: staged.md5, byteLength: bytes.length, rawDownloadUrl: `/api/documents/${doc.id}/download?raw=true`, status: "Document stored and registered." });
+  } catch (error: any) {
+    if (staged && !committed) {
+      try { await documentStorage.remove({ code, uploadMetadata: JSON.stringify(staged) }); }
+      catch { console.error("Document upload compensation pending; inspect unreferenced storage objects.", { code }); }
+    }
+    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to register/upload document" });
+  }
+};
 
   router.post("/upload", handleUpload);
   router.post("/", handleUpload);
@@ -353,7 +234,9 @@ function sanitizeDocumentRecord(doc: any) {
         where,
         orderBy: { createdAt: "desc" }
       });
-      const visible = await Promise.all(docs.map(async d => checkDocumentAccess(role, d).allowed && await personnelDocumentAccess(role, d) ? sanitizeDocumentRecord(d) : null));
+      const showPending = req.query.deletionState === "PENDING";
+      if (showPending && !hasPermission(role, "documents", "delete")) return res.status(403).json({ error: "Document deletion authority required" });
+      const visible = await Promise.all(docs.map(async d => deletionPending(d) === showPending && checkDocumentAccess(role, d).allowed && await personnelDocumentAccess(role, d) ? sanitizeDocumentRecord(d) : null));
       const filteredDocs = visible.filter(Boolean);
       res.json(filteredDocs);
     } catch (e: any) {
@@ -377,7 +260,7 @@ function sanitizeDocumentRecord(doc: any) {
           ]
         }
       });
-      if (!doc) return res.status(404).json({ error: "Document not found" });
+      if (!doc || deletionPending(doc)) return res.status(404).json({ error: "Document not found" });
 
       const access = checkDocumentAccess(role, doc);
       if (!await personnelDocumentAccess(role, doc)) return res.status(403).json({ error: "Personnel dossier access denied" });
@@ -407,7 +290,7 @@ function sanitizeDocumentRecord(doc: any) {
           ]
         }
       });
-      if (!existing) return res.status(404).json({ error: "Document not found" });
+      if (!existing || deletionPending(existing)) return res.status(404).json({ error: "Document not found" });
       const access = checkDocumentAccess(role, existing);
       if (!await personnelDocumentAccess(role, existing, true)) return res.status(403).json({ error: "Personnel dossier access denied" });
       if (!access.allowed) {
@@ -419,80 +302,55 @@ function sanitizeDocumentRecord(doc: any) {
       if ((entityType !== undefined && entityType !== existing.entityType) || (entityId !== undefined && entityId !== existing.entityId)) {
         return res.status(409).json({ error: "Document ownership is immutable; upload a separately authorized document instead" });
       }
-      const doc = await prisma.document.update({
-        where: { id: existing.id },
-        data: {
-          name,
-          expiry: expiry ? new Date(expiry) : null,
-          entityType,
-          entityId
-        }
+      if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 255 || /[\r\n\0]/.test(name))) throw storageError("Provide a valid document name.", 400);
+      const changes = { ...(name !== undefined ? { name: name.trim() } : {}), ...(expiry !== undefined ? { expiry: expiryDate(expiry) } : {}) };
+      const doc = await withSerializableTransaction(async tx => {
+        const claim = await tx.document.updateMany({ where: { id: existing.id, updatedAt: existing.updatedAt, uploadMetadata: existing.uploadMetadata }, data: changes });
+        if (claim.count !== 1) throw storageError("Document changed concurrently; refresh and retry.", 409);
+        const updated = await tx.document.findUniqueOrThrow({ where: { id: existing.id } });
+        await logAudit("edit", "Document", updated.id, `Updated document metadata for ${updated.code}`, (req as any).user, tx);
+        return updated;
       });
-      await logAudit(
-        "edit",
-        "Document",
-        doc.id,
-        `Updated document metadata for ${doc.name} (${doc.code})`,
-        role
-      );
       res.json(sanitizeDocumentRecord(doc));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to update document metadata" });
+      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to update document metadata" });
     }
   });
 
 
-  router.delete("/:id", async (req, res) => {
-    try {
-      const role = (req as any).user?.role as string;
-      if (!hasPermission(role, "documents", "delete")) {
-        return res.status(403).json({ error: "Access denied" });
-      }
-      const existing = await prisma.document.findFirst({
-        where: {
-          OR: [
-            { id: req.params.id },
-            { code: req.params.id }
-          ]
-        }
+router.delete("/:id", async (req, res) => {
+  try {
+    const actor = (req as any).user; const role = actor?.role as string;
+    if (!hasPermission(role, "documents", "delete")) return res.status(403).json({ error: "Access denied" });
+    const existing = await prisma.document.findFirst({ where: { OR: [{ id: req.params.id }, { code: req.params.id }] } });
+    if (!existing) return res.status(404).json({ error: "Document not found" });
+    const access = checkDocumentAccess(role, existing);
+    if (!await personnelDocumentAccess(role, existing, true)) return res.status(403).json({ error: "Personnel dossier access denied" });
+    if (!access.allowed) return res.status(403).json({ error: access.reason || "Access denied" });
+    let pending = existing;
+    if (!deletionPending(existing)) {
+      const metadata = JSON.stringify({ ...documentMetadata(existing), deletionPending: true, deletionRequestedAt: new Date().toISOString() });
+      pending = await withSerializableTransaction(async tx => {
+        const claim = await tx.document.updateMany({ where: { id: existing.id, uploadMetadata: existing.uploadMetadata }, data: { uploadMetadata: metadata } });
+        if (claim.count !== 1) throw storageError("Document changed concurrently; refresh and retry.", 409);
+        if (existing.entityType === "Project") await tx.projectDocument.deleteMany({ where: { projectId: existing.entityId, fileUrl: { in: documentLinks(existing) } } });
+        await logAudit("DELETE_REQUESTED", "Document", existing.id, `Deletion requested for ${existing.code}; object cleanup pending`, actor, tx);
+        return tx.document.findUniqueOrThrow({ where: { id: existing.id } });
       });
-      if (!existing) return res.status(404).json({ error: "Document not found" });
-      const access = checkDocumentAccess(role, existing);
-      if (!await personnelDocumentAccess(role, existing, true)) return res.status(403).json({ error: "Personnel dossier access denied" });
-      if (!access.allowed) {
-        return res.status(403).json({ error: access.reason || "Access denied" });
-      }
-
-      // Cleanup stored file on disk
-      let storagePath = "";
-      if (existing.uploadMetadata) {
-        try {
-          const meta = JSON.parse(existing.uploadMetadata);
-          storagePath = meta.storagePath || "";
-        } catch {}
-      }
-      if (!storagePath) {
-        storagePath = path.join(UPLOAD_DIR, `${existing.code}.dat`);
-      }
-      if (fs.existsSync(storagePath)) {
-        try { fs.unlinkSync(storagePath); } catch {}
-      }
-
-      const doc = await prisma.document.delete({ where: { id: existing.id } });
-      await logAudit(
-        "delete",
-        "Document",
-        doc.id,
-        `Deleted document ${doc.name} (${doc.code})`,
-        role
-      );
-      res.json({ success: true });
-    } catch (e: any) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to delete document" });
     }
-  });
+    try { await documentStorage.remove(pending); }
+    catch { return res.status(202).json({ success: true, deletionPending: true, message: "Document access removed. Storage cleanup is pending; an authorized operator can retry deletion." }); }
+    await withSerializableTransaction(async tx => {
+      if (pending.entityType === "Project") await tx.projectDocument.deleteMany({ where: { projectId: pending.entityId, fileUrl: { in: documentLinks(pending) } } });
+      await tx.document.delete({ where: { id: pending.id } });
+      await logAudit("delete", "Document", pending.id, `Deleted document ${pending.code}`, actor, tx);
+    });
+    res.json({ success: true, deletionPending: false });
+  } catch (error: any) {
+    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to delete document; inspect pending cleanup before retrying." });
+  }
+});
 
   router.get("/:entityType/:entityId", async (req, res) => {
     const role = (req as any).user?.role as string;
@@ -509,7 +367,8 @@ function sanitizeDocumentRecord(doc: any) {
       where: { entityType, entityId },
       orderBy: { createdAt: "desc" }
     });
-    res.json(items.filter((d) => checkDocumentAccess(role, d).allowed).map(sanitizeDocumentRecord));
+    const visible = await Promise.all(items.map(async doc => !deletionPending(doc) && checkDocumentAccess(role, doc).allowed && await personnelDocumentAccess(role, doc) ? sanitizeDocumentRecord(doc) : null));
+    res.json(visible.filter(Boolean));
   });
 
 export default router;

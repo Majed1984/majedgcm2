@@ -35,6 +35,9 @@ describe("Separated personnel files", () => {
     expect((await request("Viewer", `/${docs.company.id}`)).status).toBe(403);
     expect((await request("HR / Payroll", `/${docs.company.id}`)).status).toBe(200);
     expect((await request("HR / Payroll", `/${docs.freelance.id}`)).status).toBe(403);
+    expect(await (await request("Manpower Manager", `/Worker/${people.company.id}`)).json()).toEqual([]);
+    expect(await (await request("Viewer", `/Worker/${people.company.id}`)).json()).toEqual([]);
+    expect((await (await request("HR / Payroll", `/Worker/${people.company.id}`)).json() as any[]).map(d => d.id)).toContain(docs.company.id);
     const listed: any[] = await (await request("Manpower Manager", "/")).json();
     expect(listed.map(d => d.id)).toContain(docs.freelance.id);
     expect(listed.map(d => d.id)).not.toContain(docs.company.id);
@@ -49,7 +52,8 @@ describe("Separated personnel files", () => {
     expect((await request("HR / Payroll", "/upload", "POST", { ...payload, entityType: "General", entityId: "general" })).status).toBe(403);
     const result = await request("HR / Payroll", "/upload", "POST", payload);
     expect(result.status).toBe(201); const body: any = await result.json();
-    uploaded.push(JSON.parse(body.uploadMetadata).storagePath);
+    expect(JSON.parse(body.uploadMetadata).storagePath).toBeUndefined();
+    uploaded.push(JSON.parse((await prisma.document.findUniqueOrThrow({ where: { id: body.id } })).uploadMetadata!).storagePath);
     expect((await request("HR / Payroll", `/${body.id}/download?raw=true`)).status).toBe(200);
     expect((await request("Manpower Manager", `/${body.id}/download?raw=true`)).status).toBe(403);
   });

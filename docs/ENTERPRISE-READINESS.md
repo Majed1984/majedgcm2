@@ -1,6 +1,6 @@
 # Enterprise readiness and delivery plan
 
-Reviewed: 2026-12-01 (Asia/Riyadh). Baseline: commit `07833d1`. This document is the current entry point; older revision reports describe historical checkpoints. **Release disposition: NO-GO** until the evidence gates below close. “Implemented” means code exists; “verified” names the executed check, and neither means production certification.
+Reviewed: 2026-12-01 (Asia/Riyadh). Original review baseline: commit `07833d1`; document-storage follow-on baseline: `60b2ca9`. This document is the current entry point; older revision reports describe historical checkpoints. **Release disposition: NO-GO** until the evidence gates below close. “Implemented” means code exists; “verified” names the executed check, and neither means production certification.
 
 ## Product and operating model
 
@@ -50,7 +50,7 @@ P1 blocks a production operating claim where the affected feature is used. P2 is
 | E02 | P1 / implemented, focused tests passed | The same rollup replaced project/stage budget values with itemized estimates, including operational equipment commitments. A new cost could change budget variance. | Preserve nonzero recorded baselines during cost posting; formal baseline revisions remain a separate future control. PMO / Engineering |
 | E03 | P1 / implemented, focused tests passed | Manual project cost POST accepted `sourceModule` and `sourceKey`, used permissive number parsing, and converted zero quantity to one. | Server owns MANUAL provenance; reject forged system source, malformed/non-finite/negative values and nonpositive quantities. Engineering |
 | E04 | P1 / implemented, locally verified | `scripts/production-readiness-check.ts` implicitly permitted development when NODE_ENV was absent; deploy script synchronized SQLite before requiring a development opt-in. Success text claimed certification. | Explicit development opt-in; verify checksums before migration; SQLite mutation blocked without opt-in; automated checks do not certify business readiness. DevOps |
-| E05 | P1 / open | `server/routes/documents.ts` writes/reads `uploads/documents` on local disk. `Dockerfile.prod` targets Cloud Run; no durable object-storage implementation is evidenced by these routes. Setting GCS_BUCKET_NAME alone does not store bytes there. | Implement storage provider with durable object keys, authorized downloads, integrity checks, retention and backup/restore. Test across two instances and replacement of an instance. Platform / document control |
+| E05 | P1 / implemented; live verification open | Added `server/services/document-storage.ts`, private GCS production writes, generation-bound retrieval/cleanup, checksum validation, transactional registration, pending deletion and a non-destructive legacy migration tool. Fixed personnel entity-list authorization. Local and mocked-provider evidence does not prove real bucket access or recovery. | Complete actual IAM/multi-instance/replacement-instance tests, backed-up legacy migration, retention review and database-plus-object recovery. See `docs/DOCUMENT-STORAGE.md`. Platform / document control |
 | E06 | P1 / open external gate | `ACCOUNTING_POLICY_DECISION_RECORD.md` remains OPEN: SQL and reconciliation paths retain different stored balances for conflicting historical journals. | Financial Controller selects/signs policy; approved implementation and both-path accounting-equivalence tests. Never infer sign-off. Finance |
 | E07 | P1 / open external gate | Native PG/Docker and authentic historical M7 rehearsal are separate jobs in `.github/workflows/native-postgres-verification.yml`; local embedded PG does not prove native image or historical rollout. The bundled historical SQL exists and its expected SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637 was verified in this pass; missing source is not the current blocker. | Evidence for the exact release SHA on native PostgreSQL, fresh/upgrade/rollback rehearsal, preserved historical checksums. DevOps / DBA |
 | E08 | P1 / open verification gate | Browser/PDF launch has failed locally. `server/rbac-role-matrix.test.ts` defines all 17 roles but executable success must be demonstrated on a capable host. | All-role login/sidebar/landing/direct-route denials; EN/AR/RTL and PDF journeys against built bundles. QA |
@@ -110,6 +110,7 @@ A release record must identify commit SHA, migration checksums, test commands/co
 ## Current work index
 
 - This plan: `docs/ENTERPRISE-READINESS.md`.
+- Durable documents and migration: `docs/DOCUMENT-STORAGE.md`.
 - Actionable backlog: `docs/ENTERPRISE-BACKLOG.json` (IDs match E01–E18).
 - Current verification: `docs/ENTERPRISE-VERIFICATION.md`.
 - Module workflow detail: `docs/WORKFLOW-REVIEW-AND-IMPROVEMENTS.md`.

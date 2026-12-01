@@ -38,9 +38,9 @@
     {
       "id": "E05",
       "priority": "P1",
-      "status": "open",
-      "finding": "`server/routes/documents.ts` writes/reads `uploads/documents` on local disk. `Dockerfile.prod` targets Cloud Run; no durable object-storage implementation is evidenced by these routes. Setting GCS_BUCKET_NAME alone does not store bytes there.",
-      "acceptance_and_owner": "Implement storage provider with durable object keys, authorized downloads, integrity checks, retention and backup/restore. Test across two instances and replacement of an instance. Platform / document control",
+      "status": "implemented; live verification open",
+      "finding": "GCS provider, generation/checksum controls, pending cleanup, migration and personnel entity-list fix implemented. Live bucket/recovery evidence remains outstanding.",
+      "acceptance_and_owner": "Actual bucket IAM and multi-instance/replacement-instance verification; backed-up migration, retention review and DB/object restore. Platform / document control. See docs/DOCUMENT-STORAGE.md.",
       "milestone": 2
     },
     {
@@ -147,5 +147,6 @@
       "acceptance_and_owner": "Extract tested domain services incrementally, standardize errors/validation/status vocabulary, and use this plan as the current work index. Engineering",
       "milestone": 3
     }
-  ]
+  ],
+  "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01"
 }

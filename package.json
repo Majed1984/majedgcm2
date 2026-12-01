@@ -36,6 +36,7 @@
     "verify-audit": "node --experimental-strip-types scripts/verify-post-migration-audit.ts || tsx scripts/verify-post-migration-audit.ts"
   },
   "dependencies": {
+    "@google-cloud/storage": "^9.0.0",
     "@google/genai": "^2.4.0",
     "@hookform/resolvers": "^5.4.0",
     "@prisma/client": "^5.22.0",

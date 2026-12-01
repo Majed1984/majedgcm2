@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { 
   FolderOpen, Folder, ShieldCheck, HardHat, FileCode, Upload, 
   Trash2, Download, Link2, AlertTriangle, CheckCircle, RefreshCw,
@@ -19,7 +19,8 @@ import {
   FormSuccess,
   LoadingSkeleton 
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { MAX_DOCUMENT_BYTES } from "../lib/document-policy";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
 
 interface DocItem {
   id: string;
@@ -33,6 +34,7 @@ interface DocItem {
   signedUrl: string | null;
   expiry: string | null;
   createdAt: string;
+  deletionPending?: boolean;
 }
 
 export default function DocumentsModule() {
@@ -42,6 +44,9 @@ export default function DocumentsModule() {
   const [search, setSearch] = useState("");
   const [filterModule, setFilterModule] = useState<string>("ALL");
   const [docs, setDocs] = useState<DocItem[]>([]);
+  const loadVersion = useRef(0);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [showPendingCleanup, setShowPendingCleanup] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [activeStep, setActiveStep] = useState<"directory" | "upload" | "audit">("directory");
   
@@ -63,23 +68,27 @@ export default function DocumentsModule() {
   const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
 
   const loadDocuments = async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     try {
       const res = await axios.get("/api/documents", {
+        params: showPendingCleanup ? { deletionState: "PENDING" } : {},
         headers: { "x-user-role": activeRole }
       });
-      setDocs(Array.isArray(res.data) ? res.data : []);
+      if (version === loadVersion.current) setDocs(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.warn("Failed to load vaulted documents:", err);
-      setDocs([]);
+      if (version === loadVersion.current) { setDocs([]); setFormError("Document list could not be loaded. Refresh to retry."); }
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    setDocs([]);
     loadDocuments();
-  }, [activeRole]);
+    return () => { loadVersion.current++; };
+  }, [activeRole, showPendingCleanup]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -104,6 +113,10 @@ export default function DocumentsModule() {
 
     if (!uploadFile) {
       setFormError("Verification Failed: Please choose a valid file from your computer to upload.");
+      return;
+    }
+    if (uploadFile.size > MAX_DOCUMENT_BYTES || uploadFile.size === 0) {
+      setFormError("Choose a non-empty document up to 10 MiB.");
       return;
     }
     if (!linkRecordId) {
@@ -133,6 +146,7 @@ export default function DocumentsModule() {
         entityType: linkModule,
         entityId: linkRecordId,
         category: docCategory,
+        expiry: expiryDate || null,
         notes: `Confidentiality: ${confidentiality} • Expiry: ${expiryDate || "Indefinite"} • ${notes}`
       };
 
@@ -148,29 +162,30 @@ export default function DocumentsModule() {
       setNotes("");
       await loadDocuments();
       setFormSuccess(`Document "${payload.name}" (${formatSize(payload.fileSize)}) successfully stored in vault and linked to ${linkModule} #${linkRecordId}.`);
-    } catch (err) {
-      console.warn(err);
-      setFormError("Failed to upload document. Verify you have appropriate document manager authorization.");
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Upload could not be confirmed. Refresh the list before trying again.");
     } finally {
       setUploading(false);
     }
   };
 
   const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Are you sure you want to permanently erase "${name}" from the secure database vault?`)) {
+    if (deletingId) return;
+    if (!confirm(`Are you sure you want to remove access to "${name}" and request file deletion?`)) {
       return;
     }
 
+    setDeletingId(id);
     try {
-      await axios.delete(`/api/documents/${id}`, {
+      const response = await axios.delete(`/api/documents/${id}`, {
         headers: { "x-user-role": activeRole }
       });
       await loadDocuments();
-      setFormSuccess(`Document "${name}" successfully archived.`);
+      setFormSuccess(response.data.deletionPending ? `Document "${name}" is no longer accessible. Storage cleanup is pending; use Pending cleanup to retry.` : `Document "${name}" deleted.`);
     } catch (err) {
       console.warn(err);
-      setFormError("Access Denied: You do not have permissions to delete system blueprints or vault files.");
-    }
+      setFormError("Deletion could not be completed. Refresh the list and check Pending storage cleanup before retrying.");
+    } finally { setDeletingId(null); }
   };
 
   const handleDownload = async (doc: DocItem) => {
@@ -190,10 +205,10 @@ export default function DocumentsModule() {
       link.remove();
       window.URL.revokeObjectURL(url);
 
-      setFormSuccess(`Document "${doc.name}" successfully retrieved and downloaded with cryptographic SHA-256 integrity verified.`);
+      setFormSuccess(`Document "${doc.name}" downloaded.`);
     } catch (err) {
       console.warn(err);
-      setFormError("Audit Authorization Denied: Unauthorized document download blocked under your active security role.");
+      setFormError("Download failed. The document may be unavailable, expired or inaccessible under your current role.");
     }
   };
 
@@ -266,7 +281,7 @@ export default function DocumentsModule() {
                 Scope Documents & Digital Vault
               </h1>
               <p className="text-xs text-brand-text-secondary mt-0.5">
-                Encrypted document vaulting, parent entity linkage, architectural blueprints, and SOCPA audit-signed download URLs.
+                Controlled document records, linked project files, audit history and authorized downloads.
               </p>
             </div>
           </div>
@@ -375,6 +390,8 @@ export default function DocumentsModule() {
             </div>
           </div>
 
+              {hasPermission(activeRole, "documents", "delete") && <label className="flex gap-2 items-center py-3"><input type="checkbox" checked={showPendingCleanup} onChange={event => { setShowPendingCleanup(event.target.checked); setCurrentPage(1); }} />Pending storage cleanup</label>}
+
           {/* Directory Table */}
           {loading ? (
             <LoadingSkeleton rows={6} cols={4} />
@@ -479,18 +496,20 @@ export default function DocumentsModule() {
                               <button
                                 onClick={() => handleDownload(doc)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-brand-purple bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors cursor-pointer"
-                                title="Download signed URL"
+                                title="Download document"
+                                disabled={doc.deletionPending}
                               >
                                 <Download size={13} />
-                                Signed URL
+                                Download
                               </button>
-                              <button
+                              {hasPermission(activeRole, "documents", "delete") && <button
                                 onClick={() => handleDelete(doc.id, doc.name)}
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                                title="Delete document"
+                                title={doc.deletionPending ? "Retry storage cleanup" : "Delete document"}
+                                disabled={deletingId !== null}
                               >
-                                <Trash2 size={13} />
-                              </button>
+                                <Trash2 size={13} />{doc.deletionPending && "Retry cleanup"}
+                              </button>}
                             </div>
                           </td>
                         </tr>
@@ -522,7 +541,7 @@ export default function DocumentsModule() {
                 Step 2: Secure Document Upload & System Entity Linkage
               </h2>
               <p className="text-xs text-brand-text-secondary mt-0.5">
-                Ingest files directly into GCM's protected vault with anti-orphan relational validation and encrypted signed links.
+                Upload files up to 10 MiB, link them to a record and control access through your company role.
               </p>
             </div>
             <button
@@ -661,7 +680,7 @@ export default function DocumentsModule() {
                   {uploadFile && (
                     <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
                       <FileCheck2 size={14} className="text-emerald-600" />
-                      <span>{uploadFile.name} ({formatSize(uploadFile.size)}) ready for cryptographic ingestion</span>
+                      <span>{uploadFile.name} ({formatSize(uploadFile.size)}) ready to upload</span>
                     </div>
                   )}
                 </div>

@@ -21,6 +21,7 @@
 import 'dotenv/config';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../server/db';
+import { documentStoragePolicy } from '../server/services/document-storage';
 
 interface CheckResult {
   title: string;
@@ -216,6 +217,13 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
     passed: envPassed,
     details: envDetails
   });
+
+  try {
+    const provider = documentStoragePolicy({ ...process.env, NODE_ENV: allowDev ? process.env.NODE_ENV : 'production', GCM_ALLOW_EPHEMERAL_PREVIEW: allowDev ? process.env.GCM_ALLOW_EPHEMERAL_PREVIEW : 'false' });
+    results.push({ title: "Document storage configuration", passed: true, details: [`Configured provider: ${provider}. Live storage access and recovery still require verification.`] });
+  } catch (error: any) {
+    results.push({ title: "Document storage configuration", passed: false, details: [error.message] });
+  }
 
   // --------------------------------------------------------------------------
   // Check 4: Database Schema Synchronization (DMMF Table Check - All 56 Models)

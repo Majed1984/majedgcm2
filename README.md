@@ -8,6 +8,8 @@
 
 Start with [Enterprise readiness and delivery plan](docs/ENTERPRISE-READINESS.md), [prioritized backlog](docs/ENTERPRISE-BACKLOG.json) and [current verification evidence](docs/ENTERPRISE-VERIFICATION.md). These supersede historical release labels and old test counts below. Features and statutory exports require workflow acceptance and authorized external validation; this README is not compliance certification.
 
+Production document uploads now use private GCS storage with authenticated downloads and an audited legacy migration tool; live storage acceptance is still required. See [document storage and migration](docs/DOCUMENT-STORAGE.md).
+
 Company HR is independent from hourly Manpower. Project requests originate in Projects and are fulfilled by Manpower, Fleet and Procurement. See [workflow review](docs/WORKFLOW-REVIEW-AND-IMPROVEMENTS.md) and [project requisitions](docs/PROJECT-RESOURCE-REQUISITIONS.md).
 
 ---

@@ -3,6 +3,7 @@ import { resolveServerListenConfig, ServerCliConfigError } from "./server/lib/se
 import "dotenv/config";
 import "express-async-errors";
 import express from "express";
+import { documentJson } from "./server/lib/document-json";
 import path from "path";
 import fs from "fs";
 import { spawn, ChildProcess } from "child_process";
@@ -547,7 +548,8 @@ async function startServer() {
   const app = express();
   app.set("trust proxy", 1);
 
-  app.use(express.json());
+  const parseJson = express.json();
+  app.use((req, res, next) => /^\/api\/documents(?:\/|$)/i.test(req.path) ? next() : parseJson(req, res, next));
   
   // High-capacity general API rate limiter (300 requests / minute)
   const apiLimiter = rateLimit({
@@ -636,7 +638,7 @@ async function startServer() {
   app.use("/api/cron", cronRouter);
   app.use("/api/rbac", rbacRouter);
   app.use("/api/invoice-ready", invoice_readyRouter);
-  app.use("/api/documents", documentsRouter);
+  app.use("/api/documents", documentJson, documentsRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/notifications", notificationsRouter);
   app.use("/api", coreRouter);
