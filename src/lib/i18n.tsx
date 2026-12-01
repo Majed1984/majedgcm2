@@ -64,6 +64,7 @@ export const ARABIC_TERMS: Record<string, string> = {
   "Material": "المواد",
   "Other": "أخرى",
   "Enquiry Type:": "نوع الاستفسار:",
+  "Source Direction": "اتجاه الاستفسار",
   "Enquiry Type": "نوع الاستفسار",
   "Enquiry Type *": "نوع الاستفسار *",
   "Project Discipline *": "تخصص المشروع *",

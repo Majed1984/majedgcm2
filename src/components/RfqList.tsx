@@ -238,9 +238,10 @@ export default function RfqList() {
             <thead>
               <tr className="bg-slate-50/70 border-b border-brand-border text-[11px] font-bold text-brand-text-secondary uppercase tracking-wider">
                 <th className="px-6 py-4 font-bold">Enquiry Code</th>
+                <th scope="col" className="px-6 py-4 font-bold">Enquiry Type</th>
                 <th className="px-6 py-4 font-bold">Project / Inquiry Title</th>
                 <th className="px-6 py-4 font-bold">Client Partner</th>
-                <th className="px-6 py-4 font-bold">Scope Type</th>
+                <th className="px-6 py-4 font-bold">Source Direction</th>
                 <th className="px-6 py-4 font-bold">Workflow Status</th>
                 <th className="px-6 py-4 font-bold">Reception Date</th>
                 <th className="px-6 py-4 font-bold text-right">Workflow Step Actions</th>
@@ -249,7 +250,7 @@ export default function RfqList() {
             <tbody className="divide-y divide-brand-border text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-xs font-bold text-brand-text-secondary">
+                  <td colSpan={8} className="px-6 py-12 text-center text-xs font-bold text-brand-text-secondary">
                     <div className="flex items-center justify-center gap-2">
                       <div className="w-4 h-4 border-2 border-brand-purple border-t-transparent rounded-full animate-spin"></div>
                       Retrieving enquiry pipeline records...
@@ -258,13 +259,13 @@ export default function RfqList() {
                 </tr>
               ) : error ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-rose-600 bg-rose-50/50 text-xs font-semibold">
+                  <td colSpan={8} className="px-6 py-12 text-center text-rose-600 bg-rose-50/50 text-xs font-semibold">
                     {error}
                   </td>
                 </tr>
               ) : filteredRfqs.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-xs font-semibold text-brand-text-secondary italic">
+                  <td colSpan={8} className="px-6 py-12 text-center text-xs font-semibold text-brand-text-secondary italic">
                     No commercial enquiries found matching active query or filter criteria.
                   </td>
                 </tr>
@@ -287,6 +288,19 @@ export default function RfqList() {
                       </Link>
                     </td>
 
+                    {/* Classification remains visible without opening the enquiry. */}
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span className={`inline-flex items-center rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                        rfq.enquiryCategory === 'MANPOWER' ? 'bg-blue-50 text-blue-800 border-blue-200'
+                        : rfq.enquiryCategory === 'EQUIPMENT' ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : rfq.enquiryCategory === 'MATERIAL' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : rfq.enquiryCategory === 'PROJECT' ? 'bg-violet-50 text-violet-800 border-violet-200'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}>
+                        {enquiryClassificationLabel(rfq)}
+                      </span>
+                    </td>
+
                     {/* Project / Inquiry Title */}
                     <td className="px-6 py-4">
                       <Link 
@@ -294,7 +308,7 @@ export default function RfqList() {
                         onClick={(e) => e.stopPropagation()}
                         className="font-extrabold text-slate-900 group-hover:text-brand-purple transition-colors block text-xs"
                       >
-                        {rfq.title}<span className="block text-xs font-medium text-slate-500 mt-1">{enquiryClassificationLabel(rfq)}</span>
+                        {rfq.title}
                       </Link>
                       {rfq.description && (
                         <span className="text-[11px] text-slate-400 truncate block max-w-sm mt-0.5">

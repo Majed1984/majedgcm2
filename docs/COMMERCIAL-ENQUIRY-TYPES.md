@@ -4,7 +4,7 @@ Commercial Enquiries & RFQs now have a separate Enquiry Type: Manpower, Equipmen
 
 Project enquiries require one discipline: Electrical, Civil, Mechanical, Instrumentation & Control, MEP, Infrastructure, Multidiscipline or Other. Use the scope description for more specific requirements. Switching away from Project clears its discipline. Changing to Project requires a discipline in the same save.
 
-The form saves both fields; the registry displays and filters classification before pagination; the detail page and linked proposal display it. Proposal classification is read through its source RFQ, so corrections remain consistent without copying stale values. This classification does not automatically approve an enquiry, create a department requisition or grant module permissions.
+The form saves both fields; the registry displays classification in a dedicated Enquiry Type column beside the enquiry code, with distinct text-and-colour badges, and filters it before pagination; the detail page and linked proposal display it. Proposal classification is read through its source RFQ, so corrections remain consistent without copying stale values. This classification does not automatically approve an enquiry, create a department requisition or grant module permissions.
 
 Historical records remain nullable and display Unclassified. API updates unrelated to classification remain compatible with those records; new records and form saves require a type. Review and classify existing enquiries rather than guessing from their text.
 
