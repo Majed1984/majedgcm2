@@ -1,5 +1,5 @@
 import { enquiryClassificationLabel, ENQUIRY_CATEGORIES } from "../lib/enquiryClassification";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { 
   FileText, Clock, Activity, CheckCircle2, 
@@ -19,6 +19,8 @@ import {
 } from "./SharedComponents";
 
 export default function RfqList() {
+  const [kpis, setKpis] = useState({ total: 0, pending: 0, sourcing: 0, won: 0 });
+  const [reloadKey, setReloadKey] = useState(0);
   const [rfqs, setRfqs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,10 +37,16 @@ export default function RfqList() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
 
   useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
-      axios.get("/api/rfqs", { params: { page: currentPage, pageSize, search: searchQuery, enquiryCategory: categoryFilter || undefined, type: typeFilter === "ALL" ? undefined : typeFilter, status: statusFilter === "ALL" ? undefined : statusFilter } })
+      setError(null);
+      axios.get("/api/rfqs", { signal: controller.signal, params: { page: currentPage, pageSize, search: searchQuery, enquiryCategory: categoryFilter || undefined, type: typeFilter === "ALL" ? undefined : typeFilter, status: statusFilter === "ALL" ? undefined : statusFilter } })
         .then((res) => {
+          if (!active) return;
+          setError(null);
+          setKpis(res.data.summary || { total: 0, pending: 0, sourcing: 0, won: 0 });
           if (res.data && res.data.items) {
             setRfqs(res.data.items);
             setTotalItems(res.data.total || 0);
@@ -49,36 +57,22 @@ export default function RfqList() {
           setLoading(false);
         })
         .catch(() => {
+          if (!active) return;
+          setKpis({ total: 0, pending: 0, sourcing: 0, won: 0 });
+          setTotalItems(0);
           setError("Failed to load commercial enquiries registry.");
           setRfqs([]);
           setLoading(false);
         });
     }, 300);
-    return () => clearTimeout(timer);
-  }, [currentPage, searchQuery, categoryFilter, typeFilter, statusFilter]);
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [currentPage, searchQuery, categoryFilter, typeFilter, statusFilter, reloadKey]);
   
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, typeFilter, statusFilter, categoryFilter]);
 
-  // Client-side filtering across the fetched items (or if total is small)
-  const filteredRfqs = useMemo(() => {
-    return rfqs.filter((r) => {
-      if (typeFilter !== "ALL" && r.type !== typeFilter) return false;
-      if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
-      return true;
-    });
-  }, [rfqs, typeFilter, statusFilter]);
-
-  // KPI Calculations
-  const kpis = useMemo(() => {
-    return {
-      total: totalItems || rfqs.length,
-      pending: rfqs.filter(r => r.status === "Pending Review" || !r.status).length,
-      sourcing: rfqs.filter(r => ["Assigned", "On Sourcing", "Proposal Preparation"].includes(r.status)).length,
-      converted: rfqs.filter(r => ["Ready for Submission", "Submitted", "Closed Won"].includes(r.status)).length
-    };
-  }, [rfqs, totalItems]);
+  const filteredRfqs = rfqs;
 
   const getStatusVariant = (status: string): "warning" | "info" | "success" | "neutral" | "error" => {
     switch (status) {
@@ -129,29 +123,30 @@ export default function RfqList() {
         </Link>
       </div>
 
+      <p className="text-xs text-slate-500" aria-live="polite">Counts cover all enquiries matching the active filters.</p>
       {/* Metric KPI Cards (SummaryCardGrid & SummaryCard) */}
       <SummaryCardGrid>
         <SummaryCard 
           title="Total Enquiries"
-          value={kpis.total}
+          value={loading || error ? "—" : kpis.total}
           icon={FileText}
           color="purple"
         />
         <SummaryCard 
           title="Pending Qualification"
-          value={kpis.pending}
+          value={loading || error ? "—" : kpis.pending}
           icon={Clock}
           color="amber"
         />
         <SummaryCard 
           title="In Sourcing & Costing"
-          value={kpis.sourcing}
+          value={loading || error ? "—" : kpis.sourcing}
           icon={Activity}
           color="blue"
         />
         <SummaryCard 
-          title="Converted / Won Pipeline"
-          value={kpis.converted}
+          title="Closed Won"
+          value={loading || error ? "—" : kpis.won}
           icon={CheckCircle2}
           color="green"
         />
@@ -261,6 +256,7 @@ export default function RfqList() {
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-rose-600 bg-rose-50/50 text-xs font-semibold">
                     {error}
+                    <button type="button" onClick={() => setReloadKey(key => key + 1)} className="ms-3 underline font-semibold">Retry</button>
                   </td>
                 </tr>
               ) : filteredRfqs.length === 0 ? (

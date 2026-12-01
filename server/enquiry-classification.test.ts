@@ -59,6 +59,21 @@ describe('commercial enquiry classification', () => {
     expect(result.status).toBe(200); expect(result.data.total).toBe(1); expect(result.data.items[0].projectDiscipline).toBe('ELECTRICAL');
     expect((await request('GET', '/?enquiryCategory=INVALID')).status).toBe(400);
   });
+  it('summarizes all matching rows across pages and counts only actual wins', async () => {
+    for (let index = 0; index < 24; index++) await prisma.rfq.create({ data: {
+      code: `MONITOR-${index}`, title: 'Monitoring fixture', clientId, enquiryCategory: 'MANPOWER',
+      status: index < 10 ? 'Pending Review' : index < 16 ? 'On Sourcing' : index < 20 ? 'Ready for Submission' : 'Closed Won',
+    } });
+    for (const page of [1, 2]) {
+      const result = await request('GET', `/?search=Monitoring%20fixture&pageSize=5&page=${page}`);
+      expect(result.status).toBe(200); expect(result.data.items).toHaveLength(5);
+      expect(result.data.summary).toEqual({ total: 24, pending: 10, sourcing: 6, won: 4 });
+    }
+    const filtered = await request('GET', '/?search=Monitoring%20fixture&status=Ready%20for%20Submission');
+    expect(filtered.data.summary).toEqual({ total: 4, pending: 0, sourcing: 0, won: 0 });
+    const bounds = await request('GET', '/?page=-5&pageSize=-2');
+    expect(bounds.status).toBe(200); expect(bounds.data.page).toBe(1); expect(bounds.data.pageSize).toBe(1);
+  });
   it('does not grant creation rights through classification fields', async () => {
     expect((await request('POST', '/', { clientId, title: 'Denied', enquiryCategory: 'MANPOWER' }, viewerToken)).status).toBe(403);
   });

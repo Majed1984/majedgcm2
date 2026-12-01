@@ -64,6 +64,7 @@ export const ARABIC_TERMS: Record<string, string> = {
   "Material": "المواد",
   "Other": "أخرى",
   "Enquiry Type:": "نوع الاستفسار:",
+  "Counts cover all enquiries matching the active filters.": "تشمل الأعداد جميع الاستفسارات المطابقة للفلاتر المحددة.",
   "Source Direction": "اتجاه الاستفسار",
   "Enquiry Type": "نوع الاستفسار",
   "Enquiry Type *": "نوع الاستفسار *",

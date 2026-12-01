@@ -68,6 +68,23 @@ describe("Independent HR module and employee identity boundaries", () => {
     expect((await prisma.worker.findUniqueOrThrow({ where: { id: other.id } })).annualLeaveBalance).toBe(19);
     expect((await request("HR / Payroll", `/leaves/${pending.id}/review`, "PUT", { status: "APPROVED" })).status).toBe(409);
   });
+  it("blocks overlapping leave at intake and legacy approval without duplicate balance or deduction effects", async () => {
+    const worker = await prisma.worker.create({ data: { code: 'LEAVE-OVERLAP', first_name: 'Leave', last_name: 'Fixture', full_name: 'Leave Fixture', personnelDomain: 'COMPANY_EMPLOYEE', base_salary: 6000, annualLeaveBalance: 21 } });
+    const body = { workerId: worker.id, startDate: '2027-05-01', endDate: '2027-05-01', leaveType: 'ANNUAL' };
+    const first = await request('HR / Payroll', '/leaves', 'POST', body); expect(first.status).toBe(201);
+    const firstLeave: any = await first.json();
+    expect((await request('HR / Payroll', '/leaves', 'POST', { ...body, startDate: '2027-05-01T12:00:00Z', endDate: '2027-05-02', leaveType: 'UNPAID' })).status).toBe(409);
+    expect((await request('HR / Payroll', `/leaves/${firstLeave.id}/review`, 'PUT', { status: 'REJECTED' })).status).toBe(200);
+    const replacement = await request('HR / Payroll', '/leaves', 'POST', body); expect(replacement.status).toBe(201);
+    const replacementLeave: any = await replacement.json();
+    expect((await request('HR / Payroll', `/leaves/${replacementLeave.id}/review`, 'PUT', { status: 'APPROVED' })).status).toBe(200);
+    const legacy = await prisma.leaveRequest.create({ data: { code: 'LEAVE-OVERLAP-LEGACY', workerId: worker.id, leaveType: 'UNPAID', startDate: new Date('2027-05-01T16:00:00Z'), endDate: new Date('2027-05-01T18:00:00Z'), days: 1, paidSalary: 0 } });
+    expect((await request('HR / Payroll', `/leaves/${legacy.id}/review`, 'PUT', { status: 'APPROVED' })).status).toBe(409);
+    expect((await prisma.worker.findUniqueOrThrow({ where: { id: worker.id } })).annualLeaveBalance).toBe(20);
+    expect(await prisma.payrollAdjustment.count({ where: { workerId: worker.id } })).toBe(0);
+    expect((await prisma.leaveRequest.findUniqueOrThrow({ where: { id: legacy.id } })).status).toBe('PENDING');
+    expect((await request('HR / Payroll', '/leaves', 'POST', { ...body, startDate: '2027-05-02', endDate: '2027-05-02' })).status).toBe(201);
+  });
   it("requires an explicit provisioning password and prevents elevated portal roles", async () => {
     expect((await request("HR / Payroll", "/portal/provision-account", "POST", { workerId: other.id, email: "new@hr.invalid" })).status).toBe(400);
     expect((await request("Admin", "/portal/provision-account", "POST", { workerId: other.id, email: "new@hr.invalid", password: "Secure-Hr-Test-2026", portalRole: "Admin" })).status).toBe(403);

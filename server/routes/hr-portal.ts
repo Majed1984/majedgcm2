@@ -500,6 +500,9 @@ router.post("/leaves", async (req, res) => {
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
       return res.status(400).json({ error: "Invalid leave date range (endDate must be on or after startDate)." });
     }
+    // Leave is recorded as inclusive UTC calendar days, not fractional shifts.
+    start.setUTCHours(0, 0, 0, 0);
+    end.setUTCHours(0, 0, 0, 0);
     const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)) + 1);
     const type = String(leaveType || "ANNUAL").trim().toUpperCase();
     if (!["ANNUAL", "SICK", "EMERGENCY", "UNPAID"].includes(type)) {
@@ -529,27 +532,30 @@ router.post("/leaves", async (req, res) => {
     ) || roundHalala(Number(worker.hourly_rate || 0) * 176);
 
     const paidSalary = calculateLeaveSalary(monthlyTotal, days, type);
-    const code = await generateCode("LeaveRequest", "hr");
-
-    const leave = await prisma.leaveRequest.create({
-      data: {
-        code,
-        workerId: worker.id,
-        leaveType: type,
-        startDate: start,
-        endDate: end,
-        days,
-        paidSalary,
-        reason: reason ? String(reason).trim() : null,
-        status: "PENDING",
-      },
-      include: { worker: { select: { code: true, full_name: true, annualLeaveBalance: true } } },
+    const leave = await withSerializableTransaction(async (tx) => {
+      // Serialize all leave mutations for this employee, including unpaid leave.
+      const locked = await tx.worker.updateMany({ where: { id: worker.id, ...activeCompanyScope }, data: { updatedAt: new Date() } });
+      if (!locked.count) throw Object.assign(new Error('Active company employee not found.'), { httpStatus: 404 });
+      const overlap = await tx.leaveRequest.findFirst({ where: {
+        workerId: worker.id, status: { in: ['PENDING', 'APPROVED'] },
+        startDate: { lte: new Date(end.getTime() + 86400000 - 1) }, endDate: { gte: start },
+      }, select: { id: true } });
+      if (overlap) throw Object.assign(new Error('Leave dates overlap an existing pending or approved request.'), { httpStatus: 409 });
+      const created = await tx.leaveRequest.create({
+        data: {
+          code: await generateCode('LeaveRequest', 'hr', undefined, tx), workerId: worker.id,
+          leaveType: type, startDate: start, endDate: end, days, paidSalary,
+          reason: reason ? String(reason).trim() : null, status: 'PENDING',
+        },
+        include: { worker: { select: { code: true, full_name: true, annualLeaveBalance: true } } },
+      });
+      await logAudit('CREATE', 'LeaveRequest', created.id, `Submitted ${type} leave request ${created.code} for ${worker.full_name} (${days} days, est. salary SAR ${paidSalary.toFixed(2)})`, user || role, tx);
+      return created;
     });
 
-    await logAudit("CREATE", "LeaveRequest", leave.id, `Submitted ${type} leave request ${leave.code} for ${worker.full_name} (${days} days, est. salary SAR ${paidSalary.toFixed(2)})`, user || role);
     res.status(201).json(maskEntity(leave, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to submit leave request", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus && e.httpStatus < 500 ? e.message : "Failed to submit leave request", message: e.message });
   }
 });
 
@@ -577,6 +583,18 @@ router.put("/leaves/:id/review", async (req, res) => {
         const err: any = new Error(`Leave request ${leave.code} has already been ${leave.status}.`);
         err.httpStatus = 409;
         throw err;
+      }
+
+      if (decision === 'APPROVED') {
+        const locked = await tx.worker.updateMany({ where: { id: leave.workerId, ...activeCompanyScope }, data: { updatedAt: new Date() } });
+        if (!locked.count) throw Object.assign(new Error('Active company employee not found.'), { httpStatus: 404 });
+        const firstDay = new Date(leave.startDate); firstDay.setUTCHours(0, 0, 0, 0);
+        const lastDay = new Date(leave.endDate); lastDay.setUTCHours(23, 59, 59, 999);
+        const overlap = await tx.leaveRequest.findFirst({ where: {
+          id: { not: leave.id }, workerId: leave.workerId, status: 'APPROVED',
+          startDate: { lte: lastDay }, endDate: { gte: firstDay },
+        }, select: { id: true } });
+        if (overlap) throw Object.assign(new Error('Leave dates overlap an approved request. Reject or correct this request before approval.'), { httpStatus: 409 });
       }
 
       if (decision === "APPROVED" && leave.leaveType === "ANNUAL") {

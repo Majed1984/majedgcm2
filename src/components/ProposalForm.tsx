@@ -1,3 +1,4 @@
+import { loadCommercialOptions } from "../lib/commercialFormData";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Save, FileCode2, Building2, DollarSign, Percent, Calendar, FileText, CheckCircle2 } from "lucide-react";
@@ -29,52 +30,44 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const initializationKey = `${isEdit ? "edit" : "new"}:${id || ""}:${initialRfqId}`;
+  const [initializedFor, setInitializedFor] = useState<string | null>(null);
+  const initialized = initializedFor === initializationKey;
   const [formError, setFormError] = useState<string | null>(null);
   const [hasLinkedTransaction, setHasLinkedTransaction] = useState(false);
 
   useEffect(() => {
-    // Load Enquiries for dropdown
-    axios.get("/api/rfqs").then((res) => {
-      const data = Array.isArray(res.data) ? res.data : (res.data?.items || []);
-      setRfqs(data);
-      
-      // Auto-fill client ID if Enquiry is pre-selected
-      if (initialRfqId && !isEdit) {
-        const selectedRfq = data.find((r: any) => r.id === initialRfqId);
-        if (selectedRfq) {
-          setFormData(prev => ({ 
-            ...prev, 
-            clientId: selectedRfq.clientId,
-            title: `Proposal for ${selectedRfq.title}`
-          }));
-        }
-      }
-      
-      if (isEdit && id) {
-        Promise.all([
-          axios.get(`/api/proposals/${id}`),
-          axios.get(`/api/proposals/${id}/transaction`).catch(() => ({ data: null }))
-        ]).then(([propRes, trxRes]) => {
-          setFormData({
-            title: propRes.data.title || "",
-            value: propRes.data.value || 0,
-            rfqId: propRes.data.rfqId || "",
-            clientId: propRes.data.clientId || "",
-            status: propRes.data.status || "DRAFT",
-            targetMargin: propRes.data.targetMargin || 20,
-            deliverables: propRes.data.deliverables || "",
-            notes: propRes.data.notes || ""
-          });
-          setHasLinkedTransaction(!!trxRes.data);
-          setLoading(false);
+    let active = true;
+    setLoading(true);
+    setInitializedFor(null);
+    setFormError(null);
+    (async () => {
+      if (isEdit && !id) throw new Error("Proposal identity is missing.");
+      const proposal = isEdit && id ? (await axios.get(`/api/proposals/${id}`)).data : null;
+      if (isEdit && (!proposal || proposal.id !== id)) throw new Error("Proposal identity could not be verified.");
+      const selectedId = proposal?.rfqId || initialRfqId;
+      const enquiries = await loadCommercialOptions(url => axios.get(url), '/api/rfqs', selectedId);
+      const transaction = isEdit && id
+        ? await axios.get(`/api/proposals/${id}/transaction`).catch(() => ({ data: null })) : null;
+      if (!active) return;
+      setRfqs(enquiries);
+      if (proposal) {
+        setFormData({
+          title: proposal.title || '', value: proposal.value || 0, rfqId: proposal.rfqId || '',
+          clientId: proposal.clientId || '', status: proposal.status || 'DRAFT',
+          targetMargin: proposal.targetMargin ?? 20, deliverables: proposal.deliverables || '', notes: proposal.notes || ''
         });
+        setHasLinkedTransaction(!!transaction?.data);
       } else {
-        setLoading(false);
+        const enquiry = enquiries.find(item => item.id === selectedId);
+        setFormData({ title: enquiry ? `Proposal for ${enquiry.title}` : '', value: 0, rfqId: enquiry?.id || '', clientId: enquiry?.clientId || '', status: 'DRAFT', targetMargin: 20, deliverables: '', notes: '' });
+        setHasLinkedTransaction(false);
       }
-    }).catch((e) => {
-      console.error("Failed to load Enquiries or proposal:", e);
-      setLoading(false);
-    });
+      setInitializedFor(initializationKey);
+    })().catch(() => {
+      if (active) setFormError('Failed to load the selected enquiry or proposal. Check access and try again.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [isEdit, id, initialRfqId]);
 
   const handleRfqChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -90,6 +83,10 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || !initialized || saving) {
+      setFormError("The form must finish loading successfully before it can be saved.");
+      return;
+    }
     setFormError(null);
     if (!formData.clientId) {
       setFormError("Please select a valid Enquiry that has an associated client.");
@@ -338,6 +335,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
             variant="primary"
             icon={Save}
             loading={saving}
+            disabled={loading || !initialized}
           >
             {isEdit ? "Update Proposal" : "Save Proposal & Continue"}
           </ActionButton>

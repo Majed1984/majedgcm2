@@ -12,8 +12,8 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = parseInt(req.query.pageSize as string) || 25;
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
     const search = (req.query.search as string || "").trim();
     
     const category = req.query.enquiryCategory;
@@ -32,7 +32,7 @@ const router = express.Router();
     if (discipline) where.projectDiscipline = discipline;
     if (req.query.type) where.type = String(req.query.type);
     if (req.query.status) where.status = String(req.query.status);
-    const [rfqs, total] = await Promise.all([
+    const [rfqs, total, statusCounts] = await Promise.all([
       prisma.rfq.findMany({
         where,
         include: { client: true },
@@ -40,10 +40,18 @@ const router = express.Router();
         skip: (page - 1) * pageSize,
         take: pageSize
       }),
-      prisma.rfq.count({ where })
+      prisma.rfq.count({ where }),
+      prisma.rfq.groupBy({ by: ["status"], where, _count: { _all: true } })
     ]);
     
-    res.json({ items: maskEntity(rfqs, role), total, page, pageSize });
+    const countStatuses = (statuses: string[]) => statusCounts.reduce((sum, group) => sum + (statuses.includes(group.status) ? group._count._all : 0), 0);
+    const summary = {
+      total,
+      pending: countStatuses(['Pending Review']),
+      sourcing: countStatuses(['Assigned', 'On Sourcing', 'Proposal Preparation']),
+      won: countStatuses(['Closed Won']),
+    };
+    res.json({ items: maskEntity(rfqs, role), total, page, pageSize, summary });
   });
   
 

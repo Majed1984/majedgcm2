@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { prisma as defaultPrisma, logAudit } from "../../utils";
+import { prisma as defaultPrisma, logAudit, withSerializableTransaction } from "../../utils";
 
 export interface CreateRequisitionItemDto {
   materialId?: string;
@@ -346,67 +346,46 @@ export class SiteRequisitionService {
   }) {
     const { requisitionId, supplierName, role = "Procurement Manager" } = params;
 
-    const requisition = await defaultPrisma.siteMaterialRequisition.findUnique({
-      where: { id: requisitionId },
-      include: { items: true, stage: true, project: true },
-    });
-
-    if (!requisition) {
-      throw new Error(`Requisition ${requisitionId} not found.`);
-    }
-
-    if (requisition.status !== "APPROVED") {
-      throw new Error(`Cannot create Purchase Order: Requisition is in '${requisition.status}' status (must be 'APPROVED').`);
-    }
-
-    const year = new Date().getFullYear();
-    const poCount = await defaultPrisma.purchaseOrder.count();
-    const poCode = `PO-${year}-${String(poCount + 1).padStart(6, "0")}`;
-
-    const totalAmount = requisition.items.reduce(
-      (sum, it) => sum + (it.quantity > 0 ? it.quantity * it.estimatedCost : it.estimatedCost || 0),
-      0
-    );
-
-    const po = await defaultPrisma.purchaseOrder.create({
-      data: {
-        code: poCode,
-        projectId: requisition.projectId,
-        requisitionId: requisition.id,
-        supplierName,
-        status: "APPROVED",
-        totalAmount,
-        items: {
-          create: requisition.items.map((it) => ({
-            requisitionItemId: it.id,
-            description: it.description,
-            quantity: it.quantity,
-            unitPrice: it.estimatedCost,
-            receivedQuantity: 0,
-          })),
+    return withSerializableTransaction(async (tx) => {
+      // Serialize issuance on this request; a retry must return the original PO.
+      await tx.siteMaterialRequisition.updateMany({ where: { id: requisitionId }, data: { updatedAt: new Date() } });
+      const requisition = await tx.siteMaterialRequisition.findUnique({
+        where: { id: requisitionId },
+        include: { items: true, purchaseOrders: { include: { items: true } } },
+      });
+      if (!requisition) throw new Error(`Requisition ${requisitionId} not found.`);
+      const activeOrders = requisition.purchaseOrders.filter((order: any) => !["CANCELLED", "REJECTED"].includes(order.status));
+      if (activeOrders.length) {
+        if (activeOrders.length === 1 && activeOrders[0].supplierName === supplierName) return activeOrders[0];
+        throw new Error("Cannot create Purchase Order: this requisition already has an active order with different terms.");
+      }
+      if (requisition.status !== "APPROVED") {
+        throw new Error(`Cannot create Purchase Order: Requisition is in '${requisition.status}' status (must be 'APPROVED').`);
+      }
+      const totalAmount = requisition.items.reduce((sum: number, item: any) => sum + (item.quantity > 0 ? item.quantity * item.estimatedCost : item.estimatedCost || 0), 0);
+      const year = new Date().getFullYear();
+      let poCode: string;
+      do {
+        const sequence = await tx.numberingSequence.upsert({
+          where: { recordType: "PurchaseOrder" },
+          update: { sequence: { increment: 1 } },
+          create: { recordType: "PurchaseOrder", prefix: "PO", year, sequence: 1 },
+        });
+        poCode = `PO-${year}-${String(sequence.sequence).padStart(6, "0")}`;
+      } while (await tx.purchaseOrder.findUnique({ where: { code: poCode }, select: { id: true } }));
+      const po = await tx.purchaseOrder.create({
+        data: {
+          code: poCode,
+          projectId: requisition.projectId, requisitionId: requisition.id, supplierName,
+          status: "APPROVED", totalAmount,
+          items: { create: requisition.items.map((item: any) => ({ requisitionItemId: item.id, description: item.description, quantity: item.quantity, unitPrice: item.estimatedCost, receivedQuantity: 0 })) },
         },
-      },
-      include: { items: true },
+        include: { items: true },
+      });
+      await tx.siteMaterialRequisition.update({ where: { id: requisitionId }, data: { status: "PO_CREATED" } });
+      await logAudit("CREATE", "PurchaseOrder", po.id, `Issued PO ${po.code} from approved SMR ${requisition.code} for SAR ${totalAmount.toLocaleString()} to ${supplierName}.`, role, tx);
+      return po;
     });
-
-    await defaultPrisma.siteMaterialRequisition.update({
-      where: { id: requisitionId },
-      data: { status: "PO_CREATED" },
-    });
-
-    try {
-      await logAudit(
-        "CREATE",
-        "PurchaseOrder",
-        po.id,
-        `Issued PO ${po.code} from approved SMR ${requisition.code} for SAR ${totalAmount.toLocaleString()} to ${supplierName}.`,
-        role
-      );
-    } catch (e) {
-      console.warn("[SiteRequisitionService] Non-critical audit log error:", e);
-    }
-
-    return po;
   }
 
   /**
@@ -454,10 +433,9 @@ export class SiteRequisitionService {
         // 1. Rollback and delete any linked ProjectCost commitments
         const deletedCosts = await tx.projectCost.deleteMany({
           where: {
-            OR: [
-              { sourceModule: "SMR", sourceKey: requisition.code },
-              { description: { contains: requisition.code } },
-            ],
+            projectId: requisition.projectId,
+            sourceModule: "SMR",
+            sourceKey: requisition.code,
           },
         });
 

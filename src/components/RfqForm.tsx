@@ -1,3 +1,4 @@
+import { commercialEnquiryPayload, loadCommercialOptions } from "../lib/commercialFormData";
 import { ENQUIRY_CATEGORIES, PROJECT_DISCIPLINES, classificationError } from "../lib/enquiryClassification";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
@@ -23,10 +24,15 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
   const [clients, setClients] = useState<any[]>([]);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
+  const initializationKey = `${isEdit ? "edit" : "new"}:${id || ""}:${initialClientId}`;
+  const [initializedFor, setInitializedFor] = useState<string | null>(null);
+  const initialized = initializedFor === initializationKey;
   const [formError, setFormError] = useState<string | null>(null);
 
   // Client filtering
   const [clientTypeFilter, setClientTypeFilter] = useState<"ALL" | "CLIENT" | "VENDOR">("CLIENT");
+
+  const [originalDeadline, setOriginalDeadline] = useState<string | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -37,59 +43,47 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
     projectDiscipline: "",
     priority: "Normal",
     status: "Pending Review",
-    // Worksite & Location details
-    worksiteCity: "Riyadh",
-    contactPerson: "",
+    requestedScope: "",
     submissionDeadline: "",
     // Scope & Logistics
     description: "",
-    tradeHeadcount: "10 Skilled Technicians",
-    machineryRequirements: "Mobile Cranes & Flatbed Transporters",
+
     notes: ""
   });
 
   useEffect(() => {
-    Promise.all([
-      axios.get("/api/clients"),
-      (isEdit && id) ? axios.get(`/api/rfqs/${id}`) : Promise.resolve(null)
-    ]).then(([clientsRes, rfqRes]) => {
-      const clientList = Array.isArray(clientsRes.data) ? clientsRes.data : [];
+    let active = true;
+    setLoading(true);
+    setInitializedFor(null);
+    setFormError(null);
+    (async () => {
+      if (isEdit && !id) throw new Error("Enquiry identity is missing.");
+      const data = isEdit && id ? (await axios.get(`/api/rfqs/${id}`)).data : null;
+      if (isEdit && (!data || data.id !== id)) throw new Error("Enquiry identity could not be verified.");
+      const selectedClientId = data?.clientId || initialClientId;
+      const clientList = await loadCommercialOptions(url => axios.get(url), '/api/clients', selectedClientId);
+      if (!active) return;
       setClients(clientList);
-
-      if (rfqRes && rfqRes.data) {
-        const data = rfqRes.data;
+      if (data) {
+        setOriginalDeadline(data.submissionDeadline ?? null);
         setFormData({
-          title: data.title || "",
-          clientId: data.clientId || "",
-          type: data.type || "INBOUND",
-          enquiryCategory: data.enquiryCategory || "",
-          projectDiscipline: data.projectDiscipline || "",
-          priority: data.priority || "Normal",
-          status: data.status || "Pending Review",
-          worksiteCity: "Riyadh",
-          contactPerson: "",
-          submissionDeadline: data.submissionDeadline ? data.submissionDeadline.split("T")[0] : "",
-          description: data.description || "",
-          tradeHeadcount: "10 Skilled Technicians",
-          machineryRequirements: "Mobile Cranes & Flatbed Transporters",
-          notes: data.notes || ""
+          title: data.title || '', clientId: data.clientId || '', type: data.type || 'INBOUND',
+          enquiryCategory: data.enquiryCategory || '', projectDiscipline: data.projectDiscipline || '',
+          priority: data.priority || 'Normal', status: data.status || 'Pending Review',
+          submissionDeadline: data.submissionDeadline ? data.submissionDeadline.slice(0, 10) : '',
+          description: data.description || '', requestedScope: data.requestedScope ?? '', notes: data.notes ?? ''
         });
-        const cl = clientList.find(c => c.id === data.clientId);
-        if (cl && cl.type) {
-          setClientTypeFilter(cl.type === "VENDOR" ? "VENDOR" : "CLIENT");
-        }
-      } else if (initialClientId) {
-        const cl = clientList.find(c => c.id === initialClientId);
-        if (cl && cl.type) {
-          setClientTypeFilter(cl.type === "VENDOR" ? "VENDOR" : "CLIENT");
-        }
+      } else {
+        setOriginalDeadline(null);
+        setFormData({ title: '', clientId: selectedClientId, type: 'INBOUND', enquiryCategory: '', projectDiscipline: '', priority: 'Normal', status: 'Pending Review', submissionDeadline: '', description: '', requestedScope: '', notes: '' });
       }
-      setLoading(false);
-    }).catch((err) => {
-      console.warn(err);
-      setFormError("Failed to initialize commercial enquiry form.");
-      setLoading(false);
-    });
+      const client = clientList.find(item => item.id === selectedClientId);
+      if (client) setClientTypeFilter(client.type === 'VENDOR' ? 'VENDOR' : client.type === 'CLIENT' ? 'CLIENT' : 'ALL');
+      setInitializedFor(initializationKey);
+    })().catch(() => {
+      if (active) setFormError('Failed to initialize commercial enquiry form. The selected partner could not be loaded.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [isEdit, id, initialClientId]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -98,6 +92,10 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || !initialized || saving) {
+      setFormError("The form must finish loading successfully before it can be saved.");
+      return;
+    }
     if (!formData.title.trim() || !formData.clientId) {
       setFormError("Project Title and Client Partner selection are required.");
       return;
@@ -109,25 +107,7 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
     setFormError(null);
 
     try {
-      // Compose extended requirements into requestedScope or description
-      const extendedScope = `Worksite: ${formData.worksiteCity}\nContact Person: ${formData.contactPerson || "Primary Contact"}\nTrade Headcount: ${formData.tradeHeadcount}\nMachinery: ${formData.machineryRequirements}`;
-
-      const payload: any = {
-        title: formData.title.trim(),
-        clientId: formData.clientId,
-        type: formData.type,
-        enquiryCategory: formData.enquiryCategory,
-        projectDiscipline: formData.enquiryCategory === "PROJECT" ? formData.projectDiscipline : null,
-        priority: formData.priority,
-        status: formData.status,
-        description: formData.description.trim(),
-        requestedScope: extendedScope,
-        notes: formData.notes?.trim() || undefined
-      };
-
-      if (formData.submissionDeadline) {
-        payload.submissionDeadline = new Date(formData.submissionDeadline).toISOString();
-      }
+      const payload = commercialEnquiryPayload(formData, originalDeadline);
 
       if (isEdit && id) {
         await axios.put(`/api/rfqs/${id}`, payload);
@@ -404,25 +384,6 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
 
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
-                Worksite Industrial City
-              </label>
-              <select
-                name="worksiteCity"
-                value={formData.worksiteCity}
-                onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
-              >
-                <option value="Yanbu Industrial City">Yanbu Industrial City (مدينة ينبع الصناعية)</option>
-                <option value="Jubail Industrial City">Jubail Industrial City (مدينة الجبيل الصناعية)</option>
-                <option value="Jeddah">Jeddah Port & Petrochemical (جدة)</option>
-                <option value="Riyadh">Riyadh Metro / Central Hub (الرياض)</option>
-                <option value="Neom">NEOM / Tabuk Construction (نيوم)</option>
-                <option value="Ras Al Khair">Ras Al Khair Industrial (رأس الخير)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
                 Target Submission Deadline
               </label>
               <input 
@@ -465,34 +426,16 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
-                  Required Trade Headcounts
-                </label>
-                <input 
-                  type="text" 
-                  name="tradeHeadcount"
-                  placeholder="e.g. 5 Certified Riggers, 2 Crane Operators, 1 Safety Officer"
-                  value={formData.tradeHeadcount}
-                  onChange={handleChange}
-                  className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
-                  Machinery & Fleet Requirements
-                </label>
-                <input 
-                  type="text" 
-                  name="machineryRequirements"
-                  placeholder="e.g. 100-Ton All Terrain Mobile Crane, 2 Lowbed Trailers"
-                  value={formData.machineryRequirements}
-                  onChange={handleChange}
-                  className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
-                />
-              </div>
+            <div>
+              <label htmlFor="requestedScope" className="block text-sm font-semibold text-slate-600 mb-1.5">Extended Technical Scope</label>
+              <textarea id="requestedScope" name="requestedScope" rows={5} value={formData.requestedScope} onChange={handleChange}
+                placeholder="Enter worksite, contact, quantities, manpower or equipment requirements as applicable."
+                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm" />
+            </div>
+            <div>
+              <label htmlFor="enquiryNotes" className="block text-sm font-semibold text-slate-600 mb-1.5">Notes</label>
+              <textarea id="enquiryNotes" name="notes" rows={3} value={formData.notes} onChange={handleChange}
+                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm" />
             </div>
           </div>
         </div>
@@ -512,6 +455,7 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
             type="submit" 
             variant="primary" 
             loading={saving}
+            disabled={loading || !initialized}
             icon={Save}
           >
             {isEdit ? "Update Commercial Enquiry" : "Commit & Initialize Enquiry"}
