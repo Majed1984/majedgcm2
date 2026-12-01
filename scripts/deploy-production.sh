@@ -34,6 +34,18 @@ if [[ " $* " =~ " --allow-dev " ]] || [[ "${ALLOW_DEV_DEPLOY:-false}" == "true" 
   echo -e "${YELLOW}ℹ️  Development bypass flag detected (--allow-dev).${NC}"
 fi
 
+# Extract DATABASE_URL from environment or .env file
+DB_URL="${DATABASE_URL:-}"
+if [ -z "$DB_URL" ] && [ -f .env ]; then
+  DB_URL=$(grep '^DATABASE_URL=' .env | head -n1 | cut -d '=' -f2- | tr -d '"' | tr -d "'")
+fi
+
+if { [[ "$DB_URL" =~ ^file: ]] || [[ "$DB_URL" =~ \.db$ ]]; } && [ "$EXTRA_FLAGS" != "--allow-dev" ]; then
+  echo "ERROR: SQLite deployment is development-only. No schema changes were applied. Supply --allow-dev explicitly for a disposable development database." >&2
+  exit 1
+fi
+
+npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
 npx tsx scripts/verify-db-sync.ts --static-only
 
 echo -e "${GREEN}✅ Static migration SQL inventory covers all Prisma models and columns.${NC}\n"
@@ -42,12 +54,6 @@ echo -e "${GREEN}✅ Static migration SQL inventory covers all Prisma models and
 # STEP 2: Database Migration Deployment (PostgreSQL / SQLite Safe Routing)
 # ------------------------------------------------------------------------------
 echo -e "${BOLD}[2/4] Deploying Database Migrations...${NC}"
-
-# Extract DATABASE_URL from environment or .env file
-DB_URL="${DATABASE_URL:-}"
-if [ -z "$DB_URL" ] && [ -f .env ]; then
-  DB_URL=$(grep '^DATABASE_URL=' .env | head -n1 | cut -d '=' -f2- | tr -d '"' | tr -d "'")
-fi
 
 if [[ "$DB_URL" =~ ^postgres(ql)?:// ]]; then
   echo -e "Switching schema to PostgreSQL provider and generating platform-native clients..."
@@ -78,6 +84,8 @@ echo -e "${GREEN}✅ Live database schema parity, readiness audit, and read-only
 # STEP 4: Live Table Counts & Release Certification Summary
 # ------------------------------------------------------------------------------
 echo -e "${BOLD}[4/4] Gathering Active Production Database Statistics...${NC}"
+
+echo "Release approval still requires verified backups/restore, native upgrade rehearsal, workflow UAT and Financial Controller sign-off."
 
 GIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "GCM-RELEASE-V3.0")
 END_TIME=$(date +%s)
@@ -114,7 +122,7 @@ printStats().finally(() => prisma.\$disconnect());
 "
 
 echo -e "\n${BOLD}${GREEN}================================================================================${NC}"
-echo -e "${BOLD}${GREEN}🎉 GCM SMART ERP3 — PRODUCTION RELEASE CERTIFIED READY FOR TRAFFIC${NC}"
+echo -e "${BOLD}${GREEN}GCM SMART ERP3 — AUTOMATED DEPLOYMENT CHECKS COMPLETED${NC}"
 echo -e "${BOLD}${GREEN}================================================================================${NC}"
 echo -e "  • Release Commit / Hash:  ${CYAN}${GIT_HASH}${NC}"
 echo -e "  • Deployment Timestamp:   ${RELEASE_TIMESTAMP} (UTC)"

@@ -1,0 +1,151 @@
+{
+  "reviewDate": "2026-12-01",
+  "baseCommit": "07833d1cb6ca177bf4aebd8e3efb8fe903854718",
+  "releaseDisposition": "NO-GO",
+  "items": [
+    {
+      "id": "E01",
+      "priority": "P1",
+      "status": "implemented, focused tests passed",
+      "finding": "`server/routes/projects.ts` manual cost creation/deletion wrote outside rollup/audit transactions; stage/milestone update errors were swallowed. A cost could survive with stale summaries.",
+      "acceptance_and_owner": "One serializable transaction for cost + stage/milestone/project actuals + audit; failure rolls back creation/deletion. Engineering",
+      "milestone": 1
+    },
+    {
+      "id": "E02",
+      "priority": "P1",
+      "status": "implemented, focused tests passed",
+      "finding": "The same rollup replaced project/stage budget values with itemized estimates, including operational equipment commitments. A new cost could change budget variance.",
+      "acceptance_and_owner": "Preserve nonzero recorded baselines during cost posting; formal baseline revisions remain a separate future control. PMO / Engineering",
+      "milestone": 1
+    },
+    {
+      "id": "E03",
+      "priority": "P1",
+      "status": "implemented, focused tests passed",
+      "finding": "Manual project cost POST accepted `sourceModule` and `sourceKey`, used permissive number parsing, and converted zero quantity to one.",
+      "acceptance_and_owner": "Server owns MANUAL provenance; reject forged system source, malformed/non-finite/negative values and nonpositive quantities. Engineering",
+      "milestone": 1
+    },
+    {
+      "id": "E04",
+      "priority": "P1",
+      "status": "implemented, locally verified",
+      "finding": "`scripts/production-readiness-check.ts` implicitly permitted development when NODE_ENV was absent; deploy script synchronized SQLite before requiring a development opt-in. Success text claimed certification.",
+      "acceptance_and_owner": "Explicit development opt-in; verify checksums before migration; SQLite mutation blocked without opt-in; automated checks do not certify business readiness. DevOps",
+      "milestone": 1
+    },
+    {
+      "id": "E05",
+      "priority": "P1",
+      "status": "open",
+      "finding": "`server/routes/documents.ts` writes/reads `uploads/documents` on local disk. `Dockerfile.prod` targets Cloud Run; no durable object-storage implementation is evidenced by these routes. Setting GCS_BUCKET_NAME alone does not store bytes there.",
+      "acceptance_and_owner": "Implement storage provider with durable object keys, authorized downloads, integrity checks, retention and backup/restore. Test across two instances and replacement of an instance. Platform / document control",
+      "milestone": 2
+    },
+    {
+      "id": "E06",
+      "priority": "P1",
+      "status": "open external gate",
+      "finding": "`ACCOUNTING_POLICY_DECISION_RECORD.md` remains OPEN: SQL and reconciliation paths retain different stored balances for conflicting historical journals.",
+      "acceptance_and_owner": "Financial Controller selects/signs policy; approved implementation and both-path accounting-equivalence tests. Never infer sign-off. Finance",
+      "milestone": 2
+    },
+    {
+      "id": "E07",
+      "priority": "P1",
+      "status": "open external gate",
+      "finding": "Native PG/Docker and authentic historical M7 rehearsal are separate jobs in `.github/workflows/native-postgres-verification.yml`; local embedded PG does not prove native image or historical rollout. The bundled historical SQL exists and its expected SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637 was verified in this pass; missing source is not the current blocker.",
+      "acceptance_and_owner": "Evidence for the exact release SHA on native PostgreSQL, fresh/upgrade/rollback rehearsal, preserved historical checksums. DevOps / DBA",
+      "milestone": 2
+    },
+    {
+      "id": "E08",
+      "priority": "P1",
+      "status": "open verification gate",
+      "finding": "Browser/PDF launch has failed locally. `server/rbac-role-matrix.test.ts` defines all 17 roles but executable success must be demonstrated on a capable host.",
+      "acceptance_and_owner": "All-role login/sidebar/landing/direct-route denials; EN/AR/RTL and PDF journeys against built bundles. QA",
+      "milestone": 2
+    },
+    {
+      "id": "E09",
+      "priority": "P1",
+      "status": "policy review open",
+      "finding": "`server/services/saudi-payroll-engine.ts` uses fixed statutory constants; existing monthly payroll docs identify legacy leave/final-settlement decisions.",
+      "acceptance_and_owner": "Qualified HR/Finance review, effective-dated configuration with approval and tests; final settlement and bank/WPS/ZATCA acceptance evidence. This report does not certify legal compliance. HR / Finance",
+      "milestone": 2
+    },
+    {
+      "id": "E10",
+      "priority": "P2",
+      "status": "implemented, locally verified",
+      "finding": "The previous npm test command used inherited DATABASE_URL/default development DB; several suites rely on shared seeded records.",
+      "acceptance_and_owner": "Runner owns a disposable seeded SQLite DB, overrides inherited URL, passes it to subprocesses and cleans up. Dedicated PostgreSQL suites remain distinct. QA / Engineering",
+      "milestone": 1
+    },
+    {
+      "id": "E11",
+      "priority": "P2",
+      "status": "implemented, remote execution open",
+      "finding": "Only manual-dispatch verification existed.",
+      "acceptance_and_owner": "CI on PR/main: immutable migrations, types, build, production audit, complete disposable regression and retained logs. Configure required branch check in GitHub separately. Engineering",
+      "milestone": 1
+    },
+    {
+      "id": "E12",
+      "priority": "P2",
+      "status": "open",
+      "finding": "`server/routes/project-requisitions.ts`, `hr-portal.ts`, `reports.ts` and multiple list routes query unbounded sets; `ProjectDetail` includes nested data. No representative load results supplied.",
+      "acceptance_and_owner": "Server pagination/bounded includes, query plans/indexes, report jobs and target-volume performance tests; define SLOs before scoring latency. Engineering / operations",
+      "milestone": 3
+    },
+    {
+      "id": "E13",
+      "priority": "P2",
+      "status": "open",
+      "finding": "Project access in `server/routes/projects.ts` and project-requisitions checks module permissions, not a user-to-project membership relation. Schema inspection did not identify a tenant/legal-entity boundary.",
+      "acceptance_and_owner": "Agree company-wide versus assigned-project access; enforce chosen row scope server-side, including files/exports. Multi-company operation needs explicit legal-entity design and isolation tests. Product / security",
+      "milestone": 2
+    },
+    {
+      "id": "E14",
+      "priority": "P2",
+      "status": "open",
+      "finding": "Request progress derives dispatch/mobilization/receipts; site acceptance, controlled request amendments/cancellation and financial request closure are not unified.",
+      "acceptance_and_owner": "Named receiver, short/rejected delivery, approved change record, reconciliation of final usage/returns/bills and released commitments. Operations / PMO",
+      "milestone": 2
+    },
+    {
+      "id": "E15",
+      "priority": "P2",
+      "status": "open verification",
+      "finding": "`scripts/verify-backup.ts` analyzes backup bytes/schema; this is not a timed native restore rehearsal. Backups alone omit document recovery requirements.",
+      "acceptance_and_owner": "Restore DB and files into isolated environment, validate balances/record ownership, measure RPO/RTO, encrypt and test retention and recovery access. DBA / operations",
+      "milestone": 2
+    },
+    {
+      "id": "E16",
+      "priority": "P2",
+      "status": "open",
+      "finding": "Canonical roles/live user/session checks exist in auth/utils; no MFA/SSO implementation was identified in reviewed auth handlers/schema.",
+      "acceptance_and_owner": "Set enterprise authentication requirements; integrate approved identity provider/MFA, privileged recovery and periodic access review. Security / IT",
+      "milestone": 3
+    },
+    {
+      "id": "E17",
+      "priority": "P2",
+      "status": "open",
+      "finding": "Main HTTP setup has rate limiting/readiness; a complete security-header/request-ID/metrics/tracing standard is not evident from reviewed entrypoint.",
+      "acceptance_and_owner": "Production security-header policy compatible with PDFs/RTL, correlation IDs, redacted structured logs, latency/error/queue metrics and tested alerts. Platform / security",
+      "milestone": 3
+    },
+    {
+      "id": "E18",
+      "priority": "P2",
+      "status": "open",
+      "finding": "Large route files, scattered rollup logic and historical reports with contradictory release claims increase maintenance and review cost.",
+      "acceptance_and_owner": "Extract tested domain services incrementally, standardize errors/validation/status vocabulary, and use this plan as the current work index. Engineering",
+      "milestone": 3
+    }
+  ]
+}

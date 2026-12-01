@@ -29,12 +29,12 @@ function normalizeCostCategory(category: any): string {
   return "OTHER";
 }
 
-async function recalculateProjectCostRollups(projectId: string, affectedStageId?: string | null) {
+async function recalculateProjectCostRollups(projectId: string, affectedStageId: string | null, db: Omit<typeof prisma, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">) {
   const [currentProject, allProjCosts, allStageLineItems, allStages] = await Promise.all([
-    prisma.project.findUnique({ where: { id: projectId }, select: { estimatedCost: true } }),
-    prisma.projectCost.findMany({ where: { projectId } }),
-    prisma.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId } } } }),
-    prisma.stage.findMany({ where: { milestone: { projectId } } }),
+    db.project.findUnique({ where: { id: projectId }, select: { estimatedCost: true } }),
+    db.projectCost.findMany({ where: { projectId } }),
+    db.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId } } } }),
+    db.stage.findMany({ where: { milestone: { projectId } } }),
   ]);
 
   const stageIdsToUpdate = affectedStageId
@@ -75,7 +75,9 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId?
     const totalStageAct = roundHalala(Object.values(actBuckets).reduce((a, b) => a + b, 0));
     stageActualMap.set(stgId, totalStageAct);
 
-    await prisma.stage.update({
+    const originalStage = allStages.find((stage: any) => stage.id === stgId);
+    const hasStageBaseline = originalStage && [originalStage.estMaterials, originalStage.estManpower, originalStage.estEquipment, originalStage.estSubcontractor, originalStage.estTransportation, originalStage.estOverhead, originalStage.estOtherCosts].some(value => Number(value) > 0);
+    await db.stage.update({
       where: { id: stgId },
       data: {
         actMaterials: actBuckets.MATERIALS,
@@ -85,7 +87,7 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId?
         actTransportation: actBuckets.TRANSPORTATION,
         actOverhead: actBuckets.OVERHEAD,
         actOtherCosts: actBuckets.OTHER,
-        ...(Object.values(estBuckets).some(v => v > 0) ? {
+        ...(!hasStageBaseline && Object.values(estBuckets).some(v => v > 0) ? {
           estMaterials: estBuckets.MATERIALS,
           estManpower: estBuckets.MANPOWER,
           estEquipment: estBuckets.EQUIPMENT,
@@ -96,7 +98,7 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId?
         } : {}),
         actualCost: totalStageAct,
       },
-    }).catch(() => {});
+    });
   }
 
   // Update Milestone actualCost from child stages
@@ -104,7 +106,7 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId?
   for (const msId of milestoneIds) {
     const msStages = allStages.filter(s => s.milestoneId === msId);
     const msAct = roundHalala(msStages.reduce((s, stg) => s + (stageActualMap.get(stg.id) || 0), 0));
-    await prisma.milestone.update({ where: { id: msId }, data: { actualCost: msAct } }).catch(() => {});
+    await db.milestone.update({ where: { id: msId }, data: { actualCost: msAct } });
   }
 
   const liEst = allStageLineItems
@@ -116,9 +118,9 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId?
   const totalProjectEstimatedCost = roundHalala(allProjCosts.reduce((sum, c) => sum + (c.estimatedCost || 0), 0) + liEst);
   const totalProjectActualCost = roundHalala(allProjCosts.reduce((sum, c) => sum + (c.actualCost || 0), 0) + liAct);
 
-  // Preserve initial project baseline estimatedCost if no itemized budget rows exist yet
-  const shouldUpdateEst = totalProjectEstimatedCost > 0 || !Number(currentProject?.estimatedCost || 0);
-  await prisma.project.update({
+  // Operational commitments and manual costs must not rewrite an existing project budget.
+  const shouldUpdateEst = !Number(currentProject?.estimatedCost || 0);
+  await db.project.update({
     where: { id: projectId },
     data: {
       actualCost: totalProjectActualCost,
@@ -993,38 +995,35 @@ router.post("/:id/costs", async (req, res) => {
       }
     }
 
-    const code = await generateCode("PCOST", "ProjectCost");
-    const qty = parseFloat(quantity) || 1;
-    const uCost = parseFloat(unitCost) || 0;
-    const estCost = qty * uCost;
-
-    const isActual = Boolean(req.body.isActual) || (parseFloat(req.body.actualCost) > 0 && parseFloat(req.body.estimatedCost) === 0);
-    const finalEstimatedCost = req.body.estimatedCost !== undefined ? parseFloat(req.body.estimatedCost) : (isActual ? 0 : estCost);
-    const finalActualCost = req.body.actualCost !== undefined ? parseFloat(req.body.actualCost) : (isActual ? estCost : 0);
-    
-    const cost = await prisma.projectCost.create({
-      data: {
-        projectId: req.params.id,
-        code,
-        stageId: stageId || null,
-        category: category || "Other",
-        description: description || "Cost item",
-        quantity: qty,
-        unit,
-        unitCost: uCost,
-        estimatedCost: finalEstimatedCost,
-        actualCost: finalActualCost,
-        supplier: req.body.supplier || null,
-        reference: req.body.reference || null,
-        sourceModule: req.body.sourceModule || "MANUAL",
-        sourceKey: req.body.sourceKey || null,
-        notes: req.body.notes || null
-      }
+    if ((req.body.sourceModule && req.body.sourceModule !== "MANUAL") || req.body.sourceKey) {
+      return res.status(400).json({ error: "System cost provenance can only be set by the originating module." });
+    }
+    const numeric = (value: unknown, fallback: number) => value === undefined ? fallback : (typeof value === "number" || typeof value === "string") && String(value).trim() !== "" ? Number(value) : NaN;
+    const qty = numeric(quantity, 1), uCost = numeric(unitCost, 0);
+    const isActual = req.body.isActual === true || (numeric(req.body.actualCost, 0) > 0 && numeric(req.body.estimatedCost, -1) === 0);
+    const finalEstimatedCost = numeric(req.body.estimatedCost, isActual ? 0 : qty * uCost);
+    const finalActualCost = numeric(req.body.actualCost, isActual ? qty * uCost : 0);
+    if (!Number.isFinite(qty) || qty <= 0 || ![uCost, finalEstimatedCost, finalActualCost].every(value => Number.isFinite(value) && value >= 0 && Number.isSafeInteger(Math.round(value * 100)))) {
+      return res.status(400).json({ error: "Costs require positive quantity and finite, non-negative currency values within the supported range." });
+    }
+    const cost = await withSerializableTransaction(async tx => {
+      const created = await tx.projectCost.create({
+        data: {
+          projectId: req.params.id,
+          code: await generateCode("PCOST", "ProjectCost", undefined, tx),
+          stageId: stageId || null,
+          category: category || "Other", description: description || "Cost item",
+          quantity: qty, unit, unitCost: roundHalala(uCost),
+          estimatedCost: roundHalala(finalEstimatedCost), actualCost: roundHalala(finalActualCost),
+          supplier: req.body.supplier || null, reference: req.body.reference || null,
+          sourceModule: "MANUAL", sourceKey: null, notes: req.body.notes || null
+        }
+      });
+      await recalculateProjectCostRollups(req.params.id, stageId || null, tx);
+      await logAudit("create", "ProjectCost", created.id, `Added cost ${created.code} to project ${req.params.id}`, user || role, tx);
+      return created;
     });
 
-    await recalculateProjectCostRollups(req.params.id, stageId || null);
-
-    await logAudit("create", "ProjectCost", cost.id, `Added cost ${cost.code} to project ${req.params.id}`, user || role);
     res.status(201).json(maskEntity(cost, role));
   } catch (error) {
     res.status(500).json({ error: "Failed to add cost" });
@@ -1038,19 +1037,17 @@ router.delete("/:id/costs/:costId", async (req, res) => {
     return res.status(403).json({ error: "Access denied" });
   }
   try {
-    const existing = await prisma.projectCost.findUnique({ where: { id: req.params.costId } });
-    if (!existing || existing.projectId !== req.params.id) {
-      return res.status(404).json({ error: "Cost entry not found on this project" });
-    }
-    if (existing.sourceModule && existing.sourceModule !== "MANUAL") {
-      return res.status(400).json({ error: `Cannot delete system-posted cost from module '${existing.sourceModule}'. Reverse it in the originating module.` });
-    }
-    await prisma.projectCost.delete({ where: { id: req.params.costId } });
-    await recalculateProjectCostRollups(req.params.id, existing.stageId || null);
-    await logAudit("DELETE", "ProjectCost", existing.id, `Deleted manual cost ${existing.code}`, user || role);
+    await withSerializableTransaction(async tx => {
+      const existing = await tx.projectCost.findUnique({ where: { id: req.params.costId } });
+      if (!existing || existing.projectId !== req.params.id) throw Object.assign(new Error("Cost entry not found on this project"), { httpStatus: 404 });
+      if (existing.sourceModule && existing.sourceModule !== "MANUAL") throw Object.assign(new Error(`Cannot delete system-posted cost from module '${existing.sourceModule}'. Reverse it in the originating module.`), { httpStatus: 400 });
+      await tx.projectCost.delete({ where: { id: req.params.costId } });
+      await recalculateProjectCostRollups(req.params.id, existing.stageId || null, tx);
+      await logAudit("DELETE", "ProjectCost", existing.id, `Deleted manual cost ${existing.code}`, user || role, tx);
+    });
     res.json({ success: true });
-  } catch (error) {
-    res.status(500).json({ error: "Failed to delete cost entry" });
+  } catch (error: any) {
+    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to delete cost entry" });
   }
 });
 

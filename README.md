@@ -1,8 +1,14 @@
 # GCM Smart ERP3 — Enterprise Platform Master Documentation
 **Organization**: Gulf Contracting & Manpower Co. (AMOAGC)  
 **Location**: Yanbu Industrial City, Al Madinah Province, Kingdom of Saudi Arabia  
-**Version**: 3.0.0 (Production Release)  
+**Version**: 3.0.0 (enterprise readiness under review; release held at NO-GO)
 **Target Infrastructure**: Google Cloud Run (Dammam, Saudi Arabia • `me-central2`)  
+
+## Current development and release status
+
+Start with [Enterprise readiness and delivery plan](docs/ENTERPRISE-READINESS.md), [prioritized backlog](docs/ENTERPRISE-BACKLOG.json) and [current verification evidence](docs/ENTERPRISE-VERIFICATION.md). These supersede historical release labels and old test counts below. Features and statutory exports require workflow acceptance and authorized external validation; this README is not compliance certification.
+
+Company HR is independent from hourly Manpower. Project requests originate in Projects and are fulfilled by Manpower, Fleet and Procurement. See [workflow review](docs/WORKFLOW-REVIEW-AND-IMPROVEMENTS.md) and [project requisitions](docs/PROJECT-RESOURCE-REQUISITIONS.md).
 
 ---
 
@@ -25,13 +31,13 @@ Every module is built on unified Tier-1 enterprise standards (`SAR` currency, 3-
 9. **Materials & Warehouse Inventory**: Master SKU cataloguing, inbound receipt manifest with projected balance preview, outbound project dispatch with overdraft prevention, and append-only movement ledger.
 10. **Payroll, WPS SIF & Compensation**: Timesheet compilation, executive DOA approval, individual worker PDF payslips, and Saudi MHRSD / SAMA WPS SIF terminal with SCR/SDR record validation.
 11. **Finance, Invoicing & ZATCA Phase 2**: 5-bucket AR aging breakdown, unbilled ready queue, ZATCA Phase 2 Cryptographic Stamp and TLV Base64 QR code preview, inline payment collection drawer with GL posting (Dr 1010 / Cr 1110), double-entry JV engine, and Box 1–14 VAT return calculator.
-12. **Governance, Documents & Admin**: Anti-orphan document linking, 6-domain BI reporting with PDF/XLSX export, 12-role RBAC directory, sequence numbering engines, ZATCA EGS telemetry with CSID countdown timers, append-only SOCPA statutory audit trail, and grounded ERP AI Copilot.
+12. **Governance, Documents & Admin**: Anti-orphan document linking, 6-domain BI reporting with PDF/XLSX export, 17-role RBAC directory, sequence numbering engines, ZATCA EGS telemetry with CSID countdown timers, append-only SOCPA statutory audit trail, and grounded ERP AI Copilot.
 
 ---
 
-## 3. Saudi Statutory Compliance
+## 3. Saudi statutory features — external validation required
 - **ZATCA Fatoorah Phase 2**: Standard B2B & Simplified B2C tax invoices, SHA-256 cryptographic hashes, UUIDs, ECDSA digital signatures, and live TLV Base64 QR codes.
-- **MHRSD Wage Protection System (WPS)**: Compliant pipe-delimited SIF bank transfer files (SCR/SDR records) with automated IBAN routing detection for Saudi banks (Riyad Bank, Al Rajhi, SNB, Alinma, SABB).
+- **MHRSD Wage Protection System (WPS)**: Pipe-delimited SIF bank transfer file generation (SCR/SDR records) with automated IBAN routing detection for Saudi banks (Riyad Bank, Al Rajhi, SNB, Alinma, SABB).
 - **SOCPA Audit Trail**: Append-only event history logging all financial mutations, approvals, and GL double-entry postings.
 
 ---
@@ -50,7 +56,7 @@ npm run dev
 # TypeScript Linting & Static Analysis (0 Errors)
 npm run lint
 
-# Automated Test Suite (11 Suites, 105 Tests)
+# Complete regression suite in a disposable seeded SQLite database
 npm test
 
 # Dedicated Contracts & Scope Routing Test Suite

@@ -33,7 +33,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Verify M1-M10 migration checksum manifest
+      - name: Verify all migration checksums
         run: npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
 
       - name: TypeScript check, production build & dependency audit

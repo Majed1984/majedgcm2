@@ -1,0 +1,50 @@
+name: Enterprise change verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enterprise-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, security and workflow regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Prepare browser binary
+        run: npx puppeteer browsers install chrome
+      - name: Check immutable migration inventory
+        run: npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
+      - name: TypeScript check
+        run: npm run lint
+      - name: Production build
+        run: npm run build
+      - name: Production dependency advisory check
+        run: npm audit --omit=dev
+      - name: Run complete suite against disposable fixtures
+        run: |
+          mkdir -p verification-artifacts
+          set -o pipefail
+          npm test 2>&1 | tee verification-artifacts/vitest-full.log
+      - name: Retain verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enterprise-ci-${{ github.run_id }}
+          path: verification-artifacts/
+          if-no-files-found: warn
+          retention-days: 14

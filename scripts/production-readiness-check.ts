@@ -50,8 +50,7 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
   const allowDev = options.allowDev ?? (
     args.includes('--allow-dev') ||
     process.env.ALLOW_DEV === 'true' ||
-    process.env.ALLOW_DEV_DEPLOY === 'true' ||
-    process.env.NODE_ENV !== 'production'
+    process.env.ALLOW_DEV_DEPLOY === 'true'
   );
   const isolateDemo = options.isolateDemo ?? (args.includes('--isolate-demo') || process.env.ISOLATE_DEMO === 'true');
 
@@ -339,7 +338,7 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
   console.log("============================================================");
   if (overallSuccess) {
     console.log("🎉 ALL PRODUCTION READINESS CHECKS PASSED!");
-    console.log("The environment and database are certified ready for deployment.");
+    console.log("Automated configuration checks passed. Release still requires workflow UAT, native database rehearsal, recovery evidence and authorized business sign-off.");
     console.log("============================================================\n");
     return true;
   } else {
