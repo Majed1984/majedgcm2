@@ -215,9 +215,13 @@ const router = express.Router();
     const [stageDirectCosts] = await Promise.all([
       prisma.projectCost.findMany({ where: { stageId } })
     ]);
-    const directAct = stageDirectCosts.reduce((s, c) => s + (c.actualCost || 0), 0);
+    for (const cost of stageDirectCosts) {
+      const raw = cost.category.toUpperCase();
+      const category = raw === "MATERIAL" ? "MATERIALS" : raw in actByCategory ? raw : "OTHER";
+      actByCategory[category] += cost.actualCost || 0;
+    }
 
-    const totalAct = Object.values(actByCategory).reduce((a, b) => a + b, 0) + directAct;
+    const totalAct = Object.values(actByCategory).reduce((a, b) => a + b, 0);
     const totalEst = Object.values(estByCategory).reduce((a, b) => a + b, 0);
 
     const updatedStage = await prisma.stage.update({

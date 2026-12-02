@@ -1,3 +1,4 @@
+import HrCompensationReview from "./HrCompensationReview";
 import HrEmployeeRegistry from "./HrEmployeeRegistry";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { canAccessHrSection, defaultHrSection, hrSectionPath, resolveHrSection, loadHrSectionData, type HrSection } from "../lib/hrWorkspace";
@@ -1111,7 +1112,7 @@ export default function HrPortalModule() {
                           {adj.adjustmentType}: <strong>{formatSAR(adj.amount)}</strong> — {adj.reason}
                         </div>
                       </div>
-                      <StatusBadge status={adj.status} variant={adj.status === "APPLIED" ? "success" : "warning"} />
+                      <div><StatusBadge status={adj.status} variant={adj.status === "APPLIED" ? "success" : "warning"} />{canManage && adj.status === "PENDING" && adj.adjustmentType === "LEAVE_SALARY" && <HrCompensationReview record={adj} kind="leave" onUpdated={loadAll} />}</div>
                     </div>
                   ))}
                 </div>
@@ -1289,7 +1290,7 @@ export default function HrPortalModule() {
                           {c.contractType} • Basic {formatSAR(c.basicSalary)} + Housing {formatSAR(c.housingAllowance)}
                         </div>
                       </div>
-                      <StatusBadge status={c.status} variant="success" />
+                      <div><StatusBadge status={c.status} variant="success" />{c.status === "ACTIVE" && <HrCompensationReview record={c} kind="contract" onUpdated={loadAll} />}</div>
                     </div>
                   ))}
                 </div>

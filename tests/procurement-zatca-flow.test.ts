@@ -6,6 +6,7 @@ import jwt from "jsonwebtoken";
 import { prisma, authenticateToken } from "../server/utils";
 import apiRouter from "../server/routes/api/index";
 import { ThreeWayMatchingService } from "../server/modules/procurement/three-way-matching.service";
+import { materialBudget } from "../server/services/material-budget";
 import { SiteRequisitionService } from "../server/modules/procurement/site-requisition.service";
 import {
   ZatcaQrTlvService,
@@ -243,7 +244,8 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
       const updatedStage = await prisma.stage.findUnique({
         where: { id: testStageId },
       });
-      expect(updatedStage?.actMaterials).toBeGreaterThanOrEqual(40000);
+      expect(updatedStage?.actMaterials).toBe(0);
+      expect((await materialBudget(prisma, testStageId)).materialCommitment).toBeGreaterThanOrEqual(40000);
     });
   });
 

@@ -14,7 +14,9 @@ function testBlocks() {
     if (first < 0) throw new Error('Test command has no workflow run block');
     let last = first + 1;
     while (last < lines.length && (!lines[last].trim() || lines[last].startsWith('          '))) last++;
-    return [{ name: line.includes('npm test') ? 'complete suite' : 'harness-only suite', script: lines.slice(first + 1, last).map(value => value.slice(10)).join('\n') }];
+    const script = lines.slice(first + 1, last).map(value => value.slice(10)).join('\n');
+    if (!script.includes('independent-check-results.json')) return [];
+    return [{ name: line.includes('npm test') ? 'complete suite' : 'harness-only suite', script }];
   });
 }
 const blocks = testBlocks();

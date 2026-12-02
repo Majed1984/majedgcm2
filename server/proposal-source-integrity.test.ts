@@ -81,4 +81,22 @@ describe('commercial proposal source integrity by role', () => {
     const { proposal, sameClient } = await setup();
     for (const role of ['Project Manager', 'Team Lead', 'Supervisor']) expect((await update(proposal.id, { rfqId: sameClient.id }, role)).status).toBe(403);
   });
+
+  it('persists complete commercial details and requires fresh approval after scope changes', async () => {
+    const { a, old } = await setup();
+    const payload = { title: 'Complete commercial offer', clientId: a.id, rfqId: old.id, value: 5000, targetMargin: 0, deliverables: 'Engineering and installation', notes: 'Delivery in two phases' };
+    const response = await fetch(url + '/', { method: 'POST', headers: { Authorization: `Bearer ${tokens['Sales Manager']}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    expect(response.status).toBe(201); const proposal: any = await response.json();
+    expect(await prisma.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).toMatchObject({ targetMargin: 0, deliverables: payload.deliverables, notes: payload.notes });
+    expect((await update(proposal.id, { targetMargin: 101 }, 'Sales Manager')).status).toBe(400);
+    expect((await update(proposal.id, { targetMargin: '20%' }, 'Sales Manager')).status).toBe(400);
+    await prisma.proposal.update({ where: { id: proposal.id }, data: { status: 'APPROVED' } });
+    await prisma.proposalApproval.create({ data: { proposalId: proposal.id, approvalRole: 'Admin', approvalStatus: 'Approved' } });
+    expect((await update(proposal.id, { deliverables: 'Amended engineering scope', notes: 'New delivery sequence', targetMargin: 25 }, 'Sales Manager')).status).toBe(200);
+    expect((await prisma.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).toBe('INTERNAL_APPROVAL_PENDING');
+    expect((await prisma.proposalApproval.findMany({ where: { proposalId: proposal.id } })).every(a => a.approvalStatus === 'Pending')).toBe(true);
+    await prisma.proposal.update({ where: { id: proposal.id }, data: { status: 'SUBMITTED' } });
+    expect((await update(proposal.id, { notes: 'Unapproved terms' }, 'Sales Manager')).status).toBe(400);
+  });
+
 });

@@ -298,7 +298,7 @@ export default function ProposalDetail() {
         />
         <SummaryCard
           title="Target Gross Margin"
-          value={proposal.targetMargin ? `${proposal.targetMargin}%` : "Not Set"}
+          value={proposal.targetMargin != null ? `${proposal.targetMargin}%` : "Not Set"}
           icon={TrendingUp}
           color="blue"
           trend={{ value: "Target Profit Threshold", isPositive: true }}
@@ -475,7 +475,7 @@ export default function ProposalDetail() {
                 <div className="py-2.5 flex justify-between items-center">
                   <span className="text-brand-text-secondary">Target Gross Margin</span>
                   <span className="font-mono font-bold text-brand-text-primary">
-                    {proposal.targetMargin ? `${proposal.targetMargin}%` : "—"}
+                    {proposal.targetMargin != null ? `${proposal.targetMargin}%` : "—"}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">

@@ -1027,8 +1027,12 @@ router.post("/contracts", async (req, res) => {
         salaryAmounts.some(value => !Number.isFinite(value) || value < 0)) {
       return res.status(400).json({ error: "Valid contract dates and finite non-negative salary amounts are required." });
     }
-    const code = await generateCode("EmpContract", "hr");
-    const created = await prisma.employeeContract.create({
+    const created = await withSerializableTransaction(async tx => {
+      await tx.worker.update({ where: { id: String(workerId) }, data: { updatedAt: new Date() } });
+      const overlap = await tx.employeeContract.count({ where: { workerId: String(workerId), status: { in: ['ACTIVE', 'EXPIRED'] }, ...(contractEnd ? { startDate: { lte: contractEnd } } : {}), OR: [{ endDate: null }, { endDate: { gte: contractStart } }] } });
+      if (overlap) throw Object.assign(new Error('Employment dates overlap an existing contract. Close or correct that contract first.'), { httpStatus: 409 });
+      const code = await generateCode("EmpContract", "hr", undefined, tx);
+      const contract = await tx.employeeContract.create({
       data: {
         code,
         workerId: String(workerId),
@@ -1042,8 +1046,10 @@ router.post("/contracts", async (req, res) => {
         notes: notes ? String(notes).trim() : null,
       },
       include: { worker: { select: { code: true, full_name: true } } },
+      });
+      await logAudit("CREATE", "EmployeeContract", contract.id, `Created HR Employment Contract ${contract.code} for ${contract.worker.full_name}`, user || role, tx);
+      return contract;
     });
-    await logAudit("CREATE", "EmployeeContract", created.id, `Created HR Employment Contract ${created.code} for ${created.worker.full_name}`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
     res.status(e.httpStatus || 500).json({ error: "Failed to create employment contract", message: e.message });
@@ -1218,6 +1224,74 @@ router.get("/gosi-report/csv", async (req, res) => {
   } catch (e: any) {
     res.status(e.httpStatus || 500).json({ error: "Failed to export GOSI CSV", message: e.message });
   }
+});
+
+router.post('/adjustments/:id/resolve', async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, 'hr', 'manage')) return res.status(403).json({ error: 'HR management permission required.' });
+  const { decision, note, approvalReference } = req.body || {};
+  if (!['REGULAR_PAID_LEAVE', 'APPROVED_ENCASHMENT'].includes(decision) || typeof note !== 'string' || !note.trim() || note.length > 2000 || typeof approvalReference !== 'string' || !approvalReference.trim() || approvalReference.length > 300) return res.status(400).json({ error: 'Choose a resolution and provide a review note and approval reference.' });
+  try {
+    const result = await withSerializableTransaction(async tx => {
+      const adjustment = await tx.payrollAdjustment.findUnique({ where: { id: req.params.id } });
+      if (!adjustment) throw Object.assign(new Error('Adjustment not found.'), { httpStatus: 404 });
+      await companyEmployee(tx, adjustment.workerId);
+      if (adjustment.status !== 'PENDING' || adjustment.payrollBatchId || adjustment.adjustmentType !== 'LEAVE_SALARY') throw Object.assign(new Error('Only unclaimed pending leave-salary adjustments can be resolved.'), { httpStatus: 409 });
+      const data = decision === 'REGULAR_PAID_LEAVE' ? { status: 'CANCELLED' } : { adjustmentType: 'LEAVE_ENCASHMENT' };
+      const claimed = await tx.payrollAdjustment.updateMany({ where: { id: adjustment.id, updatedAt: adjustment.updatedAt, status: 'PENDING', payrollBatchId: null, adjustmentType: 'LEAVE_SALARY' }, data });
+      if (claimed.count !== 1) throw Object.assign(new Error('Adjustment changed; refresh before reviewing.'), { httpStatus: 409 });
+      await logAudit('RESOLVE', 'PayrollAdjustment', adjustment.id, JSON.stringify({ decision, note: note.trim(), approvalReference: approvalReference.trim(), originalType: adjustment.adjustmentType, originalAmount: adjustment.amount, resulting: data }), actor, tx);
+      return tx.payrollAdjustment.findUniqueOrThrow({ where: { id: adjustment.id } });
+    });
+    res.json(maskEntity(result, actor.role));
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : 'Unable to resolve adjustment.' }); }
+});
+
+router.post('/contracts/:id/close', async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, 'hr', 'manage')) return res.status(403).json({ error: 'HR management permission required.' });
+  const { endDate, note, approvalReference, contractUpdatedAt } = req.body || {};
+  const date = typeof endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(endDate) ? new Date(endDate + 'T00:00:00Z') : null;
+  if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== endDate || typeof note !== 'string' || !note.trim() || note.length > 2000 || typeof approvalReference !== 'string' || !approvalReference.trim() || approvalReference.length > 300 || typeof contractUpdatedAt !== 'string') return res.status(400).json({ error: 'Valid final employment date, review note, approval reference and current contract version are required.' });
+  try {
+    const result = await withSerializableTransaction(async tx => {
+      const contract = await tx.employeeContract.findUnique({ where: { id: req.params.id } });
+      if (!contract) throw Object.assign(new Error('Contract not found.'), { httpStatus: 404 });
+      await companyEmployee(tx, contract.workerId);
+      if (contract.status !== 'ACTIVE' || contract.updatedAt.toISOString() !== contractUpdatedAt || date < contract.startDate || date > new Date()) throw Object.assign(new Error('Refresh the active contract and choose a final date between its start and today.'), { httpStatus: 409 });
+      await tx.worker.update({ where: { id: contract.workerId }, data: { updatedAt: new Date() } });
+      const changed = await tx.employeeContract.updateMany({ where: { id: contract.id, updatedAt: contract.updatedAt, status: 'ACTIVE' }, data: { status: 'EXPIRED', endDate: date } });
+      if (changed.count !== 1) throw Object.assign(new Error('Contract changed; refresh before closing it.'), { httpStatus: 409 });
+      await logAudit('CLOSE', 'EmployeeContract', contract.id, JSON.stringify({ note: note.trim(), approvalReference: approvalReference.trim(), before: { status: contract.status, endDate: contract.endDate }, after: { status: 'EXPIRED', endDate } }), actor, tx);
+      return tx.employeeContract.findUniqueOrThrow({ where: { id: contract.id } });
+    });
+    res.json(maskEntity(result, actor.role));
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : 'Unable to close contract.' }); }
+});
+
+router.post('/contracts/:id/apply-compensation', async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, 'hr', 'manage')) return res.status(403).json({ error: 'HR management permission required.' });
+  const { note, approvalReference, contractUpdatedAt } = req.body || {};
+  if (typeof note !== 'string' || !note.trim() || note.length > 2000 || typeof approvalReference !== 'string' || !approvalReference.trim() || approvalReference.length > 300 || typeof contractUpdatedAt !== 'string') return res.status(400).json({ error: 'Review note, approval reference and current contract version are required.' });
+  try {
+    const result = await withSerializableTransaction(async tx => {
+      const contract = await tx.employeeContract.findUnique({ where: { id: req.params.id } });
+      if (!contract) throw Object.assign(new Error('Contract not found.'), { httpStatus: 404 });
+      const employee = await companyEmployee(tx, contract.workerId);
+      const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+      const effective = { workerId: employee.id, status: 'ACTIVE', startDate: { lte: today }, OR: [{ endDate: null }, { endDate: { gte: today } }] };
+      if (contract.updatedAt.toISOString() !== contractUpdatedAt || contract.status !== 'ACTIVE' || contract.startDate > today || (contract.endDate && contract.endDate < today) || await tx.employeeContract.count({ where: effective }) !== 1) throw Object.assign(new Error('Use the single current effective contract; refresh or resolve overlapping contracts first.'), { httpStatus: 409 });
+      const values = [contract.basicSalary, contract.housingAllowance, contract.transportAllowance];
+      if (values.some(v => !Number.isFinite(v) || v < 0) || values[0] <= 0) throw Object.assign(new Error('Contract compensation is invalid.'), { httpStatus: 409 });
+      const data = { base_salary: contract.basicSalary, housing_allowance: contract.housingAllowance, transportation_allowance: contract.transportAllowance };
+      const claimed = await tx.worker.updateMany({ where: { id: employee.id, updatedAt: employee.updatedAt }, data });
+      if (claimed.count !== 1) throw Object.assign(new Error('Employee compensation changed; refresh before applying.'), { httpStatus: 409 });
+      await logAudit('COMPENSATION_RECONCILED', 'EmployeeContract', contract.id, JSON.stringify({ employeeId: employee.id, note: note.trim(), approvalReference: approvalReference.trim(), before: { base_salary: employee.base_salary, housing_allowance: employee.housing_allowance, transportation_allowance: employee.transportation_allowance }, after: data }), actor, tx);
+      return { contractId: contract.id, workerId: employee.id, ...data };
+    });
+    res.json(maskEntity(result, actor.role));
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : 'Unable to reconcile compensation.' }); }
 });
 
 export default router;

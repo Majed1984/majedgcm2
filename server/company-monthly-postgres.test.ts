@@ -12,19 +12,25 @@ async function request(role: string, endpoint: string, body: any, method = "POST
   return fetch(url + endpoint, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt.sign({ id: u.id, email: u.email, name: u.name, role }, secret)}` }, body: JSON.stringify(body) });
 }
 beforeAll(async () => {
-  pg = await createDisposablePostgresServer();
+  const nativeUrl = process.env.NATIVE_TEST_POSTGRES_URL;
+  if (nativeUrl) {
+    const target = new URL(nativeUrl);
+    if (target.protocol !== 'postgresql:' || !['127.0.0.1', 'localhost'].includes(target.hostname) || !target.pathname.startsWith('/gcm_native_concurrency_')) throw new Error('Native tests require an explicitly named disposable loopback database.');
+    pg = { databaseUrl: nativeUrl, close: async () => {} };
+  } else pg = await createDisposablePostgresServer();
   const migration = await runPrismaMigrateDeploy(pg.databaseUrl);
   expect(migration.stdout).toContain("All migrations have been successfully applied");
   const require = createRequire(import.meta.url);
   const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres"));
   db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
-  for (const role of ["HR / Payroll", "Finance Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  for (const role of ["HR / Payroll", "Finance Manager", "Procurement Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
     const {AccountingAutomationService}=await import('./server/services/accounting-automation.service.ts');
     await AccountingAutomationService.ensureChartOfAccounts();
     const {default:router}=await import('./server/routes/payroll.ts');
-    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(router);
+    const {default:apiRouter}=await import('./server/routes/api/index.ts');
+    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(router); app.use(apiRouter);
     const server=app.listen(0,'127.0.0.1',()=>console.log('MONTHLY_URL=http://127.0.0.1:'+server.address().port));
     process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   let logs = "";
@@ -40,7 +46,7 @@ afterAll(async () => {
   if (proc && proc.exitCode === null) { const closed = new Promise<void>(r => proc.once("exit", () => r())); proc.kill("SIGTERM"); await Promise.race([closed, new Promise<void>(r => setTimeout(() => { proc.kill("SIGKILL"); r(); }, 3000))]); }
   if (db) await db.$disconnect(); if (pg) await pg.close();
 });
-describe("Company salary lifecycle on embedded PostgreSQL TCP (not native production verification)", () => {
+describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and procurement concurrency" : "Company salary and procurement lifecycle on embedded PostgreSQL TCP (not native production verification)", () => {
   it("serializes duplicate monthly claims, rejects and recompiles with durable provenance", async () => {
     const worker = await db.worker.create({ data: { code: "PG-MONTHLY-1", first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", base_salary: 6000, hireDate: new Date("2020-01-01") } });
     const input = { period: "2026-12", employeeIds: [worker.id] };
@@ -60,5 +66,18 @@ describe("Company salary lifecycle on embedded PostgreSQL TCP (not native produc
     expect((await db.payrollBatch.findUnique({ where: { id: next.id } })).paymentJournalEntryId).toBeTruthy();
     expect(await db.companyPayrollSource.count({ where: { workerId: worker.id } })).toBe(2);
     expect(await db.groupTimesheet.count()).toBe(0);
+  }, 60000);
+
+  it("serializes competing material approvals against the same stage without posting commitments as expenses", async () => {
+    const project = await db.project.create({ data: { code: 'PG-BUDGET-P', title: 'Concurrent materials', status: 'ACTIVE' } });
+    const milestone = await db.milestone.create({ data: { code: 'PG-BUDGET-M', projectId: project.id, name: 'Concurrent stage' } });
+    const stage = await db.stage.create({ data: { code: 'PG-BUDGET-S', milestoneId: milestone.id, name: 'Material allocation', estMaterials: 1000 } });
+    const requests = [];
+    for (const code of ['PG-BUDGET-A', 'PG-BUDGET-B']) requests.push(await db.siteMaterialRequisition.create({ data: { code, projectId: project.id, stageId: stage.id, requestedBy: 'Independent site requester', status: 'PENDING_APPROVAL', items: { create: { description: 'Steel', quantity: 6, estimatedCost: 100 } } } }));
+    const results = await Promise.all(requests.map(r => request('Procurement Manager', `/procurement/requisitions/${r.id}/approve`, {}, 'PATCH')));
+    expect(results.map(r => r.status).sort()).toEqual([200, 400]);
+    expect(await db.siteMaterialRequisition.count({ where: { stageId: stage.id, status: 'APPROVED' } })).toBe(1);
+    expect((await db.projectCost.aggregate({ where: { stageId: stage.id }, _sum: { estimatedCost: true, actualCost: true } }))._sum).toEqual({ estimatedCost: 600, actualCost: 0 });
+    expect((await db.stage.findUniqueOrThrow({ where: { id: stage.id } })).actMaterials).toBe(0);
   }, 60000);
 });

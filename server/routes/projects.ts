@@ -1,3 +1,4 @@
+import { enrichMaterialBudgets } from "../services/material-budget";
 import { projectPersonnelRouter } from "./project-personnel";
 import { projectRequisitionsRouter } from "./project-requisitions";
 import express from "express";
@@ -184,6 +185,7 @@ router.get("/", async (req, res) => {
       prisma.project.count({ where })
     ]);
 
+    if (!shouldMask(role, "procurement_costs")) await enrichMaterialBudgets(prisma, items);
     const maskFinancials = shouldMask(role, "projects");
     const maskedItems = items.map(p => maskProject(p, maskFinancials));
 
@@ -511,6 +513,7 @@ router.get("/:id", async (req, res) => {
       }
     }
 
+    if (!shouldMask(role, "procurement_costs")) await enrichMaterialBudgets(prisma, [project]);
     const enrichedProject = {
       ...project,
       invoiceRequests: enrichedInvoiceRequests,

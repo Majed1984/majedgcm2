@@ -30,7 +30,7 @@ async function setup(domain = 'COMPANY_EMPLOYEE') {
 }
 const time = (assignmentId: string, regularHours = 8) => ({ workDate: '2026-11-15', entries: [{ assignmentId, regularHours, overtimeHours: 1, notes: 'Site works' }] });
 beforeAll(async () => {
-  for (const role of ['Project Manager', 'Team Lead', 'Admin', 'Viewer', 'Fleet Manager', 'Manpower Manager', 'HR / Payroll']) users[role] = await prisma.user.create({ data: { role, name: role, email: `${role.replace(/\W/g, '')}@project-workspace.invalid`, passwordHash: 'fixture', isActive: true } });
+  for (const role of ['Project Manager', 'Team Lead', 'Supervisor', 'Admin', 'Viewer', 'Fleet Manager', 'Manpower Manager', 'HR / Payroll']) users[role] = await prisma.user.create({ data: { role, name: role, email: `${role.replace(/\W/g, '')}@project-workspace.invalid`, passwordHash: 'fixture', isActive: true } });
   const app = express(); app.use(express.json()); app.use(authenticateToken); app.use('/projects', projectsRouter); app.use('/manpower', manpowerRouter); app.use('/fleet', fleetRouter);
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); }); base = `http://127.0.0.1:${(server.address() as any).port}`;
 }, 60000);
@@ -138,4 +138,12 @@ describe('project personnel, timesheets and independent requisitions', () => {
     expect(await prisma.siteMaterialRequisition.count({ where: { projectId: project.id } })).toBe(0);
     expect(await prisma.manpowerRequirement.count({ where: { project_id: project.id } })).toBe(0);
   });
+
+  it('allows supervisors to submit assigned personnel time without granting project management or approval', async () => {
+    const { project, worker, assignment } = await setup();
+    const sent = await call('Supervisor', `/projects/${project.id}/timesheets`, time(assignment.id), 'POST'); expect(sent.status).toBe(201);
+    expect((await call('Supervisor', `/projects/${project.id}/personnel`, { workerId: worker.id, startDate: '2026-11-01' }, 'POST')).status).toBe(403);
+    expect((await call('Supervisor', `/projects/${project.id}/timesheets/${sent.data[0].id}/review`, { status: 'APPROVED', note: 'Attempted approval' }, 'POST')).status).toBe(403);
+  });
+
 });

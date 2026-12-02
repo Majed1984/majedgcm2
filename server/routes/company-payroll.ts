@@ -1,3 +1,4 @@
+import { companyCompensation } from "../services/company-compensation";
 import express from "express";
 import crypto from "node:crypto";
 import { prisma, hasPermission, shouldMask, withSerializableTransaction, generateCode, logAudit, roundHalala, formatAuditUser, JWT_SECRET, isUniqueConstraintViolation } from "../utils";
@@ -28,9 +29,10 @@ async function preview(db: any, rawPeriod: unknown, rawIds: unknown) {
     if (await db.companyPayrollSource.count({ where: { workerId: employee.id, activePeriod: period } })) throw fail(`${employee.code} already has a salary run for ${period}.`, "MONTHLY_PAYROLL_ALREADY_COMPILED");
     if (await db.groupTimesheetWorker.count({ where: { worker_id: employee.id, group_timesheet: { status: { in: ["APPROVED", "PROCESSED"] }, period_start: { lt: end }, period_end: { gte: start } } } })) throw fail(`${employee.code} has approved historical manpower hours overlapping this month. Reconcile that source before a monthly run.`, "OVERLAPPING_PAYROLL_SOURCE");
     if (await db.leaveRequest.count({ where: { workerId: employee.id, status: "PENDING", startDate: { lt: end }, endDate: { gte: start } } })) throw fail(`${employee.code} has pending leave in this salary month. Review it first.`);
-    const basicSalary = amount(employee.base_salary); if (!basicSalary) throw fail(`${employee.code} has no monthly basic salary.`);
+    const compensation = await companyCompensation(db, employee, start, end);
+    const basicSalary = amount(compensation.basicSalary); if (!basicSalary) throw fail(`${employee.code} has no monthly basic salary.`);
     if (employee.hireDate && employee.hireDate >= end) throw fail(`${employee.code} joins after the selected month.`);
-    const housing = amount(employee.housing_allowance), transport = amount(employee.transportation_allowance), other = amount(employee.other_allowances);
+    const housing = amount(compensation.housing), transport = amount(compensation.transport), other = amount(employee.other_allowances);
     const adjustments = await db.payrollAdjustment.findMany({ where: { workerId: employee.id, status: "PENDING", effectiveDate: { lt: end } }, orderBy: { id: "asc" } });
     let additions = 0, penaltyDeduction = 0, leaveSalary = 0;
     for (const adj of adjustments) {
@@ -53,7 +55,7 @@ async function preview(db: any, rawPeriod: unknown, rawIds: unknown) {
       loanDeduction = roundHalala(loanDeduction + installment);
     }
     const deductions = roundHalala(gosi.gosiEmployee + penaltyDeduction + loanDeduction);
-    rows.push({ workerId: employee.id, code: employee.code, name: employee.full_name, basicSalary, allowances, leaveSalary, ...gosi, eosbAccrual: eosb.monthlyAccrualProvision, penaltyDeduction, loanDeduction, deductions, netSalary: roundHalala(gross - deductions), recoveries, adjustments: adjustments.map((a: any) => ({ id: a.id, type: a.adjustmentType, amount: a.amount, reason: a.reason, effectiveDate: a.effectiveDate })), warnings: employee.hireDate && employee.hireDate > start ? ["JOINER_REVIEW: full monthly salary shown; enter and review any required proration adjustment before compiling."] : [], inputSnapshot: { employeeUpdatedAt: employee.updatedAt, loans: loans.map((l: any) => ({ id: l.id, updatedAt: l.updatedAt, remainingBalance: l.remainingBalance, recoveredAmount: l.recoveredAmount })) } });
+    rows.push({ workerId: employee.id, code: employee.code, name: employee.full_name, basicSalary, allowances, leaveSalary, ...gosi, eosbAccrual: eosb.monthlyAccrualProvision, penaltyDeduction, loanDeduction, deductions, netSalary: roundHalala(gross - deductions), recoveries, adjustments: adjustments.map((a: any) => ({ id: a.id, type: a.adjustmentType, amount: a.amount, reason: a.reason, effectiveDate: a.effectiveDate })), compensationSource: compensation.source, warnings: [...compensation.warnings, ...(employee.hireDate && employee.hireDate > start ? ["JOINER_REVIEW: full monthly salary shown; enter and review any required proration adjustment before compiling."] : [])], inputSnapshot: { employeeUpdatedAt: employee.updatedAt, loans: loans.map((l: any) => ({ id: l.id, updatedAt: l.updatedAt, remainingBalance: l.remainingBalance, recoveredAmount: l.recoveredAmount })) } });
   }
   const payload = { period, employeeIds: ids, rows, totalAmount: roundHalala(rows.reduce((sum, r) => sum + r.netSalary, 0)) };
   const previewToken = crypto.createHmac("sha256", JWT_SECRET).update(JSON.stringify(payload)).digest("hex");

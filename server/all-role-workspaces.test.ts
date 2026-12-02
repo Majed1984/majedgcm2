@@ -41,7 +41,7 @@ describe('All 17 roles: project and HR workspace acceptance boundaries', () => {
       }
     }
     expect((await request(role, `/projects/${projectId}/personnel/candidates`)).status).toBe(projectEditors.includes(role) ? 200 : 403);
-    expect((await request(role, `/projects/${projectId}/timesheets`, 'POST')).status).toBe(projectEditors.includes(role) ? 400 : 403);
+    expect((await request(role, `/projects/${projectId}/timesheets`, 'POST')).status).toBe([...projectEditors, 'Supervisor'].includes(role) ? 400 : 403);
     expect((await request(role, `/projects/${projectId}/requisitions/missing/review`, 'POST')).status).toBe(projectApprovers.includes(role) ? 400 : 403);
     expect((await request(role, '/hr/contracts')).status).toBe(hrManagers.includes(role) ? 200 : 403);
     const self = await request(role, '/hr/portal/me'); expect(self.status).toBe(200);

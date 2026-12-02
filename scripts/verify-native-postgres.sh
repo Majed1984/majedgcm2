@@ -648,8 +648,19 @@ if curl -sS --max-time 3 "http://127.0.0.1:${FRESH_HOST_PORT}/health" >/dev/null
 fi
 echo "OK: Graceful SIGTERM shutdown exited cleanly (ExitCode=0) and released port ${FRESH_HOST_PORT}."
 
+echo "Verifying native pg_dump/pg_restore recovery into a separate disposable database..."
+RESTORE_DB_NAME="gcm_restore_${RUN_ID//-/_}"
+docker exec "${PG_CONTAINER}" pg_dump -U gcm -d "${FRESH_DB_NAME}" -Fc > "${TEMP_WORK_DIR}/recovery.dump"
+docker exec "${PG_CONTAINER}" createdb -U gcm "${RESTORE_DB_NAME}"
+docker exec -i "${PG_CONTAINER}" pg_restore -U gcm -d "${RESTORE_DB_NAME}" --clean --if-exists --no-owner --exit-on-error < "${TEMP_WORK_DIR}/recovery.dump"
+docker exec -i "${PG_CONTAINER}" psql -q -v ON_ERROR_STOP=1 -U gcm -d "${FRESH_DB_NAME}" < scripts/verify-restored-table-inventory.sql > "${ARTIFACTS_DIR}/backup-source-inventory.csv"
+docker exec -i "${PG_CONTAINER}" psql -q -v ON_ERROR_STOP=1 -U gcm -d "${RESTORE_DB_NAME}" < scripts/verify-restored-table-inventory.sql > "${ARTIFACTS_DIR}/backup-restored-inventory.csv"
+cmp "${ARTIFACTS_DIR}/backup-source-inventory.csv" "${ARTIFACTS_DIR}/backup-restored-inventory.csv"
+portable_sha256 "${TEMP_WORK_DIR}/recovery.dump" > "${ARTIFACTS_DIR}/recovery-backup-sha256.txt"
+echo "OK: Restored every public table with identical row counts and logical content digests."
+
 GATE1_STATUS="PASS"
-GATE1_DETAIL="Fresh native PostgreSQL install (${EXPECTED_MIGRATION_COUNT} migrations), Dockerfile.prod build, non-root USER node, PostgreSQL schema & both Prisma clients, pending/invalid migration 503->200, repeat 0-migration deploy, real admin login + authorized API, DB outage 503->200 recovery, and graceful SIGTERM shutdown verified."
+GATE1_DETAIL="Fresh native PostgreSQL install (${EXPECTED_MIGRATION_COUNT} migrations), Dockerfile.prod build, non-root USER node, PostgreSQL schema & both Prisma clients, pending/invalid migration 503->200, repeat 0-migration deploy, real admin login + authorized API, DB outage 503->200 recovery, graceful SIGTERM shutdown, and isolated pg_dump/pg_restore content parity verified."
 echo "OK: Gate 1 PASSED."
 
 # ==============================================================================

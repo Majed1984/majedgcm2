@@ -68,7 +68,7 @@ projectPersonnelRouter.post('/:projectId/personnel', async (req, res) => {
 // Timesheet URLs deliberately stay inside the project workspace.
 projectPersonnelRouter.use('/:projectId/timesheets', (req, res, next) => {
   const actor = (req as any).user;
-  if (!actor?.id || !hasPermission(actor.role, 'projects', req.method === 'GET' ? 'view' : 'edit')) return res.status(403).json({ error: 'Project timesheet access required.' });
+  if (!actor?.id || !hasPermission(actor.role, 'projects', req.method === 'GET' ? 'view' : 'submit_time')) return res.status(403).json({ error: 'Project timesheet access required.' });
   next();
 });
 const entryInclude = { worker: { select: personFields }, assignment: { select: { id: true, code: true } }, nativeTimesheet: { select: { id: true, code: true, status: true, total_approved_regular_hours: true, total_approved_overtime_hours: true } } };

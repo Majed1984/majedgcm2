@@ -68,8 +68,9 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
   const stages = selectedProject?.milestones?.flatMap((m: any) => m.stages || []) || [];
   const selectedStage = stages.find((s: any) => s.id === selectedStageId);
   const stageEstMaterials = Number(selectedStage?.estMaterials || 0);
-  const stageActMaterials = Number(selectedStage?.actMaterials || 0);
-  const remainingStageBudget = selectedStage ? Math.max(0, stageEstMaterials - stageActMaterials) : 0;
+  const stageActMaterials = Number(selectedStage?.materialActualCost ?? selectedStage?.actMaterials ?? 0);
+  const stageCommitment = Number(selectedStage?.materialCommitment || 0);
+  const remainingStageBudget = selectedStage ? Math.max(0, stageEstMaterials - stageActMaterials - stageCommitment) : 0;
 
   const handleAddItem = () => {
     setItems([...items, { description: "", quantity: 1, unit: "PCS", estimatedCost: 0 }]);
@@ -334,7 +335,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
 
                   <div className="grid grid-cols-3 gap-2 text-[11px] font-mono text-slate-600 pt-1 border-t border-slate-200/60">
                     <div>Allocated: <strong>SAR {stageEstMaterials.toLocaleString()}</strong></div>
-                    <div>Committed: <strong>SAR {stageActMaterials.toLocaleString()}</strong></div>
+                    <div>Actual: <strong>SAR {stageActMaterials.toLocaleString()}</strong> · Outstanding commitment: <strong>SAR {stageCommitment.toLocaleString()}</strong></div>
                     <div className={isBudgetExceeded ? "text-rose-700 font-bold" : "text-brand-purple font-bold"}>
                       Requisition: <strong>SAR {totalEstimatedCost.toLocaleString()}</strong>
                     </div>

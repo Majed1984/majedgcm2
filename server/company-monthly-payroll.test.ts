@@ -139,4 +139,50 @@ describe("Company monthly salaries independent of manpower", () => {
     expect(results.map(r => r.status).sort()).toEqual([201, 409]);
     expect(await prisma.companyPayrollSource.count({ where: { workerId: concurrent.id, activePeriod: "2026-12" } })).toBe(1);
   });
+
+  it("requires explicit audited contract reconciliation and invalidates stale salary previews", async () => {
+    const worker = await employee();
+    const contract = await prisma.employeeContract.create({ data: { code: `COMP-${worker.code}`, workerId: worker.id, startDate: new Date('2026-01-01'), basicSalary: 7000, housingAllowance: 1000, transportAllowance: 300 } });
+    const blocked = await request('HR / Payroll', '/company-monthly/preview', { period: '2026-12', employeeIds: [worker.id] });
+    expect(blocked.status).toBe(409); expect((await blocked.json() as any).code).toBe('COMPENSATION_REVIEW_REQUIRED');
+    const endpoint = `/hr/contracts/${contract.id}/apply-compensation`;
+    const approval = { note: 'Reviewed signed employment terms', approvalReference: 'HR-DEC-2026-12', contractUpdatedAt: contract.updatedAt.toISOString() };
+    expect((await request('Manpower Manager', endpoint, approval)).status).toBe(403);
+    expect((await request('HR / Payroll', endpoint, {})).status).toBe(400);
+    expect((await request('HR / Payroll', endpoint, { ...approval, contractUpdatedAt: 'stale' })).status).toBe(409);
+    expect((await request('HR / Payroll', endpoint, approval)).status).toBe(200);
+    const p = await reviewed(worker.id); expect(p.rows[0].basicSalary).toBe(7000); expect(p.rows[0].compensationSource.id).toBe(contract.id);
+    expect((await prisma.auditLog.findFirstOrThrow({ where: { entityId: contract.id, action: 'COMPENSATION_RECONCILED' } })).details).toContain('HR-DEC-2026-12');
+    await prisma.employeeContract.update({ where: { id: contract.id }, data: { notes: 'Reviewed amendment', updatedAt: new Date(contract.updatedAt.getTime() + 1000) } });
+    const stale = await request('HR / Payroll', '/company-monthly', submission(p)); expect(stale.status).toBe(409); expect((await stale.json() as any).code).toBe('SALARY_PREVIEW_STALE');
+    await prisma.employeeContract.create({ data: { code: `COMP-OVERLAP-${worker.code}`, workerId: worker.id, startDate: new Date('2026-11-01'), basicSalary: 7000, housingAllowance: 1000, transportAllowance: 300 } });
+    expect((await request('HR / Payroll', endpoint, approval)).status).toBe(409);
+    expect((await request('HR / Payroll', '/company-monthly/preview', { period: '2026-12', employeeIds: [worker.id] })).status).toBe(409);
+    const latestContract = await prisma.employeeContract.findUniqueOrThrow({ where: { id: contract.id } });
+    const closure = { ...approval, contractUpdatedAt: latestContract.updatedAt.toISOString(), endDate: '2026-10-31' };
+    expect((await request('Manpower Manager', `/hr/contracts/${contract.id}/close`, closure)).status).toBe(403);
+    expect((await request('HR / Payroll', `/hr/contracts/${contract.id}/close`, { ...closure, endDate: '2026-02-31' })).status).toBe(400);
+    expect((await request('HR / Payroll', `/hr/contracts/${contract.id}/close`, closure)).status).toBe(200);
+    expect((await request('HR / Payroll', `/hr/contracts/${contract.id}/close`, closure)).status).toBe(409);
+    expect((await reviewed(worker.id)).rows[0].basicSalary).toBe(7000);
+    expect((await request('HR / Payroll', '/hr/contracts', { workerId: worker.id, startDate: '2026-12-01', basicSalary: 8000 })).status).toBe(409);
+  });
+  it("resolves paid-leave duplication or approved encashment with evidence and rejects replay or payroll claims", async () => {
+    const worker = await employee();
+    const make = (suffix: string) => prisma.payrollAdjustment.create({ data: { code: `LEAVE-${worker.code}-${suffix}`, workerId: worker.id, adjustmentType: 'LEAVE_SALARY', amount: 100, reason: 'Leave review', effectiveDate: new Date('2026-12-01') } });
+    const regular = await make('REGULAR'); const reference = { note: 'Annual leave salary continues in monthly payroll', approvalReference: 'HR-LEAVE-100' };
+    const endpoint = `/hr/adjustments/${regular.id}/resolve`;
+    expect((await request('Manpower Manager', endpoint, { ...reference, decision: 'REGULAR_PAID_LEAVE' })).status).toBe(403);
+    expect((await request('HR / Payroll', endpoint, { decision: 'REGULAR_PAID_LEAVE' })).status).toBe(400);
+    expect((await request('HR / Payroll', endpoint, { ...reference, decision: 'REGULAR_PAID_LEAVE' })).status).toBe(200);
+    expect((await reviewed(worker.id)).rows[0].leaveSalary).toBe(0);
+    expect((await request('HR / Payroll', endpoint, { ...reference, decision: 'APPROVED_ENCASHMENT' })).status).toBe(409);
+    const encashment = await make('ENCASH');
+    expect((await request('HR / Payroll', `/hr/adjustments/${encashment.id}/resolve`, { ...reference, decision: 'APPROVED_ENCASHMENT' })).status).toBe(200);
+    const p = await reviewed(worker.id); expect(p.rows[0].leaveSalary).toBe(100);
+    expect((await prisma.auditLog.findFirstOrThrow({ where: { entityId: encashment.id, action: 'RESOLVE' } })).details).toContain('LEAVE_SALARY');
+    expect((await request('HR / Payroll', '/company-monthly', submission(p))).status).toBe(201);
+    expect((await request('HR / Payroll', `/hr/adjustments/${encashment.id}/resolve`, { ...reference, decision: 'REGULAR_PAID_LEAVE' })).status).toBe(409);
+  });
+
 });

@@ -1,6 +1,8 @@
 name: Native PostgreSQL & Production Container Verification
 
 on:
+  push:
+    branches: ["codex/complete-workflow-development"]
   workflow_dispatch:
     inputs:
       run_browser_checks:
@@ -222,12 +224,48 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  native-postgres-concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: gcm
+          POSTGRES_PASSWORD: ci-disposable-password
+          POSTGRES_DB: gcm_native_concurrency_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U gcm -d gcm_native_concurrency_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Verify salary and material concurrency on native PostgreSQL
+        env:
+          NATIVE_TEST_POSTGRES_URL: postgresql://gcm:ci-disposable-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/gcm_native_concurrency_ci
+        run: |
+          set -euo pipefail
+          mkdir -p verification-artifacts
+          env -u RUST_LOG npx vitest run --no-file-parallelism server/company-monthly-postgres.test.ts 2>&1 | tee verification-artifacts/native-concurrency.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-concurrency-${{ github.run_id }}
+          path: verification-artifacts/
+
   # Job 4: Consolidated status summary — never conceals failures and never reports unexecuted Gate 2 as PASS.
   verification-summary:
     needs:
       - independent-static-and-tests
       - native-postgres-gate1
       - native-postgres-gate2-historical
+      - native-postgres-concurrency
     if: always()
     runs-on: ubuntu-latest
 
@@ -235,6 +273,7 @@ jobs:
       - name: Publish explicit gate summary & enforce non-concealment of failures
         env:
           INDEP_RESULT: ${{ needs.independent-static-and-tests.result }}
+          CONCURRENCY_RESULT: ${{ needs.native-postgres-concurrency.result }}
           GATE1_RESULT: ${{ needs.native-postgres-gate1.result }}
           GATE2_RESULT: ${{ needs.native-postgres-gate2-historical.result }}
           RUN_BROWSER_CHECKS: ${{ inputs.run_browser_checks }}
@@ -247,10 +286,11 @@ jobs:
             echo "| Independent Manifest / Lint / Build / Tests | \`${INDEP_RESULT}\` | Browser checks = \`$( [ "${RUN_BROWSER_CHECKS}" = "false" ] && echo "UNVERIFIED (skipped by input)" || echo "included" )\` |"
             echo "| Gate 1 (Native PostgreSQL + Dockerfile.prod) | \`${GATE1_RESULT}\` | Executed independently via \`--gate1-only\` |"
             echo "| Gate 2 (Authentic Revision 8 M7 Historical Upgrade) | \`${GATE2_RESULT}\` | Uses \`tests/fixtures/historical/revision-8-m7.sql\`, secret, or artifact; check uploaded \`gate-results.json\` (\`BLOCKED\` when absent, never PASS unless executed) |"
+            echo "| Native salary/material concurrency | \`${CONCURRENCY_RESULT}\` | Dedicated disposable PostgreSQL 16 database |"
             echo "| Gate 3 (Financial Controller Policy Approval) | \`OPEN\` | External sign-off required in \`ACCOUNTING_POLICY_DECISION_RECORD.md\` |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-          if [ "${INDEP_RESULT}" != "success" ] || [ "${GATE1_RESULT}" != "success" ] || [ "${GATE2_RESULT}" = "failure" ]; then
+          if [ "${CONCURRENCY_RESULT}" != "success" ] || [ "${INDEP_RESULT}" != "success" ] || [ "${GATE1_RESULT}" != "success" ] || [ "${GATE2_RESULT}" = "failure" ]; then
             echo "ERROR: One or more verification jobs failed (independent=${INDEP_RESULT}, gate1=${GATE1_RESULT}, gate2=${GATE2_RESULT})." >&2
             exit 1
           fi

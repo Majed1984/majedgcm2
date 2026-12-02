@@ -615,6 +615,7 @@ export const ai = new GoogleGenAI({
     // procurement & inventory costs (avoid self-masking Sales Manager on Sales Orders/Price Lists)
     if (shouldMask(role, "procurement_costs")) {
       const procurementFields = [
+        "materialActualCost", "materialCommitment", "materialBudgetExposure",
         "actualCost", "estimatedCost", "totalPrice", "estMaterials", "actMaterials",
         "totalPoAmount", "totalBilledAmount", "expectedPrice", "actualPrice", "varianceAmount",
         "unitCost", "avgUnitCost", "wacUnitCost", "totalCogs", "totalValue", "totalValuation", "valuation", "varianceValue"
@@ -888,6 +889,9 @@ export const RfqUpdateSchema = z.object({
 }).passthrough();
 
 export const ProposalUpdateSchema = z.object({
+  targetMargin: z.number().finite().min(0).max(100).nullable().optional(),
+  deliverables: z.string().max(20000).nullable().optional(),
+  notes: z.string().max(20000).nullable().optional(),
   title: z.string().optional(),
   value: z.coerce.number().optional(),
   status: z.string().optional(),

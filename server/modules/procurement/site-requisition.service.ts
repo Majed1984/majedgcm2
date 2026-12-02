@@ -1,3 +1,4 @@
+import { materialBudget } from "../../services/material-budget";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma, logAudit, withSerializableTransaction } from "../../utils";
 
@@ -141,17 +142,8 @@ export class SiteRequisitionService {
     const stage = requisition.stage;
     const estMaterialsBudget = Number(stage.estMaterials || 0);
 
-    const existingCosts = await defaultPrisma.projectCost.aggregate({
-      where: {
-        projectId: requisition.projectId,
-        stageId: stage.id,
-        category: "Materials",
-        NOT: { sourceModule: "SMR" },
-      },
-      _sum: { estimatedCost: true },
-    });
-
-    const currentCommitted = (existingCosts._sum.estimatedCost || 0) + Number(stage.actMaterials || 0);
+    const exposure = await materialBudget(defaultPrisma, stage.id, requisition.code);
+    const currentCommitted = exposure.materialBudgetExposure;
     const availableBudget = estMaterialsBudget - currentCommitted;
 
     const requestedAmount = requisition.items.reduce(
@@ -177,7 +169,7 @@ export class SiteRequisitionService {
 
   /**
    * Approves SMR after verifying Separation of Duties (SoD), valid transition, and remaining stage material budget.
-   * Commits budget by logging a ProjectCost commitment entry and updating stage actuals.
+   * Commits budget without posting an actual cost.
    */
   public async approveRequisition(
     requisitionId: string,
@@ -242,21 +234,11 @@ export class SiteRequisitionService {
 
         // Verify stage budget allocation if linked to a stage
         if (requisition.stageId && requisition.stage) {
-          const stage = requisition.stage;
+          const stage = await tx.stage.update({ where: { id: requisition.stageId }, data: { updatedAt: new Date() } });
           const allocatedMaterialsBudget = stage.estMaterials || 0;
 
-          // Sum existing material costs/commitments for this stage
-          const existingCosts = await tx.projectCost.aggregate({
-            where: {
-              projectId: requisition.projectId,
-              stageId: stage.id,
-              category: "Materials",
-              NOT: { sourceModule: "SMR" },
-            },
-            _sum: { estimatedCost: true },
-          });
-
-          const currentCommitted = (existingCosts._sum.estimatedCost || 0) + Number(stage.actMaterials || 0);
+          const exposure = await materialBudget(tx, stage.id, requisition.code);
+          const currentCommitted = exposure.materialBudgetExposure;
           const availableBudget = allocatedMaterialsBudget - currentCommitted;
 
           if (totalRequestedCost > availableBudget + 0.001) {
@@ -267,16 +249,8 @@ export class SiteRequisitionService {
             );
           }
 
-          // Keep stage actual material commitment updated
-          await tx.stage.update({
-            where: { id: requisition.stageId },
-            data: {
-              actMaterials: { increment: totalRequestedCost },
-            },
-          });
         }
 
-        const projectOrigin = await tx.projectRequisition.findUnique({ where: { materialId: requisition.id }, select: { id: true } });
         // Record commitment in ProjectCost
         await tx.projectCost.create({
           data: {
@@ -289,7 +263,7 @@ export class SiteRequisitionService {
             unit: "LOT",
             unitCost: totalRequestedCost,
             estimatedCost: totalRequestedCost,
-            actualCost: projectOrigin ? 0 : totalRequestedCost,
+            actualCost: 0,
             sourceModule: "SMR",
             sourceKey: requisition.code,
             notes: `Approved by user ${approverName} on ${new Date().toISOString()}`,
@@ -439,15 +413,7 @@ export class SiteRequisitionService {
           },
         });
 
-        // 2. Rollback stage.actMaterials if committed
-        if (wasCommitted && requisition.stageId && requisition.stage) {
-          const currentAct = Number(requisition.stage.actMaterials || 0);
-          const newAct = Math.max(0, Number((currentAct - totalReleased).toFixed(2)));
-          await tx.stage.update({
-            where: { id: requisition.stageId },
-            data: { actMaterials: newAct },
-          });
-        }
+        // Actual costs are independent of released purchase commitments.
 
         // 3. Transition status
         const newStatus = normAction === "CANCEL" ? "CANCELLED" : "REJECTED";

@@ -118,6 +118,9 @@ model Proposal {
   status       String   @default("DRAFT")
   // DRAFT, PENDING_APPROVAL, APPROVED, REJECTED, READY_FOR_SUBMISSION, SUBMITTED, REVISION, WON, LOST
   rejectReason String?
+  targetMargin Float?
+  deliverables String?
+  notes        String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

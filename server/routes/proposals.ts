@@ -575,6 +575,8 @@ export async function validateProposalAwardForContract(
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const fields = ProposalUpdateSchema.safeParse(req.body);
+      if (!fields.success) return res.status(400).json({ error: "Invalid proposal fields", details: fields.error.issues });
       const code = req.body.code || (await generateCode("Proposal", "proposals"));
       
       let initialValue = parseFloat(req.body.value) || 0;
@@ -629,7 +631,10 @@ export async function validateProposalAwardForContract(
           clientId: req.body.clientId,
           rfqId: req.body.rfqId,
           status: initialStatus,
-          rejectReason: req.body.rejectReason || null
+          rejectReason: req.body.rejectReason || null,
+          targetMargin: fields.data.targetMargin,
+          deliverables: fields.data.deliverables,
+          notes: fields.data.notes
         }
       });
 
@@ -678,7 +683,8 @@ export async function validateProposalAwardForContract(
       const clientChanged = req.body.clientId !== undefined && String(req.body.clientId) !== String(original.clientId);
       const rfqChanged = req.body.rfqId !== undefined && req.body.rfqId !== original.rfqId;
       const sourceChanged = clientChanged || rfqChanged;
-      const commercialModified = valueChanged || titleChanged || sourceChanged;
+      const contentChanged = ["targetMargin", "deliverables", "notes"].some(key => req.body[key] !== undefined && req.body[key] !== (original as any)[key]);
+      const commercialModified = valueChanged || titleChanged || sourceChanged || contentChanged;
 
       if (commercialModified && ["WON", "LOST", "SUBMITTED", "CANCELLED"].includes(original.status)) {
         return res.status(400).json({
@@ -771,7 +777,7 @@ export async function validateProposalAwardForContract(
         return res.status(400).json({ error: "Invalid status transition" });
       }
       
-      const allowedProposalFields = ["title", "value", "clientId", "rfqId", "status", "rejectReason"];
+      const allowedProposalFields = ["title", "value", "clientId", "rfqId", "status", "rejectReason", "targetMargin", "deliverables", "notes"];
       const updateData: any = {};
       for (const key of allowedProposalFields) {
         if (key in (validation.data as any) && (validation.data as any)[key] !== undefined) {

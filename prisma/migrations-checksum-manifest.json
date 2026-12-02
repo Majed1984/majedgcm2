@@ -111,6 +111,11 @@
       "id": "M22",
       "name": "20261205000000_project_time_and_independent_requests",
       "sha256": "886809518568c2b1d85c8ecffa85a9b03c121348ec111c6c836d4a64091afc9f"
+    },
+    {
+      "id": "M23",
+      "name": "20261206000000_commercial_details_and_material_cost_separation",
+      "sha256": "834f5d04ac8d453afc864fdc194ec30b0893c2ec8f0c9e5d02f879f5e4b2688a"
     }
   ],
   "historicalMigrationCompatibility": {

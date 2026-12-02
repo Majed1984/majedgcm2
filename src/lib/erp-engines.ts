@@ -178,6 +178,7 @@ export const PERMISSIONS: Record<string, Record<string, Role[]>> = {
     approve: ["MD / Executive Director", "Admin", "System Admin", "Sales Manager"]
   },
   projects: {
+    submit_time: ["MD / Executive Director", "Admin", "System Admin", "Project Manager", "Team Lead", "Supervisor"],
     view: ["MD / Executive Director", "Admin", "System Admin", "Project Manager", "Team Lead", "Supervisor", "Manpower Manager", "Fleet Manager", "Procurement Manager", "Finance Manager", "Reports User", "Viewer"],
     create: ["MD / Executive Director", "Admin", "System Admin", "Project Manager"],
     edit: ["MD / Executive Director", "Admin", "System Admin", "Project Manager", "Team Lead"],
