@@ -20,7 +20,7 @@ Date: 2 December 2026 (Asia/Riyadh).
 
 Local TypeScript and production build passed. The initial seven focused suites passed 68 tests. PostgreSQL migration/reconciliation and material separation checks passed after extending the expected inventory to M23. HR resolution and CI evidence regression suites passed 16 tests.
 
-Full browser/regression verification and native PostgreSQL checks are pending the review branch CI run. Native checks include the production container, historical M7 upgrade, concurrent salary claims/material approvals, and a separate-database pg_dump/pg_restore rehearsal comparing every public table's row count and logical content digest. Embedded PostgreSQL results are not labeled as native results.
+Use the latest successful review-branch CI run and its retained logs/artifacts for complete browser/regression and native PostgreSQL results. Native checks include the production container, historical M7 upgrade, concurrent salary claims/material approvals, and a separate-database pg_dump/pg_restore rehearsal comparing every public table's row count and logical content digest. Embedded PostgreSQL results are not labeled as native results.
 
 ## Native verification findings repaired
 
@@ -28,6 +28,8 @@ Full browser/regression verification and native PostgreSQL checks are pending th
 - Number generation swallowed PostgreSQL serialization failures, leaving an aborted transaction that surfaced as HTTP 500. It now preserves the original error so the owning transaction can retry and return the correct conflict.
 - The shared numbering/audit engine now binds the server database explicitly, avoiding source-relative dynamic import fallback in compiled production bundles. The native container harness verifies a real authenticated client write persists both numbering and audit records.
 - An additional browser journey exercises HR contract compensation, paid-leave resolution and the reviewed monthly salary preview.
+
+The native concurrency job passed on real PostgreSQL after the serialization fix. The container build passed after the Prisma generation fix. Native rehearsal also exposed a stale fresh-install migration-count assertion and an initialization readiness race; the harness now uses the manifest count and TCP readiness (not the temporary initialization socket).
 
 ## External release gates
 

@@ -274,7 +274,7 @@ wait_for_pg_ready() {
   local timeout_secs="$1"
   local elapsed=0
   while [ "${elapsed}" -lt "${timeout_secs}" ]; do
-    if docker exec "${PG_CONTAINER}" pg_isready -U gcm -d postgres >/dev/null 2>&1; then
+    if docker exec "${PG_CONTAINER}" pg_isready -h 127.0.0.1 -U gcm -d postgres >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -488,12 +488,12 @@ FRESH_MIG_COUNT="$(docker exec -i "${PG_CONTAINER}" psql -v ON_ERROR_STOP=1 -U g
 SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL;
 SQL
 )"
-if [ "${FRESH_MIG_COUNT}" != "10" ]; then
-  GATE1_DETAIL="Expected 10 applied migrations in fresh DB, got ${FRESH_MIG_COUNT}."
+if [ "${FRESH_MIG_COUNT}" != "${EXPECTED_MIGRATION_COUNT}" ]; then
+  GATE1_DETAIL="Expected ${EXPECTED_MIGRATION_COUNT} applied migrations in fresh DB, got ${FRESH_MIG_COUNT}."
   echo "ERROR: ${GATE1_DETAIL}" >&2
   exit 1
 fi
-echo "OK: Repeat prisma migrate deploy applied zero additional migrations (total applied = 10)."
+echo "OK: Repeat prisma migrate deploy applied zero additional migrations (total applied = ${EXPECTED_MIGRATION_COUNT})."
 
 # Step 4b: Real admin provisioning, authenticated login, and authorized API request
 echo "[7/9] Gate 1 — Verifying auth enforcement, initial admin provisioning, real login, and authorized API request..."
