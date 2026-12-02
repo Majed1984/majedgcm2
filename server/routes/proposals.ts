@@ -671,6 +671,8 @@ export async function validateProposalAwardForContract(
       const original = await prisma.proposal.findUnique({ where: { id: req.params.id } });
       if (!original) return res.status(404).json({ error: "Not found" });
 
+      if (req.body.expectedUpdatedAt !== undefined && req.body.expectedUpdatedAt !== original.updatedAt.toISOString()) return res.status(409).json({ error: 'Proposal changed since this form was loaded. Refresh before saving.' });
+
       for (const field of ['clientId', 'rfqId']) {
         if (req.body[field] !== undefined && (typeof req.body[field] !== 'string' || !req.body[field].trim())) {
           return res.status(400).json({ error: `${field} must identify an existing commercial record.` });
@@ -683,7 +685,7 @@ export async function validateProposalAwardForContract(
       const clientChanged = req.body.clientId !== undefined && String(req.body.clientId) !== String(original.clientId);
       const rfqChanged = req.body.rfqId !== undefined && req.body.rfqId !== original.rfqId;
       const sourceChanged = clientChanged || rfqChanged;
-      const contentChanged = ["targetMargin", "deliverables", "notes"].some(key => req.body[key] !== undefined && req.body[key] !== (original as any)[key]);
+      const contentChanged = ["targetMargin", "deliverables", "notes"].some(key => req.body[key] !== undefined && (key === "targetMargin" ? req.body[key] !== original.targetMargin : String(req.body[key] ?? "") !== String((original as any)[key] ?? "")));
       const commercialModified = valueChanged || titleChanged || sourceChanged || contentChanged;
 
       if (commercialModified && ["WON", "LOST", "SUBMITTED", "CANCELLED"].includes(original.status)) {
@@ -790,10 +792,11 @@ export async function validateProposalAwardForContract(
       }
 
       const prop = await withSerializableTransaction(async (tx) => {
+        // Claim the reviewed revision before any content or status mutation.
+        updateData.updatedAt = new Date(Math.max(Date.now(), original.updatedAt.getTime() + 1));
+        const claimed = await tx.proposal.updateMany({ where: { id: original.id, updatedAt: original.updatedAt }, data: { updatedAt: updateData.updatedAt } });
+        if (claimed.count !== 1) throw Object.assign(new Error('Proposal changed concurrently. Refresh before saving.'), { httpStatus: 409 });
         if (sourceChanged) {
-          // Lock the source revision before checking its approval/quotation provenance.
-          const claimed = await tx.proposal.updateMany({ where: { id: original.id, updatedAt: original.updatedAt }, data: { updatedAt: new Date() } });
-          if (claimed.count !== 1) throw Object.assign(new Error('Proposal changed concurrently. Refresh before changing its source.'), { httpStatus: 409 });
           const [approvals, versions, transaction] = await Promise.all([
             tx.proposalApproval.count({ where: { proposalId: original.id } }),
             tx.proposalVersion.count({ where: { proposalId: original.id } }),

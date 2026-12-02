@@ -113,6 +113,7 @@ export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
         (maskFleet && mod === "fleet");
 
       if (!needsRedaction) return log;
+      if (maskPayroll && ['payroll', 'manpower'].includes(mod)) return { ...log, details: 'Restricted payroll audit details' };
       return {
         ...log,
         details: redactMonetary(log.details),

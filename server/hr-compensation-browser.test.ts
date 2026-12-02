@@ -54,7 +54,7 @@ describe('HR compensation review in the production browser bundle', () => {
       await replace(page, `[aria-label="Compensation review note ${contract.code}"]`, 'Checked current signed contract');
       const applied = page.waitForResponse(response => response.url().endsWith(`/contracts/${contract.id}/apply-compensation`) && response.request().method() === 'POST');
       await click(page, 'Confirm HR decision'); expect((await applied).status()).toBe(200);
-      expect((await prisma.worker.findUniqueOrThrow({ where: { id: employee.id } })).base_salary).toBe(7000);
+      expect(Number((await prisma.worker.findUniqueOrThrow({ where: { id: employee.id } })).base_salary)).toBe(7000);
       await page.goto(`${base}/hr/loans-adjustments`); await click(page, 'Resolve leave-salary adjustment');
       await replace(page, `[aria-label="Approval reference ${adjustment.code}"]`, 'HR-UI-LEAVE');
       await replace(page, `[aria-label="Compensation review note ${adjustment.code}"]`, 'Regular paid leave already included in monthly salary');

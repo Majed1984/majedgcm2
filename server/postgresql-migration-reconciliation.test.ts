@@ -941,7 +941,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
     // 1. Verify exact immutable SHA-256 checksums of repository migrations M1–M22
     const expectedChecksums: Record<string, string> = {
-      "20261206000000_commercial_details_and_material_cost_separation": "834f5d04ac8d453afc864fdc194ec30b0893c2ec8f0c9e5d02f879f5e4b2688a",
+      "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",
       "20260811000000_init_postgres": "27e046cf03d98cb19f5063f270f619bbc1807508b4e5c5b770747f75150a8883",
       "20261021000000_add_stage_cost_line_item": "682e49d105d47cbf821eec50de94449b93599ded120dc66cbe2244ad066d0bc3",
       "20261101000000_smr_vendor_bill_ipc_backfill": "70a5751bf79f5c1cbb34f480ebf7702feb6bae52ec927645395327131f860f3f",

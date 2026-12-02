@@ -51,7 +51,13 @@ describe('Material commitments and incurred expenses', () => {
         INSERT INTO "JournalEntry" (id,code,description,"referenceType","referenceId","totalDebit","totalCredit") VALUES ('j','JV-UNTOUCHED','Posted financial record','TEST','test',350,350);
       `);
       const journals = (await pg.query('SELECT * FROM "JournalEntry" ORDER BY id')).rows;
-      await pg.exec(fs.readFileSync(path.join('prisma/migrations', migrations.at(-1)!.name, 'migration.sql'), 'utf8'));
+      const finalSql = fs.readFileSync(path.join('prisma/migrations', migrations.at(-1)!.name, 'migration.sql'), 'utf8');
+      await pg.exec('UPDATE "Stage" SET "actMaterials"=999 WHERE id=\'s\'');
+      await expect(pg.exec(finalSql)).rejects.toThrow('M23 requires reconciliation');
+      expect((await pg.query('SELECT "actualCost" FROM "ProjectCost" WHERE id=\'c\'')).rows).toEqual([{ actualCost: 200 }]);
+      expect((await pg.query("SELECT column_name FROM information_schema.columns WHERE table_name='Proposal' AND column_name='targetMargin'")).rows).toHaveLength(0);
+      await pg.exec('UPDATE "Stage" SET "actMaterials"=250 WHERE id=\'s\'');
+      await pg.exec(finalSql);
       expect((await pg.query('SELECT "actualCost" FROM "ProjectCost" WHERE id=\'c\'')).rows).toEqual([{ actualCost: 0 }]);
       expect((await pg.query('SELECT "actualCost" FROM "ProjectCost" WHERE id=\'manual\'')).rows).toEqual([{ actualCost: 50 }]);
       expect((await pg.query('SELECT "actMaterials", "actualCost", "estMaterials" FROM "Stage" WHERE id=\'s\'')).rows).toEqual([{ actMaterials: 50, actualCost: 50, estMaterials: 1000 }]);

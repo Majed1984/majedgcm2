@@ -53,4 +53,14 @@ describe('governance dashboard role feedback', () => {
     expect(JSON.stringify(visible)).not.toContain('12,345');
     expect(sanitizeAuditLogsForRole(records, 'HR / Payroll')).toEqual([]);
   });
+
+  it('does not expose structured HR salary snapshots or migration preimages to masked roles', () => {
+    const logs = [{ entity: 'EmployeeContract', entityId: 'contract', details: JSON.stringify({ before: { base_salary: 6000 }, after: { base_salary: 7000 }, approvalReference: 'HR-PRIVATE' }) }, { entity: 'MigrationCacheSnapshot', entityId: 'M23-private', details: '{"actualCost":12345}' }];
+    for (const role of ['Viewer', 'Reports User']) {
+      const visible = sanitizeAuditLogsForRole(logs, role);
+      expect(visible).toHaveLength(1); expect(visible[0].details).toBe('Restricted payroll audit details');
+      expect(JSON.stringify(visible)).not.toMatch(/7000|6000|12345|HR-PRIVATE/);
+    }
+    expect(sanitizeAuditLogsForRole(logs, 'Admin')).toEqual(logs);
+  });
 });

@@ -283,6 +283,7 @@ model StageCostLineItem {
   updatedAt DateTime @updatedAt
 
   stage Stage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  @@index([stageId])
 }
 
 model InvoiceRequest {
@@ -1571,6 +1572,8 @@ model ProjectCost {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   stage   Stage?  @relation(fields: [stageId], references: [id])
   requisitionDispatch ProjectEquipmentDispatch?
+  @@index([stageId])
+  @@index([projectId])
 }
 
 model ProjectAmendment {

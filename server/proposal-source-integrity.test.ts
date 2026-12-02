@@ -88,6 +88,9 @@ describe('commercial proposal source integrity by role', () => {
     const response = await fetch(url + '/', { method: 'POST', headers: { Authorization: `Bearer ${tokens['Sales Manager']}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     expect(response.status).toBe(201); const proposal: any = await response.json();
     expect(await prisma.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).toMatchObject({ targetMargin: 0, deliverables: payload.deliverables, notes: payload.notes });
+    expect((await update(proposal.id, { notes: 'Reviewed delivery notes', expectedUpdatedAt: proposal.updatedAt }, 'Sales Manager')).status).toBe(200);
+    expect((await update(proposal.id, { deliverables: 'Stale overwrite', expectedUpdatedAt: proposal.updatedAt }, 'Sales Manager')).status).toBe(409);
+    expect((await prisma.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).deliverables).toBe(payload.deliverables);
     expect((await update(proposal.id, { targetMargin: 101 }, 'Sales Manager')).status).toBe(400);
     expect((await update(proposal.id, { targetMargin: '20%' }, 'Sales Manager')).status).toBe(400);
     await prisma.proposal.update({ where: { id: proposal.id }, data: { status: 'APPROVED' } });

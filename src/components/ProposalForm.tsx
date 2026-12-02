@@ -17,6 +17,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
   const initialRfqId = searchParams.get("rfqId") || "";
   
   const [rfqs, setRfqs] = useState<any[]>([]);
+  const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: "",
     value: 0,
@@ -57,6 +58,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
           clientId: proposal.clientId || '', status: proposal.status || 'DRAFT',
           targetMargin: proposal.targetMargin ?? 20, deliverables: proposal.deliverables || '', notes: proposal.notes || ''
         });
+        setLoadedVersion(proposal.updatedAt);
         setHasLinkedTransaction(!!transaction?.data);
       } else {
         const enquiry = enquiries.find(item => item.id === selectedId);
@@ -96,7 +98,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
     setSaving(true);
     try {
       if (isEdit) {
-        await axios.put(`/api/proposals/${id}`, formData);
+        await axios.put(`/api/proposals/${id}`, { ...formData, expectedUpdatedAt: loadedVersion });
         navigate(`/proposals/${id}`);
       } else {
         const res = await axios.post("/api/proposals", formData);
