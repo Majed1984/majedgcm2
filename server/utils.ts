@@ -18,6 +18,7 @@ import { normalizeEmail, resolveLoginUserIdentity } from "./lib/email-identity";
 import { GoogleGenAI, Type } from "@google/genai";
 import { format } from "date-fns";
 import { 
+  bindServerDatabase,
   generateCode, 
   hasPermission, 
   validateApprover, 
@@ -35,6 +36,8 @@ import {
   EXECUTIVE_DASHBOARD_ROLES,
   canAccessExecutiveDashboard
 } from "../src/lib/erp-engines";
+
+bindServerDatabase(prisma);
 
 /**
  * Exact 2-decimal Saudi Halala rounding (0.01 SAR) per ZATCA Fatoora BR-KSA-DEC-01 & SOCPA GL rules.

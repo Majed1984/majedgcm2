@@ -29,7 +29,7 @@ RUN npm ci
 COPY . .
 
 # Prepare production schema and generate both default and PostgreSQL Prisma Clients
-RUN npx tsx scripts/prepare-prod-schema.ts
+RUN rm -rf server/generated/prisma-postgres && npx tsx scripts/prepare-prod-schema.ts
 
 # Build frontend into dist/ and bundle server via esbuild into dist/server.cjs
 RUN npm run build

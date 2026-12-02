@@ -437,4 +437,10 @@ describe("Revision 5 End-to-End Workflow Hardening Regressions", () => {
     await prisma.journalEntry.deleteMany({ where: { id: { in: [jv.id, revBody.reversalEntry.id] } } });
     await prisma.account.delete({ where: { id: createdAcc.id } });
   });
+
+  it("preserves numbering conflicts instead of masking an aborted transaction with a random code", async () => {
+    const conflict = Object.assign(new Error('could not serialize access due to concurrent update'), { code: 'P2034' });
+    const client = { numberingSequence: { upsert: async () => { throw conflict; } } };
+    await expect(generateCode('CompanyPayrollBatch', 'payroll', undefined, client)).rejects.toBe(conflict);
+  });
 });

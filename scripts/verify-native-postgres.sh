@@ -569,6 +569,30 @@ if [ "${CLIENTS_CODE}" != "200" ]; then
 fi
 echo "OK: Unauthenticated /api/clients rejected (401), initial admin provisioned (201, singleton 409), real login succeeded (200), and authorized /api/auth/me + /api/clients returned 200."
 
+# Verify writes in the compiled production container use the real numbering/audit DB.
+CLIENT_CREATE_CODE="$(curl -sS --max-time 15 -o "${ARTIFACTS_DIR}/fresh-created-client.json" -w '%{http_code}' \
+  -H "Authorization: Bearer ${AUTH_TOKEN}" -H 'Content-Type: application/json' \
+  -X POST "http://127.0.0.1:${FRESH_HOST_PORT}/api/clients" \
+  -d '{"name":"Native production smoke client","type":"CLIENT"}')"
+if [ "${CLIENT_CREATE_CODE}" != "200" ] && [ "${CLIENT_CREATE_CODE}" != "201" ]; then
+  GATE1_DETAIL="Authenticated production client creation failed (HTTP ${CLIENT_CREATE_CODE})."
+  exit 1
+fi
+NATIVE_CLIENT_ID="$(node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(typeof d.id!=="string" || !/^[a-f0-9-]+$/i.test(d.id)) process.exit(1); process.stdout.write(d.id);' "${ARTIFACTS_DIR}/fresh-created-client.json")"
+NATIVE_CLIENT_AUDITS="$(docker exec -i "${PG_CONTAINER}" psql -q -v ON_ERROR_STOP=1 -v "client_id=${NATIVE_CLIENT_ID}" -U gcm -d "${FRESH_DB_NAME}" -tA <<'SQL'
+SELECT COUNT(*) FROM "AuditLog" WHERE entity='Client' AND "entityId"=:'client_id';
+SQL
+)"
+NATIVE_CLIENT_SEQUENCES="$(docker exec -i "${PG_CONTAINER}" psql -q -v ON_ERROR_STOP=1 -U gcm -d "${FRESH_DB_NAME}" -tA <<'SQL'
+SELECT COUNT(*) FROM "NumberingSequence" WHERE "recordType"='Client';
+SQL
+)"
+if [ "${NATIVE_CLIENT_AUDITS}" -lt 1 ] || [ "${NATIVE_CLIENT_SEQUENCES}" -lt 1 ]; then
+  GATE1_DETAIL="Compiled production write did not persist its audit and numbering sequence."
+  exit 1
+fi
+echo "OK: Compiled production client creation persisted its numbering sequence and audit record."
+
 # Step 4c: Invalid migration inventory -> /ready 503 (checksum mismatch), live recovery on same container -> /ready 200
 echo "[8/9] Gate 1 — Verifying invalid migration inventory readiness failure (503) & live recovery (200), DB outage & recovery (503->200), and graceful shutdown..."
 INVALID_MIG_DIR="${TEMP_WORK_DIR}/invalid-migrations"

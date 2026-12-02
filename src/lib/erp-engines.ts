@@ -1,5 +1,9 @@
 // Lazy accessor for prisma on Node.js server environments to allow isomorphic client-side RBAC usage
 let _prisma: any = null;
+/** Bind the authoritative server client explicitly; bundled servers cannot use source-relative imports. */
+export function bindServerDatabase(client: any) {
+  if (typeof window === 'undefined') _prisma = client;
+}
 async function getDb(client?: any) {
   if (client) return client;
   if (!_prisma && typeof window === "undefined") {
@@ -88,10 +92,9 @@ export async function generateCode(recordType: string, _module: string, branchCo
       ).catch(() => {});
     }
   } catch (err) {
-    const fallbackSeq = Math.floor(100000 + Math.random() * 900000);
-    code = branchCode
-      ? `${prefix}-${branchCode}-${year}-${fallbackSeq}`
-      : `${prefix}-${year}-${fallbackSeq}`;
+    // A database error can abort a PostgreSQL transaction. Preserve its original
+    // conflict code so the transaction owner can roll back and retry safely.
+    throw err;
   }
 
   return code;

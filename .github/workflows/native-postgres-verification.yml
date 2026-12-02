@@ -16,6 +16,10 @@ on:
         default: ""
         type: string
 
+concurrency:
+  group: native-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Job 1: Independent static, build, manifest, and Vitest verification.
   # Always runs independently of Docker/native PostgreSQL status or missing Gate 2 historical input.
