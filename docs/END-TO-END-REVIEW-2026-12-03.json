@@ -1,0 +1,54 @@
+{
+  "reviewDate": "2026-12-03",
+  "releaseDisposition": "NO-GO",
+  "mainBaseline": "6d9734dc3ddd1fef4761a1b6846c5f83466434d8",
+  "verifiedRuntime": "0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5",
+  "fixBranch": "codex/end-to-end-review-2026-12-03",
+  "mainDerived": {
+    "enterpriseRun": 47048464268,
+    "nativeRun": 47048464333,
+    "filesPassed": 79,
+    "testsPassed": 541,
+    "testsFailed": 0,
+    "nativeConcurrencyTestsPassed": 4,
+    "migrationCount": 23,
+    "migrationFilesChanged": 0,
+    "productionAuditFindings": 0,
+    "developmentAuditModeratePackageEntries": 2
+  },
+  "remediation": {
+    "source": "3f4b7d552a3242781da9a68d91326327eb1a6421",
+    "comparisonOverlay": "dd3da9a6f35721d470f4de8b818ed6d8f763ba25",
+    "comparisonRun": 47045929835,
+    "filesPassed": 42,
+    "filesFailed": 2,
+    "testsPassed": 371,
+    "testsFailed": 3,
+    "originalTests": 371,
+    "additionalApprovalProbes": 3,
+    "productionAuditHighPackageEntries": 4,
+    "underlyingProductionAdvisories": 1,
+    "nativeOverlay": "248a0d29f5130a027a7ef193aea5f3af64a3d0f1",
+    "nativeRun": 47047192236,
+    "nativeResult": "FAIL: production image generation EXDEV; subsequent native runtime and historical upgrade unverified",
+    "mainCommitsBehind": 25,
+    "branchCommitsAhead": 1,
+    "mergeConflictedFiles": 26
+  },
+  "fixedFindings": [
+    "Unauthorized legacy proposal approval",
+    "Stale proposal decisions and concurrent actor separation",
+    "Derived report financial masking",
+    "WPS amount reconciliation and record delimiters",
+    "Approval readiness language and refresh control"
+  ],
+  "externalGates": [
+    "Signed R12 accounting-policy decision and approved alignment",
+    "HR/statutory, WPS/bank and live ZATCA acceptance",
+    "Live cloud document / database recovery acceptance",
+    "Business-owner acceptance"
+  ],
+  "independentAgentsExecuted": false,
+  "productionDataReset": false,
+  "mainMergedOrDeployed": false
+}

@@ -1,6 +1,6 @@
 {
-  "reviewDate": "2026-12-01",
-  "baseCommit": "07833d1cb6ca177bf4aebd8e3efb8fe903854718",
+  "reviewDate": "2026-12-03",
+  "baseCommit": "6d9734dc3ddd1fef4761a1b6846c5f83466434d8",
   "releaseDisposition": "NO-GO",
   "items": [
     {
@@ -54,17 +54,17 @@
     {
       "id": "E07",
       "priority": "P1",
-      "status": "open external gate",
-      "finding": "Native PG/Docker and authentic historical M7 rehearsal are separate jobs in `.github/workflows/native-postgres-verification.yml`; local embedded PG does not prove native image or historical rollout. The bundled historical SQL exists and its expected SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637 was verified in this pass; missing source is not the current blocker.",
-      "acceptance_and_owner": "Evidence for the exact release SHA on native PostgreSQL, fresh/upgrade/rollback rehearsal, preserved historical checksums. DevOps / DBA",
+      "status": "automated native verification passed; production acceptance separate",
+      "finding": "Native PostgreSQL 16.16 production container, fresh install/recovery/DB restore and authentic historical M7 upgrade rehearsals passed for runtime 0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5 in Actions run 47048464333. Authentic M7 SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637 was preserved.",
+      "acceptance_and_owner": "Retain exact-SHA native evidence and repeat against any subsequent release runtime. Finance-policy, cloud-document recovery and business acceptance remain independent. DevOps / DBA",
       "milestone": 2
     },
     {
       "id": "E08",
       "priority": "P1",
-      "status": "open verification gate",
-      "finding": "Browser/PDF launch has failed locally. `server/rbac-role-matrix.test.ts` defines all 17 roles but executable success must be demonstrated on a capable host.",
-      "acceptance_and_owner": "All-role login/sidebar/landing/direct-route denials; EN/AR/RTL and PDF journeys against built bundles. QA",
+      "status": "automated browser and PDF verification passed; owner acceptance open",
+      "finding": "Linux CI for runtime 0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5 passed all 79 files / 541 tests, including the 17-role sidebar/dashboard/direct-route EN/AR matrix, workflow browser journeys and PDFs. Local macOS browser launch remains sandbox-limited and was not reported as passing.",
+      "acceptance_and_owner": "Retain Actions runs 47048464268 and 47048464333 as automated evidence; complete business-owner, accessibility and representative mobile acceptance. QA / product",
       "milestone": 2
     },
     {
@@ -86,7 +86,7 @@
     {
       "id": "E11",
       "priority": "P2",
-      "status": "implemented, remote execution open",
+      "status": "implemented and remotely executed; required branch protection unverified",
       "finding": "Only manual-dispatch verification existed.",
       "acceptance_and_owner": "CI on PR/main: immutable migrations, types, build, production audit, complete disposable regression and retained logs. Configure required branch check in GitHub separately. Engineering",
       "milestone": 1
@@ -118,8 +118,8 @@
     {
       "id": "E15",
       "priority": "P2",
-      "status": "open verification",
-      "finding": "`scripts/verify-backup.ts` analyzes backup bytes/schema; this is not a timed native restore rehearsal. Backups alone omit document recovery requirements.",
+      "status": "native database restore verified; combined document recovery open",
+      "finding": "Native PostgreSQL backup/restore is exercised by the successful production-container harness. Live object-storage plus DB recovery, retention, ownership/checksum reconciliation and measured recovery objectives remain unverified.",
       "acceptance_and_owner": "Restore DB and files into isolated environment, validate balances/record ownership, measure RPO/RTO, encrypt and test retention and recovery access. DBA / operations",
       "milestone": 2
     },
@@ -146,7 +146,17 @@
       "finding": "Large route files, scattered rollup logic and historical reports with contradictory release claims increase maintenance and review cost.",
       "acceptance_and_owner": "Extract tested domain services incrementally, standardize errors/validation/status vocabulary, and use this plan as the current work index. Engineering",
       "milestone": 3
+    },
+    {
+      "id": "E18",
+      "priority": "P2",
+      "status": "open development-tool dependency advisories",
+      "finding": "Full dependency audit reports two moderate package entries in Vitest / @vitest/mocker; production-only audit reports zero. See GHSA-82fw-gwwq-j7x9 and GHSA-qxg6-89mg-rqv8. Audit offers no automatic fix.",
+      "acceptance_and_owner": "Adopt a compatible patched release, rerun the full suite and keep test tooling isolated from application serving. QA / security",
+      "milestone": 3
     }
   ],
-  "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01"
+  "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01",
+  "runtimeCommit": "0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5",
+  "currentReview": "docs/END-TO-END-REVIEW-2026-12-03.md"
 }

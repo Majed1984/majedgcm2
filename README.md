@@ -6,6 +6,8 @@
 
 ## Current development and release status
 
+Latest: [3 December end-to-end review and remediation-branch comparison](docs/END-TO-END-REVIEW-2026-12-03.md).
+
 Start with [Enterprise readiness and delivery plan](docs/ENTERPRISE-READINESS.md), [prioritized backlog](docs/ENTERPRISE-BACKLOG.json) and [current verification evidence](docs/ENTERPRISE-VERIFICATION.md). These supersede historical release labels and old test counts below. Features and statutory exports require workflow acceptance and authorized external validation; this README is not compliance certification.
 
 Production document uploads now use private GCS storage with authenticated downloads and an audited legacy migration tool; live storage acceptance is still required. See [document storage and migration](docs/DOCUMENT-STORAGE.md).
