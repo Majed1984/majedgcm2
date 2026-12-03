@@ -148,7 +148,7 @@
       "milestone": 3
     },
     {
-      "id": "E18",
+      "id": "E19",
       "priority": "P2",
       "status": "open development-tool dependency advisories",
       "finding": "Full dependency audit reports two moderate package entries in Vitest / @vitest/mocker; production-only audit reports zero. See GHSA-82fw-gwwq-j7x9 and GHSA-qxg6-89mg-rqv8. Audit offers no automatic fix.",
