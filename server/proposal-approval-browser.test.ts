@@ -37,7 +37,15 @@ it('rejects stale browser approval and permits a fresh review without approving 
       for (const b of await page.$$('button')) if (await b.evaluate((e, text) => e.textContent?.trim() === text, label)) { await b.click(); return; }
     }
     await page.goto(`${base}/proposals/${proposal.id}/approval`);
-    await page.waitForSelector('input[type="email"]'); await page.type('input[type="email"]', 'admin@reviewed-browser.invalid'); await page.type('input[type="password"]', password); await click('Sign In to ERP');
+    await page.waitForSelector('input[type="email"]');
+    for (const [selector, value] of [['input[type="email"]', 'admin@reviewed-browser.invalid'], ['input[type="password"]', password]]) {
+      await page.$eval(selector, (element, text) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, text);
+        element.dispatchEvent(new Event('input', { bubbles: true })); element.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+    }
+    const login = page.waitForResponse(r => r.url().endsWith('/api/auth/login') && r.request().method() === 'POST');
+    await click('Sign In to ERP'); expect((await login).status()).toBe(200);
     await page.waitForFunction(() => document.body.innerText.includes('Original commercial scope'));
     await prisma.proposal.update({ where: { id: proposal.id }, data: { title: 'Changed commercial scope', updatedAt: new Date(proposal.updatedAt.getTime() + 1000) } });
     const stale = page.waitForResponse(r => r.url().endsWith(`/proposals/${proposal.id}/approve`) && r.request().method() === 'POST');
