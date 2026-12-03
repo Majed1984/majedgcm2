@@ -584,7 +584,16 @@ export const ai = new GoogleGenAI({
         "currentBalance", "openingBalance", "statementBalance", "bookBalance", "difference",
         "advanceAmount", "advanceRecovered", "certifiedAmount", "retentionHeld", "retentionReleased",
         "netPayableAmount", "budgetAmount", "actualAmount", "fxGainLoss", "baseAmount", "foreignAmount",
-        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit"
+        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit",
+        // Derived report values require the same clearance as source amounts.
+        "periodDebit", "periodCredit", "debitBalance", "creditBalance",
+        "totalCogs", "totalOperatingExpenses", "grossMarginPct", "netMarginPct",
+        "currentPeriodNetIncome", "totalLiabilitiesAndEquity",
+        "inflows", "outflows", "net", "netChangeInCash", "closingCashBalance",
+        "standardRatedSales", "standardRatedPurchases", "zakatableBase", "estimatedProvision",
+        "bookedSar", "settledSar", "fxGainLossSar", "collectedAmount", "netSettlementAmount",
+        "annualAmount", "budgeted", "actual", "variance",
+        "totalSalesNet", "totalCommission", "sellingPrice", "effectiveUnitPrice", "lineTotal"
       ];
       for (const f of financeFields) {
         if (f in copy) {
@@ -604,6 +613,8 @@ export const ai = new GoogleGenAI({
         "calculated_cost_amount", "regular_cost_amount", "overtime_cost_amount",
         "allowances_amount", "deductions_amount", "total_cost", "payroll_amount", "gross_pay_amount",
         "gosiEmployee", "gosiEmployer", "eosbAccrual", "eosbAmount", "loanDeduction",
+        "default_worker_cost_rate", "gosiBase", "totalGosi", "totalEmployeeGosi", "totalEmployerGosi", "totalPayableToGosi",
+        "monthlyWageBase", "fullTerminationAward", "resignationAward", "monthlyAccrualProvision", "paidSalary",
         "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
         "iban", "bank_account", "passport_number"
