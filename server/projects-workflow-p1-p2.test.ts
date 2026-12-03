@@ -107,6 +107,7 @@ describe("Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Or
     const proj = await createRes.json();
     expect(proj.status).toBe("PLANNED");
     ids.projectId = proj.id;
+    for(const u of await prisma.user.findMany({where:{role:"Supervisor"}}))await prisma.projectMembership.create({data:{projectId:proj.id,userId:u.id,assignedBy:"TEST-ASSIGNMENT"}});
 
     // Transition PLANNED -> ACTIVE
     const actRes = await fetch(`${baseUrl}/projects/${ids.projectId}`, {

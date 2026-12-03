@@ -2351,7 +2351,7 @@ async function main() {
   const viewerAlreadyLinked = portalViewer ? await prisma.worker.findUnique({ where: { userId: portalViewer.id } }) : null;
   const employeeHireDate = new Date(); employeeHireDate.setUTCFullYear(employeeHireDate.getUTCFullYear() - 1);
   employeeHireDate.setUTCHours(0, 0, 0, 0);
-  await seedPayrollPolicyFixtures(prisma);
+  if(process.env.NODE_ENV!=="production") await seedPayrollPolicyFixtures(prisma);
   const companyEmployee = await prisma.worker.create({ data: {
     ...gosiFixture("LEGACY"), code: "EMP-DEMO-0001", first_name: "Demo", last_name: "Company Engineer", full_name: "Demo Company Engineer",
     personnelDomain: "COMPANY_EMPLOYEE", employmentType: "EMPLOYEE", status: "ACTIVE", trade: "Civil Engineer",

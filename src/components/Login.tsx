@@ -166,7 +166,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
       setSetupToken("");
       setSetupPassword("");
       setSetupConfirmPassword("");
-      onLogin(res.data.token, res.data.user);
+      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user);
     } catch (err: any) {
       const code = err.response?.data?.code;
       if (err.response?.status === 409) {

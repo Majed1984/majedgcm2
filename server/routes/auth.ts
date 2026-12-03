@@ -246,13 +246,7 @@ router.post("/bootstrap-admin", bootstrapLimiter, async (req, res) => {
       method: "BROWSER_BOOTSTRAP",
     });
 
-    const token = jwt.sign(
-      { id: createdUser.id, email: createdUser.email, role: createdUser.role, name: createdUser.name },
-      JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    return res.status(201).json({ token, user: createdUser });
+    return res.status(201).json(await loginStep(createdUser));
   } catch (err: any) {
     if (err instanceof AdminProvisioningError) {
       return res.status(err.httpStatus).json({

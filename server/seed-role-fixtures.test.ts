@@ -29,8 +29,8 @@ describe('reseeded role fixtures', () => {
     expect(await db.worker.count({ where: { personnelDomain: 'MANPOWER_WORKER' } })).toBeGreaterThan(0);
     const modelCounts: Record<string, number> = {};
     for (const model of Prisma.dmmf.datamodel.models) modelCounts[model.name] = await (db as any)[model.name.charAt(0).toLowerCase() + model.name.slice(1)].count();
-    expect(Object.keys(modelCounts)).toHaveLength(109);
-    expect(Object.keys(modelCounts).filter(name => modelCounts[name] === 0).sort()).toEqual(['ConsumedDownloadToken', 'PaymentIdempotencyRecord']);
+    expect(Object.keys(modelCounts)).toHaveLength(114);
+    expect(Object.keys(modelCounts).filter(name => modelCounts[name] === 0).sort()).toEqual(['ConsumedDownloadToken', 'MfaChallenge', 'MfaCredential', 'PaymentIdempotencyRecord']);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
     const source = await db.companyPayrollSource.findFirstOrThrow({ where: { workerId: employee.id }, include: { payrollBatch: { include: { payslips: true } } } });
     expect(source.payrollBatch.status).toBe('DRAFT'); expect(source.payrollBatch.totalAmount).toBe(JSON.parse(source.snapshot).netSalary);

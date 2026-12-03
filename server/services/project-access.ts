@@ -11,7 +11,7 @@ const paths: Record<string, string[]> = {
   ProjectRequisition: ['project'], ProjectTimeEntry: ['project'], ProjectEquipmentDispatch: ['requisition','project'],
   ManpowerRequirement: ['project'], ManpowerRequirementLine: ['manpower_requirement','project'], WorkerAssignment: ['Project'], DeploymentGroup: ['manpower_requirement','project'], DeploymentGroupWorker: ['manpower_requirement','project'], MobilizationRecord: ['manpower_requirement','project'], Attendance: ['manpower_requirement','project'], GroupTimesheet: ['manpower_requirement','project'], GroupTimesheetWorker: ['group_timesheet','manpower_requirement','project'],
   EquipmentAssignment: ['project'], EquipmentUsage: ['assignment','project'],
-  InvoiceReadyRecord: ['Project'], PurchaseOrder: ['requisition','project'], PoItem: ['po','requisition','project'], Grn: ['po','requisition','project'], VendorBill: ['po','requisition','project'], VendorBillItem: ['bill','po','requisition','project'], EquipmentFuelLog: ['project'], MaterialMovement: ['project'],
+  PayrollReadyRecord: ['manpower_requirement','project'], InvoiceReadyRecord: ['Project'], PurchaseOrder: ['requisition','project'], PoItem: ['po','requisition','project'], Grn: ['po','requisition','project'], VendorBill: ['po','requisition','project'], VendorBillItem: ['bill','po','requisition','project'], EquipmentFuelLog: ['project'], MaterialMovement: ['project'],
   SiteMaterialRequisition: ['project'], SiteMaterialRequisitionItem: ['requisition','project'],
 };
 const bound = new WeakSet<object>();
@@ -38,8 +38,9 @@ export function installProjectAccess(db: any) {
   }
   function predicate(model: string, userId: string): any {
     if (model === 'ContractScopeRoute') return {contract:{projects:{some:{memberships:{some:{userId}}}}}};
-    if (model === 'Contract') return { projects: { some: { memberships: { some: { userId } } } } };
+    if (model === 'Contract') return { OR: [{projects:{none:{}}},{projects:{some:{memberships:{some:{userId}}}}}] };
     if (model === 'FinanceInvoice') return { OR: [{request:{project:{memberships:{some:{userId}}}}},{groupTimesheet:{manpower_requirement:{project:{memberships:{some:{userId}}}}}},{readyRecords:{some:{Project:{memberships:{some:{userId}}}}}}] };
+    if (model === 'InvoiceReadyRecord') return {OR:[{Project:{memberships:{some:{userId}}}},{manpower_requirement:{project:{memberships:{some:{userId}}}}},{group_timesheet:{manpower_requirement:{project:{memberships:{some:{userId}}}}}}]};
     if (model === 'ProjectMembership') return { project: { memberships: { some: { userId } } } };
     if (model === 'Notification') return { OR: [{ project: { memberships: { some: { userId } } } }, { projectId: null, role: { notIn: ['Project Manager','Supervisor'] }, userId: null }] };
     if (model === 'AuditLog') return { NOT: { entity: { in: Object.keys(paths).concat(['Document','Contract','FinanceInvoice']) } } };

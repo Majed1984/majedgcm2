@@ -38,3 +38,9 @@ it('grants and revokes access immediately through audited administration',async(
  expect((await call('Project Manager',`/projects/${other.id}`)).status).toBe(404);
  expect(await prisma.auditLog.count({where:{entityId:other.id,action:{in:['GRANT_PROJECT_ACCESS','REVOKE_PROJECT_ACCESS']}}})).toBe(2);
 });
+it('creates an explicitly owned first project from an unused contract without granting access to existing unassigned work',async()=>{
+ const c=await prisma.contract.create({data:{code:'FIRST-HANDOFF',title:'New approved execution handoff',clientId:client.id,value:10000,status:'ACTIVE'}});
+ const r=await call('Project Manager','/projects','POST',{title:'First assigned execution',clientId:client.id,contractId:c.id,status:'ACTIVE'});expect(r.status).toBe(201);const p:any=await r.json();expect(await prisma.projectMembership.count({where:{projectId:p.id,userId:users['Project Manager'].id}})).toBe(1);expect((await call('Supervisor',`/projects/${p.id}`)).status).toBe(404);
+ const blocked=await prisma.contract.create({data:{code:'OTHER-EXECUTION',title:'Other execution contract',clientId:client.id,value:10000,status:'ACTIVE'}});await prisma.project.update({where:{id:other.id},data:{contractId:blocked.id}});
+ expect((await call('Project Manager','/projects','POST',{title:'Unassigned contract reuse',clientId:client.id,contractId:blocked.id,status:'ACTIVE'})).status).toBe(404);expect(await prisma.project.count({where:{title:'Unassigned contract reuse'}})).toBe(0);
+});

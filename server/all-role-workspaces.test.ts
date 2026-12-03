@@ -25,6 +25,8 @@ async function request(role: string, path: string, method = 'GET') {
 beforeAll(async () => {
   for (const role of ROLES) users[role] = await prisma.user.create({ data: { role, name: `Role reviewer ${role}`, email: `role.${ROLES.indexOf(role)}@workspace.invalid`, passwordHash: 'fixture', isActive: true } });
   const project = await prisma.project.create({ data: { code: 'ROLE-WORKSPACE', title: 'Role acceptance project', status: 'ACTIVE' } }); projectId = project.id;
+  for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
+
   const employee = await prisma.worker.create({ data: { code: 'ROLE-EMPLOYEE', first_name: 'Role', last_name: 'Employee', full_name: 'Role Employee', personnelDomain: 'COMPANY_EMPLOYEE', status: 'ACTIVE', userId: users.Viewer.id, base_salary: 12345, iban: 'PRIVATE-ROLE-IBAN' } }); employeeId = employee.id;
   await prisma.workerAssignment.create({ data: { code: 'ROLE-ASSIGNMENT', worker_id: employee.id, projectId, project_id: projectId, status: 'ACTIVE', start_date: new Date('2026-01-01') } });
   const app = express(); app.use(express.json()); app.use(authenticateToken); app.use('/projects', projects); app.use('/hr', hr);

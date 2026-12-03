@@ -26,6 +26,8 @@ beforeAll(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'document-storage-api-files-')); vi.stubEnv('DOCUMENT_LOCAL_ROOT', root); vi.stubEnv('DOCUMENT_STORAGE_PROVIDER', 'filesystem');
   for (const role of ['Admin', 'Project Manager', 'Viewer']) users[role] = await prisma.user.create({ data: { email: `${role.replace(/\W/g, '')}@documents.invalid`, role, name: role, passwordHash: 'fixture', isActive: true } });
   project = await prisma.project.create({ data: { code: 'DOC-PROJECT', title: 'Document project' } });
+
+  for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
   const app = express(); app.use(authenticateToken); app.use(documentJson); app.use(documentsRouter);
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); }); url = `http://127.0.0.1:${(server.address() as any).port}`;
 });

@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -29,6 +30,7 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
   let viewerAuth = "";
 
   beforeAll(async () => {
+    await seedPayrollPolicyFixtures(prisma);
     await seedOwnedWorkflowFixtures(prisma, "pass-a-p0-regressions", "COMPANY_EMPLOYEE");
     await AccountingAutomationService.ensureChartOfAccounts();
 
@@ -355,6 +357,7 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
   it("P0-8: Rejecting a compiled Payroll Batch rolls back WorkerLoan balances, PayrollAdjustments, and clears PayrollReadyRecord.payroll_batch_id for recompilation", async () => {
     const worker = await prisma.worker.create({
       data: {
+        ...gosiFixture(),
         code: `WRK-REJ-${suffix}`,
         first_name: "Faisal",
         last_name: `Rollback ${suffix}`,

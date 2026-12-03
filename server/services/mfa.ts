@@ -1,3 +1,4 @@
+import {validateProductionSecret} from '../lib/production-secrets';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -22,7 +23,7 @@ export function totp(secret: string, counter = BigInt(Math.floor(Date.now() / 30
 const equal = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 function key() {
   const configured = process.env.MFA_ENCRYPTION_KEY || '';
-  if (/^[a-fA-F0-9]{64}$/.test(configured)) return Buffer.from(configured, 'hex');
+  if (/^[a-fA-F0-9]{64}$/.test(configured) && !validateProductionSecret('MFA_ENCRYPTION_KEY',configured) && configured!==process.env.JWT_SECRET) return Buffer.from(configured, 'hex');
   if (process.env.NODE_ENV === 'production') throw fail('MFA encryption is not configured. Contact the system operator.', 503);
   return crypto.createHash('sha256').update('development-mfa-key:' + process.env.JWT_SECRET).digest();
 }

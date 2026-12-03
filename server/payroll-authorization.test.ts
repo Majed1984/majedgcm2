@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import express from "express";
@@ -92,6 +93,7 @@ describe("Task 1: Payroll Action-Specific Authorization (Create / Edit / Approve
   }
 
   beforeAll(async () => {
+    await seedPayrollPolicyFixtures(prisma);
     const app = express();
     app.use(express.json());
     app.use("/api", (req, res, next) => authenticateToken(req, res, next));
@@ -157,6 +159,7 @@ describe("Task 1: Payroll Action-Specific Authorization (Create / Edit / Approve
 
     testWorker = await prisma.worker.create({
       data: {
+        ...gosiFixture(),
         code: `WRK-PAUTH-${suffix}`,
         first_name: "Fahad",
         last_name: "Al-Ghamdi",
