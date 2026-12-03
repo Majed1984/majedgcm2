@@ -27,6 +27,10 @@ jobs:
         run: npm ci
       - name: Prepare browser binary
         run: npx puppeteer browsers install chrome
+      - name: Verify multi-instance operational alert rules
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD/deployment:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.16.0 check rules prometheus-alerts.yml
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD/deployment:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.16.0 test rules prometheus-alert-tests.yml
       - name: Check immutable migration inventory
         run: npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
       - name: TypeScript check
@@ -40,6 +44,8 @@ jobs:
           mkdir -p verification-artifacts
           set -o pipefail
           npm test 2>&1 | tee verification-artifacts/vitest-full.log
+      - name: Profile isolated enterprise reads and authorization under concurrency
+        run: npx tsx scripts/verify-enterprise-load.ts --projects 250 --employees 2000 --costs 5000 --requests 240 --duration-seconds 5 --concurrency 1,8,16 --max-p95-ms 5000
       - name: Retain verification evidence
         if: always()
         uses: actions/upload-artifact@v4

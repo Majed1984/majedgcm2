@@ -1,3 +1,5 @@
+> Continued engineering and current recovery/load evidence: [Recovery and load verification](RECOVERY-AND-LOAD-VERIFICATION-2026-12-03.md). This document preserves its tested runtime baseline.
+
 # ERP engineering completion — 3 December 2026
 
 This is the current work index. The earlier end-to-end report is retained as evidence of its tested baseline. This update does not certify regulatory compliance or approve a production launch.

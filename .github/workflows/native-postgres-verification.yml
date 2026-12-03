@@ -229,7 +229,7 @@ jobs:
           retention-days: 14
 
   native-postgres-concurrency:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -257,6 +257,21 @@ jobs:
           set -euo pipefail
           mkdir -p verification-artifacts
           env -u RUST_LOG npx vitest run --no-file-parallelism server/company-monthly-postgres.test.ts 2>&1 | tee verification-artifacts/native-concurrency.log
+      - name: Prepare PostgreSQL 16 recovery client tools
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client-16
+          fi
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - name: Verify guarded native backup restore and rollback
+        env:
+          NATIVE_TEST_POSTGRES_URL: postgresql://gcm:ci-disposable-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/gcm_native_concurrency_ci
+        run: npx tsx scripts/verify-native-backup-restore.ts
+      - name: Profile isolated native PostgreSQL read workloads
+        env:
+          NATIVE_TEST_POSTGRES_URL: postgresql://gcm:ci-disposable-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/gcm_native_concurrency_ci
+        run: npx tsx scripts/verify-enterprise-load.ts --native-postgres --projects 250 --employees 2000 --costs 5000 --requests 240 --duration-seconds 5 --concurrency 1,8,16 --max-p95-ms 5000 --output verification-artifacts/native-load.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
