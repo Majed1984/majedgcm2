@@ -1561,7 +1561,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
           clientId: client.id,
           contractId,
           contractValue: 400000,
-          status: "ACTIVE",
+          status: "DRAFT",
         }),
       });
       expect([200, 201]).toContain(projectRes.status);

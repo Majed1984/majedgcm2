@@ -87,7 +87,7 @@ apiRouter.post("/procurement/requisitions", async (req, res) => {
 
     res.status(201).json(maskEntity(requisition, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create requisition", details: e.message });
+    res.status(e.httpStatus||500).json({ error: e.httpStatus?e.message:"Failed to create requisition", details: e.message });
   }
 });
 

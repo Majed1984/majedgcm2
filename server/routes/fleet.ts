@@ -1,3 +1,5 @@
+import {recalculateCosts} from '../services/project-controls';
+import {projectOperation} from '../services/project-operation';
 import { fleetRequisitionsRouter } from "./project-requisitions";
 import { format } from "date-fns";
 import express from "express";
@@ -635,6 +637,7 @@ router.get("/compliance", async (req, res) => {
     const equipmentList = await prisma.equipment.findMany({ orderBy: { code: "asc" } });
     res.json(buildFleetComplianceAlerts(equipmentList, new Date()));
   } catch (e: any) {
+    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
     res.status(500).json({ error: "Failed to compute fleet KSA compliance alerts", details: e.message });
   }
 });
@@ -670,6 +673,7 @@ router.get("/fuel-logs", async (req, res) => {
     }));
     res.json(sanitized);
   } catch (e: any) {
+    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
     res.status(500).json({ error: "Failed to load fleet fuel logs", details: e.message });
   }
 });
@@ -714,7 +718,7 @@ router.post("/fuel-logs", async (req, res) => {
     const code = await generateUniqueFleetCode("FLG", "equipmentFuelLog");
 
     const created = await prisma.$transaction(async (tx) => {
-      const fuelLog = await tx.equipmentFuelLog.create({
+      const fuelLog = await projectOperation(tx,'equipmentFuelLog','create',{
         data: {
           code,
           equipmentId: eq.id,
@@ -769,6 +773,8 @@ router.post("/fuel-logs", async (req, res) => {
         }
       }
 
+      if(resolvedProjectId)await recalculateCosts(tx,resolvedProjectId);
+
       await logAudit(
         "CREATE",
         "EquipmentFuelLog",
@@ -787,6 +793,7 @@ router.post("/fuel-logs", async (req, res) => {
       totalCost: isMasked ? "Restricted" : created.totalCost,
     });
   } catch (e: any) {
+    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
     res.status(500).json({ error: "Failed to log fleet fuel consumption", details: e.message });
   }
 });
@@ -801,14 +808,17 @@ router.delete("/fuel-logs/:id", async (req, res) => {
     const existing = await prisma.equipmentFuelLog.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: "Fuel log not found." });
 
-    await prisma.$transaction([
-      prisma.projectCost.deleteMany({ where: { sourceKey: `FLEET-FUEL-${existing.id}` } }),
-      prisma.equipmentFuelLog.delete({ where: { id: existing.id } }),
-    ]);
+    await withSerializableTransaction(async tx=>{
+      await projectOperation(tx,'equipmentFuelLog','delete',{where:{id:existing.id}});
+      await tx.projectCost.deleteMany({where:{sourceKey:`FLEET-FUEL-${existing.id}`}});
+      if(existing.projectId)await recalculateCosts(tx,existing.projectId);
+      await logAudit('DELETE','EquipmentFuelLog',existing.id,`Deleted fleet fuel log ${existing.code} and reconciled project totals.`,user||role,tx);
+    });
 
-    await logAudit("DELETE", "EquipmentFuelLog", existing.id, `Deleted fleet fuel log ${existing.code}`, user || role);
+
     res.json({ message: "Fuel log deleted successfully" });
   } catch (e: any) {
+    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
     res.status(500).json({ error: "Failed to delete fuel log", details: e.message });
   }
 });
@@ -1036,7 +1046,7 @@ router.post("/usage", async (req, res) => {
       if ((currentAssignment?.id || null) !== (activeAssig?.id || null)) throw Object.assign(new Error('Equipment assignment changed; refresh before recording usage.'), { httpStatus: 409 });
       await validateDailyEquipmentHours(tx, eq.id, usageDate, hours, requestedStatus);
       const code = await generateUniqueFleetCode('EQU', 'equipmentUsage', tx);
-      const created = await tx.equipmentUsage.create({
+      const created = await projectOperation(tx,'equipmentUsage','create',{
       data: {
         code,
         equipmentId: eq.id,
@@ -1154,7 +1164,7 @@ router.put("/usage/:id", async (req, res) => {
       const fresh = await tx.equipmentUsage.findUniqueOrThrow({ where: { id: usageBefore.id } });
       if (fresh.updatedAt.getTime() !== usageBefore.updatedAt.getTime() || fresh.status !== usageBefore.status || fresh.hoursUsed !== usageBefore.hoursUsed || fresh.cost !== usageBefore.cost) throw Object.assign(new Error("Usage changed concurrently; refresh before approval."), { httpStatus: 409 });
     await validateDailyEquipmentHours(tx, usageBefore.equipmentId, usageBefore.date, nextHours, nextStatus, usageBefore.id);
-    const usage = await tx.equipmentUsage.update({
+    const usage = await projectOperation(tx,'equipmentUsage','update',{
       where: { id: req.params.id },
       data: {
         status: nextStatus,
@@ -1337,20 +1347,7 @@ router.put("/usage/:id", async (req, res) => {
       user || role, tx
     );
 
-    if (projectCostPosted && usageBefore.projectId) {
-      const costs = await tx.projectCost.aggregate({ where: { projectId: usageBefore.projectId }, _sum: { actualCost: true } });
-      const lines = await tx.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId: usageBefore.projectId } }, isActual: true } });
-      const actual = roundHalala(Number(costs._sum.actualCost || 0) + lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0));
-      await tx.project.update({ where: { id: usageBefore.projectId }, data: { actualCost: actual } });
-      if (sourceAssignment?.requisitionDispatch?.requisition.stageId) {
-        const stageId = sourceAssignment.requisitionDispatch.requisition.stageId;
-        const stageCosts = await tx.projectCost.findMany({ where: { stageId } });
-        const stageLines = lines.filter(line => line.stageId === stageId);
-        const updatedStage = await tx.stage.update({ where: { id: stageId }, data: { actualCost: roundHalala(stageCosts.reduce((sum, cost) => sum + cost.actualCost, 0) + stageLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)), actEquipment: roundHalala(stageCosts.filter(cost => cost.category.toLowerCase() === "equipment").reduce((sum, cost) => sum + cost.actualCost, 0) + stageLines.filter(line => line.category.toLowerCase() === "equipment").reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)) } });
-        const milestoneCosts = await tx.stage.aggregate({ where: { milestoneId: updatedStage.milestoneId }, _sum: { actualCost: true } });
-        await tx.milestone.update({ where: { id: updatedStage.milestoneId }, data: { actualCost: roundHalala(milestoneCosts._sum.actualCost || 0) } });
-      }
-    }
+    if(projectCostPosted&&usageBefore.projectId)await recalculateCosts(tx,usageBefore.projectId);
     return { ...usage, projectCostPosted, invoiceReadyCreated };
     });
     res.json(maskEntity(result, role));
@@ -1486,7 +1483,7 @@ router.post("/assignments", async (req, res) => {
       const effectiveRate = !Number.isNaN(parsedRate) ? roundHalala(parsedRate) : eq.dailyRate;
       const normalizedStatus = String(status || "ACTIVE").trim().toUpperCase();
 
-      const created = await tx.equipmentAssignment.create({
+      const created = await projectOperation(tx,'equipmentAssignment','create',{
         data: {
           code,
           equipmentId,
@@ -1583,7 +1580,7 @@ router.put("/assignments/:id", async (req, res) => {
       dataToUpdate.dailyRate = roundHalala(parsedRate);
     }
 
-    const item = await prisma.equipmentAssignment.update({
+    const item = await projectOperation(prisma,'equipmentAssignment','update',{
       where: { id: req.params.id },
       data: dataToUpdate,
       include: { equipment: true, project: true, client: true },
@@ -2443,12 +2440,12 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    await prisma.$transaction([
-      prisma.equipmentUsage.deleteMany({ where: { equipmentId: existing.id } }),
-      prisma.equipmentAssignment.deleteMany({ where: { equipmentId: existing.id } }),
-      prisma.equipmentMaintenance.deleteMany({ where: { equipmentId: existing.id } }),
-      prisma.equipment.delete({ where: { id: existing.id } }),
-    ]);
+    await withSerializableTransaction(async tx=>{
+      await projectOperation(tx,'equipmentUsage','deleteMany',{where:{equipmentId:existing.id}});
+      await projectOperation(tx,'equipmentAssignment','deleteMany',{where:{equipmentId:existing.id}});
+      await tx.equipmentMaintenance.deleteMany({where:{equipmentId:existing.id}});
+      await tx.equipment.delete({where:{id:existing.id}});
+    });
 
     await logAudit(
       "DELETE",
@@ -2463,7 +2460,7 @@ router.delete("/:id", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to delete fleet equipment" });
+    res.status(e.httpStatus||500).json({ error: e.httpStatus?e.message:"Failed to delete fleet equipment" });
   }
 });
 

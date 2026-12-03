@@ -14,29 +14,29 @@ async function request(role: string, endpoint: string, body?: any, method = "POS
 }
 beforeAll(async () => {
   const nativeUrl = process.env.NATIVE_TEST_POSTGRES_URL;
-  if (nativeUrl) { const t = new URL(nativeUrl); if (t.protocol !== 'postgresql:' || !['127.0.0.1', 'localhost'].includes(t.hostname) || !t.pathname.startsWith('/gcm_native_concurrency_')) throw new Error('Explicit disposable native loopback database required.'); pg = { databaseUrl: nativeUrl, close: async () => { } }; } else pg = await createDisposablePostgresServer();
+  if(nativeUrl) { const t = new URL(nativeUrl); if(t.protocol !== 'postgresql:' || !['127.0.0.1', 'localhost'].includes(t.hostname) || !t.pathname.startsWith('/gcm_native_concurrency_')) throw new Error('Explicit disposable native loopback database required.'); pg = { databaseUrl: nativeUrl, close: async () => { } }; } else pg = await createDisposablePostgresServer();
   expect((await runPrismaMigrateDeploy(pg.databaseUrl)).stdout).toMatch(/All migrations have been successfully applied|No pending migrations/);
   const require = createRequire(import.meta.url); const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres")); db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
-  for (const role of ["Project Manager", "Admin", "Finance Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@controlpg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  for(const role of ["Project Manager", "Admin", "Finance Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@controlpg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
     const {default:projects}=await import('./server/routes/projects.ts');
-    const {default:stages}=await import('./server/routes/stages.ts');
-    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use('/projects',projects); app.use('/stages',stages);
+    const {default:stages}=await import('./server/routes/stages.ts');const {default:fleet}=await import('./server/routes/fleet.ts');
+    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use('/projects',projects); app.use('/stages',stages);app.use('/fleet',fleet);
     const server=app.listen(0,'127.0.0.1',()=>console.log('REQUEST_URL=http://127.0.0.1:'+server.address().port));
     process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   let logs = "";
   proc = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: pg.databaseUrl, JWT_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Resource API startup timeout: " + logs)), 20000);
-    proc.stdout!.on("data", chunk => { logs += chunk.toString(); const match = logs.match(/REQUEST_URL=(http:\/\/127\.0\.0\.1:\d+)/); if (match) { url = match[1]; clearTimeout(timeout); resolve(); } });
+    proc.stdout!.on("data", chunk => { logs += chunk.toString(); const match = logs.match(/REQUEST_URL=(http:\/\/127\.0\.0\.1:\d+)/); if(match) { url = match[1]; clearTimeout(timeout); resolve(); } });
     proc.stderr!.on("data", chunk => { logs += chunk.toString(); });
-    proc.once("exit", code => { clearTimeout(timeout); if (!url) reject(new Error("Resource API exited " + code + ": " + logs)); });
+    proc.once("exit", code => { clearTimeout(timeout); if(!url) reject(new Error("Resource API exited " + code + ": " + logs)); });
   });
 }, 60000);
 afterAll(async () => {
-  if (proc && proc.exitCode === null) { const closed = new Promise<void>(r => proc.once("exit", () => r())); proc.kill("SIGTERM"); await Promise.race([closed, new Promise<void>(r => setTimeout(() => { proc.kill("SIGKILL"); r(); }, 3000))]); }
-  if (db) await db.$disconnect(); if (pg) await pg.close();
+  if(proc && proc.exitCode === null) { const closed = new Promise<void>(r => proc.once("exit", () => r())); proc.kill("SIGTERM"); await Promise.race([closed, new Promise<void>(r => setTimeout(() => { proc.kill("SIGKILL"); r(); }, 3000))]); }
+  if(db) await db.$disconnect(); if(pg) await pg.close();
 });
 
 describe(process.env.NATIVE_TEST_POSTGRES_URL ? 'Native PostgreSQL project control invariants' : 'Embedded PostgreSQL project control invariants (not native verification)', () => {
@@ -61,4 +61,11 @@ describe(process.env.NATIVE_TEST_POSTGRES_URL ? 'Native PostgreSQL project contr
     await db.$executeRawUnsafe(`CREATE TRIGGER control_projection_failure BEFORE UPDATE ON "Stage" FOR EACH ROW EXECUTE FUNCTION control_projection_failure()`);
     try { expect((await request('Admin', `/stages/${s.id}/line-items`, { itemName: 'Actual', quantity: 1, unitPrice: 100, isActual: true })).status).toBe(500); expect(await db.stageCostLineItem.count({ where: { stageId: s.id } })).toBe(0); expect((await db.project.findUnique({ where: { id: p.id } })).actualCost).toBe(0); } finally { await db.$executeRawUnsafe('DROP TRIGGER control_projection_failure ON "Stage"'); await db.$executeRawUnsafe('DROP FUNCTION control_projection_failure()'); }
   });
+  it('rejects legacy Fleet mobilization to a completed project on this provider', async () => {
+    const p = await db.project.create({ data: { code: 'CONTROL-PG-CLOSED', title: 'Closed project', status: 'COMPLETED' } });
+    const equipment = await db.equipment.create({ data: { code: 'CONTROL-PG-CLOSED-EQ', name: 'Available asset', type: 'Excavator', dailyRate: 100, status: 'AVAILABLE' } });
+    const response = await request('Admin', '/fleet/assignments', { equipmentId: equipment.id, assignmentType: 'PROJECT', projectId: p.id, startDate: '2026-11-01' }); expect(response.status).toBe(409);
+    expect(await db.equipmentAssignment.count({ where: { projectId: p.id } })).toBe(0); expect((await db.equipment.findUnique({ where: { id: equipment.id } })).status).toBe('AVAILABLE');
+  });
+
 });

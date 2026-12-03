@@ -1,3 +1,4 @@
+import {projectOperation} from '../services/project-operation';
 import express from "express";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
 
@@ -207,7 +208,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
 
         if (openingQty > 0) {
           const mvtCode = `MVT-${year}-${Date.now().toString().slice(-6)}-INIT`;
-          await tx.materialMovement.create({
+          await projectOperation(tx,'materialMovement','create',{
             data: {
               code: mvtCode,
               materialId: created.id,
@@ -330,6 +331,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         unitCost: isRestricted ? "Restricted" : updated.unitCost,
       });
     } catch (e: any) {
+      if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
       res.status(500).json({ error: "Failed to update material item.", details: e.message });
     }
   });
@@ -370,7 +372,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             req.body.warehouseId || null
           );
 
-          const mvt = await tx.materialMovement.create({
+          const mvt = await projectOperation(tx,'materialMovement','create',{
             data: {
               code,
               materialId: matId,
@@ -481,7 +483,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
           const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
           const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
-          const mvt = await tx.materialMovement.create({
+          const mvt = await projectOperation(tx,'materialMovement','create',{
             data: {
               code,
               materialId: matId,
@@ -628,7 +630,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
           const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
           const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
-          const mvt = await tx.materialMovement.create({
+          const mvt = await projectOperation(tx,'materialMovement','create',{
             data: {
               code,
               materialId: matId,

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { prisma, withSerializableTransaction, hasPermission, logAudit } from '../utils';
 
-export const projectFault = (message: string, httpStatus = 400, code = 'PROJECT_VALIDATION') => Object.assign(new Error(message), { httpStatus, code });
+export const projectFault = (message: string, httpStatus = 400, code = 'PROJECT_VALIDATION') => Object.assign(new Error(message), { httpStatus, statusCode:httpStatus, code });
 export function projectError(res: any, error: any) {
   return res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : 'Unable to update project controls.', code: error.httpStatus ? (error.code || 'PROJECT_VALIDATION') : 'PROJECT_CONTROL_FAILURE' });
 }

@@ -1,3 +1,4 @@
+import {projectOperation} from '../../services/project-operation';
 import { materialBudget } from "../../services/material-budget";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma, logAudit, withSerializableTransaction } from "../../utils";
@@ -73,7 +74,7 @@ export class SiteRequisitionService {
     const requiredDate = dto.requiredDate ? new Date(dto.requiredDate) : new Date();
     const targetStatus = dto.status || (autoSubmit ? "PENDING_APPROVAL" : "DRAFT");
 
-    return this.prisma.siteMaterialRequisition.create({
+    return projectOperation(this.prisma,'siteMaterialRequisition','create',{
       data: {
         code,
         projectId: dto.projectId,
@@ -183,7 +184,7 @@ export class SiteRequisitionService {
 
     const updated = await this.prisma.$transaction(
       async (tx) => {
-        await tx.siteMaterialRequisition.updateMany({ where: { id: requisitionId }, data: { updatedAt: new Date() } });
+        await projectOperation(tx,'siteMaterialRequisition','updateMany',{ where: { id: requisitionId }, data: { updatedAt: new Date() } });
         const requisition = await tx.siteMaterialRequisition.findUnique({
           where: { id: requisitionId },
           include: { items: true, stage: true },
@@ -271,7 +272,7 @@ export class SiteRequisitionService {
         });
 
         // Update SMR status
-        return tx.siteMaterialRequisition.update({
+        return projectOperation(tx,'siteMaterialRequisition','update',{
           where: { id: requisitionId },
           data: {
             status: "APPROVED",
@@ -322,7 +323,7 @@ export class SiteRequisitionService {
 
     return withSerializableTransaction(async (tx) => {
       // Serialize issuance on this request; a retry must return the original PO.
-      await tx.siteMaterialRequisition.updateMany({ where: { id: requisitionId }, data: { updatedAt: new Date() } });
+      await projectOperation(tx,'siteMaterialRequisition','updateMany',{ where: { id: requisitionId }, data: { updatedAt: new Date() } });
       const requisition = await tx.siteMaterialRequisition.findUnique({
         where: { id: requisitionId },
         include: { items: true, purchaseOrders: { include: { items: true } } },
@@ -356,7 +357,7 @@ export class SiteRequisitionService {
         },
         include: { items: true },
       });
-      await tx.siteMaterialRequisition.update({ where: { id: requisitionId }, data: { status: "PO_CREATED" } });
+      await projectOperation(tx,'siteMaterialRequisition','update',{ where: { id: requisitionId }, data: { status: "PO_CREATED" } });
       await logAudit("CREATE", "PurchaseOrder", po.id, `Issued PO ${po.code} from approved SMR ${requisition.code} for SAR ${totalAmount.toLocaleString()} to ${supplierName}.`, role, tx);
       return po;
     });
@@ -421,7 +422,7 @@ export class SiteRequisitionService {
           ? `${requisition.notes}\n[${normAction}ED]: ${reason}`
           : `[${normAction}ED]: ${reason}`;
 
-        const updated = await tx.siteMaterialRequisition.update({
+        const updated = await projectOperation(tx,'siteMaterialRequisition','update',{
           where: { id: requisitionId },
           data: {
             status: newStatus,

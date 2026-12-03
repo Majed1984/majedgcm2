@@ -12,19 +12,23 @@ import { prisma, authenticateToken, JWT_SECRET } from './utils';
 import projectsRouter from './routes/projects';
 import stagesRouter from './routes/stages';
 import invoicesRouter from './routes/invoice_requests';
+import fleetRouter from './routes/fleet';
+import materialsRouter from './routes/materials';
+import { projectOperation } from './services/project-operation';
+import { SiteRequisitionService } from './modules/procurement/site-requisition.service';
 let server: any, url: string, token: string, sequence = 0;
 const actors: Record<string, any> = {};
 const tokens: Record<string, string> = {};
 beforeAll(async () => {
   const user = await prisma.user.create({ data: { email: 'study@fixture.invalid', name: 'Study Admin', role: 'Admin', isActive: true, passwordHash: 'fixture' } });
   token = `Bearer ${jwt.sign({ id: user.id, email: user.email, role: user.role, name: user.name }, JWT_SECRET)}`;
-  for (const role of ['Admin', 'Project Manager', 'Supervisor', 'Finance Manager']) { const u = await prisma.user.create({ data: { email: role.replace(/\W/g, '') + '@control.invalid', name: role, role, passwordHash: 'fixture', isActive: true } }); actors[role] = u; tokens[role] = `Bearer ${jwt.sign({ id: u.id, email: u.email, role: u.role, name: u.name }, JWT_SECRET)}`; }
+  for(const role of ['Admin', 'Project Manager', 'Supervisor', 'Finance Manager']) { const u = await prisma.user.create({ data: { email: role.replace(/\W/g, '') + '@control.invalid', name: role, role, passwordHash: 'fixture', isActive: true } }); actors[role] = u; tokens[role] = `Bearer ${jwt.sign({ id: u.id, email: u.email, role: u.role, name: u.name }, JWT_SECRET)}`; }
   const app = express(); app.use(express.json()); app.use(authenticateToken);
-  app.use('/projects', projectsRouter); app.use('/stages', stagesRouter); app.use('/invoice-requests', invoicesRouter);
+  app.use('/projects', projectsRouter); app.use('/stages', stagesRouter); app.use('/invoice-requests', invoicesRouter); app.use('/fleet', fleetRouter); app.use('/materials', materialsRouter);
   server = await new Promise<any>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   url = `http://127.0.0.1:${server.address().port}`;
 });
-afterAll(async () => { if (server) await new Promise<void>(r => server.close(() => r())); await prisma.$disconnect(); fixture.cleanup(); });
+afterAll(async () => { if(server) await new Promise<void>(r => server.close(() => r())); await prisma.$disconnect(); fixture.cleanup(); });
 async function call(path: string, body: any, method = 'PUT') {
   const r = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json', Authorization: token }, body: JSON.stringify(body) });
   return { status: r.status, data: await r.json() as any };
@@ -34,7 +38,7 @@ async function setup() {
   const p = await prisma.project.create({ data: { code: `STUDY-P-${n}`, title: 'Study only', status: 'ACTIVE', estimatedCost: 50000, contractValue: 1000 } });
   const m = await prisma.milestone.create({ data: { code: `STUDY-M-${n}`, name: 'Work', projectId: p.id, weight: 100 } });
   const s = await prisma.stage.create({ data: { code: `STUDY-S-${n}`, name: 'Stage', milestoneId: m.id, estMaterials: 20000 } });
-  for (const role of ['Project Manager', 'Supervisor']) await prisma.projectMembership.create({ data: { projectId: p.id, userId: actors[role].id, assignedBy: 'TEST' } });
+  for(const role of ['Project Manager', 'Supervisor']) await prisma.projectMembership.create({ data: { projectId: p.id, userId: actors[role].id, assignedBy: 'TEST' } });
   return { p, m, s };
 }
 it('prevents completion without commercial closeout and mutation after completion', async () => {
@@ -94,14 +98,14 @@ it('versions budget approvals, denies self review and protects allocations', asy
   const { p, s } = await setup(); await prisma.stage.update({ where: { id: s.id }, data: { weight: 100 } });
   const proposed = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Original plan', description: 'Approved project budget proposal', amount: 60000 }, 'POST', 'baseline-test-0001');
   expect(proposed.status).toBe(201);
-  const restricted=await asRole('Supervisor',`/projects/${p.id}/controls?kind=BASELINE`,undefined,'GET');
-  expect(restricted.status).toBe(200);expect(restricted.data.items[0].payload).toBe('{}');expect(restricted.data.items[0].amount).toBeNull();expect(restricted.data.items[0].canReview).toBe(false);
+  const restricted = await asRole('Supervisor', `/projects/${p.id}/controls?kind=BASELINE`, undefined, 'GET');
+  expect(restricted.status).toBe(200); expect(restricted.data.items[0].payload).toBe('{}'); expect(restricted.data.items[0].amount).toBeNull(); expect(restricted.data.items[0].canReview).toBe(false);
 
   expect((await asRole('Project Manager', `/projects/${p.id}/controls/${proposed.data.id}/review`, { decision: 'APPROVED', note: 'Own budget', version: 0 })).status).toBe(403);
   const approved = await asRole('Admin', `/projects/${p.id}/controls/${proposed.data.id}/review`, { decision: 'APPROVED', note: 'Checked plan', version: 0 }); expect(approved.status).toBe(200);
   expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).estimatedCost).toBe(60000);
-  await prisma.project.update({where:{id:p.id},data:{status:'PLANNED'}});
-  expect((await asRole('Project Manager',`/projects/${p.id}`,{status:'ACTIVE'},'PUT')).status).toBe(200);
+  await prisma.project.update({ where: { id: p.id }, data: { status: 'PLANNED' } });
+  expect((await asRole('Project Manager', `/projects/${p.id}`, { status: 'ACTIVE' }, 'PUT')).status).toBe(200);
   expect((await call(`/projects/${p.id}`, { estimatedCost: 1 })).status).toBe(409);
   expect((await call(`/stages/${s.id}`, { estMaterials: 1 })).status).toBe(409);
   const replay = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Original plan', description: 'Approved project budget proposal', amount: 60000 }, 'POST', 'baseline-test-0001'); expect(replay.data.id).toBe(proposed.data.id);
@@ -120,9 +124,9 @@ it('serializes cumulative claims, preserves replay and enforces all creation ali
 it('keeps control records scoped, rejects injection and detects schedule cycles', async () => {
   const { p, m, s } = await setup(); const b = await prisma.stage.create({ data: { code: 'DEPENDENT-STAGE', name: 'Next stage', milestoneId: m.id } });
   const dependency = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'DEPENDENCY', title: 'After foundations', description: 'Site sequence', stageId: b.id, predecessorId: s.id }, 'POST', 'dependency-test-01'); expect(dependency.status).toBe(201);
-  expect((await call(`/stages/${b.id}`,{progress:1})).status).toBe(409);
-  expect((await call(`/stages/${s.id}`,{progress:100})).status).toBe(200);
-  expect((await call(`/stages/${b.id}`,{progress:1})).status).toBe(200);
+  expect((await call(`/stages/${b.id}`, { progress: 1 })).status).toBe(409);
+  expect((await call(`/stages/${s.id}`, { progress: 100 })).status).toBe(200);
+  expect((await call(`/stages/${b.id}`, { progress: 1 })).status).toBe(200);
   expect((await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'DEPENDENCY', title: 'Cycle', description: 'Invalid cycle', stageId: s.id, predecessorId: b.id }, 'POST', 'dependency-test-02')).status).toBe(400);
   await prisma.stage.update({ where: { id: s.id }, data: { weight: 100 } });
   expect((await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Injection', description: 'Invalid field', amount: 10, allocations: [{ stageId: s.id, actMaterials: 1000 }] }, 'POST', 'baseline-injection')).status).toBe(400);
@@ -168,4 +172,36 @@ it('ends direct assignments without erasing history or changing salary eligibili
   const a = await prisma.workerAssignment.create({ data: { code: 'END-DIRECT-ASSIGNMENT', worker_id: worker.id, projectId: p.id, project_id: p.id, start_date: new Date('2026-01-01'), status: 'ACTIVE' } });
   const ended = await asRole('Project Manager', `/projects/${p.id}/personnel/${a.id}/end`, { endDate: '2026-11-01', note: 'Transfer to another project' }); expect(ended.status).toBe(200); expect(ended.data.status).toBe('ENDED'); expect(await prisma.workerAssignment.count({ where: { id: a.id } })).toBe(1);
   const after = await prisma.worker.findUniqueOrThrow({ where: { id: worker.id } }); expect(after.personnelDomain).toBe('COMPANY_EMPLOYEE');
+});
+
+it('blocks legacy department entry points on completed projects while retaining source closeout', async () => {
+  const { p } = await setup(); await prisma.project.update({ where: { id: p.id }, data: { status: 'COMPLETED' } });
+  const equipment = await prisma.equipment.create({ data: { code: 'LEGACY-CLOSED-EQUIPMENT', name: 'Closed project equipment', type: 'Excavator', dailyRate: 100, status: 'AVAILABLE' } });
+  const assignment = await asRole('Admin', '/fleet/assignments', { equipmentId: equipment.id, assignmentType: 'PROJECT', projectId: p.id, startDate: '2026-11-01', dailyRate: 100 }); expect(assignment.status).toBe(409);
+  expect(await prisma.equipmentAssignment.count({ where: { projectId: p.id } })).toBe(0); expect((await prisma.equipment.findUniqueOrThrow({ where: { id: equipment.id } })).status).toBe('AVAILABLE');
+  await expect(SiteRequisitionService.createRequisition({ projectId: p.id, requestedBy: 'Fixture', items: [{ description: 'No closed-project supply', quantity: 1, unit: 'PCS', estimatedCost: 1 }] })).rejects.toMatchObject({ httpStatus: 409 });
+  expect(await prisma.siteMaterialRequisition.count({ where: { projectId: p.id } })).toBe(0);
+  const material = await prisma.material.create({ data: { code: 'CLOSED-STOCK-ROLLBACK', name: 'Closed project stock', unit: 'PCS', quantity: 10, unitCost: 5 } });
+  const issued = await asRole('Admin', `/materials/${material.id}/issue`, { quantity: 2, projectId: p.id }); expect(issued.status).toBe(409);
+  expect((await prisma.material.findUniqueOrThrow({ where: { id: material.id } })).quantity).toBe(10); expect(await prisma.materialMovement.count({ where: { materialId: material.id } })).toBe(0);
+
+  const client = await prisma.client.create({ data: { code: 'CLOSED-SOURCE-CLI', name: 'Source client' } }); const contract = await prisma.contract.create({ data: { code: 'CLOSED-SOURCE-CON', title: 'Source contract', clientId: client.id, status: 'ACTIVE', value: 1000 } });
+  const data = { code: 'CLOSED-SOURCE-REQ', project_id: p.id, client_id: client.id, contract_id: contract.id, request_title: 'Historical supply', request_date: new Date(), required_start_date: new Date(), requested_by: 'Fixture', status: 'ACTIVE' };
+  await expect(projectOperation(prisma, 'manpowerRequirement', 'create', { data })).rejects.toMatchObject({ httpStatus: 409 });
+  const historical = await prisma.manpowerRequirement.create({ data });
+  expect((await projectOperation(prisma, 'manpowerRequirement', 'update', { where: { id: historical.id }, data: { status: 'CLOSED' } })).status).toBe('CLOSED');
+  const active = await setup(); const moved = await prisma.manpowerRequirement.create({ data: { ...data, code: 'ACTIVE-RETARGET-REQ', project_id: active.p.id } });
+  await expect(projectOperation(prisma, 'manpowerRequirement', 'update', { where: { id: moved.id }, data: { project_id: { set: p.id } } })).rejects.toMatchObject({ httpStatus: 409 });
+  expect((await prisma.manpowerRequirement.findUniqueOrThrow({ where: { id: moved.id } })).project_id).toBe(active.p.id);
+  await prisma.project.update({ where: { id: p.id }, data: { status: 'ARCHIVED' } });
+  await expect(projectOperation(prisma, 'manpowerRequirement', 'update', { where: { id: historical.id }, data: { status: 'CANCELLED' } })).rejects.toMatchObject({ httpStatus: 409 });
+
+});
+
+it('keeps fleet fuel costs and their reversal consistent with project actual totals', async () => {
+  const { p } = await setup(); const equipment = await prisma.equipment.create({ data: { code: 'FUEL-PROJECTION-EQ', name: 'Fuel projection fixture', type: 'Excavator', dailyRate: 100, status: 'AVAILABLE' } });
+  const response = await asRole('Admin', '/fleet/fuel-logs', { equipmentId: equipment.id, projectId: p.id, logDate: '2026-11-01', liters: 5, unitPrice: 10 }); expect(response.status).toBe(201);
+  expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(50);
+  expect((await asRole('Admin', `/fleet/fuel-logs/${response.data.id}`, undefined, 'DELETE')).status).toBe(200);
+  expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(0); expect(await prisma.projectCost.count({ where: { projectId: p.id } })).toBe(0);
 });

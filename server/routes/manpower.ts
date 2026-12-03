@@ -1,3 +1,4 @@
+import {projectOperation} from '../services/project-operation';
 import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import crypto from "crypto";
 import { format } from "date-fns";
@@ -1189,7 +1190,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         return res.status(400).json({ error: `New manpower requirements must start in DRAFT or PENDING_APPROVAL status.` });
       }
 
-      const newRequirement = await prisma.manpowerRequirement.create({
+      const newRequirement = await projectOperation(prisma,'manpowerRequirement','create',{
         data: {
           code: data.code,
           client_id: data.client_id,
@@ -1266,7 +1267,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
       }
 
-      const updated = await prisma.manpowerRequirement.update({
+      const updated = await projectOperation(prisma,'manpowerRequirement','update',{
         where: { id: req.params.id },
         data: {
           ...(data.client_id !== undefined ? { client_id: data.client_id } : {}),
@@ -1615,7 +1616,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         const resolvedContractId = dg?.contract_id || null;
 
         // Create WorkerAssignment
-        const asg = await prisma.workerAssignment.create({
+        const asg = await projectOperation(prisma,'workerAssignment','create',{
           data: {
             code,
             manpower_requirement_id: dg?.manpower_requirement_id || null,
@@ -1773,7 +1774,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         include: { worker_assignment: true }
       });
       if (isComplete && updated.worker_assignment) {
-        await prisma.workerAssignment.update({
+        await projectOperation(prisma,'workerAssignment','update',{
           where: { id: updated.worker_assignment.id },
           data: { status: "MOBILIZED" }
         }).catch(() => {});
@@ -1903,7 +1904,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           // Fallback create an assignment if absolutely none exists
           const asgCount = await prisma.workerAssignment.count();
           const asgCode = `ASG-${String(asgCount + 1).padStart(4, '0')}`;
-          const newAsg = await prisma.workerAssignment.create({
+          const newAsg = await projectOperation(prisma,'workerAssignment','create',{
             data: {
               code: asgCode,
               manpower_requirement_id: dg.manpower_requirement_id,
@@ -2180,7 +2181,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
 
       // Create GroupTimesheet
-      const timesheet = await prisma.groupTimesheet.create({
+      const timesheet = await projectOperation(prisma,'groupTimesheet','create',{
         data: {
           code,
           manpower_requirement_id: dg.manpower_requirement_id,
@@ -2259,7 +2260,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const vatRate = Number((await getSystemSettings()).vatRate ?? 0.15);
       const txResult = await withSerializableTransaction(async (tx) => {
         if (isPostgresUrl()) {
-          await tx.groupTimesheet.updateMany({where:{id:tsId},data:{id:tsId}});
+          await projectOperation(tx,'groupTimesheet','updateMany',{where:{id:tsId},data:{id:tsId}});
         }
 
         const ts = await tx.groupTimesheet.findUnique({
@@ -2491,7 +2492,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           }
         }
 
-        await tx.groupTimesheet.update({
+        await projectOperation(tx,'groupTimesheet','update',{
           where: { id: ts.id },
           data: updateData,
         });
@@ -2962,7 +2963,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (!record.lines || record.lines.length === 0) {
         return res.status(400).json({ error: "At least one requirement line is required before submission" });
       }
-      const updated = await prisma.manpowerRequirement.update({
+      const updated = await projectOperation(prisma,'manpowerRequirement','update',{
         where: { id },
         data: {
           status: "PENDING_APPROVAL",
@@ -3017,7 +3018,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
       }
 
-      const updated = await prisma.manpowerRequirement.update({
+      const updated = await projectOperation(prisma,'manpowerRequirement','update',{
         where: { id },
         data: {
           status: "APPROVED",
@@ -3060,7 +3061,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (record.status !== "PENDING_APPROVAL") {
         return res.status(400).json({ error: "Only PENDING_APPROVAL requirements can be rejected" });
       }
-      const updated = await prisma.manpowerRequirement.update({
+      const updated = await projectOperation(prisma,'manpowerRequirement','update',{
         where: { id },
         data: {
           status: "REJECTED",
@@ -3104,7 +3105,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (record.status === "COMPLETED") {
         return res.status(409).json({ error: "Cannot cancel a COMPLETED manpower requirement." });
       }
-      const updated = await prisma.manpowerRequirement.update({
+      const updated = await projectOperation(prisma,'manpowerRequirement','update',{
         where: { id },
         data: {
           status: "CANCELLED",
@@ -3254,7 +3255,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
          for (const mob of targetMobs) {
            if (mob.worker_assignment) {
-             await prisma.workerAssignment.update({
+             await projectOperation(prisma,'workerAssignment','update',{
                where: { id: mob.worker_assignment.id },
                data: { status: "MOBILIZED" }
              });
@@ -3387,7 +3388,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         };
       });
 
-      const timesheet = await prisma.groupTimesheet.create({
+      const timesheet = await projectOperation(prisma,'groupTimesheet','create',{
         data: {
           code,
           manpower_requirement_id: id,
@@ -3600,7 +3601,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
             // Create Worker Assignment
             const assignmentCode = await generateCode("WAS", "manpower", undefined, tx);
-            const assignment = await tx.workerAssignment.create({
+            const assignment = await projectOperation(tx,'workerAssignment','create',{
               data: {
                 code: assignmentCode,
                 manpower_requirement_id: requirement.id,
@@ -3850,7 +3851,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         const worker = await prisma.worker.findUnique({ where: { id: workerId } });
         const matchedLine = dg.manpower_requirement.lines.find(l => l.trade === worker?.trade) || dg.manpower_requirement.lines[0];
 
-        const asg = await prisma.workerAssignment.create({
+        const asg = await projectOperation(prisma,'workerAssignment','create',{
           data: {
             code,
             manpower_requirement_id: dg.manpower_requirement_id,
@@ -3948,7 +3949,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
       });
 
-      await prisma.workerAssignment.updateMany({
+      await projectOperation(prisma,'workerAssignment','updateMany',{
         where: {
           deployment_group_id: dgId,
           worker_id: { in: worker_ids },
@@ -4021,14 +4022,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
 
       if (originalDgw.worker_assignment_id) {
-        await prisma.workerAssignment.update({
+        await projectOperation(prisma,'workerAssignment','update',{
           where: { id: originalDgw.worker_assignment_id },
           data: { status: "RELEASED", end_date: new Date() }
         }).catch(() => {});
       }
 
       const dg = await prisma.deploymentGroup.findUnique({ where: { id: dgId } });
-      const newAssignment = await prisma.workerAssignment.create({
+      const newAssignment = await projectOperation(prisma,'workerAssignment','create',{
         data: {
           code: `ASN-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
           worker_id: replacement_worker_id,
@@ -4143,14 +4144,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           data: { status: "TRANSFERRED", released_at: new Date(), release_reason: reason || `Transferred to ${targetDg.code}` }
         });
         if (currentDgw.worker_assignment_id) {
-          await tx.workerAssignment.update({
+          await projectOperation(tx,'workerAssignment','update',{
             where: { id: currentDgw.worker_assignment_id },
             data: { status: "TRANSFERRED", end_date: new Date() }
           }).catch(() => {});
         }
 
         const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-        const newAsg = await tx.workerAssignment.create({
+        const newAsg = await projectOperation(tx,'workerAssignment','create',{
           data: {
             code: `ASG-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
             manpower_requirement_id: targetDg.manpower_requirement_id,
@@ -4304,7 +4305,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         where: { deployment_group_id: dgId, status: "ACTIVE" },
         data: { status: "RELEASED", released_at: new Date(), release_reason: "Crew released" }
       });
-      await prisma.workerAssignment.updateMany({
+      await projectOperation(prisma,'workerAssignment','updateMany',{
         where: { deployment_group_id: dgId, status: { in: ["ACTIVE", "MOBILIZED", "RESERVED"] } },
         data: { status: "RELEASED", end_date: new Date() }
       });
@@ -4341,7 +4342,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         where: { deployment_group_id: dgId, status: "ACTIVE" },
         data: { status: "RELEASED", released_at: new Date(), release_reason: "Crew demobilized / completed" }
       });
-      await prisma.workerAssignment.updateMany({
+      await projectOperation(prisma,'workerAssignment','updateMany',{
         where: { deployment_group_id: dgId, status: { in: ["ACTIVE", "MOBILIZED", "RESERVED"] } },
         data: { status: "COMPLETED", end_date: new Date() }
       });
@@ -4501,7 +4502,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
         // Create timesheet in unapproved review state (PENDING_VERIFICATION) with real submitter identity.
         // Financial eligibility (PayrollReadyRecord / InvoiceReadyRecord) is strictly deferred until authorized approval.
-        const timesheet = await tx.groupTimesheet.create({
+        const timesheet = await projectOperation(tx,'groupTimesheet','create',{
           data: {
             code: deterministicCode,
             manpower_requirement_id: dg.manpower_requirement_id,
