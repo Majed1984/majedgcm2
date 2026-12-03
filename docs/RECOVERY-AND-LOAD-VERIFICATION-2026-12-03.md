@@ -71,6 +71,22 @@ Use the private secret-file example in `deployment/prometheus.yml.example` only 
 
 ## Verification and remaining gates
 
-Final runtime CI results are appended after execution. Local focused backup/cron/restore regressions and a disposable read profile passed during implementation; native restore, native profiling, alert-rule execution and the full Linux suite are not inferred from local SQLite results.
+Verified application runtime: `2e2819a818cd3d2b50eedd81ba7cc37eaa23a63e`. The final evidence-only commit changes no application or verification runtime source. [Machine-readable results](RECOVERY-AND-LOAD-VERIFICATION-2026-12-03.json).
+
+| Check | Observed result | Evidence |
+|---|---|---|
+| Full Linux workflow, browser, PDF and security regression | Both jobs: **90 files / 577 tests passed**, 0 failed, 0 skipped; includes the 17-role EN/AR matrix | [Enterprise](https://github.com/Majed1984/majedgcm2/actions/runs/47179909332), [independent suite](https://github.com/Majed1984/majedgcm2/actions/runs/47179909466/job/144516251657) |
+| Types, production build and Node dependency audit | Passed; zero vulnerabilities reported | Same CI jobs |
+| Native concurrency | 5/5 passed | [Native job](https://github.com/Majed1984/majedgcm2/actions/runs/47179909466/job/144516252248) |
+| New guarded native recovery | **115 tables** (114 models plus migration history) matched; populated target refused; injected SQL failure rolled back to an empty target | Same native job; `native-recovery.json` artifact |
+| Native recovery elapsed sample | 2,675 ms for restore/check/refusal/rollback sequence; excludes initial dump and source inventory, and is **not a production RTO** | Same artifact |
+| SQLite load profile | 5,005 measured reads, zero unexpected failures; concurrency 1/8/16 aggregate p95 **7.64 / 31.08 / 57.60 ms** | Enterprise `enterprise-load.json` artifact |
+| Native PostgreSQL load profile | 4,086 measured reads, zero unexpected failures; concurrency 1/8/16 aggregate p95 **12.29 / 38.35 / 65.06 ms** | Native `native-load.json` artifact |
+| Multi-instance operational alerts | 4 rules validated and all 5 fixture groups passed with Promtool 3.16.0; no live notification sent | Enterprise Promtool step |
+| Production Docker image, DB outage/recovery, backup/restore and authentic historical M7 upgrades | Passed; M1–M26 manifest unchanged | [Native container and upgrade run](https://github.com/Majed1984/majedgcm2/actions/runs/47179909466) |
+
+Both load profiles used 250 projects, 2,000 employees, 5,000 cost rows and five-second phases. The p95 gate also checked each journey separately; the slowest measured native per-journey p95 was 75.98 ms. Providers ran in different CI jobs, so these numbers are not a controlled SQLite-versus-PostgreSQL comparison. Full phase metrics, RSS and event-loop samples are in the JSON evidence; the event-loop sampler resolution was 20 ms. Production capacity/SLO acceptance remains open.
+
+Native evidence is from PostgreSQL 16.16 and matching PostgreSQL 16 client tools. The native recovery fixture contains no document references and reports `NOT_EVALUATED_DB_ONLY_FIXTURE`. Combined file/DB checks use real copied filesystem bytes and all model data in isolated SQLite fixtures. Neither is presented as live GCS acceptance.
 
 The same external gates remain: real Financial Controller acceptance of posted-only reconciliation; authentic HR/Finance contribution-policy approval; approved bank/WPS and ZATCA acceptance targets; MFA enrollment/recovery/key administration; live GCS/version/retention/IAM plus combined DB/document recovery with measured RPO/RTO; representative production load and routed alert rehearsal. Snapshot age or local rehearsal elapsed time is not a certified RPO/RTO. No live payment/tax submission, production reset or main-branch merge is part of this pass.

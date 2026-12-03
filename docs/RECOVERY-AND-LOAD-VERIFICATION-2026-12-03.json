@@ -1,0 +1,294 @@
+{
+  "reviewDate": "2026-12-03",
+  "runtimeCommit": "2e2819a818cd3d2b50eedd81ba7cc37eaa23a63e",
+  "branch": "codex/end-to-end-review-2026-12-03",
+  "releaseDisposition": "NO-GO",
+  "execution": "Primary-agent development and automated disposable fixture verification. No new independent review-agent runs claimed.",
+  "evidence": {
+    "enterpriseRun": "https://github.com/Majed1984/majedgcm2/actions/runs/47179909332",
+    "nativeRun": "https://github.com/Majed1984/majedgcm2/actions/runs/47179909466",
+    "fullSuite": {
+      "independentJobs": 2,
+      "filesPassedPerJob": 90,
+      "testsPassedPerJob": 577,
+      "failed": 0,
+      "skipped": 0
+    },
+    "typescript": "PASS",
+    "productionBuild": "PASS",
+    "nodeDependencyAudit": "Zero vulnerabilities reported by locked install and production audit",
+    "nativeConcurrency": {
+      "testsPassed": 5,
+      "failed": 0
+    },
+    "nativeRecovery": {
+      "passed": true,
+      "provider": "native-postgresql",
+      "tablesChecked": 115,
+      "modelDataAndBalancesMatch": true,
+      "existingTargetProtected": true,
+      "failedRestoreRolledBack": true,
+      "rehearsalElapsedMs": 2675,
+      "documentRecovery": "NOT_EVALUATED_DB_ONLY_FIXTURE",
+      "productionAcceptance": false
+    },
+    "nativeLoad": {
+      "passed": true,
+      "fixture": {
+        "projects": 250,
+        "employees": 2000,
+        "costs": 5000,
+        "assignedProjects": 125
+      },
+      "provider": "disposable-native-postgresql",
+      "durationSecondsPerPhase": 5,
+      "configuredP95BudgetMs": 5000,
+      "productionAcceptance": false,
+      "phases": [
+        {
+          "concurrency": 1,
+          "requests": 673,
+          "errors": 0,
+          "elapsedMs": 5007,
+          "requestsPerSecond": 134.41,
+          "p50Ms": 6.84,
+          "p95Ms": 12.29,
+          "p99Ms": 15.99,
+          "peakRssMiB": 251,
+          "eventLoopP95Ms": 20.94,
+          "scenarios": [
+            {
+              "name": "assigned-project-page",
+              "requests": 169,
+              "p95Ms": 11.32
+            },
+            {
+              "name": "employee-search-beyond-first-page",
+              "requests": 168,
+              "p95Ms": 8.6
+            },
+            {
+              "name": "filtered-project-report",
+              "requests": 168,
+              "p95Ms": 11.93
+            },
+            {
+              "name": "unassigned-project-denied",
+              "requests": 168,
+              "p95Ms": 13.86
+            }
+          ],
+          "budgetPassed": true
+        },
+        {
+          "concurrency": 8,
+          "requests": 1603,
+          "errors": 0,
+          "elapsedMs": 5015,
+          "requestsPerSecond": 319.62,
+          "p50Ms": 24.03,
+          "p95Ms": 38.35,
+          "p99Ms": 46,
+          "peakRssMiB": 297,
+          "eventLoopP95Ms": 23.51,
+          "scenarios": [
+            {
+              "name": "assigned-project-page",
+              "requests": 401,
+              "p95Ms": 32.75
+            },
+            {
+              "name": "employee-search-beyond-first-page",
+              "requests": 401,
+              "p95Ms": 27.93
+            },
+            {
+              "name": "filtered-project-report",
+              "requests": 401,
+              "p95Ms": 41.7
+            },
+            {
+              "name": "unassigned-project-denied",
+              "requests": 400,
+              "p95Ms": 40.23
+            }
+          ],
+          "budgetPassed": true
+        },
+        {
+          "concurrency": 16,
+          "requests": 1810,
+          "errors": 0,
+          "elapsedMs": 5030,
+          "requestsPerSecond": 359.82,
+          "p50Ms": 42.83,
+          "p95Ms": 65.06,
+          "p99Ms": 79.9,
+          "peakRssMiB": 346,
+          "eventLoopP95Ms": 26.43,
+          "scenarios": [
+            {
+              "name": "assigned-project-page",
+              "requests": 453,
+              "p95Ms": 55.1
+            },
+            {
+              "name": "employee-search-beyond-first-page",
+              "requests": 453,
+              "p95Ms": 52.25
+            },
+            {
+              "name": "filtered-project-report",
+              "requests": 452,
+              "p95Ms": 75.98
+            },
+            {
+              "name": "unassigned-project-denied",
+              "requests": 452,
+              "p95Ms": 63.46
+            }
+          ],
+          "budgetPassed": true
+        }
+      ]
+    },
+    "sqliteLoad": {
+      "passed": true,
+      "fixture": {
+        "projects": 250,
+        "employees": 2000,
+        "costs": 5000,
+        "assignedProjects": 125
+      },
+      "provider": "disposable-sqlite",
+      "durationSecondsPerPhase": 5,
+      "configuredP95BudgetMs": 5000,
+      "productionAcceptance": false,
+      "phases": [
+        {
+          "concurrency": 1,
+          "requests": 1088,
+          "errors": 0,
+          "elapsedMs": 5006,
+          "requestsPerSecond": 217.35,
+          "p50Ms": 3.97,
+          "p95Ms": 7.64,
+          "p99Ms": 8.61,
+          "peakRssMiB": 345,
+          "eventLoopP95Ms": 20.79,
+          "scenarios": [
+            {
+              "name": "assigned-project-page",
+              "requests": 272,
+              "p95Ms": 5.52
+            },
+            {
+              "name": "employee-search-beyond-first-page",
+              "requests": 272,
+              "p95Ms": 3.49
+            },
+            {
+              "name": "filtered-project-report",
+              "requests": 272,
+              "p95Ms": 4.85
+            },
+            {
+              "name": "unassigned-project-denied",
+              "requests": 272,
+              "p95Ms": 8.2
+            }
+          ],
+          "budgetPassed": true
+        },
+        {
+          "concurrency": 8,
+          "requests": 1882,
+          "errors": 0,
+          "elapsedMs": 5018,
+          "requestsPerSecond": 375.02,
+          "p50Ms": 20.24,
+          "p95Ms": 31.08,
+          "p99Ms": 36.3,
+          "peakRssMiB": 352,
+          "eventLoopP95Ms": 20.87,
+          "scenarios": [
+            {
+              "name": "assigned-project-page",
+              "requests": 471,
+              "p95Ms": 23.46
+            },
+            {
+              "name": "employee-search-beyond-first-page",
+              "requests": 471,
+              "p95Ms": 24.78
+            },
+            {
+              "name": "filtered-project-report",
+              "requests": 470,
+              "p95Ms": 35.38
+            },
+            {
+              "name": "unassigned-project-denied",
+              "requests": 470,
+              "p95Ms": 24.96
+            }
+          ],
+          "budgetPassed": true
+        },
+        {
+          "concurrency": 16,
+          "requests": 2035,
+          "errors": 0,
+          "elapsedMs": 5038,
+          "requestsPerSecond": 403.92,
+          "p50Ms": 36.41,
+          "p95Ms": 57.6,
+          "p99Ms": 63.46,
+          "peakRssMiB": 251,
+          "eventLoopP95Ms": 21,
+          "scenarios": [
+            {
+              "name": "assigned-project-page",
+              "requests": 509,
+              "p95Ms": 39.98
+            },
+            {
+              "name": "employee-search-beyond-first-page",
+              "requests": 509,
+              "p95Ms": 39.27
+            },
+            {
+              "name": "filtered-project-report",
+              "requests": 509,
+              "p95Ms": 61.89
+            },
+            {
+              "name": "unassigned-project-denied",
+              "requests": 508,
+              "p95Ms": 42.93
+            }
+          ],
+          "budgetPassed": true
+        }
+      ]
+    },
+    "alerts": {
+      "tool": "promtool",
+      "version": "3.16.0",
+      "imageDigest": "sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06",
+      "rulesChecked": 4,
+      "testGroups": 5,
+      "result": "PASS",
+      "realAlertSent": false
+    },
+    "nativeContainerAndHistoricalM7Upgrade": "PASS",
+    "migrationInventory": "M1–M26 unchanged in this pass; manifest checks passed"
+  },
+  "limitations": [
+    "Read-only short-duration synthetic load profiles are regression checks, not production capacity certification or an approved SLO.",
+    "Native recovery fixture has no documents; cloud/combined-object recovery is not inferred from its 115-table result.",
+    "Filesystem combined recovery tests verify copied bytes and ownership after source files disappear; they do not establish live GCS IAM/retention or a certified RPO/RTO.",
+    "Inventory HMAC authenticates expected data; it does not encrypt backup archives.",
+    "Financial Controller/HR policy approvals, WPS/bank and ZATCA target acceptance, MFA rollout and live operational acceptance remain external gates."
+  ]
+}
