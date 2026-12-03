@@ -48,7 +48,7 @@ Without `--inventory`, the tool reports `sourceParity: NOT_EVALUATED`; successfu
 
 ## Native PostgreSQL rehearsal
 
-The CI-only runner `npm run verify:recovery-native` requires `NATIVE_TEST_POSTGRES_URL` naming the existing disposable loopback `gcm_native_concurrency_*` source. It creates only random `gcm_recovery_*` databases, dumps a stopped fixture using matching client tools, restores and compares tables/schema/digests/balances, rejects a second restore over populated data, and injects a SQL failure to prove full rollback. Created databases and private temporary files are cleaned up. Its report explicitly marks cloud/document recovery as unevaluated when the fixture contains no documents.
+The native recovery job pins Ubuntu 24.04 and PostgreSQL 16 client tools to match its PostgreSQL 16 fixture; a floating runner image is not a client-version contract. The CI-only runner `npm run verify:recovery-native` requires `NATIVE_TEST_POSTGRES_URL` naming the existing disposable loopback `gcm_native_concurrency_*` source. It creates only random `gcm_recovery_*` databases, dumps a stopped fixture using matching client tools, restores and compares tables/schema/digests/balances, rejects a second restore over populated data, and injects a SQL failure to prove full rollback. Created databases and private temporary files are cleaned up. Its report explicitly marks cloud/document recovery as unevaluated when the fixture contains no documents.
 
 ## Load profile
 
