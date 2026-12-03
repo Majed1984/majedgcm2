@@ -32,10 +32,10 @@ try {
     'Administration & governance': ['User', 'SystemSetting', 'Notification', 'AuditLog', 'NumberingSequence'],
     'CRM & commercial': ['Client', 'Contact', 'Rfq', 'RfqMessage', 'Proposal', 'ProposalVersion', 'ProposalApproval', 'ProposalFollowUp', 'Contract', 'ContractScopeRoute'],
     'Quotation transactions': ['TransactionHeader', 'TransactionParty', 'TransactionLineItem', 'TransactionFinancialSummary', 'TransactionTerms', 'TransactionClientResponsibility', 'TransactionVersion'],
-    'Projects & resource requests': ['Project', 'Milestone', 'Stage', 'StageCostLineItem', 'ProjectScope', 'ProjectCost', 'ProjectAmendment', 'ProjectDocument', 'ProjectAudit', 'ProjectRequisition', 'ProjectEquipmentDispatch', 'ProjectTimeEntry'],
+    'Projects & resource requests': ['Project', 'Milestone', 'Stage', 'StageCostLineItem', 'ProjectScope', 'ProjectCost', 'ProjectAmendment', 'ProjectDocument', 'ProjectAudit', 'ProjectRequisition', 'ProjectEquipmentDispatch', 'ProjectTimeEntry', 'ProjectMembership'],
     'Manpower & attendance': ['Worker', 'WorkerCertification', 'ManpowerRequirement', 'ManpowerRequirementLine', 'DeploymentGroup', 'DeploymentGroupWorker', 'WorkerAssignment', 'MobilizationRecord', 'Attendance', 'GroupTimesheet', 'GroupTimesheetWorker', 'PayrollReadyRecord', 'InvoiceReadyRecord'],
     'Company HR & self-service': ['LeaveRequest', 'WorkerLoan', 'PayrollAdjustment', 'EmployeeContract'],
-    'Payroll & salary sources': ['PayrollBatch', 'PayrollBatchSource', 'Payslip', 'CompanyPayrollSource'],
+    'Payroll & salary sources': ['PayrollBatch', 'PayrollBatchSource', 'Payslip', 'CompanyPayrollSource', 'PayrollPolicy', 'StatutoryPayrollClaim'],
     'Fleet': ['Equipment', 'EquipmentAssignment', 'EquipmentUsage', 'EquipmentMaintenance', 'EquipmentFuelLog'],
     'Procurement': ['PurchaseOrder', 'PoItem', 'Grn', 'SiteMaterialRequisition', 'SiteMaterialRequisitionItem', 'VendorBill', 'VendorBillItem'],
     'Materials & warehouses': ['Material', 'MaterialMovement', 'Warehouse', 'WarehouseStock', 'StockTransfer', 'StockAdjustment', 'CycleCount', 'CycleCountItem'],
@@ -44,7 +44,7 @@ try {
     'Finance & invoicing': ['InvoiceRequest', 'FinanceInvoice', 'FinanceInvoiceLine', 'Payment', 'Account', 'JournalEntry', 'JournalEntryLine', 'ContractBillingLedger'],
     'Treasury & fiscal controls': ['BankAccount', 'BankReconciliation', 'BankReconciliationLine', 'PostDatedCheque', 'CodShipment', 'FinancialAdjustment', 'CurrencyRate', 'FxSettlement', 'FiscalYear', 'AccountingPeriod', 'GlBudget', 'TaxCode'],
     'Documents': ['Document'],
-    'Security & payment retry state': ['ConsumedDownloadToken', 'PaymentIdempotencyRecord'],
+    'Security & payment retry state': ['ConsumedDownloadToken', 'PaymentIdempotencyRecord', 'MfaCredential', 'MfaChallenge'],
   };
   const moduleCoverage = Object.entries(moduleModels).map(([module, models]) => ({ module, models: Object.fromEntries(models.map(name => [name, counts[name]])), expectedEmpty: module === 'Security & payment retry state' }));
   if (Object.values(moduleModels).flat().some(name => typeof counts[name] !== "number")) throw new Error("Module catalog contains an unknown model.");

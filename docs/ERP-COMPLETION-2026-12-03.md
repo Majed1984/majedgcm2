@@ -23,8 +23,30 @@ This is the current work index. The earlier end-to-end report is retained as evi
 5. HR reviews nationality, legal contribution cohort/history and registered wage. Create policy drafts at `/hr/payroll-policy` using verified official rates/limits and applicability; a separate Finance user approves with an authentic reference. No production rates/approvals are inferred from synthetic tests. Payroll spans individual calendar months for statutory employees.
 6. Restrict metrics scraping to `/api/operations/metrics` with an independent `METRICS_BEARER_TOKEN` (at least 32 characters), or a privileged authenticated account. Deploy `deployment/prometheus-alerts.yml`, configure notification routing and rehearse failure/recovery. HTTP metrics are per-process; aggregate across instances. Queue/business traces and production SLO/load acceptance remain future operations work.
 
+## Disposable seed coverage
+
+Executed `scripts/reseed-role-sandbox.ts` against a newly created temporary SQLite database: **114 models checked, 17 canonical active role accounts and demo credential hashes verified, 110 populated models, zero foreign-key violations**. `MfaCredential`, `MfaChallenge`, `ConsumedDownloadToken` and `PaymentIdempotencyRecord` are intentionally empty until the appropriate authenticated action occurs. No existing configured database was reset. Detailed counts are in [ROLE-SEED-COVERAGE.json](ROLE-SEED-COVERAGE.json).
+
+This continuation was executed by the primary agent. Test-role accounts and automated browser journeys are not independent human or agent reviewers.
+
 ## Verification and disposition
 
-Local TypeScript/build and focused regression results are recorded during implementation. Full Linux Chromium and native PostgreSQL/Docker checks must finish on the final committed runtime before its release disposition is updated. Embedded PostgreSQL is not counted as native verification.
+Verified runtime: `af3c54a5e2c7eb06224bacd99726a68c79527e5a` on `codex/end-to-end-review-2026-12-03`. The final reporting/seed-catalog update changes no application runtime source.
 
-**Release remains NO-GO** until final runtime CI passes and these external acceptance gates are documented: Financial Controller acceptance of R12, real HR/Finance policy review, approved WPS/bank acceptance, live ZATCA target acceptance, and combined database/object-storage recovery with ownership/checksum and measured RPO/RTO. No production database was reset and no live bank/tax submission was made in this pass.
+| Check | Observed result | Evidence |
+|---|---|---|
+| Linux complete workflow/browser suite | Both CI jobs: 88 files, 565 tests passed; 0 failed, 0 skipped | [Full-suite job](https://github.com/Majed1984/majedgcm2/actions/runs/47090746789/job/144198705942) |
+| TypeScript / production build / production dependency audit | Passed | [Verification run](https://github.com/Majed1984/majedgcm2/actions/runs/47090746789) |
+| Full dependency audit, including development tools | Zero vulnerabilities in all severities | Local `npm audit --json`; matching locked dependency install in CI |
+| Native PostgreSQL 16.16 concurrent actions | 5/5 tests passed | [Concurrency job](https://github.com/Majed1984/majedgcm2/actions/runs/47090746789/job/144198705966) |
+| Production Docker image, fresh install, readiness/outage recovery | Passed | [Native container job](https://github.com/Majed1984/majedgcm2/actions/runs/47090746789/job/144198706101) |
+| Authentic historical M7 upgrade through M26 | Both M7 and M8 starting states passed; recorded `f1967b1f…0637` checksum preserved; repeat migration deploy has no pending work | [Historical upgrade job](https://github.com/Majed1984/majedgcm2/actions/runs/47090746789/job/144198705701) |
+| Native database backup/restore | Every public table matched row counts and logical-content digests | Same native container and historical jobs |
+| Migration integrity | M1–M26 match the manifest; applied M1–M23 SQL unchanged | CI manifest checks |
+| Disposable all-module reseed | 114 models, 17 roles, 110 populated models, zero FK violations | [Detailed seed coverage](ROLE-SEED-COVERAGE.json) |
+
+The second [enterprise verification run](https://github.com/Majed1984/majedgcm2/actions/runs/47090746705) also passed on the same runtime commit.
+
+The Linux browser checks include all 17 roles' sidebars, dashboards, denied routes and EN/AR layouts, plus new MFA enrollment/recovery and distinct HR/Finance policy approval. The 1,001-project synthetic fixture rejected an oversized report and executed ten filtered requests (23 ms measured p95 in one CI job); this does not establish a production SLO. Browser/PDF launch is restricted on this Mac, so Linux results provide that evidence. Embedded PostgreSQL is not counted as native verification.
+
+**Release remains NO-GO** until these external acceptance gates are documented: Financial Controller acceptance of R12, real HR/Finance policy review, approved WPS/bank acceptance, live ZATCA target acceptance, combined database/object-storage recovery with ownership/checksum and measured RPO/RTO, production MFA rollout/recovery, and representative capacity/alert-routing acceptance. No production database was reset and no live bank/tax submission was made in this pass.

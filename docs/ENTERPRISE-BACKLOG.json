@@ -150,13 +150,14 @@
     {
       "id": "E19",
       "priority": "P2",
-      "status": "patched dependency selected; full verification pending",
-      "finding": "Vitest 4.1.12 selected; final full-tree advisory audit and Linux suite results recorded in current completion document.",
+      "status": "patched and verified",
+      "finding": "Vitest 4.1.12; full-tree local audit reports zero advisories. Linux complete suite: 88 files / 565 tests passed. Production audit also passed in CI.",
       "acceptance_and_owner": "Adopt a compatible patched release, rerun the full suite and keep test tooling isolated from application serving. QA / security",
       "milestone": 3
     }
   ],
   "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01",
-  "runtimeCommit": "pending final verification",
-  "currentReview": "docs/ERP-COMPLETION-2026-12-03.md"
+  "runtimeCommit": "af3c54a5e2c7eb06224bacd99726a68c79527e5a",
+  "currentReview": "docs/ERP-COMPLETION-2026-12-03.md",
+  "completionEvidence": "docs/ERP-COMPLETION-2026-12-03.json"
 }

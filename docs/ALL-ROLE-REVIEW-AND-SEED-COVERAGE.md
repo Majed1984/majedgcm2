@@ -1,3 +1,5 @@
+> **3 December continuation:** A fresh disposable seed checked 114 models, all 17 canonical active roles and their demo credential hashes, 110 populated models and zero foreign-key violations. MFA credentials/challenges and consumed-token/payment-retry state are intentionally empty. See [current coverage](ROLE-SEED-COVERAGE.json) and [completion record](ERP-COMPLETION-2026-12-03.md). The earlier agent-review account below is historical; this continuation was performed by the primary agent and does not claim new independent agents were executed.
+
 # All-role review and complete module reseeding
 
 Baseline: `7bd810a370d196611943ae823f9f3b169ab0f656`. Review continued on 2 December 2026 (Asia/Riyadh). The user explicitly selected disposable databases. No configured development or production database was reseeded.
