@@ -1600,11 +1600,13 @@ router.use(companyPayrollRouter);
       // Strict Saudi WPS bank validation (no fabricated dummy IBAN or Iqama values)
       const validationErrors: string[] = [];
       let reconciledTotal = 0;
+      const amountErrors: string[] = [];
 
       // Employee Records (SDR): Iqama/ID, Name, Bank Code, IBAN, Basic Salary, Housing, Other Earnings, Deductions
       const employeeRecords = batch.payslips.map(ps => {
         const worker = ps.worker;
-        const empName = (worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`).trim();
+        const empName = String(worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`)
+          .replace(/[|\r\n\t\x00-\x1F\x7F]+/g, " ").trim().slice(0, 70) || "EMPLOYEE";
         const rawId = (worker?.iqama_number || "").trim();
         const rawIban = (worker?.iban || "").toUpperCase().replace(/\s+/g, "");
 
@@ -1624,6 +1626,11 @@ router.use(companyPayrollRouter);
         const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances + Number(ps.leaveSalary || 0));
         const deductionsNum = roundHalala(Number(ps.deductions || 0));
         const rowNet = roundHalala(basicNum + housingNum + otherEarningsNum - deductionsNum);
+        const amounts = [ps.basicSalary, ps.overtimeSalary, ps.allowances, ps.leaveSalary, ps.deductions, ps.netSalary];
+        if (amounts.some(value => !Number.isFinite(Number(value)) || Number(value) < 0) ||
+            rowNet < 0 || Math.abs(rowNet - roundHalala(Number(ps.netSalary))) >= 0.005) {
+          amountErrors.push(`Payslip ${ps.code} does not reconcile to its stored net salary.`);
+        }
         reconciledTotal = roundHalala(reconciledTotal + rowNet);
 
         return `SDR|${rawId}|${empName}|${empBankCode}|${rawIban}|${basicNum.toFixed(2)}|${housingNum.toFixed(2)}|${otherEarningsNum.toFixed(2)}|${deductionsNum.toFixed(2)}`;
@@ -1637,6 +1644,14 @@ router.use(companyPayrollRouter);
         });
       }
 
+      if (!employeeCount || !Number.isFinite(batch.totalAmount) || batch.totalAmount < 0 ||
+          Math.abs(reconciledTotal - roundHalala(batch.totalAmount)) >= 0.005) {
+        amountErrors.push("Employee totals do not reconcile to the approved batch amount.");
+      }
+      if (amountErrors.length) return res.status(422).json({
+        error: "WPS export blocked: approved payroll amounts require reconciliation.",
+        code: "WPS_PAYROLL_AMOUNT_MISMATCH", validationErrors: amountErrors,
+      });
       const totalSalaries = reconciledTotal.toFixed(2);
       // Header Record (SCR): Employer CR, Bank, Creation Date, Creation Time, Total Net Amount, Employee Count, Currency
       const headerRecord = `SCR|${employerCr}|${bankCode}|${fileDate}|${fileTime}|${totalSalaries}|${employeeCount}|SAR`;

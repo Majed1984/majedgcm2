@@ -241,4 +241,23 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
     expect(auditRecord).toBeDefined();
     expect(auditRecord.details).toContain("WPS / SIF");
   });
+  it("blocks inconsistent approved payroll amounts instead of exporting a different payment", async () => {
+    const suffix = Date.now().toString();
+    const worker = await prisma.worker.create({ data: { code: 'WPS-INTEGRITY-' + suffix, first_name: 'Integrity', last_name: 'Review', full_name: 'Integrity|Review\nInjected', iqama_number: '2450123456', iban: 'SA5580000201608010167519', status: 'ACTIVE' } });
+    const batch = await prisma.payrollBatch.create({ data: { code: 'WPS-INTEGRITY-' + suffix, name: 'Payment integrity', status: 'APPROVED', totalAmount: 100, payslips: { create: { code: 'WPS-SLIP-' + suffix, workerId: worker.id, regularHours: 1, overtimeHours: 0, basicSalary: 100, overtimeSalary: 0, deductions: 0, netSalary: 90 } } }, include: { payslips: true } });
+    const request = () => fetch(`${baseUrl}/batches/${batch.id}/export-sif`, { headers: { Authorization: `Bearer ${adminToken}` } });
+    expect((await request()).status).toBe(422);
+    await prisma.payslip.update({ where: { id: batch.payslips[0].id }, data: { netSalary: 100 } });
+    await prisma.payrollBatch.update({ where: { id: batch.id }, data: { totalAmount: 101 } });
+    expect((await request()).status).toBe(422);
+    await prisma.payrollBatch.update({ where: { id: batch.id }, data: { totalAmount: 100 } });
+    const valid = await request(); expect(valid.status).toBe(200);
+    const rows = (await valid.text()).trim().split('\n');
+    expect(rows).toHaveLength(2); expect(rows[1].split('|')).toHaveLength(9);
+    await prisma.payslip.update({ where: { id: batch.payslips[0].id }, data: { deductions: 150, netSalary: -50 } });
+    await prisma.payrollBatch.update({ where: { id: batch.id }, data: { totalAmount: -50 } });
+    expect((await request()).status).toBe(422);
+    expect(await prisma.auditLog.count({ where: { entityId: batch.id, action: 'EXPORT' } })).toBe(1);
+  });
+
 });
