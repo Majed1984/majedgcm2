@@ -1,0 +1,30 @@
+name: Original remediation native production rehearsal
+on:
+  push:
+    branches: ['codex/remediation-native-review-2026-12-03']
+permissions:
+  contents: read
+jobs:
+  original-native-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Original production container and native upgrade harness
+        env:
+          HISTORICAL_M7_SQL_PATH: tests/fixtures/historical/revision-8-m7.sql
+        run: |
+          mkdir -p verification-artifacts
+          set -o pipefail
+          bash scripts/verify-native-postgres.sh --full 2>&1 | tee verification-artifacts/original-native.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remediation-native-${{ github.run_id }}
+          path: verification-artifacts/
+          retention-days: 14
