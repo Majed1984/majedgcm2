@@ -1,3 +1,6 @@
+import { pagedList, listSearch } from "../lib/paged-list";
+import { payrollPoliciesRouter } from "./payroll-policies";
+import { statutoryCalculation, statutoryForecast } from "../services/payroll-policy";
 import express from "express";
 import bcrypt from "bcryptjs";
 import {
@@ -34,6 +37,8 @@ router.use((req, res, next) => {
   if (!(req as any).user?.id) return res.status(401).json({ error: "Authentication required" });
   next();
 });
+
+router.use(payrollPoliciesRouter);
 
 const COMPANY_EMPLOYEE = "COMPANY_EMPLOYEE";
 const MANPOWER_WORKER = "MANPOWER_WORKER";
@@ -93,7 +98,8 @@ function employeeInput(body: any, creating: boolean) {
 router.get("/employees", async (req, res) => {
   if (!hasPermission((req as any).user.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
   try {
-    res.json(await prisma.worker.findMany({ where: companyScope, orderBy: { code: "asc" } }));
+    const search=listSearch(req);
+    res.json(await pagedList(req,res,prisma.worker,{ where: { ...companyScope, ...(search ? { OR:[{code:{contains:search}},{full_name:{contains:search}},{email:{contains:search}}] } : {}) } },"code",true));
   } catch { res.status(500).json({ error: "Failed to list company employees" }); }
 });
 router.post("/employees", async (req, res) => {
@@ -156,7 +162,8 @@ router.delete("/employees/:id", async (req, res) => {
 router.get("/personnel-review", async (req, res) => {
   if (!hasPermission((req as any).user.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
   try {
-    res.json(await prisma.worker.findMany({ where: { personnelDomain: null }, orderBy: { code: "asc" } }));
+    const search=listSearch(req);
+    res.json(await pagedList(req,res,prisma.worker,{ where: { personnelDomain:null, ...(search ? { OR:[{code:{contains:search}},{full_name:{contains:search}},{email:{contains:search}}] } : {}) } },"code",true));
   } catch { res.status(500).json({ error: "Failed to load personnel classification review" }); }
 });
 router.post("/personnel-review/:id/classify", async (req, res) => {
@@ -199,13 +206,13 @@ router.get("/workers", async (req, res) => {
     return res.status(403).json({ error: "Access denied" });
   }
   try {
-    res.json(await prisma.worker.findMany({
-      where: activeCompanyScope,
+    res.json(await pagedList(req,res,prisma.worker,{
+      where: { ...activeCompanyScope, ...(listSearch(req) ? { OR:[{code:{contains:listSearch(req)}},{full_name:{contains:listSearch(req)}}] } : {}) },
       select: { id: true, code: true, full_name: true, employmentType: true, userId: true, annualLeaveBalance: true },
       orderBy: { code: "asc" },
-    }));
-  } catch {
-    res.status(500).json({ error: "Failed to list HR workers" });
+    },"code",true));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to list HR workers" });
   }
 });
 
@@ -285,13 +292,7 @@ router.get("/portal/me", async (req, res) => {
     );
     const effectiveMonthlyWage = monthlyWage > 0 ? monthlyWage : roundHalala(Number(worker.hourly_rate || 0) * 176);
 
-    const gosi = calculateSaudiGosi({
-      employmentType: worker.employmentType,
-      isSaudiNational: worker.isSaudiNational,
-      nationality: worker.nationality,
-      basicSalary: Number(worker.base_salary || 0) || roundHalala(Number(worker.hourly_rate || 0) * 176),
-      housingAllowance: Number(worker.housing_allowance || 0),
-    });
+    const gosi = await statutoryForecast(prisma, worker, new Date(), Number(worker.base_salary || 0) || roundHalala(Number(worker.hourly_rate || 0) * 176), Number(worker.housing_allowance || 0));
 
     const eosb = calculateSaudiEosb({
       employmentType: worker.employmentType,
@@ -469,7 +470,7 @@ router.get("/leaves", async (req, res) => {
       where.workerId = ownWorker.id;
     }
 
-    const leaves = await prisma.leaveRequest.findMany({
+    const leaves = await pagedList(req,res,prisma.leaveRequest,{
       where,
       include: { worker: { select: { id: true, code: true, full_name: true, trade: true, annualLeaveBalance: true } } },
       orderBy: { createdAt: "desc" },
@@ -739,7 +740,7 @@ router.get("/loans", async (req, res) => {
     if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const loans = await prisma.workerLoan.findMany({
+    const loans = await pagedList(req,res,prisma.workerLoan,{
       where: { worker: companyScope },
       include: { worker: { select: { id: true, code: true, full_name: true, trade: true } } },
       orderBy: { createdAt: "desc" },
@@ -938,7 +939,7 @@ router.get("/adjustments", async (req, res) => {
     if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const items = await prisma.payrollAdjustment.findMany({
+    const items = await pagedList(req,res,prisma.payrollAdjustment,{
       where: { worker: companyScope },
       include: { worker: { select: { id: true, code: true, full_name: true } } },
       orderBy: { createdAt: "desc" },
@@ -997,7 +998,7 @@ router.get("/contracts", async (req, res) => {
     if (!hasPermission(role, "hr", "manage")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const contracts = await prisma.employeeContract.findMany({
+    const contracts = await pagedList(req,res,prisma.employeeContract,{
       where: { worker: companyScope },
       include: { worker: { select: { id: true, code: true, full_name: true, employmentType: true, isSaudiNational: true } } },
       orderBy: { startDate: "desc" },
@@ -1102,16 +1103,10 @@ router.get("/gosi-report", async (req, res) => {
     let expatCount = 0;
     let freelancerCount = 0;
 
-    const rows = workers.map((w) => {
+    const rows = await Promise.all(workers.map(async (w) => {
       const basic = Number(w.base_salary || 0) > 0 ? Number(w.base_salary) : roundHalala(Number(w.hourly_rate || 0) * 176);
       const housing = w.allowanceEligible ? Number(w.housing_allowance || 0) : 0;
-      const gosi = calculateSaudiGosi({
-        employmentType: w.employmentType,
-        isSaudiNational: w.isSaudiNational,
-        nationality: w.nationality,
-        basicSalary: basic,
-        housingAllowance: housing,
-      });
+      const gosi = await statutoryForecast(prisma, w, new Date(), basic, housing);
 
       if (gosi.scheme === "SAUDI_FULL_GOSI") saudiCount++;
       else if (gosi.scheme === "EXPAT_HAZARD_2PCT") expatCount++;
@@ -1131,13 +1126,15 @@ router.get("/gosi-report", async (req, res) => {
         gosiEmployee: gosi.gosiEmployee,
         gosiEmployer: gosi.gosiEmployer,
         totalGosi: gosi.totalGosi,
+        policyReviewRequired: gosi.policyReviewRequired,
       };
-    });
+    }));
 
     res.json(
       maskEntity(
         {
           summary: {
+            policyReviewRequired: rows.some(r => r.policyReviewRequired),
             personnelDomain: COMPANY_EMPLOYEE,
             unclassifiedPersonnelCount,
             classificationReviewRequired: unclassifiedPersonnelCount > 0,
@@ -1190,16 +1187,10 @@ router.get("/gosi-report/csv", async (req, res) => {
       "Total GOSI Due (SAR)",
     ].join(",");
 
-    const lines = workers.map((w) => {
+    const lines = await Promise.all(workers.map(async (w) => {
       const basic = Number(w.base_salary || 0) > 0 ? Number(w.base_salary) : roundHalala(Number(w.hourly_rate || 0) * 176);
       const housing = w.allowanceEligible ? Number(w.housing_allowance || 0) : 0;
-      const gosi = calculateSaudiGosi({
-        employmentType: w.employmentType,
-        isSaudiNational: w.isSaudiNational,
-        nationality: w.nationality,
-        basicSalary: basic,
-        housingAllowance: housing,
-      });
+      const gosi = await statutoryCalculation(prisma, w, new Date(), new Date(), basic, housing, {ignoreClaims:true});
       return [
         csvEscape(w.code),
         csvEscape(w.full_name),
@@ -1212,7 +1203,7 @@ router.get("/gosi-report/csv", async (req, res) => {
         gosi.gosiEmployer.toFixed(2),
         gosi.totalGosi.toFixed(2),
       ].join(",");
-    });
+    }));
 
     const csvContent = `\uFEFF${[header, ...lines].join("\n")}\n`;
     res.setHeader("Content-Type", "text/csv; charset=utf-8");

@@ -1,3 +1,4 @@
+import { projectMembershipsRouter } from "./project-memberships";
 import { enrichMaterialBudgets } from "../services/material-budget";
 import { projectPersonnelRouter } from "./project-personnel";
 import { projectRequisitionsRouter } from "./project-requisitions";
@@ -134,6 +135,7 @@ async function recalculateProjectCostRollups(projectId: string, affectedStageId:
 }
 
 const router = express.Router();
+router.use(projectMembershipsRouter);
 router.use(projectRequisitionsRouter);
 router.use(projectPersonnelRouter);
 
@@ -144,8 +146,10 @@ router.get("/", async (req, res) => {
   }
 
   try {
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = parseInt(req.query.pageSize as string) || 25;
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const requestedSize = req.query.pageSize === undefined ? 25 : Number(req.query.pageSize);
+    if (!Number.isInteger(page) || page < 1 || page > 100000 || !Number.isInteger(requestedSize) || requestedSize < 1) return res.status(400).json({error:"Valid positive page and pageSize are required."});
+    const pageSize = Math.min(100,requestedSize);
     const search = (req.query.search as string || "").trim();
     const status = (req.query.status as string || "ALL").trim();
 

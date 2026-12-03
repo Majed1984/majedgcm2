@@ -489,6 +489,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
               type: "ISSUE",
               quantity: qty,
               unitCost: Number(mat.unitCost || 0),
+              projectId: typeof req.body.projectId === "string" ? req.body.projectId : null,
               reference: req.body.reference || req.body.projectId || null,
               notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Issuance"),
               createdBy: user?.name || user?.email || role || "Storekeeper"
@@ -635,6 +636,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
               type,
               quantity: qty,
               unitCost: Number(mat.unitCost || 0),
+              projectId: typeof req.body.projectId === "string" ? req.body.projectId : null,
               reference: req.body.reference || req.body.projectId || null,
               notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Movement"),
               createdBy: user?.name || user?.email || role || "Storekeeper"

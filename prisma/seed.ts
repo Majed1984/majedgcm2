@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "../server/lib/test-payroll-policy";
 import { seedRoleWorkflows } from "./seed-role-workflows";
 import fs from 'fs';
 import path from 'path';
@@ -99,6 +100,11 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.statutoryPayrollClaim.deleteMany(),
+    prisma.payrollPolicy.deleteMany(),
+    prisma.mfaChallenge.deleteMany(),
+    prisma.mfaCredential.deleteMany(),
+    prisma.projectMembership.deleteMany(),
     prisma.projectTimeEntry.deleteMany(),
     prisma.projectEquipmentDispatch.deleteMany(),
     prisma.projectRequisition.deleteMany(),
@@ -2345,8 +2351,9 @@ async function main() {
   const viewerAlreadyLinked = portalViewer ? await prisma.worker.findUnique({ where: { userId: portalViewer.id } }) : null;
   const employeeHireDate = new Date(); employeeHireDate.setUTCFullYear(employeeHireDate.getUTCFullYear() - 1);
   employeeHireDate.setUTCHours(0, 0, 0, 0);
+  if(process.env.NODE_ENV!=="production") await seedPayrollPolicyFixtures(prisma);
   const companyEmployee = await prisma.worker.create({ data: {
-    code: "EMP-DEMO-0001", first_name: "Demo", last_name: "Company Engineer", full_name: "Demo Company Engineer",
+    ...gosiFixture("LEGACY"), code: "EMP-DEMO-0001", first_name: "Demo", last_name: "Company Engineer", full_name: "Demo Company Engineer",
     personnelDomain: "COMPANY_EMPLOYEE", employmentType: "EMPLOYEE", status: "ACTIVE", trade: "Civil Engineer",
     isSaudiNational: true, nationality: "Saudi Arabia", hireDate: employeeHireDate, annualLeaveBalance: 21,
     base_salary: 6500, housing_allowance: 1500, transportation_allowance: 600, other_allowances: 0,
@@ -2382,6 +2389,10 @@ async function main() {
   }
 
   console.log("\n================================================================");
+  // Explicit grants for disposable/demo fixtures only; production migrations infer no membership.
+  for (const user of await prisma.user.findMany({ where: { role: { in: ['Project Manager', 'Supervisor'] } } })) {
+    for (const project of await prisma.project.findMany({ select: { id: true } })) await prisma.projectMembership.upsert({ where: { userId_projectId: { userId: user.id, projectId: project.id } }, create: { userId: user.id, projectId: project.id, assignedBy: 'DEMO_FIXTURE' }, update: {} });
+  }
   console.log("🔐 VERIFIED SYSTEM USER LOGINS & ROLES (PASSWORD: Password123!)");
   console.log("================================================================");
   const allUsers = await prisma.user.findMany({ orderBy: { createdAt: "asc" } });

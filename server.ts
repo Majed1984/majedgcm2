@@ -1,3 +1,4 @@
+import { createHttpRuntime, authorizeOperationsMetrics } from "./server/lib/http-runtime";
 import { getPreviewDbRecoveryState, resolvePreviewModePolicy } from "./server/init-env";
 import { resolveServerListenConfig, ServerCliConfigError } from "./server/lib/server-cli";
 import "dotenv/config";
@@ -547,6 +548,9 @@ async function startServer() {
 
   const app = express();
   app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+  const httpRuntime = createHttpRuntime();
+  app.use(httpRuntime.middleware);
 
   const parseJson = express.json();
   app.use((req, res, next) => /^\/api\/documents(?:\/|$)/i.test(req.path) ? next() : parseJson(req, res, next));
@@ -626,6 +630,7 @@ async function startServer() {
     if (
       !req.path.startsWith("/api") ||
       req.path.startsWith("/api/auth") ||
+      req.path === "/api/operations/metrics" ||
       req.path.startsWith("/api/cron") ||
       req.path === "/health" ||
       req.path === "/ready" ||
@@ -635,6 +640,7 @@ async function startServer() {
     }
     authenticateToken(req, res, next);
   });
+  app.get("/api/operations/metrics", authorizeOperationsMetrics(authenticateToken), httpRuntime.metrics);
   app.use("/api/cron", cronRouter);
   app.use("/api/rbac", rbacRouter);
   app.use("/api/invoice-ready", invoice_readyRouter);
@@ -677,19 +683,7 @@ async function startServer() {
     });
   });
 
-  // Global Error Handler
-  app.use((err: any, req: any, res: any, next: any) => {
-    if (err.name === 'PrismaClientInitializationError' || err.message?.includes('Prisma')) {
-      /* wait for db */
-    } else {
-      console.error("Global Error Handler caught:", err.message);
-    }
-    res.status(500).json({
-      error: "Internal Server Error",
-      message: err.message,
-      errorCode: err.code
-    });
-  });
+  app.use(httpRuntime.errorHandler);
 
   const distPath = path.join(process.cwd(), "dist");
   const isCompiledBundle = Boolean(process.argv[1] && process.argv[1].endsWith("server.cjs"));

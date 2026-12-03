@@ -6,6 +6,7 @@
 // Safety: Strictly read-only by default (--dry-run). Requires --execute to write.
 // ==============================================================================
 
+import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../server/db";
 
@@ -604,6 +605,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
   }
 
   const accountsWithDiscrepancies = new Set<string>();
+  const quarantinedJournalIds = new Set<string>();
   for (const je of allJournals) {
     if (je.status === "DISCREPANCY_REVIEW" || (je.referenceType && je.referenceType.startsWith("DISCREPANCY_"))) {
       for (const l of je.lines) {
@@ -697,6 +699,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
 
         const newRefType = i === 1 ? `DISCREPANCY_${candidate.referenceType}` : `DISCREPANCY_${i}_${candidate.referenceType}`;
         const newStatus = "DISCREPANCY_REVIEW";
+        quarantinedJournalIds.add(candidate.id);
 
         proposedPlan.push({
           step: 6,
@@ -735,6 +738,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
         // Case 1: Both records are POSTED
         // Quarantine candidate rather than deleting by timestamp, preserving full immutable evidence
         if (primary.status === "POSTED" && candidate.status === "POSTED") {
+          quarantinedJournalIds.add(candidate.id);
           const newQuarRefType = i === 1 ? `QUARANTINE_${candidate.referenceType}` : `QUARANTINE_${i}_${candidate.referenceType}`;
           proposedPlan.push({
             step: 6,
@@ -822,7 +826,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
   }
 
   // Reconcile stored Account.balance with authoritative POSTED lines
-  // If an account has an unresolved discrepancy, leave its balance unchanged!
+  // Quarantined evidence remains intact; balances include POSTED lines only (Option B).
   const allAccounts = await prismaClient.account.findMany({
     include: {
       lines: {
@@ -832,20 +836,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
   });
 
   for (const acc of allAccounts) {
-    if (accountsWithDiscrepancies.has(acc.id)) {
-      console.warn(`⚠️  Account ${acc.code} (${acc.name}) has an unresolved journal discrepancy. Balance preserved without modification.`);
-      proposedPlan.push({
-        step: 6,
-        action: "PRESERVE",
-        entity: "Account",
-        entityId: acc.id,
-        reason: `Account ${acc.code} has unresolved journal discrepancies. Balance left unchanged at ${acc.balance} SAR.`,
-        before: { balance: acc.balance },
-      });
-      continue;
-    }
-
-    const postedLines = acc.lines.filter((l) => l.journalEntry?.status === "POSTED");
+    const postedLines = acc.lines.filter((l) => l.journalEntry?.status === "POSTED" && !quarantinedJournalIds.has(l.journalEntry.id));
     const sumDebit = roundHalala(postedLines.reduce((s, l) => s + (l.debit || 0), 0));
     const sumCredit = roundHalala(postedLines.reduce((s, l) => s + (l.credit || 0), 0));
     const expectedBalance =
@@ -860,15 +851,16 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
         action: "UPDATE",
         entity: "Account",
         entityId: acc.id,
-        reason: `Reconcile stored balance against posted journal lines for ${acc.code}`,
+        reason: `Reconcile stored balance against POSTED journal lines only for ${acc.code}${accountsWithDiscrepancies.has(acc.id) ? "; quarantined evidence retained for review" : ""}`,
         before: { balance: acc.balance },
         after: { balance: expectedBalance },
       });
 
       if (!isDryRun) {
-        await prismaClient.account.update({
-          where: { id: acc.id },
-          data: { balance: expectedBalance },
+        await prismaClient.$transaction(async tx => {
+          const updated = await tx.account.updateMany({ where: { id: acc.id, balance: acc.balance }, data: { balance: expectedBalance } });
+          if (updated.count !== 1) throw new Error(`Account ${acc.code} changed during reconciliation; retry from a fresh dry run.`);
+          await tx.auditLog.create({ data: { code: `AUD-BALANCE-${randomUUID()}`, action: "ACCOUNT_BALANCE_RECONCILED", entity: "Account", entityId: acc.id, details: JSON.stringify({ policy: "POSTED_ONLY", before: acc.balance, after: expectedBalance, discrepancyReview: accountsWithDiscrepancies.has(acc.id), journalEvidenceRetained: true, actor: "SYSTEM_RECONCILIATION" }) } });
         });
       }
     }

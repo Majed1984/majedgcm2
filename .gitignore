@@ -11,3 +11,4 @@ certs/
 backups/
 prisma/dev.db*
 .antigravity/
+prisma/schema.pg-deploy-*.prisma

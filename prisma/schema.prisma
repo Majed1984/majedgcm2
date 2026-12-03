@@ -16,6 +16,8 @@ model User {
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
 
+  mfaCredential MfaCredential?
+  projectMemberships ProjectMembership[]
   worker Worker?
   projectRequisitions ProjectRequisition[]
 }
@@ -177,6 +179,10 @@ model Project {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  memberships ProjectMembership[]
+  notifications Notification[]
+  materialMovements MaterialMovement[]
+  documentRecords Document[]
   resourceRequisitions     ProjectRequisition[]
   contract                 Contract?                 @relation(fields: [contractId], references: [id])
   client                   Client?                   @relation(fields: [clientId], references: [id])
@@ -433,6 +439,8 @@ model SystemSetting {
 }
 
 model Notification {
+  projectId String?
+  project Project? @relation(fields: [projectId], references: [id])
   id        String   @id @default(uuid())
   code      String   @unique
   userId    String?
@@ -441,6 +449,7 @@ model Notification {
   message   String
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
+  @@index([projectId, createdAt])
 }
 
 model AuditLog {
@@ -664,6 +673,8 @@ model VendorBillItem {
 }
 
 model Document {
+  projectId String?
+  project Project? @relation(fields: [projectId], references: [id])
   id             String    @id @default(uuid())
   code           String    @unique
   name           String
@@ -677,6 +688,7 @@ model Document {
   signedUrl      String? // signed URL placeholder
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+  @@index([projectId, createdAt])
 }
 
 model NumberingSequence {
@@ -690,6 +702,7 @@ model NumberingSequence {
 }
 
 model PayrollBatch {
+  statutoryClaims StatutoryPayrollClaim[]
   id                    String   @id @default(uuid())
   code                  String   @unique
   name                  String
@@ -727,6 +740,7 @@ model PayrollBatchSource {
 }
 
 model Payslip {
+  statutorySnapshot String?
   id               String   @id @default(uuid())
   code             String   @unique
   batchId          String
@@ -790,6 +804,8 @@ model Material {
 }
 
 model MaterialMovement {
+  projectId String?
+  project Project? @relation(fields: [projectId], references: [id])
   id             String   @id @default(uuid())
   code           String   @unique
   materialId     String
@@ -807,6 +823,7 @@ model MaterialMovement {
 
   material  Material   @relation(fields: [materialId], references: [id], onDelete: Cascade)
   warehouse Warehouse? @relation(fields: [warehouseId], references: [id])
+  @@index([projectId, createdAt])
 }
 
 model RfqMessage {
@@ -1015,6 +1032,12 @@ model Worker {
   personnelDomain          String?
   employmentType           String    @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
   isSaudiNational          Boolean   @default(false)
+  gosiCohort String?
+  gosiReviewReference String?
+  gosiReviewedBy String?
+  gosiReviewedAt DateTime?
+  gosiRegisteredWage Float?
+  statutoryClaims StatutoryPayrollClaim[]
   allowanceEligible        Boolean   @default(true)
   userId                   String?   @unique
   hireDate                 DateTime?
@@ -1054,6 +1077,8 @@ model Worker {
   @@index([personnelDomain])
   projectTimeEntries ProjectTimeEntry[]
 
+  @@index([personnelDomain, code, id])
+  @@index([personnelDomain, createdAt, id])
 }
 
 model WorkerCertification {
@@ -1671,6 +1696,7 @@ model ConsumedDownloadToken {
   consumedAt DateTime @default(now())
 
   @@index([expiresAt])
+  @@index([userId, expiresAt])
 }
 
 // ============================================================================
@@ -2417,4 +2443,76 @@ model ProjectTimeEntry {
   nativeTimesheet GroupTimesheet? @relation(fields: [nativeTimesheetId], references: [id], onDelete: Restrict)
   @@unique([projectId, workerId, workDate])
   @@index([workerId, workDate])
+}
+
+model ProjectMembership {
+  id String @id @default(uuid())
+  userId String
+  projectId String
+  createdAt DateTime @default(now())
+  assignedBy String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@unique([userId, projectId])
+  @@index([projectId])
+}
+model MfaCredential {
+  userId String @id
+  encryptedSecret String
+  enabledAt DateTime?
+  enrollmentExpiresAt DateTime?
+  version Int @default(0)
+  lastCounter BigInt @default(-1)
+  recoveryHashes String @default("[]")
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+model MfaChallenge {
+  id String @id
+  userId String
+  expiresAt DateTime
+  attempts Int @default(0)
+  usedAt DateTime?
+  @@index([expiresAt])
+  @@index([userId, expiresAt])
+}
+
+model PayrollPolicy {
+  updatedAt DateTime @updatedAt
+  id String @id @default(uuid())
+  code String @unique
+  cohort String
+  effectiveFrom DateTime
+  effectiveTo DateTime
+  employeeRate Float
+  employerRate Float
+  monthlyCap Float
+  wageBasis String
+  sourceUrl String
+  status String @default("DRAFT")
+  createdBy String
+  approvedBy String?
+  approvalReference String?
+  approvedAt DateTime?
+  createdAt DateTime @default(now())
+  claims StatutoryPayrollClaim[]
+  @@unique([cohort,effectiveFrom])
+  @@index([cohort, status, effectiveFrom])
+}
+model StatutoryPayrollClaim {
+  id String @id @default(uuid())
+  workerId String
+  payrollBatchId String
+  policyId String
+  period String
+  wageBase Float
+  employeeAmount Float
+  employerAmount Float
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  worker Worker @relation(fields:[workerId],references:[id])
+  payrollBatch PayrollBatch @relation(fields:[payrollBatchId],references:[id],onDelete:Cascade)
+  policy PayrollPolicy @relation(fields:[policyId],references:[id])
+  @@unique([workerId,payrollBatchId,period])
+  @@index([workerId,period,active])
 }

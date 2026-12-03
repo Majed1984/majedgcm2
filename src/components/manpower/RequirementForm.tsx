@@ -1,3 +1,4 @@
+import { loadProjectOptions } from "../../lib/projectOptions";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { 
@@ -130,7 +131,7 @@ export default function RequirementForm() {
     Promise.all([
       fetchMetadata("/api/clients?pageSize=500"),
       fetchMetadata("/api/contracts?pageSize=500"),
-      fetchMetadata("/api/projects?pageSize=500"),
+      loadProjectOptions().then(res=>res.data),
     ])
       .then(([clientsData, contractsData, projectsData]) => {
         const clientsArr = Array.isArray(clientsData) ? clientsData : (clientsData?.items || []);

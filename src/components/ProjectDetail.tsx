@@ -1,3 +1,4 @@
+import ProjectAccess from "./projects/ProjectAccess";
 import ProjectPersonnelTimesheets from "./projects/ProjectPersonnelTimesheets";
 import ProjectResourceRequests from "./projects/ProjectResourceRequests";
 import { useState, useEffect } from "react";
@@ -506,7 +507,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         <div className="p-6 bg-slate-50/40 min-h-[500px]">
           {activeWorkspace === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
           {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
-          {activeWorkspace === "overview" && <OverviewTab project={project} />}
+          {activeWorkspace === "overview" && <><OverviewTab project={project} />{["Admin","System Admin","MD / Executive Director"].includes(role) && <ProjectAccess projectId={project.id} />}</>}
           {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={fetchProject} />}
           {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={fetchProject} />}
           {activeWorkspace === "costs" && <CostsTab project={project} onUpdate={fetchProject} />}

@@ -16,6 +16,8 @@ beforeAll(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'built-documents-files-'));
   const user = await prisma.user.create({ data: { email: 'built-documents@fixture.invalid', name: 'Project Manager', role: 'Project Manager', isActive: true, passwordHash: 'fixture' } });
   const project = await prisma.project.create({ data: { code: 'BUILT-DOCUMENT-PROJECT', title: 'Built document upload' } }); projectId = project.id;
+  for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
+
   token = `Bearer ${jwt.sign({ id: user.id, email: user.email, name: user.name, role: user.role }, JWT_SECRET)}`;
   try { await fs.access('dist/server.cjs'); } catch { execFileSync('npm', ['run', 'build'], { stdio: 'pipe', env: process.env }); }
   const port = await new Promise<number>(resolve => { const socket = net.createServer(); socket.listen(0, '127.0.0.1', () => { const port = (socket.address() as net.AddressInfo).port; socket.close(() => resolve(port)); }); });

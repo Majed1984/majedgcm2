@@ -10,6 +10,7 @@ import { prisma, generateCode, hasPermission, validateApprover, shouldMask, mask
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { statutoryCalculation, recordStatutoryClaim, policyError } from "../services/payroll-policy";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 
 const router = express.Router();
@@ -701,7 +702,7 @@ router.use(companyPayrollRouter);
         // 3. Aggregate strictly validated approved hours by worker (explicit 0 stays 0).
         const memberTimesheets: Record<
           string,
-          { member: any; regularHours: number; overtimeHours: number }
+          { member: any; regularHours: number; overtimeHours: number; periodStart: Date; periodEnd: Date }
         > = {};
 
         for (const entry of eligibleTimesheets) {
@@ -710,10 +711,13 @@ router.use(companyPayrollRouter);
             if (!memberTimesheets[workerId]) {
               memberTimesheets[workerId] = {
                 member: item.worker,
+                periodStart: new Date(entry.ts.period_start), periodEnd: new Date(entry.ts.period_end),
                 regularHours: 0,
                 overtimeHours: 0,
               };
             }
+            memberTimesheets[workerId].periodStart = new Date(Math.min(memberTimesheets[workerId].periodStart.getTime(), new Date(entry.ts.period_start).getTime()));
+            memberTimesheets[workerId].periodEnd = new Date(Math.max(memberTimesheets[workerId].periodEnd.getTime(), new Date(entry.ts.period_end).getTime()));
             memberTimesheets[workerId].regularHours += item.approvedRegularHours;
             memberTimesheets[workerId].overtimeHours += item.approvedOvertimeHours;
           }
@@ -755,6 +759,7 @@ router.use(companyPayrollRouter);
           workerName: string;
           loanUpdates: Array<{ loanId: string; installment: number; nextRemaining: number; nextRecovered: number }>;
           adjustmentIds: string[];
+          policySnapshot: any; statutoryClaim: any;
         }> = [];
 
         for (const [workerId, data] of workerEntries) {
@@ -798,14 +803,7 @@ router.use(companyPayrollRouter);
               : roundHalala(rawHousing + rawTransport + rawOther);
           const gosiHousing = isFreelancer && !allowanceEligible ? 0 : rawHousing;
 
-          // Saudi GOSI (9.75% Saudi employee / 11.75% Saudi employer, 2% Expat employer hazard, 0% Freelancer)
-          const gosi = calculateSaudiGosi({
-            employmentType,
-            isSaudiNational: data.member?.isSaudiNational,
-            nationality: data.member?.nationality,
-            basicSalary: basic,
-            housingAllowance: gosiHousing,
-          });
+          const gosi = await statutoryCalculation(tx, { ...data.member, employmentType }, data.periodStart, data.periodEnd, basic, gosiHousing);
 
           // Monthly EOSB provision (Saudi Labor Law Art. 84/85)
           const eosb = calculateSaudiEosb({
@@ -870,6 +868,7 @@ router.use(companyPayrollRouter);
             });
           }
 
+          if (gosi.gosiEmployee + loanDeduction + penaltyDeduction > grossEarnings) throw policyError(`${workerName}: deductions exceed earnings; review the statutory wage and adjustments.`);
           const totalDeductions = roundHalala(gosi.gosiEmployee + loanDeduction + penaltyDeduction);
           const net = roundHalala(Math.max(0, grossEarnings - totalDeductions));
 
@@ -898,6 +897,7 @@ router.use(companyPayrollRouter);
             workerName,
             loanUpdates,
             adjustmentIds: appliedAdjustmentIds,
+            policySnapshot: gosi.policySnapshot, statutoryClaim: gosi.claim,
           });
         }
 
@@ -964,6 +964,7 @@ router.use(companyPayrollRouter);
         let nextPayslipSeq = (await tx.payslip.count()) + 1;
         const createdPayslips: any[] = [];
         for (const ps of payslipDataList) {
+          await recordStatutoryClaim(tx, batch.id, ps.statutoryClaim);
           const generated = await generateUniqueCodeInTx(
             tx,
             "payslip",
@@ -985,6 +986,7 @@ router.use(companyPayrollRouter);
               overtimeSalary: ps.overtimeSalary,
               allowances: ps.allowances,
               leaveSalary: ps.leaveSalary,
+              statutorySnapshot: JSON.stringify(ps.policySnapshot),
               gosiBase: ps.gosiBase,
               gosiEmployee: ps.gosiEmployee,
               gosiEmployer: ps.gosiEmployer,
@@ -1331,6 +1333,7 @@ router.use(companyPayrollRouter);
             }
           }
           await tx.companyPayrollSource.updateMany({ where: { payrollBatchId: batch.id }, data: { activePeriod: null } });
+          await tx.statutoryPayrollClaim.updateMany({ where: { payrollBatchId: batch.id, active: true }, data: { active: false } });
           // Roll back worker loan installment recoveries applied when compiling this rejected batch
           for (const ps of batch.payslips || []) {
             if (monthlyWorkerIds.has(ps.workerId)) continue;
@@ -1600,11 +1603,13 @@ router.use(companyPayrollRouter);
       // Strict Saudi WPS bank validation (no fabricated dummy IBAN or Iqama values)
       const validationErrors: string[] = [];
       let reconciledTotal = 0;
+      const amountErrors: string[] = [];
 
       // Employee Records (SDR): Iqama/ID, Name, Bank Code, IBAN, Basic Salary, Housing, Other Earnings, Deductions
       const employeeRecords = batch.payslips.map(ps => {
         const worker = ps.worker;
-        const empName = (worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`).trim();
+        const empName = String(worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`)
+          .replace(/[|\r\n\t\x00-\x1F\x7F]+/g, " ").trim().slice(0, 70) || "EMPLOYEE";
         const rawId = (worker?.iqama_number || "").trim();
         const rawIban = (worker?.iban || "").toUpperCase().replace(/\s+/g, "");
 
@@ -1624,6 +1629,11 @@ router.use(companyPayrollRouter);
         const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances + Number(ps.leaveSalary || 0));
         const deductionsNum = roundHalala(Number(ps.deductions || 0));
         const rowNet = roundHalala(basicNum + housingNum + otherEarningsNum - deductionsNum);
+        const amounts = [ps.basicSalary, ps.overtimeSalary, ps.allowances, ps.leaveSalary, ps.deductions, ps.netSalary];
+        if (amounts.some(value => !Number.isFinite(Number(value)) || Number(value) < 0) ||
+            rowNet < 0 || Math.abs(rowNet - roundHalala(Number(ps.netSalary))) >= 0.005) {
+          amountErrors.push(`Payslip ${ps.code} does not reconcile to its stored net salary.`);
+        }
         reconciledTotal = roundHalala(reconciledTotal + rowNet);
 
         return `SDR|${rawId}|${empName}|${empBankCode}|${rawIban}|${basicNum.toFixed(2)}|${housingNum.toFixed(2)}|${otherEarningsNum.toFixed(2)}|${deductionsNum.toFixed(2)}`;
@@ -1637,6 +1647,14 @@ router.use(companyPayrollRouter);
         });
       }
 
+      if (!employeeCount || !Number.isFinite(batch.totalAmount) || batch.totalAmount < 0 ||
+          Math.abs(reconciledTotal - roundHalala(batch.totalAmount)) >= 0.005) {
+        amountErrors.push("Employee totals do not reconcile to the approved batch amount.");
+      }
+      if (amountErrors.length) return res.status(422).json({
+        error: "WPS export blocked: approved payroll amounts require reconciliation.",
+        code: "WPS_PAYROLL_AMOUNT_MISMATCH", validationErrors: amountErrors,
+      });
       const totalSalaries = reconciledTotal.toFixed(2);
       // Header Record (SCR): Employer CR, Bank, Creation Date, Creation Time, Total Net Amount, Employee Count, Currency
       const headerRecord = `SCR|${employerCr}|${bankCode}|${fileDate}|${fileTime}|${totalSalaries}|${employeeCount}|SAR`;

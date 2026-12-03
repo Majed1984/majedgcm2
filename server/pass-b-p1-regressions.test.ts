@@ -450,6 +450,8 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
         progress: 0,
       },
     });
+
+  for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:proj.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
     const ms = await prisma.milestone.create({
       data: {
         code: `MS-${suffix}`,

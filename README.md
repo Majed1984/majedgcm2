@@ -1,10 +1,14 @@
 # GCM Smart ERP3 — Enterprise Platform Master Documentation
+
+Current engineering work and rollout: [ERP completion record, 3 December 2026](docs/ERP-COMPLETION-2026-12-03.md). Release acceptance remains NO-GO pending final-runtime verification and external gates.
 **Organization**: Gulf Contracting & Manpower Co. (AMOAGC)  
 **Location**: Yanbu Industrial City, Al Madinah Province, Kingdom of Saudi Arabia  
 **Version**: 3.0.0 (enterprise readiness under review; release held at NO-GO)
 **Target Infrastructure**: Google Cloud Run (Dammam, Saudi Arabia • `me-central2`)  
 
 ## Current development and release status
+
+Latest: [3 December end-to-end review and remediation-branch comparison](docs/END-TO-END-REVIEW-2026-12-03.md).
 
 Start with [Enterprise readiness and delivery plan](docs/ENTERPRISE-READINESS.md), [prioritized backlog](docs/ENTERPRISE-BACKLOG.json) and [current verification evidence](docs/ENTERPRISE-VERIFICATION.md). These supersede historical release labels and old test counts below. Features and statutory exports require workflow acceptance and authorized external validation; this README is not compliance certification.
 

@@ -1,6 +1,8 @@
+> Current work and verification: [ERP completion record, 3 December 2026](ERP-COMPLETION-2026-12-03.md). This document retains the earlier baseline and its historical evidence.
+
 # Enterprise readiness and delivery plan
 
-Reviewed: 2026-12-01 (Asia/Riyadh). Original review baseline: commit `07833d1`; document-storage follow-on baseline: `60b2ca9`. This document is the current entry point; older revision reports describe historical checkpoints. **Release disposition: NO-GO** until the evidence gates below close. “Implemented” means code exists; “verified” names the executed check, and neither means production certification.
+Reviewed: 2026-12-01 (Asia/Riyadh). Original review baseline: commit `07833d1`; document-storage follow-on baseline: `60b2ca9`. This document preserves its original review baseline; current engineering work and rollout requirements are in ERP-COMPLETION-2026-12-03.md. **Release disposition: NO-GO** until the evidence gates below close. “Implemented” means code exists; “verified” names the executed check, and neither means production certification.
 
 ## Product and operating model
 

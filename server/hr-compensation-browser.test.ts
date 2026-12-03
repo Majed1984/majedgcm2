@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 const fixture = await vi.hoisted(async () => {
   process.env.JWT_SECRET = 'hr-compensation-browser-test-secret-2026';
@@ -31,8 +32,9 @@ async function click(page: Page, label: string) {
 }
 const waitText = (page: Page, value: string) => page.waitForFunction(text => document.body.innerText.includes(text), {}, value);
 beforeAll(async () => {
+  await seedPayrollPolicyFixtures(prisma);
   await prisma.user.create({ data: { email: 'hr@compensation-browser.invalid', role: 'HR / Payroll', name: 'HR Browser Reviewer', isActive: true, passwordHash: await bcrypt.hash(password, 10) } });
-  employee = await prisma.worker.create({ data: { code: 'HR-BROWSER-EMP', full_name: 'Browser Company Engineer', first_name: 'Browser', last_name: 'Engineer', personnelDomain: 'COMPANY_EMPLOYEE', employmentType: 'EMPLOYEE', base_salary: 6000, housing_allowance: 1000, transportation_allowance: 300, hireDate: new Date('2020-01-01') } });
+  employee = await prisma.worker.create({ data: { ...gosiFixture(), code: 'HR-BROWSER-EMP', full_name: 'Browser Company Engineer', first_name: 'Browser', last_name: 'Engineer', personnelDomain: 'COMPANY_EMPLOYEE', employmentType: 'EMPLOYEE', base_salary: 6000, housing_allowance: 1000, transportation_allowance: 300, hireDate: new Date('2020-01-01') } });
   contract = await prisma.employeeContract.create({ data: { code: 'HR-BROWSER-CON', workerId: employee.id, startDate: new Date('2026-01-01'), basicSalary: 7000, housingAllowance: 1000, transportAllowance: 300 } });
   adjustment = await prisma.payrollAdjustment.create({ data: { code: 'HR-BROWSER-LEAVE', workerId: employee.id, adjustmentType: 'LEAVE_SALARY', amount: 100, reason: 'Paid leave review', effectiveDate: new Date('2026-12-01') } });
   const app = express(); app.use(express.json()); app.use('/api/auth', auth); app.use('/api', authenticateToken);
@@ -62,7 +64,7 @@ describe('HR compensation review in the production browser bundle', () => {
       await click(page, 'Confirm HR decision'); expect((await resolved).status()).toBe(200);
       expect((await prisma.payrollAdjustment.findUniqueOrThrow({ where: { id: adjustment.id } })).status).toBe('CANCELLED');
       await page.goto(`${base}/payroll/company-monthly`); await replace(page, '[aria-label="Salary month"]', '2026-12');
-      await page.waitForSelector('input[type="checkbox"]', { visible: true }); await click(page, 'Select all'); await click(page, 'Preview selected salaries');
+      await page.waitForSelector('input[type="checkbox"]', { visible: true }); await click(page, 'Select loaded employees'); await click(page, 'Preview selected salaries');
       await waitText(page, 'Reviewed salary preview'); await page.click('summary'); await waitText(page, contract.code);
       expect(await page.$eval('section table tbody tr:first-child td:nth-child(2)', element => element.textContent?.trim())).toBe('7,000.00');
       expect(await page.$eval('section table tbody tr:first-child td:nth-child(4)', element => element.textContent?.trim())).toBe('0.00');

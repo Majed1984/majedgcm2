@@ -1,4 +1,5 @@
 /** Fresh, suite-owned SQLite fixtures. No production/development seed data is reused. */
+import {gosiFixture,seedPayrollPolicyFixtures} from "./test-payroll-policy";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,11 +27,12 @@ export function createIsolatedTestDatabase(label: string) {
 }
 
 export async function seedOwnedWorkflowFixtures(db: any, label: string, personnelDomain = "MANPOWER_WORKER") {
+  await seedPayrollPolicyFixtures(db);
   for (const role of ["Admin", "HR / Payroll", "Viewer", "Finance Manager"]) {
     await db.user.create({ data: { email: `${label}.${role.replace(/\W/g, "").toLowerCase()}@fixture.invalid`, name: `${label} ${role}`, role, passwordHash: "fixture-not-for-login", isActive: true } });
   }
   const client = await db.client.create({ data: { code: `${label}-BASE-CLI`, name: `${label} fixture client`, status: "ACTIVE" } });
   const contract = await db.contract.create({ data: { code: `${label}-BASE-CON`, title: `${label} fixture contract`, clientId: client.id, value: 100000, status: "ACTIVE" } });
   await db.manpowerRequirement.create({ data: { code: `${label}-BASE-REQ`, client_id: client.id, contract_id: contract.id, request_title: "Fixture workforce requirement", request_date: new Date(), required_start_date: new Date(), requested_by: "Admin", status: "ACTIVE" } });
-  await db.worker.create({ data: { code: `${label}-BASE-WRK`, personnelDomain, first_name: "Fixture", last_name: label, full_name: `Fixture ${label}`, status: "ACTIVE" } });
+  await db.worker.create({ data: { ...gosiFixture(), code: `${label}-BASE-WRK`, personnelDomain, first_name: "Fixture", last_name: label, full_name: `Fixture ${label}`, status: "ACTIVE" } });
 }

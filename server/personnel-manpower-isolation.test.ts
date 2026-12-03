@@ -57,3 +57,11 @@ describe("Manpower personnel boundary", () => {
     expect(stored.personnelDomain).toBe("MANPOWER_WORKER"); expect(stored.employmentType).toBe("FREELANCER");
   });
 });
+
+it("keeps administrative salaries and unreviewed personnel out of manpower bench analytics", async()=>{
+  await prisma.worker.update({where:{id:people.company.id},data:{base_salary:99999}});
+  await prisma.worker.update({where:{id:people.review.id},data:{base_salary:77777}});
+  await prisma.worker.update({where:{id:people.freelance.id},data:{base_salary:100}});
+  const original=user;user=await prisma.user.create({data:{role:"Admin",email:"analytics-domain@fixture.invalid",name:"Domain reviewer",passwordHash:"fixture",isActive:true}});
+  try{const r=await request("/analytics/margin");expect(r.status).toBe(200);const body:any=await r.json();expect(body.summary.activeWorkforce).toBe(2);expect(body.summary.monthlyBenchCost).toBe(8900);expect(body.estimateNotice).toContain("Planning estimates");}finally{user=original;}
+});

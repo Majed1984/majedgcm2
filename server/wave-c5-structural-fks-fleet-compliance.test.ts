@@ -101,6 +101,8 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
       },
     });
     cleanup.projectId = project.id;
+  for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
+
 
     const bank = await prisma.bankAccount.create({
       data: {

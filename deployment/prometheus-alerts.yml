@@ -1,0 +1,24 @@
+groups:
+  - name: erp-http
+    rules:
+      - alert: ErpServerErrors
+        expr: rate(erp_http_server_errors_total[5m]) / clamp_min(rate(erp_http_requests_total[5m]), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ERP server errors exceed the provisional 5% threshold
+      - alert: ErpRequestLatency
+        expr: histogram_quantile(0.95, rate(erp_http_duration_seconds_bucket[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ERP p95 request time exceeds the provisional 1 second threshold
+      - alert: ErpUnavailable
+        expr: up{job="gcm-erp"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ERP operational metrics cannot be scraped

@@ -1,0 +1,64 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import type { RequestHandler, ErrorRequestHandler } from 'express';
+
+const context = new AsyncLocalStorage<{ requestId: string }>();
+export const requestContext = () => context.getStore();
+export function authorizeOperationsMetrics(authenticate: RequestHandler): RequestHandler {
+  return (req,res,next) => {
+    const configured=process.env.METRICS_BEARER_TOKEN || '', supplied=req.get('Authorization')?.replace(/^Bearer /,'') || '';
+    if (configured.length>=32 && Buffer.byteLength(configured)===Buffer.byteLength(supplied) && timingSafeEqual(Buffer.from(configured),Buffer.from(supplied))) return next();
+    authenticate(req,res,() => {
+      if (!['Admin','System Admin','MD / Executive Director'].includes((req as any).user?.role)) return res.status(403).json({error:'Operations access required.'});
+      next();
+    });
+  };
+}
+export function createHttpRuntime(options: { production?: boolean; logging?: boolean; write?: (line: string) => void } = {}) {
+  const production = options.production ?? process.env.NODE_ENV === 'production';
+  const logging = options.logging ?? (production && process.env.HTTP_ACCESS_LOGS !== 'false');
+  const write = options.write ?? (line => console.log(line));
+  const buckets = [0.05, 0.1, 0.3, 1, 3, 10];
+  let requests = 0, errors = 0, aborted = 0, inFlight = 0, duration = 0;
+  const histogram = buckets.map(() => 0);
+  const middleware: RequestHandler = (req, res, next) => {
+    const supplied = req.get('X-Request-ID') || '';
+    const requestId = /^[A-Za-z0-9_.-]{8,80}$/.test(supplied) ? supplied : randomUUID();
+    res.setHeader('X-Request-ID', requestId);
+    res.removeHeader('X-Powered-By');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+    if (production) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+      if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    }
+    const start = performance.now(); inFlight++;
+    let finished = false;
+    const complete = (closed: boolean) => {
+      if (finished) return; finished = true; inFlight--;
+      const seconds = (performance.now() - start) / 1000;
+      requests++; duration += seconds; if (closed) aborted++; else if (res.statusCode >= 500) errors++;
+      buckets.forEach((bound, index) => { if (seconds <= bound) histogram[index]++; });
+      // Never log URLs, query tokens, headers, bodies, user names or raw errors.
+      if (logging) write(JSON.stringify({ event: 'http_request', requestId, method: req.method, status: closed ? 499 : res.statusCode, durationMs: Math.round(seconds * 1000), aborted: closed }));
+    };
+    res.once('finish', () => complete(false)); res.once('close', () => complete(!res.writableFinished));
+    context.run({ requestId }, next);
+  };
+  const metrics: RequestHandler = (_req, res) => {
+    const lines = ['# TYPE erp_http_requests_total counter', `erp_http_requests_total ${requests}`, '# TYPE erp_http_server_errors_total counter', `erp_http_server_errors_total ${errors}`, '# TYPE erp_http_aborted_total counter', `erp_http_aborted_total ${aborted}`, '# TYPE erp_http_in_flight gauge', `erp_http_in_flight ${inFlight}`, '# TYPE erp_http_duration_seconds histogram', ...buckets.map((bound, i) => `erp_http_duration_seconds_bucket{le="${bound}"} ${histogram[i]}`), `erp_http_duration_seconds_bucket{le="+Inf"} ${requests}`, `erp_http_duration_seconds_sum ${duration}`, `erp_http_duration_seconds_count ${requests}`];
+    res.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
+  };
+  const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
+    if (res.headersSent) return next(error);
+    const requestId = requestContext()?.requestId || String(res.getHeader('X-Request-ID') || '');
+    const status = [400, 401, 403, 404, 409, 413, 422, 429, 503].includes(error?.httpStatus) ? error.httpStatus : error?.type === 'entity.too.large' ? 413 : error instanceof SyntaxError && 'body' in error ? 400 : 500;
+    const code = status === 500 ? 'INTERNAL_ERROR' : status === 403 ? 'ACCESS_DENIED' : 'REQUEST_REJECTED';
+    write(JSON.stringify({ event: 'http_error', requestId, status, code }));
+    res.status(status).json({ error: status >= 500 ? 'Unable to complete the request.' : status === 403 ? 'Access denied.' : 'Request could not be accepted.', code, requestId });
+  };
+  return { middleware, metrics, errorHandler };
+}

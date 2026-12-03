@@ -1,0 +1,95 @@
+{
+  "reviewDate": "2026-12-03",
+  "runtimeCommit": "af3c54a5e2c7eb06224bacd99726a68c79527e5a",
+  "branch": "codex/end-to-end-review-2026-12-03",
+  "releaseDisposition": "NO-GO",
+  "execution": "Primary agent implementation and automated disposable role tests; no new independent review-agent runs claimed.",
+  "evidence": {
+    "enterpriseRun": "https://github.com/Majed1984/majedgcm2/actions/runs/47090746705",
+    "nativeRun": "https://github.com/Majed1984/majedgcm2/actions/runs/47090746789",
+    "fullSuite": {
+      "filesPassed": 88,
+      "testsPassed": 565,
+      "failed": 0,
+      "skipped": 0,
+      "verifiedJob": "https://github.com/Majed1984/majedgcm2/actions/runs/47090746789/job/144198705942",
+      "secondEnterpriseRun": {
+        "status": "passed",
+        "filesPassed": 88,
+        "testsPassed": 565,
+        "failed": 0,
+        "skipped": 0,
+        "job": "https://github.com/Majed1984/majedgcm2/actions/runs/47090746705/job/144198705150"
+      }
+    },
+    "nativePostgresVersion": "16.16",
+    "nativeConcurrencyTests": {
+      "passed": 5,
+      "failed": 0
+    },
+    "nativeFreshAndHistoricalUpgrade": "passed M1\u2013M26; historical M7 checksum preserved; repeat deployment has no pending migrations",
+    "databaseRestore": "all public tables matched row counts and logical content digests",
+    "dependencyAuditAll": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0
+    },
+    "seed": {
+      "models": 114,
+      "activeRoles": 17,
+      "populatedModels": 110,
+      "foreignKeyViolations": 0,
+      "intentionallyEmpty": [
+        "ConsumedDownloadToken",
+        "PaymentIdempotencyRecord",
+        "MfaCredential",
+        "MfaChallenge"
+      ]
+    },
+    "syntheticReportSample": {
+      "projectsInFixture": 1001,
+      "filteredRequests": 10,
+      "p95Ms": 23,
+      "limitation": "Single Linux CI fixture sample, not a production load/SLO result."
+    }
+  },
+  "externalAcceptance": [
+    {
+      "gate": "R12 business acceptance",
+      "owner": "Financial Controller",
+      "required": "Accept posted-only Option B and review M24 balance audit; retain all discrepancy evidence."
+    },
+    {
+      "gate": "Statutory policy rollout",
+      "owner": "HR and a distinct Finance approver",
+      "required": "Verify legal cohorts/registered wages and approve real effective policies with authentic source and approval references."
+    },
+    {
+      "gate": "MFA operational rollout",
+      "owner": "IT/security",
+      "required": "Configure and back up encryption key, enroll privileged users, test operator identity verification/recovery and approve required-role rollout."
+    },
+    {
+      "gate": "WPS/bank",
+      "owner": "Finance/treasury",
+      "required": "Approved test target and documented bank-format acceptance; no live payment inferred from fixture success."
+    },
+    {
+      "gate": "Live ZATCA",
+      "owner": "Tax/Finance",
+      "required": "Approved target configuration and documented acceptance; simulation does not close this gate."
+    },
+    {
+      "gate": "Combined DB/document recovery",
+      "owner": "DBA/operations",
+      "required": "Approved isolated object-storage target; reconcile ownership/checksums with restored DB and measure RPO/RTO/retention/access."
+    },
+    {
+      "gate": "Production capacity and alert routing",
+      "owner": "Platform/operations",
+      "required": "Representative workload/SLO, configured alert recipients and a deployed failure/recovery rehearsal."
+    }
+  ]
+}

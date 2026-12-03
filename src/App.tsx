@@ -74,6 +74,9 @@ const AdminModule = React.lazy(() => import("./components/AdminModule"));
 const AiCopilotModule = React.lazy(() => import("./components/AiCopilotModule"));
 
 // New Commercial Flow Pages
+const ResourceReviewInbox = React.lazy(() => import("./components/ResourceReviewInbox"));
+const PayrollPolicyWorkspace = React.lazy(() => import("./components/PayrollPolicyWorkspace"));
+const AccountSecurity = React.lazy(() => import("./components/AccountSecurity"));
 const ProposalApproval = React.lazy(() => import("./components/ProposalApproval"));
 const ProposalSubmission = React.lazy(() => import("./components/ProposalSubmission"));
 const ProposalConvertToContract = React.lazy(() => import("./components/ProposalConvertToContract"));
@@ -440,6 +443,8 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
             </button>
 
             <NotificationsPanel />
+            {["Admin","System Admin","MD / Executive Director","Manpower Manager","Fleet Manager","Procurement Manager","Finance Manager","Project Manager"].includes(role) && <Link to="/resource-reviews" className="inline-flex items-center justify-center gap-1 min-w-11 min-h-11 text-xs font-bold text-brand-purple p-2" aria-label="Resource request reviews"><FolderOpen size={16}/><span className="hidden md:inline">{isRtl?"مراجعة الطلبات":"Request reviews"}</span></Link>}
+            <Link to="/account/security" className="inline-flex items-center justify-center gap-1 min-w-11 min-h-11 text-xs font-bold text-brand-purple p-2" aria-label="Account security"><ShieldCheck size={16}/><span className="hidden md:inline">{isRtl ? "الأمان" : "Security"}</span></Link>
 
             {/* Profile context & Sign Out */}
             <div className={clsx("hidden sm:flex items-center gap-2.5", isRtl ? "border-r border-brand-border pr-2 md:pr-4" : "border-l border-brand-border pl-2 md:pl-4")}>
@@ -660,6 +665,8 @@ export default function App() {
           <Layout role={role} user={user} onLogout={handleLogout}>
           <Suspense fallback={<div className="flex items-center justify-center h-screen"><span className="text-sm text-slate-500">Loading...</span></div>}>
             <Routes>
+            <Route path="account/security" element={<AccountSecurity />} />
+            <Route path="resource-reviews" element={<ProtectedRoute module="resource requests" role={role} allow={["Admin","System Admin","MD / Executive Director","Manpower Manager","Fleet Manager","Procurement Manager","Finance Manager","Project Manager"].includes(role)}><ResourceReviewInbox /></ProtectedRoute>} />
             <Route path="/" element={<DashboardSelector role={role} />} />
             
             {/* Dashboard Module */}
@@ -765,6 +772,7 @@ export default function App() {
             <Route path="payroll" element={<ProtectedRoute module="payroll" role={role}><PayrollModule /></ProtectedRoute>} />
             <Route path="payroll/*" element={<ProtectedRoute module="payroll" role={role}><PayrollModule /></ProtectedRoute>} />
             {/* Independent HR workspace; legacy portal URLs remain supported. */}
+            <Route path="hr/payroll-policy" element={<ProtectedRoute module="hr" action="statutory" role={role}><PayrollPolicyWorkspace role={role}/></ProtectedRoute>} />
             <Route path="hr/*" element={<ProtectedRoute module="hr" role={role}><HrPortalModule /></ProtectedRoute>} />
             <Route path="hr-portal" element={<ProtectedRoute module="hr" role={role}><LegacyHrRedirect /></ProtectedRoute>} />
             <Route path="hr-portal/*" element={<ProtectedRoute module="hr" role={role}><LegacyHrRedirect /></ProtectedRoute>} />

@@ -1,3 +1,4 @@
+import { loadProjectOptions } from "../../lib/projectOptions";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { 
@@ -45,7 +46,7 @@ export default function AssignmentForm() {
     Promise.all([
       apiFetch("/api/manpower/deployment-groups?pageSize=500", { headers: { "x-user-role": activeRole } }).then((res) => (res.ok ? res.json() : [])),
       apiFetch("/api/manpower/workers?pageSize=500", { headers: { "x-user-role": activeRole } }).then((res) => (res.ok ? res.json() : [])),
-      apiFetch("/api/projects?pageSize=500", { headers: { "x-user-role": activeRole } }).then((res) => (res.ok ? res.json() : []))
+      loadProjectOptions().then(res=>res.data)
     ])
       .then(([groupsData, workersData, projectsData]) => {
         const groupList = Array.isArray(groupsData) ? groupsData : (groupsData?.items || []);

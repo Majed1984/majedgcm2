@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "fs";
@@ -315,9 +316,13 @@ async function seedDeploymentGroupFixture(
     },
   });
 
+  await seedPayrollPolicyFixtures(client);
+  const project = await client.project.create({data:{code:`PRJ-T3-${tag}`,title:`Assigned output fixture ${tag}`,clientId:cl.id,contractId:con.id}});
+  for(const u of await client.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await client.projectMembership.create({data:{userId:u.id,projectId:project.id,assignedBy:creatorId}});
   const mpr = await client.manpowerRequirement.create({
     data: {
       code: `MPR-T3-${tag}`,
+      project_id: project.id,
       client_id: cl.id,
       contract_id: con.id,
       site_location: `Site ${tag}`,
@@ -363,7 +368,7 @@ async function seedDeploymentGroupFixture(
     const w = await client.worker.create({
       data: {
         personnelDomain: "MANPOWER_WORKER",
-        code: `WRK-T3-${tag}-${i + 1}`,
+        ...gosiFixture(), code: `WRK-T3-${tag}-${i + 1}`,
         first_name: `Worker${i + 1}`,
         last_name: tag,
         full_name: `Worker${i + 1} ${tag}`,

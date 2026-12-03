@@ -29,9 +29,13 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261204000000_enquiry_classification",
     "20261205000000_project_time_and_independent_requests",
     "20261206000000_commercial_details_and_material_cost_separation",
+    "20261207000000_posted_only_discrepancy_balances",
+    "20261208000000_project_access_and_mfa",
+    "20261209000000_effective_payroll_policies",
+
   ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 23 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 26 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -942,6 +946,10 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     // 1. Verify exact immutable SHA-256 checksums of repository migrations M1–M22
     const expectedChecksums: Record<string, string> = {
       "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",
+      "20261207000000_posted_only_discrepancy_balances": "13fcb7f18b10d685e041ceb7e7ec20216eab64a508aedca3748b6416dff8f3b5",
+      "20261208000000_project_access_and_mfa": "4d4736652370776a43ea27930bcfa9c7be1175ea11ef9db3ea4b681702e69249",
+      "20261209000000_effective_payroll_policies": "ccb965f98785294dbd1b83d897b014e1eeeadb3071a973e4df87c9829772c537",
+
       "20260811000000_init_postgres": "27e046cf03d98cb19f5063f270f619bbc1807508b4e5c5b770747f75150a8883",
       "20261021000000_add_stage_cost_line_item": "682e49d105d47cbf821eec50de94449b93599ded120dc66cbe2244ad066d0bc3",
       "20261101000000_smr_vendor_bill_ipc_backfill": "70a5751bf79f5c1cbb34f480ebf7702feb6bae52ec927645395327131f860f3f",
@@ -1000,7 +1008,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     try {
       await seedPrismaMigrationsHistory(upgM3Server.pg, migrationDirs.slice(0, 3));
       const deployM3 = await runPrismaMigrateDeploy(upgM3Server.databaseUrl);
-      expect(deployM3.stdout).toContain("23 migrations found in prisma/migrations");
+      expect(deployM3.stdout).toContain("26 migrations found in prisma/migrations");
       expect(deployM3.stdout).toContain("Applying migration `20261101010000_automated_data_repair_and_reconciliation`");
       expect(deployM3.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployM3.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
@@ -1036,7 +1044,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       expect(Number(preTableCheck.rows[0].c)).toBe(0);
 
       const deployFromM8 = await runPrismaMigrateDeploy(upgAbsentTokenServer.databaseUrl);
-      expect(deployFromM8.stdout).toContain("23 migrations found in prisma/migrations");
+      expect(deployFromM8.stdout).toContain("26 migrations found in prisma/migrations");
       expect(deployFromM8.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261114000000_payroll_batch_source_provenance`");
@@ -1477,9 +1485,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
           expect(readyPendingBody.status).toBe("unhealthy");
           expect(readyPendingBody.dbConnected).toBe(true);
           expect(readyPendingBody.migrationsPending).toBe(true);
-          expect(readyPendingBody.pendingMigrations).toEqual([
-            "20261113000000_enforce_consumed_download_token_uniqueness",
-          ]);
+          expect(readyPendingBody.pendingMigrations).toEqual(["20261113000000_enforce_consumed_download_token_uniqueness"]);
 
           // 3. Apply Migration 10 and record it in _prisma_migrations, then verify /ready transitions to 200 ready
           const crypto = await import("crypto");
@@ -1892,7 +1898,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
         expect(readyAtM8Body.initialized).toBe(false);
         expect(readyAtM8Body.inventoryValid).toBe(true);
         expect(readyAtM8Body.migrationsPending).toBe(true);
-        expect(readyAtM8Body.pendingMigrations).toEqual([m9Name, m10Name, m11Name, m12Name, m13Name, m14Name, m15Name, m16Name, m17Name, m18Name, m19Name, m20Name, m21Name, m22Name, m23Name]);
+        expect(readyAtM8Body.pendingMigrations).toEqual([m9Name, m10Name, m11Name, m12Name, m13Name, m14Name, m15Name, m16Name, m17Name, m18Name, m19Name, m20Name, m21Name, m22Name, m23Name, ...migrationDirs.slice(23)]);
         expect(await getAccountCount()).toBe(0);
 
         // Case 5: Incomplete migration row in _prisma_migrations (finished_at IS NULL) -> /ready is 503, Account count remains 0
@@ -2036,7 +2042,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
         await pgServer.pg.exec(m20Sql);
         await pgServer.pg.query(`INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name, started_at, applied_steps_count) VALUES ($1,$2,NOW(),$3,NOW(),1)`, ["m20-rec-" + Date.now(), crypto.createHash("sha256").update(m20Sql).digest("hex"), m20Name]);
 
-        for (const migrationName of [m21Name, m22Name, m23Name]) {
+        for (const migrationName of [m21Name, m22Name, m23Name, ...migrationDirs.slice(23)]) {
           const sql = fs.readFileSync(path.join(migrationsDir, migrationName, "migration.sql"), "utf8");
           await pgServer.pg.exec(sql);
           await pgServer.pg.query(`INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name, started_at, applied_steps_count) VALUES ($1,$2,NOW(),$3,NOW(),1)`, [crypto.randomUUID(), crypto.createHash("sha256").update(sql).digest("hex"), migrationName]);

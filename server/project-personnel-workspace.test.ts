@@ -23,6 +23,7 @@ async function setup(domain = 'COMPANY_EMPLOYEE') {
   const client = await prisma.client.create({ data: { code: `PW-C-${seq}`, name: 'Project client' } });
   const contract = await prisma.contract.create({ data: { code: `PW-CON-${seq}`, title: 'Project scope', clientId: client.id, value: 100000, status: 'ACTIVE' } });
   const project = await prisma.project.create({ data: { code: `PW-P-${seq}`, title: 'Project workspace', clientId: client.id, contractId: contract.id, status: 'ACTIVE' } });
+  for (const role of ['Project Manager','Supervisor']) if (users[role]) await prisma.projectMembership.create({data:{userId:users[role].id,projectId:project.id,assignedBy:'EXPLICIT_TEST_FIXTURE'}});
   const worker = await prisma.worker.create({ data: { code: `PW-W-${seq}`, first_name: 'Person', last_name: String(seq), full_name: `Assigned Person ${seq}`, personnelDomain: domain, base_salary: 5000, iqama_number: `PRIVATE-${seq}`, iban: 'PRIVATE-IBAN', status: 'ACTIVE' } });
   const assigned = await call('Project Manager', `/projects/${project.id}/personnel`, { workerId: worker.id, startDate: '2026-11-01', endDate: '2026-12-31' }, 'POST');
   if (domain !== 'UNCLASSIFIED') expect(assigned.status, JSON.stringify(assigned.data)).toBe(201);

@@ -36,14 +36,16 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [nextCursor,setNextCursor] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [dossierEmployee, setDossierEmployee] = useState<any>(null);
-  const load = async () => {
+  const load = async (cursor?: string) => {
     if (!canManage) return;
     setLoading(true); setError(null);
     try {
-      const response = await axios.get(mode === 'review' ? '/api/hr/personnel-review' : '/api/hr/employees');
-      setRows(rowsFrom(response.data));
+      const response = await axios.get(mode === 'review' ? '/api/hr/personnel-review' : '/api/hr/employees', { params: { search, cursor, pageSize: 50 } });
+      setRows(previous => cursor ? [...previous,...rowsFrom(response.data)] : rowsFrom(response.data));
+      setNextCursor(response.headers?.["x-next-cursor"] || "");
     } catch (e: any) { setRows([]); setError(e.response?.data?.error || 'Unable to load HR personnel records.'); }
     finally { setLoading(false); }
   };
@@ -52,12 +54,12 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
     setRows([]); setDossierEmployee(null); setEditing(null); setForm({ ...blank }); setError(null); setSuccess(null);
     if (!canManage) return;
     setLoading(true);
-    axios.get(mode === 'review' ? '/api/hr/personnel-review' : '/api/hr/employees')
-      .then(response => { if (alive) setRows(rowsFrom(response.data)); })
+    axios.get(mode === 'review' ? '/api/hr/personnel-review' : '/api/hr/employees', { params: { search, pageSize: 50 } })
+      .then(response => { if (alive) { setRows(rowsFrom(response.data)); setNextCursor(response.headers?.["x-next-cursor"] || ""); } })
       .catch(e => { if (alive) setError(e.response?.data?.error || 'Unable to load HR personnel records.'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [mode, canManage, role]);
+  }, [mode, canManage, role, search]);
   if (!canManage) return <FormError message="HR personnel administration permission is required." />;
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError(null); setSuccess(null);
@@ -97,7 +99,7 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
     return term.includes(search.toLowerCase()) && (mode === 'review' || showArchived || !archived);
   });
   return <div className="space-y-5" data-testid={mode === 'review' ? 'hr-personnel-review' : 'hr-employee-registry'}>
-    <FormError message={error} /><FormSuccess message={success} />
+    <FormError message={error} />{nextCursor && <ActionButton disabled={busy || loading} onClick={()=>load(nextCursor)}>Load more personnel</ActionButton>}<FormSuccess message={success} />
     <div className="rounded-xl border border-brand-border bg-white p-5 space-y-3">
       <h2 className="font-bold text-lg">{mode === 'review' ? 'Personnel classification review' : 'Company employee registry'}</h2>
       <p className="text-sm text-brand-text-secondary">{mode === 'review'
@@ -105,7 +107,7 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
         : 'Manage company-employed office, administration and engineering staff here. Manpower supply, freelance and hourly workforce records remain in the separate Manpower workspace.'}</p>
       <div className="flex flex-wrap items-center gap-3"><input aria-label="Search personnel" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, code or job title" className="border rounded-lg px-3 py-2 text-sm flex-1" />
         {mode === 'employees' && <label className="text-sm flex gap-2"><input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} />Show archived</label>}
-        <ActionButton variant="outline" onClick={load}>Refresh records</ActionButton>
+        <ActionButton variant="outline" onClick={()=>load()}>Refresh records</ActionButton>
       </div>
       {loading ? <p>Loading personnel records...</p> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b"><th className="p-2">Employee</th><th className="p-2">Job / status</th><th className="p-2">Action</th></tr></thead>
         <tbody>{filtered.map(row => <tr key={row.id} className="border-b"><td className="p-2"><strong>{row.full_name}</strong><div className="text-xs">{row.code}</div></td><td className="p-2">{row.job_title || row.trade || '-'}<div className="text-xs">{row.status || 'Unclassified'}</div></td><td className="p-2">

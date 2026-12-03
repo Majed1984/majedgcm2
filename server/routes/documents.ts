@@ -72,6 +72,13 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
     if (!await personnelDocumentAccess(role, { entityType, entityId }, true)) return res.status(403).json({ error: "Personnel dossier access denied or HR classification required" });
     const access = checkDocumentAccess(role, { entityType, name });
     if (!access.allowed) return res.status(403).json({ error: access.reason || "Access denied" });
+    let ownerProjectId: string | null = null;
+    if (["stage", "milestone"].includes(entityType.toLowerCase())) {
+      const stage = entityType.toLowerCase() === "stage" ? await prisma.stage.findFirst({ where: { OR: [{id: entityId},{code: entityId}] }, include: { milestone: true } }) : null;
+      const milestone = entityType.toLowerCase() === "milestone" ? await prisma.milestone.findFirst({ where: { OR: [{id: entityId},{code: entityId}] } }) : stage?.milestone;
+      if (!milestone) throw storageError("Target project record is unavailable.", 404);
+      ownerProjectId = milestone.projectId; entityType = stage ? "Stage" : "Milestone"; entityId = stage?.id || milestone.id;
+    }
     if (entityType.toLowerCase() === "project") {
       const project = await prisma.project.findFirst({ where: { OR: [{ id: entityId }, { code: entityId }] }, select: { id: true } });
       if (!project) throw storageError("Target project does not exist.", 400);
@@ -95,7 +102,7 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
     try { staged = await documentStorage.put(bytes, fileType); } catch (error: any) { throw error.httpStatus ? error : storageError("Document storage is unavailable. Try again later."); }
     const url = `/api/documents/${code}/download?raw=true`;
     const doc = await withSerializableTransaction(async tx => {
-      const created = await tx.document.create({ data: { code, name, fileType, fileSize: bytes.length, url, entityType, entityId, uploadMetadata: JSON.stringify(staged), signedUrl: url, expiry } });
+      const created = await tx.document.create({ data: { code, name, fileType, fileSize: bytes.length, url, entityType, entityId, projectId: entityType === "Project" ? entityId : ownerProjectId, uploadMetadata: JSON.stringify(staged), signedUrl: url, expiry } });
       if (entityType === "Project") await tx.projectDocument.create({ data: { code: await generateCode("PDOC", "ProjectDocument", undefined, tx), projectId: entityId, category: req.body.category || "General", title: name, fileUrl: url, notes: req.body.notes || null } });
       await logAudit("document uploaded", "Document", created.id, `Uploaded document ${name} (${code})`, actor, tx);
       return created;

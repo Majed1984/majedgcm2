@@ -12,7 +12,7 @@ import fs from "fs";
 import net from "net";
 import path from "path";
 import childProcess from "child_process";
-import { validateProductionSecret } from "../server/init-env";
+import { validateProductionSecret } from "../server/lib/production-secrets";
 
 export interface MigrationManifestEntry {
   id: string;

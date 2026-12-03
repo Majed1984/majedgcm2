@@ -1,6 +1,6 @@
 {
-  "reviewDate": "2026-12-01",
-  "baseCommit": "07833d1cb6ca177bf4aebd8e3efb8fe903854718",
+  "reviewDate": "2026-12-03",
+  "baseCommit": "6d9734dc3ddd1fef4761a1b6846c5f83466434d8",
   "releaseDisposition": "NO-GO",
   "items": [
     {
@@ -46,32 +46,32 @@
     {
       "id": "E06",
       "priority": "P1",
-      "status": "open external gate",
-      "finding": "`ACCOUNTING_POLICY_DECISION_RECORD.md` remains OPEN: SQL and reconciliation paths retain different stored balances for conflicting historical journals.",
+      "status": "Option B implemented; Controller acceptance open",
+      "finding": "M24 and reconciler use POSTED-only balances, preserve quarantine evidence and audit balance changes. Requester authorized engineering choice; Controller identity/reference unavailable.",
       "acceptance_and_owner": "Financial Controller selects/signs policy; approved implementation and both-path accounting-equivalence tests. Never infer sign-off. Finance",
       "milestone": 2
     },
     {
       "id": "E07",
       "priority": "P1",
-      "status": "open external gate",
-      "finding": "Native PG/Docker and authentic historical M7 rehearsal are separate jobs in `.github/workflows/native-postgres-verification.yml`; local embedded PG does not prove native image or historical rollout. The bundled historical SQL exists and its expected SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637 was verified in this pass; missing source is not the current blocker.",
-      "acceptance_and_owner": "Evidence for the exact release SHA on native PostgreSQL, fresh/upgrade/rollback rehearsal, preserved historical checksums. DevOps / DBA",
+      "status": "automated native verification passed; production acceptance separate",
+      "finding": "Native PostgreSQL 16.16 production container, fresh install/recovery/DB restore and authentic historical M7 upgrade rehearsals passed for runtime 0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5 in Actions run 47048464333. Authentic M7 SHA-256 f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637 was preserved.",
+      "acceptance_and_owner": "Retain exact-SHA native evidence and repeat against any subsequent release runtime. Finance-policy, cloud-document recovery and business acceptance remain independent. DevOps / DBA",
       "milestone": 2
     },
     {
       "id": "E08",
       "priority": "P1",
-      "status": "open verification gate",
-      "finding": "Browser/PDF launch has failed locally. `server/rbac-role-matrix.test.ts` defines all 17 roles but executable success must be demonstrated on a capable host.",
-      "acceptance_and_owner": "All-role login/sidebar/landing/direct-route denials; EN/AR/RTL and PDF journeys against built bundles. QA",
+      "status": "automated browser and PDF verification passed; owner acceptance open",
+      "finding": "Linux CI for runtime 0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5 passed all 79 files / 541 tests, including the 17-role sidebar/dashboard/direct-route EN/AR matrix, workflow browser journeys and PDFs. Local macOS browser launch remains sandbox-limited and was not reported as passing.",
+      "acceptance_and_owner": "Retain Actions runs 47048464268 and 47048464333 as automated evidence; complete business-owner, accessibility and representative mobile acceptance. QA / product",
       "milestone": 2
     },
     {
       "id": "E09",
       "priority": "P1",
-      "status": "policy review open",
-      "finding": "`server/services/saudi-payroll-engine.ts` uses fixed statutory constants; existing monthly payroll docs identify legacy leave/final-settlement decisions.",
+      "status": "effective-policy controls implemented; HR/Finance acceptance open",
+      "finding": "Explicit cohort review, distinct approval, frozen policy snapshots and monthly claim caps replace constants in actual employee payroll. Real policy approval remains required.",
       "acceptance_and_owner": "Qualified HR/Finance review, effective-dated configuration with approval and tests; final settlement and bank/WPS/ZATCA acceptance evidence. This report does not certify legal compliance. HR / Finance",
       "milestone": 2
     },
@@ -86,7 +86,7 @@
     {
       "id": "E11",
       "priority": "P2",
-      "status": "implemented, remote execution open",
+      "status": "implemented and remotely executed; required branch protection unverified",
       "finding": "Only manual-dispatch verification existed.",
       "acceptance_and_owner": "CI on PR/main: immutable migrations, types, build, production audit, complete disposable regression and retained logs. Configure required branch check in GitHub separately. Engineering",
       "milestone": 1
@@ -94,59 +94,70 @@
     {
       "id": "E12",
       "priority": "P2",
-      "status": "open",
-      "finding": "`server/routes/project-requisitions.ts`, `hr-portal.ts`, `reports.ts` and multiple list routes query unbounded sets; `ProjectDetail` includes nested data. No representative load results supplied.",
+      "status": "bounded personnel/requisition/report workspaces implemented; production capacity open",
+      "finding": "Cursor search/paging, supporting indexes and explicit interactive report limits prevent silent truncation; production load/SLO and other high-volume exports require further profiling.",
       "acceptance_and_owner": "Server pagination/bounded includes, query plans/indexes, report jobs and target-volume performance tests; define SLOs before scoring latency. Engineering / operations",
       "milestone": 3
     },
     {
       "id": "E13",
       "priority": "P2",
-      "status": "open",
-      "finding": "Project access in `server/routes/projects.ts` and project-requisitions checks module permissions, not a user-to-project membership relation. Schema inspection did not identify a tenant/legal-entity boundary.",
+      "status": "assigned-project authorization implemented",
+      "finding": "Explicit memberships, scoped reads/nested counts/writes and parent validation; audited Admin grants/revocations. Existing live memberships require operator review.",
       "acceptance_and_owner": "Agree company-wide versus assigned-project access; enforce chosen row scope server-side, including files/exports. Multi-company operation needs explicit legal-entity design and isolation tests. Product / security",
       "milestone": 2
     },
     {
       "id": "E14",
       "priority": "P2",
-      "status": "open",
-      "finding": "Request progress derives dispatch/mobilization/receipts; site acceptance, controlled request amendments/cancellation and financial request closure are not unified.",
+      "status": "resource lifecycle controls implemented",
+      "finding": "Named site acceptance, short/reject issues, owner-reviewed changes/cancel and Finance closure preserve source evidence and reconcile commitments/costs.",
       "acceptance_and_owner": "Named receiver, short/rejected delivery, approved change record, reconciliation of final usage/returns/bills and released commitments. Operations / PMO",
       "milestone": 2
     },
     {
       "id": "E15",
       "priority": "P2",
-      "status": "open verification",
-      "finding": "`scripts/verify-backup.ts` analyzes backup bytes/schema; this is not a timed native restore rehearsal. Backups alone omit document recovery requirements.",
+      "status": "native database restore verified; combined document recovery open",
+      "finding": "Native PostgreSQL backup/restore is exercised by the successful production-container harness. Live object-storage plus DB recovery, retention, ownership/checksum reconciliation and measured recovery objectives remain unverified.",
       "acceptance_and_owner": "Restore DB and files into isolated environment, validate balances/record ownership, measure RPO/RTO, encrypt and test retention and recovery access. DBA / operations",
       "milestone": 2
     },
     {
       "id": "E16",
       "priority": "P2",
-      "status": "open",
-      "finding": "Canonical roles/live user/session checks exist in auth/utils; no MFA/SSO implementation was identified in reviewed auth handlers/schema.",
+      "status": "built-in MFA implemented; rollout acceptance open; SSO deferred",
+      "finding": "TOTP encryption, recovery, persistent attempts, replay/CAS protection, versioned session revocation and privileged audited reset. Requester chose built-in MFA first.",
       "acceptance_and_owner": "Set enterprise authentication requirements; integrate approved identity provider/MFA, privileged recovery and periodic access review. Security / IT",
       "milestone": 3
     },
     {
       "id": "E17",
       "priority": "P2",
-      "status": "open",
-      "finding": "Main HTTP setup has rate limiting/readiness; a complete security-header/request-ID/metrics/tracing standard is not evident from reviewed entrypoint.",
+      "status": "HTTP operations baseline implemented; deployment acceptance open",
+      "finding": "Request IDs, production headers/CSP, redacted logs, guarded metrics and provisional alerts. Live routing/SLO/queue traces remain operations work.",
       "acceptance_and_owner": "Production security-header policy compatible with PDFs/RTL, correlation IDs, redacted structured logs, latency/error/queue metrics and tested alerts. Platform / security",
       "milestone": 3
     },
     {
       "id": "E18",
       "priority": "P2",
-      "status": "open",
-      "finding": "Large route files, scattered rollup logic and historical reports with contradictory release claims increase maintenance and review cost.",
+      "status": "incremental domain extraction and current work index implemented",
+      "finding": "Project access, resource governance, MFA and payroll policy extracted into services. Historical reports explicitly marked; comprehensive route decomposition remains incremental maintenance.",
       "acceptance_and_owner": "Extract tested domain services incrementally, standardize errors/validation/status vocabulary, and use this plan as the current work index. Engineering",
+      "milestone": 3
+    },
+    {
+      "id": "E19",
+      "priority": "P2",
+      "status": "patched and verified",
+      "finding": "Vitest 4.1.12; full-tree local audit reports zero advisories. Linux complete suite: 88 files / 565 tests passed. Production audit also passed in CI.",
+      "acceptance_and_owner": "Adopt a compatible patched release, rerun the full suite and keep test tooling isolated from application serving. QA / security",
       "milestone": 3
     }
   ],
-  "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01"
+  "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01",
+  "runtimeCommit": "af3c54a5e2c7eb06224bacd99726a68c79527e5a",
+  "currentReview": "docs/ERP-COMPLETION-2026-12-03.md",
+  "completionEvidence": "docs/ERP-COMPLETION-2026-12-03.json"
 }

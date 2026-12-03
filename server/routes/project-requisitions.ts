@@ -1,3 +1,5 @@
+import { recordReceipt, proposeResourceChange, reviewResourceChange, resolveSiteIssue, closeResourceRequest } from "../services/resource-governance";
+import { pagedList } from "../lib/paged-list";
 import express from "express";
 import crypto from "node:crypto";
 import { projectRequestProgress } from "../services/project-request-progress";
@@ -9,7 +11,10 @@ const err = (message: string, httpStatus = 400) => Object.assign(new Error(messa
 const fail = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "Request or asset was claimed concurrently; refresh and retry." : "Unable to process project requisition" });
 const include = { manpower: { include: { lines: true } }, material: { include: { items: true, purchaseOrders: { select: { id: true, code: true, status: true, items: { select: { requisitionItemId: true, receivedQuantity: true } } } } } }, dispatches: { include: { assignment: { include: { equipment: true, usages: { select: { id: true, status: true, cost: true, hoursUsed: true, date: true } } } }, commitment: true } } };
 function display(record: any, role: string) {
-  const result = maskEntity({ ...record, details: JSON.parse(record.details), status: record.manpower?.status || record.material?.status || record.status, destination: record.fulfilmentMode === "PROJECT" ? "Project Manager" : record.kind === "MANPOWER" ? "Manpower" : record.kind === "MATERIAL" ? "Procurement" : "Fleet" }, role);
+  let details:any;
+  try{details=JSON.parse(record.details);if(!Array.isArray(details.items))throw Error();}catch{return maskEntity({...record,details:{items:[],notes:'Request data needs administrative review.'},requiresDataReview:true,workflow:{phase:'DATA_REVIEW_REQUIRED',owner:'System Admin',nextAction:'Ask an administrator to review this request before further actions.',overdue:false,lines:[]}},role);}
+  if(shouldMask(role,'projects')&&details.closure)details.closure={closedAt:details.closure.closedAt,closedBy:details.closure.closedBy,financialReviewCompleted:true};
+  const result = maskEntity({ ...record, details, status: ["CLOSED","CANCELLED"].includes(record.status) ? record.status : record.manpower?.status || record.material?.status || record.status, destination: record.fulfilmentMode === "PROJECT" ? "Project Manager" : record.kind === "MANPOWER" ? "Manpower" : record.kind === "MATERIAL" ? "Procurement" : "Fleet" }, role);
   const permitted = !shouldMask(role, "projects") || !shouldMask(role, "fleet_rates");
   result.dispatches = result.dispatches.map((dispatch: any, index: number) => ({ ...dispatch, projectDailyRate: permitted ? record.dispatches[index].assignment.dailyRate : "Restricted", estimatedCommitment: permitted ? record.dispatches[index].commitment.estimatedCost : "Restricted", approvedActualCost: permitted ? roundHalala(record.dispatches[index].assignment.usages.filter((usage: any) => ["APPROVED", "INVOICE_READY", "INVOICED"].includes(usage.status)).reduce((sum: number, usage: any) => sum + usage.cost, 0)) : "Restricted" }));
   if (record.material) result.procurementEstimate = !shouldMask(role, "procurement_costs") || !shouldMask(role, "projects") ? roundHalala(record.material.items.reduce((sum: number, item: any) => sum + item.quantity * item.estimatedCost, 0)) : "Restricted";
@@ -18,6 +23,19 @@ function display(record: any, role: string) {
 }
 async function notification(tx: any, data: any) {
   await tx.notification.create({ data: { code: await generateCode("ProjectRequisitionNotification", "projects", undefined, tx), ...data } });
+}
+projectRequisitionsRouter.get('/resource-reviews',async(req,res)=>{
+ const actor=(req as any).user,conditions:any[]=[];
+ if(actor?.role==='Project Manager'||hasPermission(actor?.role,'projects','approve'))conditions.push({fulfilmentMode:'PROJECT'});
+ for(const [kind,module]of[['EQUIPMENT','fleet'],['MANPOWER','manpower'],['MATERIAL','procurement']])if(hasPermission(actor?.role,module,'approve'))conditions.push({kind,fulfilmentMode:'DEPARTMENT'});
+ if(!conditions.length)return res.status(403).json({error:'Responsible request review authority required.'});
+ try{const records=await pagedList(req,res,prisma.projectRequisition,{where:{AND:[{OR:conditions},{OR:[{details:{contains:'"pendingChange"'}},{details:{contains:'"siteIssues"'}}]}]},include:{...include,project:{select:{id:true,code:true,title:true}}}});res.json(records.map(r=>display(r,actor.role)));}catch(e){fail(res,e);}
+});
+for(const [path,action]of Object.entries({receipts:recordReceipt,changes:proposeResourceChange,'change-review':reviewResourceChange,'resolve-site-issue':resolveSiteIssue,close:closeResourceRequest})){
+ projectRequisitionsRouter.post(`/:projectId/requisitions/:id/${path}`,async(req,res)=>{
+  const actor=(req as any).user;if(!actor?.id)return res.status(401).json({error:'Authentication required.'});
+  try{await withSerializableTransaction(tx=>(action as any)(tx,actor,req.params.projectId,req.params.id,req.body,req.get('Idempotency-Key')||''));const record=await prisma.projectRequisition.findUnique({where:{id:req.params.id},include});if(!record)return res.status(404).json({error:'Request unavailable.'});res.json(display(record,actor.role));}catch(e){fail(res,e);}
+ });
 }
 function date(raw: unknown, label: string) {
   if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw err(`Valid ${label} is required (YYYY-MM-DD).`);
@@ -48,7 +66,7 @@ projectRequisitionsRouter.get("/:projectId/requisitions", async (req, res) => {
   if (!actor?.id || !hasPermission(actor.role, "projects", "view")) return res.status(403).json({ error: "Project access required" });
   try {
     if (!await prisma.project.findUnique({ where: { id: req.params.projectId }, select: { id: true } })) return res.status(404).json({ error: "Project not found" });
-    const records = await prisma.projectRequisition.findMany({ where: { projectId: req.params.projectId }, include, orderBy: { createdAt: "desc" } });
+    const records = await pagedList(req,res,prisma.projectRequisition,{ where: { projectId: req.params.projectId }, include, orderBy: { createdAt: "desc" } });
     res.json(records.map(record => display(record, actor.role)));
   } catch (e) { fail(res, e); }
 });
@@ -82,7 +100,7 @@ projectRequisitionsRouter.post("/:projectId/requisitions", async (req, res) => {
       }
       const record = await tx.projectRequisition.create({ data: { code: await generateCode("ProjectRequisition", "projects", undefined, tx), projectId: project.id, stageId: data.stageId, fulfilmentMode: data.fulfilmentMode, kind: data.kind, title: data.title, details: JSON.stringify({ notes: data.notes, items: data.items }), startDate: data.startDate, endDate: data.endDate, requesterId: actor.id, requestedBy: requester, idempotencyKey, payloadHash, manpowerId, materialId }, include });
       const destination = data.fulfilmentMode === "PROJECT" ? "Project Manager" : data.kind === "EQUIPMENT" ? "Fleet Manager" : data.kind === "MANPOWER" ? "Manpower Manager" : "Procurement Manager";
-      await notification(tx, { role: destination, title: `New project ${data.kind.toLowerCase()} requisition`, message: `${record.code}: ${data.title} — project ${project.code}. Review in your departmental request queue.` });
+      await notification(tx, { role: destination, projectId: project.id, title: `New project ${data.kind.toLowerCase()} requisition`, message: `${record.code}: ${data.title} — project ${project.code}. Review in your departmental request queue.` });
       await logAudit("CREATE", "ProjectRequisition", record.id, `Submitted ${data.kind} request ${record.code} from project ${project.code} to ${destination}`, actor, tx);
       return { record, replay: false };
     });
@@ -150,7 +168,7 @@ fleetRequisitionsRouter.use("/requisitions", (req, res, next) => {
   next();
 });
 fleetRequisitionsRouter.get("/requisitions", async (req, res) => {
-  try { const records = await prisma.projectRequisition.findMany({ where: { kind: "EQUIPMENT", fulfilmentMode: "DEPARTMENT" }, include: { ...include, project: { select: { id: true, code: true, title: true } } }, orderBy: { createdAt: "desc" } }); res.json(records.map(record => display(record, (req as any).user.role))); } catch (e) { fail(res, e); }
+  try { const records = await pagedList(req,res,prisma.projectRequisition,{ where: { kind: "EQUIPMENT", fulfilmentMode: "DEPARTMENT" }, include: { ...include, project: { select: { id: true, code: true, title: true } } }, orderBy: { createdAt: "desc" } }); res.json(records.map(record => display(record, (req as any).user.role))); } catch (e) { fail(res, e); }
 });
 fleetRequisitionsRouter.post("/requisitions/:id/review", async (req, res) => {
   const actor = (req as any).user;
@@ -166,7 +184,7 @@ fleetRequisitionsRouter.post("/requisitions/:id/review", async (req, res) => {
       if (request.status !== "SUBMITTED") throw err("Only submitted requests can be reviewed.", 409);
       const claim = await tx.projectRequisition.updateMany({ where: { id: request.id, status: "SUBMITTED" }, data: { status: decision, reviewedBy: formatAuditUser(actor), reviewedAt: new Date(), reviewNote: note } });
       if (claim.count !== 1) throw err("Request was reviewed concurrently.", 409);
-      await notification(tx, { userId: request.requesterId, title: `Equipment request ${decision.toLowerCase()}`, message: `${request.code}: ${note}` });
+      await notification(tx, { userId: request.requesterId, projectId: request.projectId, title: `Equipment request ${decision.toLowerCase()}`, message: `${request.code}: ${note}` });
       await logAudit("UPDATE", "ProjectRequisition", request.id, `${decision}: ${note}`, actor, tx);
       return tx.projectRequisition.findUniqueOrThrow({ where: { id: request.id }, include });
     }); res.json(display(record, actor.role));
@@ -200,7 +218,7 @@ fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
       await tx.projectEquipmentDispatch.create({ data: { requisitionId: request.id, itemIndex, assignmentId: assignment.id, commitmentCostId: commitment.id } });
       const required = JSON.parse(request.details).items.reduce((sum: number, item: any) => sum + item.quantity, 0);
       await tx.projectRequisition.update({ where: { id: request.id }, data: { status: request.dispatches.length + 1 >= required ? "DISPATCHED" : "PARTIALLY_DISPATCHED" } });
-      await notification(tx, { userId: request.requesterId, title: "Equipment dispatched to project", message: `${request.code}: ${equipment.code} dispatched at SAR ${roundHalala(dailyRate)}/day. Commitment recorded; actual cost follows approved usage.` });
+      await notification(tx, { userId: request.requesterId, projectId: request.projectId, title: "Equipment dispatched to project", message: `${request.code}: ${equipment.code} dispatched at SAR ${roundHalala(dailyRate)}/day. Commitment recorded; actual cost follows approved usage.` });
       await logAudit("CREATE", "EquipmentAssignment", assignment.id, `Project requisition ${request.code}: dispatched ${equipment.code} at ${dailyRate}/day; estimated commitment ${commitment.estimatedCost}`, actor, tx);
       return tx.projectRequisition.findUniqueOrThrow({ where: { id: request.id }, include });
     }); res.json(display(record, actor.role));

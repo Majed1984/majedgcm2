@@ -100,6 +100,7 @@ describe("Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real
       },
     });
     ids.projectId = project.id;
+    for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-ASSIGNMENT"}});
   });
 
   afterAll(async () => {

@@ -828,13 +828,13 @@ describe("R12: Journal Equivalence Ordering & Discrepancy Regressions", () => {
     expect(afterPostedAgg._sum.debit).toBe(100.0);
     expect(afterPostedAgg._sum.credit).toBe(100.0);
 
-    // Reconciler freezes stored Account.balance at 350.00 SAR when a POSTED journal discrepancy is detected
+    // Reconciler aligns stored balances with POSTED totals while retaining quarantined evidence
     const final101 = await prisma.account.findUnique({ where: { id: acc101.id } });
     const final201 = await prisma.account.findUnique({ where: { id: acc201.id } });
-    expect(final101?.balance).toBe(350.0);
-    expect(final201?.balance).toBe(350.0);
+    expect(final101?.balance).toBe(100.0);
+    expect(final201?.balance).toBe(100.0);
 
-    // RERUN reconciliation: verify idempotency across statuses, 4 retained lines, active posted totals (100.00), and stored balances (350.00)
+    // RERUN reconciliation: verify idempotency across statuses, 4 retained lines, active posted totals (100.00), and stored balances (100.00)
     const rerunResult = await runAutoHealAndReconcile({ execute: true, prisma });
     expect(rerunResult.counts.flaggedDiscrepantJournalsCount).toBe(0);
 
@@ -863,7 +863,7 @@ describe("R12: Journal Equivalence Ordering & Discrepancy Regressions", () => {
 
     const rerunAcc101 = await prisma.account.findUnique({ where: { id: acc101.id } });
     const rerunAcc201 = await prisma.account.findUnique({ where: { id: acc201.id } });
-    expect(rerunAcc101?.balance).toBe(350.0);
-    expect(rerunAcc201?.balance).toBe(350.0);
+    expect(rerunAcc101?.balance).toBe(100.0);
+    expect(rerunAcc201?.balance).toBe(100.0);
   });
 });

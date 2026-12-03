@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -51,6 +52,7 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
   };
 
   beforeAll(async () => {
+    await seedPayrollPolicyFixtures(prisma);
     await AccountingAutomationService.ensureChartOfAccounts();
     const secret = process.env.JWT_SECRET || "test-suite-ephemeral-jwt-secret-for-vitest-only";
 
@@ -160,6 +162,7 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
     // Seed Worker + active DeploymentGroup + Assignment for Wave C4 Leave -> Attendance & Loan tests
     const worker = await prisma.worker.create({
       data: {
+        ...gosiFixture("LEGACY"),
         personnelDomain: "COMPANY_EMPLOYEE",
         code: `WRK-${suffix}`,
         first_name: "Tariq",

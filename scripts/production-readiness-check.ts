@@ -21,6 +21,8 @@
 import 'dotenv/config';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../server/db';
+import {validateProductionSecret} from '../server/lib/production-secrets';
+import { ROLES } from '../src/lib/erp-engines';
 import { documentStoragePolicy } from '../server/services/document-storage';
 
 interface CheckResult {
@@ -182,6 +184,10 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
   // --------------------------------------------------------------------------
   // Check 3: Mandatory Cloud Integration Variables (.env.example)
   // --------------------------------------------------------------------------
+  const mfaKey=process.env.MFA_ENCRYPTION_KEY||'';
+  const requiredRoles=(process.env.MFA_REQUIRED_ROLES||'').split(',').map(r=>r.trim()).filter(Boolean);
+  const unknownRoles=requiredRoles.filter(r=>!(ROLES as readonly string[]).includes(r));
+  results.push({title:'Built-in MFA configuration',passed:allowDev||/^[a-fA-F0-9]{64}$/.test(mfaKey)&&!validateProductionSecret('MFA_ENCRYPTION_KEY',mfaKey)&&mfaKey!==process.env.JWT_SECRET&&unknownRoles.length===0,details:[/^[a-fA-F0-9]{64}$/.test(mfaKey)?'Encryption key format configured; key material not printed.':'Set MFA_ENCRYPTION_KEY to a random 32-byte hex secret before enabling production MFA.',unknownRoles.length?'MFA_REQUIRED_ROLES contains non-canonical roles.':requiredRoles.length?'Required-role rollout configured.':'Required-role rollout is optional; enroll privileged accounts and approve rollout before enterprise acceptance.']});
   const envVars = [
     { key: "GEMINI_API_KEY", placeholder: "MY_GEMINI_API_KEY", label: "Gemini AI API Key" },
     { key: "APP_URL", placeholder: "MY_APP_URL", label: "Application Host URL" },

@@ -1,3 +1,5 @@
+import { validateMfaSession } from "./services/mfa";
+import { withProjectAccess } from "./services/project-access";
 import { roundHalala } from "../src/lib/money";
 import { enquiryCategorySchema, projectDisciplineSchema } from "../src/lib/enquiryClassification";
 import express from "express";
@@ -157,7 +159,7 @@ export function isUniqueConstraintViolation(err: any): boolean {
 }
 
 export function createScopedDownloadToken(
-  user: { id: string; email?: string; name?: string; role: string },
+  user: { id: string; email?: string; name?: string; role: string; mfaVersion?: number; amr?: string[] },
   resourcePath: string,
   expiresInSeconds: number = 60
 ): string {
@@ -169,6 +171,7 @@ export function createScopedDownloadToken(
       email: user.email,
       name: user.name,
       role: user.role,
+      mfaVersion: user.mfaVersion, amr: user.amr,
       purpose: "download",
       jti,
       resourcePath: normalizedResourcePath,
@@ -237,7 +240,7 @@ export const authenticateToken = (req: any, res: any, next: any) => {
     return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
   }
 
-  jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
+  jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
     if (err || !decoded) {
       return res.status(401).json({
         error: "Unauthorized",
@@ -246,6 +249,7 @@ export const authenticateToken = (req: any, res: any, next: any) => {
       });
     }
 
+    if (decoded.purpose && decoded.purpose !== "download") return res.status(401).json({ error: "Complete MFA authentication first", code: "MFA_REQUIRED" });
     // Reject reusable session tokens passed in URL query parameters (?token=...)
     if (isFromQuery && decoded.purpose !== "download") {
       return res.status(401).json({
@@ -355,6 +359,8 @@ export const authenticateToken = (req: any, res: any, next: any) => {
       });
     }
 
+    try { await validateMfaSession(dbUser, decoded); } catch (e: any) { return res.status(e.httpStatus || 503).json({ error: e.httpStatus ? e.message : "Authentication temporarily unavailable", code: "MFA_REQUIRED" }); }
+
     // 3. Enforce atomic single-use consumption via database uniqueness constraint AFTER live user validation succeeds
     if (decoded.purpose === "download") {
       const tokenId = String(decoded.jti || token);
@@ -400,7 +406,7 @@ export const authenticateToken = (req: any, res: any, next: any) => {
       name: dbUser.name,
       role: normalizeRole(dbUser.role) || dbUser.role
     };
-    return next();
+    return withProjectAccess(req.user, next);
   });
 };
 
@@ -490,7 +496,7 @@ export async function sendNotification(role: string, title: string, message: str
         message
       }
     });
-    console.log(`[NOTIFICATION to ${role}] ${title}: ${message}`);
+    console.log(JSON.stringify({event:"notification_created",role}));
   } catch (err) {
     console.error("Failed to send notification:", err);
   }
@@ -584,7 +590,16 @@ export const ai = new GoogleGenAI({
         "currentBalance", "openingBalance", "statementBalance", "bookBalance", "difference",
         "advanceAmount", "advanceRecovered", "certifiedAmount", "retentionHeld", "retentionReleased",
         "netPayableAmount", "budgetAmount", "actualAmount", "fxGainLoss", "baseAmount", "foreignAmount",
-        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit"
+        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit",
+        // Derived report values require the same clearance as source amounts.
+        "periodDebit", "periodCredit", "debitBalance", "creditBalance",
+        "totalCogs", "totalOperatingExpenses", "grossMarginPct", "netMarginPct",
+        "currentPeriodNetIncome", "totalLiabilitiesAndEquity",
+        "inflows", "outflows", "net", "netChangeInCash", "closingCashBalance",
+        "standardRatedSales", "standardRatedPurchases", "zakatableBase", "estimatedProvision",
+        "bookedSar", "settledSar", "fxGainLossSar", "collectedAmount", "netSettlementAmount",
+        "annualAmount", "budgeted", "actual", "variance",
+        "totalSalesNet", "totalCommission", "sellingPrice", "effectiveUnitPrice", "lineTotal"
       ];
       for (const f of financeFields) {
         if (f in copy) {
@@ -604,6 +619,8 @@ export const ai = new GoogleGenAI({
         "calculated_cost_amount", "regular_cost_amount", "overtime_cost_amount",
         "allowances_amount", "deductions_amount", "total_cost", "payroll_amount", "gross_pay_amount",
         "gosiEmployee", "gosiEmployer", "eosbAccrual", "eosbAmount", "loanDeduction",
+        "default_worker_cost_rate", "gosiBase", "totalGosi", "totalEmployeeGosi", "totalEmployerGosi", "totalPayableToGosi",
+        "monthlyWageBase", "fullTerminationAward", "resignationAward", "monthlyAccrualProvision", "paidSalary",
         "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
         "iban", "bank_account", "passport_number"

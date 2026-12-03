@@ -152,6 +152,8 @@ beforeAll(async () => {
     },
   });
   testProjectId = project.id;
+  for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
+
 
   const milestone = await prisma.milestone.create({
     data: {

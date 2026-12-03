@@ -190,7 +190,7 @@ export default function ManpowerAnalyticsHub({
               <span>Manpower Profitability, Utilization & Bench Cost</span>
             </h1>
             <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-              Live fully-loaded Saudi labor cost (direct wage + pro-rata housing/transport + GOSI employer + EOSB accrual) versus client billings
+              Estimated fully-loaded labor cost (direct wage + pro-rata housing/transport + GOSI employer + EOSB accrual) versus client billings
             </p>
           </div>
 
@@ -206,6 +206,7 @@ export default function ManpowerAnalyticsHub({
             </div>
           ) : (
             <>
+              {analytics?.estimateNotice && <p className="bg-amber-50 border border-amber-200 rounded p-3 text-sm">{analytics.estimateNotice}</p>}
               {/* Top KPI Cards */}
               <SummaryCardGrid>
                 <SummaryCard
@@ -258,7 +259,7 @@ export default function ManpowerAnalyticsHub({
                       Fully-Loaded Gross Margin Breakdown
                     </h2>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Based on approved & processed group timesheets (including GOSI & EOSB burden)
+                      Planning estimates from the latest 150 manpower timesheets. Statutory policies are verified separately at payroll compilation.
                     </p>
                   </div>
                   <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">

@@ -41,7 +41,7 @@ describe('Material commitments and incurred expenses', () => {
     const pg = new PGlite();
     try {
       const migrations = loadMigrationManifest().migrations;
-      for (const migration of migrations.slice(0, -1)) await pg.exec(fs.readFileSync(path.join('prisma/migrations', migration.name, 'migration.sql'), 'utf8'));
+      for (const migration of migrations.slice(0, 22)) await pg.exec(fs.readFileSync(path.join('prisma/migrations', migration.name, 'migration.sql'), 'utf8'));
       await pg.exec(`
         INSERT INTO "Project" (id,code,title,"updatedAt") VALUES ('p','P','Legacy',NOW());
         INSERT INTO "Milestone" (id,code,"projectId",name,"estimatedValue","estimatedCost","updatedAt") VALUES ('m','M','p','Milestone',0,0,NOW());
@@ -51,7 +51,7 @@ describe('Material commitments and incurred expenses', () => {
         INSERT INTO "JournalEntry" (id,code,description,"referenceType","referenceId","totalDebit","totalCredit") VALUES ('j','JV-UNTOUCHED','Posted financial record','TEST','test',350,350);
       `);
       const journals = (await pg.query('SELECT * FROM "JournalEntry" ORDER BY id')).rows;
-      const finalSql = fs.readFileSync(path.join('prisma/migrations', migrations.at(-1)!.name, 'migration.sql'), 'utf8');
+      const finalSql = fs.readFileSync(path.join('prisma/migrations', migrations[22].name, 'migration.sql'), 'utf8');
       await pg.exec('UPDATE "Stage" SET "actMaterials"=999 WHERE id=\'s\'');
       await expect(pg.exec(finalSql)).rejects.toThrow('M23 requires reconciliation');
       expect((await pg.query('SELECT "actualCost" FROM "ProjectCost" WHERE id=\'c\'')).rows).toEqual([{ actualCost: 200 }]);

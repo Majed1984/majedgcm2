@@ -1,6 +1,6 @@
 {
   "kind": "disposable synthetic role sandbox",
-  "modelsChecked": 109,
+  "modelsChecked": 114,
   "activeRoles": [
     "Admin",
     "Collector",
@@ -77,7 +77,8 @@
         "ProjectAudit": 65,
         "ProjectRequisition": 2,
         "ProjectEquipmentDispatch": 1,
-        "ProjectTimeEntry": 1
+        "ProjectTimeEntry": 1,
+        "ProjectMembership": 132
       },
       "expectedEmpty": false
     },
@@ -116,7 +117,9 @@
         "PayrollBatch": 8,
         "PayrollBatchSource": 1,
         "Payslip": 122,
-        "CompanyPayrollSource": 1
+        "CompanyPayrollSource": 1,
+        "PayrollPolicy": 3,
+        "StatutoryPayrollClaim": 1
       },
       "expectedEmpty": false
     },
@@ -187,7 +190,7 @@
         "InvoiceRequest": 50,
         "FinanceInvoice": 50,
         "FinanceInvoiceLine": 50,
-        "Payment": 22,
+        "Payment": 28,
         "Account": 29,
         "JournalEntry": 18,
         "JournalEntryLine": 47,
@@ -224,7 +227,9 @@
       "module": "Security & payment retry state",
       "models": {
         "ConsumedDownloadToken": 0,
-        "PaymentIdempotencyRecord": 0
+        "PaymentIdempotencyRecord": 0,
+        "MfaCredential": 0,
+        "MfaChallenge": 0
       },
       "expectedEmpty": true
     }
@@ -243,7 +248,7 @@
     "InvoiceRequest": 50,
     "FinanceInvoice": 50,
     "FinanceInvoiceLine": 50,
-    "Payment": 22,
+    "Payment": 28,
     "PaymentIdempotencyRecord": 0,
     "SystemSetting": 1,
     "Notification": 210,
@@ -338,10 +343,20 @@
     "CompanyPayrollSource": 1,
     "ProjectRequisition": 2,
     "ProjectEquipmentDispatch": 1,
-    "ProjectTimeEntry": 1
+    "ProjectTimeEntry": 1,
+    "ProjectMembership": 132,
+    "MfaCredential": 0,
+    "MfaChallenge": 0,
+    "PayrollPolicy": 3,
+    "StatutoryPayrollClaim": 1
   },
   "emptyModels": [
     "PaymentIdempotencyRecord",
-    "ConsumedDownloadToken"
-  ]
+    "ConsumedDownloadToken",
+    "MfaCredential",
+    "MfaChallenge"
+  ],
+  "verifiedDate": "2026-12-03",
+  "runtimeCommit": "af3c54a5e2c7eb06224bacd99726a68c79527e5a",
+  "emptyStateRationale": "Authenticators require explicit user enrollment. Challenges and consumed-token/payment retry records are created only by real test actions; fake active security state is not seeded."
 }

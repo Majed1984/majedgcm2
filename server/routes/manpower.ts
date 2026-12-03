@@ -2259,7 +2259,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const vatRate = Number((await getSystemSettings()).vatRate ?? 0.15);
       const txResult = await withSerializableTransaction(async (tx) => {
         if (isPostgresUrl()) {
-          await tx.$executeRaw`SELECT "id" FROM "GroupTimesheet" WHERE "id" = ${tsId} FOR UPDATE`;
+          await tx.groupTimesheet.updateMany({where:{id:tsId},data:{id:tsId}});
         }
 
         const ts = await tx.groupTimesheet.findUnique({
@@ -4384,7 +4384,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try {
       const result = await withSerializableTransaction(async (tx) => {
         if (isPostgresUrl()) {
-          await tx.$executeRaw`SELECT "id" FROM "DeploymentGroup" WHERE "id" = ${dgId} FOR UPDATE`;
+          await tx.deploymentGroup.updateMany({where:{id:dgId},data:{id:dgId}});
         }
 
         const dg = await tx.deploymentGroup.findUnique({
@@ -4761,20 +4761,20 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       const [timesheets, activeWorkers, activeDgws] = await Promise.all([
         prisma.groupTimesheet.findMany({
-          where: { status: { in: ["APPROVED", "PROCESSED"] } },
+          where: { status: { in: ["APPROVED", "PROCESSED"] }, workers: { some: { worker: { personnelDomain: "MANPOWER_WORKER" } } } },
           include: {
             deployment_group: true,
             manpower_requirement: { include: { client: true, contract: true } },
-            workers: { include: { worker: true, deployment_group_worker: true } }
+            workers: { where: { worker: { personnelDomain: "MANPOWER_WORKER" } }, include: { worker: true, deployment_group_worker: true } }
           },
           orderBy: { period_end: "desc" },
           take: 150
         }),
         prisma.worker.findMany({
-          where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } }
+          where: { personnelDomain: "MANPOWER_WORKER", status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } }
         }),
         prisma.deploymentGroupWorker.findMany({
-          where: { status: "ACTIVE" },
+          where: { status: "ACTIVE", worker: { personnelDomain: "MANPOWER_WORKER" } },
           select: { worker_id: true }
         }),
       ]);
@@ -4880,6 +4880,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         : 0;
 
       res.json({
+        estimateNotice: "Planning estimates from the latest 150 reviewed manpower timesheets, using legacy contribution assumptions. These are not approved payroll, statutory amounts or ledger expenses; effective policies are applied when payroll compiles.",
         summary: {
           activeWorkforce: activeWorkers.length,
           deployedWorkforce: deployedWorkerIds.size,

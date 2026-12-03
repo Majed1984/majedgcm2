@@ -58,6 +58,8 @@ export default function HrPortalModule() {
   const isHrOrAdmin = canManage || canStatutory;
   const canAccessSection = Boolean(!isWorkspaceRoot && requestedSection && canAccessHrSection(currentRole, activeTab));
 
+  const [pageCursors,setPageCursors]=useState<Record<string,string>>({});
+  const [workerSearch,setWorkerSearch]=useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -128,9 +130,11 @@ export default function HrPortalModule() {
       setWorkers([]); setLeaves([]); setGosiReport(null); setLoans([]); setAdjustments([]);
       setContracts([]); setEmailConflicts({ count: 0, conflicts: [] }); setEosbResult(null);
       if (!canAccessSection) return;
-      const data = await loadHrSectionData(activeTab, currentRole, url => axios.get(url),
+      const cursors: Record<string,string> = {};
+      const data = await loadHrSectionData(activeTab, currentRole, async url => { const response=await axios.get(url,{ params: url.endsWith('/workers') ? { search:workerSearch } : {} }); cursors[url]=response.headers?.['x-next-cursor']||''; return response; },
         activeTab === "PORTAL" ? selectedPortalWorkerId || undefined : undefined);
       if (!ownsResponse()) return;
+      setPageCursors(cursors);
       setPortalData(data.portal || null);
       setLeaves(Array.isArray(data.leaves) ? data.leaves : []);
       const wList = Array.isArray(data.workers) ? data.workers : data.workers?.items || [];
@@ -153,13 +157,23 @@ export default function HrPortalModule() {
     } finally {
       if (ownsResponse()) setLoading(false);
     }
-  }, [activeTab, currentRole, sessionToken, canAccessSection, canManage, selectedPortalWorkerId, selectedEosbWorkerId]);
+  }, [activeTab, currentRole, sessionToken, canAccessSection, canManage, selectedPortalWorkerId, selectedEosbWorkerId, workerSearch]);
 
   useEffect(() => {
     loadAll();
     return () => { requestVersion.current++; };
   }, [loadAll]);
   useEffect(() => { setSelectedPortalWorkerId(""); }, [currentRole, sessionToken]);
+
+  const loadMore = async (url: string) => {
+    setError(null);setLoading(true);
+    try {
+      const response=await axios.get(url,{params:{cursor:pageCursors[url],...(url.endsWith('/workers')?{search:workerSearch}:{})}});
+      const setters: Record<string,React.Dispatch<React.SetStateAction<any[]>>>={ '/api/hr/workers':setWorkers,'/api/hr/leaves':setLeaves,'/api/hr/loans':setLoans,'/api/hr/adjustments':setAdjustments,'/api/hr/contracts':setContracts };
+      setters[url]?.(previous=>[...previous,...response.data.filter((row:any)=>!previous.some(existing=>existing.id===row.id))]);
+      setPageCursors(previous=>({...previous,[url]:response.headers?.['x-next-cursor']||''}));
+    } catch(e:any){setError(e.response?.data?.error||'Unable to load more records.');} finally {setLoading(false);}
+  };
 
   const handleDownloadPayslipPdf = async (payslipId: string) => {
     try {
@@ -364,9 +378,11 @@ export default function HrPortalModule() {
         </ActionButton>
       </div>
 
+      {canStatutory && <a href="/hr/payroll-policy" className="inline-block underline font-semibold">Review statutory policies and contribution categories</a>}
       <FormError message={error} />
       <FormSuccess message={success} />
 
+      {portalData?.gosi?.policyReviewRequired && <p role="alert" className="bg-amber-50 text-amber-900 p-4 rounded">{portalData.gosi.policyNotice}</p>}
       {/* Top KPI Cards */}
       {isHrOrAdmin && gosiReport?.summary && (
         <SummaryCardGrid>
@@ -422,6 +438,8 @@ export default function HrPortalModule() {
           })}
       </div>
 
+      {isHrOrAdmin && !['EMPLOYEES','REVIEW'].includes(activeTab) && <label className="block text-sm">Find employee for forms<input aria-label="Search HR employees" className="block border rounded p-2 w-full" value={workerSearch} onChange={e=>setWorkerSearch(e.target.value)} placeholder="Employee name or code" /></label>}
+      <div className="flex flex-wrap gap-2">{Object.entries(pageCursors).filter(([,cursor])=>cursor).map(([url])=><ActionButton key={url} disabled={loading} onClick={()=>loadMore(url)}>Load more {url.split('/').at(-1)?.replace('workers','employees')}</ActionButton>)}</div>
       {loading ? (
         <div className="py-16 text-center text-xs text-brand-text-secondary">
           <RefreshCw className="animate-spin mx-auto mb-2 text-brand-purple" size={24} />
@@ -811,6 +829,7 @@ export default function HrPortalModule() {
           {/* TAB 3: SAUDI GOSI & EOSB COMPLIANCE */}
           {activeTab === "GOSI_EOSB" && canStatutory && (
             <div className="space-y-6">
+              {gosiReport?.summary?.policyReviewRequired && <p role="alert" className="p-4 bg-amber-50 text-amber-900">Contribution totals are unverified estimates. Review employee categories and effective policies before statutory export.</p>}
               {gosiReport?.summary?.classificationReviewRequired && <div role="alert" className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900">{gosiReport.summary.unclassifiedPersonnelCount} personnel records still require HR classification. These totals include reviewed company employees only. Complete the Personnel Review Queue before statutory export.</div>}
               {/* EOSB dossiers require HR management, independently of statutory reporting. */}
               {canManage && <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">

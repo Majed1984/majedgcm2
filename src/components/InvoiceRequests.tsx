@@ -1,3 +1,4 @@
+import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { 
@@ -68,7 +69,7 @@ export default function InvoiceRequests() {
     setFormError(null);
     Promise.all([
       axios.get("/api/invoice-requests"),
-      axios.get("/api/projects?pageSize=200").catch(() => ({ data: [] }))
+      loadProjectOptions().catch(() => ({ data: [] }))
     ]).then(([reqRes, prjRes]) => {
       setRequests(Array.isArray(reqRes.data) ? reqRes.data : []);
       const pData = prjRes.data;

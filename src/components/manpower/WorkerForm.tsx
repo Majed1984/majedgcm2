@@ -665,7 +665,7 @@ export default function WorkerForm() {
                   onChange={(e) => setFormData({ ...formData, isSaudiNational: e.target.checked })}
                   className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                 />
-                <span>Saudi National (GOSI 9.75% / 11.75%)</span>
+                <span>Saudi national — HR must review contribution category</span>
               </label>
             </div>
 

@@ -107,12 +107,14 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
     try {
       if (action === "APPROVED") {
         await axios.post(`/api/proposals/${id}/approve`, {
+          expectedUpdatedAt: proposal.updatedAt,
           approvalRole: targetSlotRole,
           status: "Approved",
           comments: `Approved by ${role} slot`
         });
       } else if (action === "REJECTED") {
         await axios.post(`/api/proposals/${id}/approve`, {
+          expectedUpdatedAt: proposal.updatedAt,
           approvalRole: targetSlotRole,
           status: "Rejected",
           comments: rejectReason
@@ -179,6 +181,7 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
       />
 
       <FormError message={error} />
+      {error && <ActionButton variant="secondary" icon={RefreshCw} onClick={fetchProposalDetails} disabled={saving}>Refresh for review</ActionButton>}
 
       {/* Header Overview Card */}
       <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -338,18 +341,18 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
               <h3 className="text-sm font-bold text-brand-text-primary">1. Grant Executive Approval</h3>
             </div>
             <p className="text-xs text-brand-text-secondary leading-relaxed">
-              Formally approve this commercial proposal. Moves status to <span className="font-bold text-emerald-700">APPROVED</span> and enables client transmission.
+              Record your approval of the reviewed terms. Two distinct authorized approvers must sign before the proposal becomes <span className="font-bold text-emerald-700">READY FOR SUBMISSION</span>.
             </p>
           </div>
           <ActionButton
             variant="primary"
             icon={CheckCircle2}
-            disabled={isRequester || saving || proposal.status === "APPROVED"}
+            disabled={isRequester || saving || proposal.status === "READY_FOR_SUBMISSION"}
             loading={saving}
             onClick={() => handleAction("APPROVED")}
             className="w-full bg-emerald-600 hover:bg-emerald-700 text-white border-none"
           >
-            {proposal.status === "APPROVED" ? "Already Approved ✓" : "Authorize & Sign Off"}
+            {proposal.status === "READY_FOR_SUBMISSION" ? "Already Approved ✓" : "Authorize & Sign Off"}
           </ActionButton>
         </div>
 

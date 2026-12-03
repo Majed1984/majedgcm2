@@ -1,3 +1,6 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
+import bcrypt from "bcryptjs";
+import { totp } from "./services/mfa";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
@@ -23,14 +26,17 @@ beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres"));
   db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
-  for (const role of ["HR / Payroll", "Finance Manager", "Procurement Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  await seedPayrollPolicyFixtures(db);
+  for (const role of ["HR / Payroll", "Finance Manager", "Procurement Manager", "Admin", "Team Lead"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
     const {AccountingAutomationService}=await import('./server/services/accounting-automation.service.ts');
     await AccountingAutomationService.ensureChartOfAccounts();
     const {default:router}=await import('./server/routes/payroll.ts');
     const {default:apiRouter}=await import('./server/routes/api/index.ts');
-    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(router); app.use(apiRouter);
+    const {default:proposals}=await import('./server/routes/proposals.ts');
+    const {default:auth}=await import('./server/routes/auth.ts');
+    const app=express(); app.use(express.json()); app.use("/auth",auth); app.use(authenticateToken); app.use(router); app.use(apiRouter); app.use("/proposals",proposals);
     const server=app.listen(0,'127.0.0.1',()=>console.log('MONTHLY_URL=http://127.0.0.1:'+server.address().port));
     process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   let logs = "";
@@ -47,8 +53,48 @@ afterAll(async () => {
   if (db) await db.$disconnect(); if (pg) await pg.close();
 });
 describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and procurement concurrency" : "Company salary and procurement lifecycle on embedded PostgreSQL TCP (not native production verification)", () => {
+  async function reviewProposal(code: string) {
+    const client = await db.client.create({ data: { code: code + '-C', name: 'Concurrent approval client' } });
+    const rfq = await db.rfq.create({ data: { code: code + '-R', clientId: client.id, title: 'Concurrent enquiry', status: 'Accepted' } });
+    return db.proposal.create({ data: { code, clientId: client.id, rfqId: rfq.id, title: 'Reviewed terms', value: 1000, status: 'PENDING_APPROVAL', approvals: { create: [{ approvalRole: 'Admin' }, { approvalRole: 'Team Lead' }] } } });
+  }
+  it('serializes distinct commercial decisions and reaches readiness after reviewing conflicts', async () => {
+    const proposal = await reviewProposal('PG-APPROVAL-DISTINCT');
+    const decisions = [{ role: 'Admin', approvalRole: 'Admin' }, { role: 'Team Lead', approvalRole: 'Team Lead' }];
+    const results = await Promise.all(decisions.map(d => request(d.role, `/proposals/${proposal.id}/approve`, { status: 'Approved', approvalRole: d.approvalRole, expectedUpdatedAt: proposal.updatedAt.toISOString() })));
+    expect(results.some(r => r.status === 200)).toBe(true);
+    expect(results.every(r => [200, 409].includes(r.status))).toBe(true);
+    for (let i = 0; i < results.length; i++) if (results[i].status === 409) {
+      const fresh = await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } });
+      expect((await request(decisions[i].role, `/proposals/${proposal.id}/approve`, { status: 'Approved', approvalRole: decisions[i].approvalRole, expectedUpdatedAt: fresh.updatedAt.toISOString() })).status).toBe(200);
+    }
+    expect((await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).toBe('READY_FOR_SUBMISSION');
+    const slots = await db.proposalApproval.findMany({ where: { proposalId: proposal.id } });
+    expect(new Set(slots.map((s: any) => s.approvedBy)).size).toBe(2);
+  }, 60000);
+  it('prevents one administrator racing both commercial approval slots', async () => {
+    const proposal = await reviewProposal('PG-APPROVAL-SAME');
+    const results = await Promise.all(['Admin', 'Team Lead'].map(approvalRole => request('Admin', `/proposals/${proposal.id}/approve`, { status: 'Approved', approvalRole })));
+    expect(results.filter(r => r.status === 200)).toHaveLength(1);
+    expect(results.every(r => [200, 403, 409].includes(r.status))).toBe(true);
+    expect(await db.proposalApproval.count({ where: { proposalId: proposal.id, approvalStatus: 'Approved' } })).toBe(1);
+    expect((await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).not.toBe('READY_FOR_SUBMISSION');
+  }, 60000);
+  it('consumes an MFA challenge once across concurrent native database transactions',async()=>{
+    const user=users['Finance Manager'],password='NativeMfaPassword#2026';
+    await db.user.update({where:{id:user.id},data:{passwordHash:await bcrypt.hash(password,10)}});
+    const headers={Authorization:`Bearer ${jwt.sign({id:user.id,email:user.email,role:user.role},secret)}`,'Content-Type':'application/json'};
+    const setup:any=await(await fetch(url+'/auth/mfa/enroll',{method:'POST',headers,body:JSON.stringify({password})})).json();
+    const counter=BigInt(Math.floor(Date.now()/30000));
+    const enabled=await fetch(url+'/auth/mfa/confirm',{method:'POST',headers,body:JSON.stringify({code:totp(setup.secret,counter-1n)})});expect(enabled.status).toBe(200);
+    const step:any=await(await fetch(url+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:user.email,password})})).json();
+    const attempts=await Promise.all([1,2].map(()=>fetch(url+'/auth/mfa/verify',{method:'POST',headers:{Authorization:`Bearer ${step.mfaToken}`,'Content-Type':'application/json'},body:JSON.stringify({code:totp(setup.secret,counter)})})));
+    expect(attempts.map(r=>r.status).sort()).toEqual([200,401]);
+    // Later salary tests use a different user fixture, not this MFA-enrolled session.
+    const next=await db.user.create({data:{role:'Finance Manager',email:'finance-payroll@native.invalid',name:'Payroll Finance',passwordHash:'fixture',isActive:true}});users['Finance Manager']=next;
+  },60000);
   it("serializes duplicate monthly claims, rejects and recompiles with durable provenance", async () => {
-    const worker = await db.worker.create({ data: { code: "PG-MONTHLY-1", first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", base_salary: 6000, hireDate: new Date("2020-01-01") } });
+    const worker = await db.worker.create({ data: { ...gosiFixture(), code: "PG-MONTHLY-1", first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", base_salary: 6000, hireDate: new Date("2020-01-01") } });
     const input = { period: "2026-12", employeeIds: [worker.id] };
     const p: any = await (await request("HR / Payroll", "/company-monthly/preview", input)).json();
     const body = { ...input, previewToken: p.previewToken, acknowledgeReview: true, reviewNote: "HR reviewed full monthly salary and adjustments" };

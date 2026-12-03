@@ -1,4 +1,6 @@
 import { companyCompensation } from "../services/company-compensation";
+import { statutoryCalculation, recordStatutoryClaim } from "../services/payroll-policy";
+import { pagedList, listSearch } from "../lib/paged-list";
 import express from "express";
 import crypto from "node:crypto";
 import { prisma, hasPermission, shouldMask, withSerializableTransaction, generateCode, logAudit, roundHalala, formatAuditUser, JWT_SECRET, isUniqueConstraintViolation } from "../utils";
@@ -43,7 +45,7 @@ async function preview(db: any, rawPeriod: unknown, rawIds: unknown) {
       else throw fail(`${employee.code}: ${adj.adjustmentType} requires HR/accounting review. Paid leave salary is not automatically added on top of a full monthly salary.`, "ADJUSTMENT_POLICY_REVIEW_REQUIRED");
     }
     const allowances = roundHalala(housing + transport + other + additions);
-    const gosi = calculateSaudiGosi({ ...employee, basicSalary, housingAllowance: housing });
+    const gosi = await statutoryCalculation(db, employee, start, new Date(end.getTime()-1), basicSalary, housing);
     const eosb = calculateSaudiEosb({ employmentType: employee.employmentType, hireDate: employee.hireDate || employee.createdAt, monthlyWageBase: basicSalary + housing + transport + other, asOfDate: new Date(end.getTime() - 1) });
     const gross = roundHalala(basicSalary + allowances + leaveSalary);
     if (gosi.gosiEmployee + penaltyDeduction > gross) throw fail(`${employee.code}: deductions exceed earnings.`);
@@ -68,8 +70,8 @@ router.use("/company-monthly", (req, res, next) => {
   next();
 });
 const handleError = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "This salary period was compiled concurrently; refresh the preview." : "Company payroll operation failed", code: e.code || "COMPANY_PAYROLL_ERROR" });
-router.get("/company-monthly/employees", async (_req, res) => {
-  try { res.json(await prisma.worker.findMany({ where: scope, select: { id: true, code: true, full_name: true, base_salary: true, hireDate: true }, orderBy: { code: "asc" } })); } catch (e) { handleError(res, e); }
+router.get("/company-monthly/employees", async (req, res) => {
+  try { const search=listSearch(req); res.json(await pagedList(req,res,prisma.worker,{ where: {...scope,...(search?{OR:[{code:{contains:search}},{full_name:{contains:search}}]}:{})}, select: { id: true, code: true, full_name: true, base_salary: true, hireDate: true } },"code",true)); } catch (e) { handleError(res, e); }
 });
 router.post("/company-monthly/preview", async (req, res) => {
   try { res.json(await withSerializableTransaction(tx => preview(tx, req.body?.period, req.body?.employeeIds))); } catch (e) { handleError(res, e); }
@@ -85,8 +87,9 @@ router.post("/company-monthly", async (req, res) => {
       if (typeof req.body?.previewToken !== "string" || result.previewToken !== req.body.previewToken) throw fail("Salary inputs changed or preview is missing. Review a fresh preview before compiling.", "SALARY_PREVIEW_STALE");
       const created = await tx.payrollBatch.create({ data: { code: await generateCode("CompanyPayrollBatch", "payroll", undefined, tx), name: `Company salaries ${result.period}`, status: "DRAFT", createdBy: formatAuditUser(actor), totalAmount: result.totalAmount, totalGosiEmployee: roundHalala(result.rows.reduce((s,r) => s+r.gosiEmployee,0)), totalGosiEmployer: roundHalala(result.rows.reduce((s,r) => s+r.gosiEmployer,0)), totalEosbAccrual: roundHalala(result.rows.reduce((s,r) => s+r.eosbAccrual,0)) } });
       for (const row of result.rows) {
+        await recordStatutoryClaim(tx, created.id, row.claim);
         await tx.companyPayrollSource.create({ data: { payrollBatchId: created.id, workerId: row.workerId, period: result.period, activePeriod: result.period, reviewNote, snapshot: JSON.stringify(row) } });
-        await tx.payslip.create({ data: { code: await generateCode("CompanyPayslip", "payroll", undefined, tx), batchId: created.id, workerId: row.workerId, employmentType: "EMPLOYEE", regularHours: 0, overtimeHours: 0, basicSalary: row.basicSalary, overtimeSalary: 0, allowances: row.allowances, leaveSalary: row.leaveSalary, gosiBase: row.gosiBase, gosiEmployee: row.gosiEmployee, gosiEmployer: row.gosiEmployer, eosbAccrual: row.eosbAccrual, penaltyDeduction: row.penaltyDeduction, loanDeduction: row.loanDeduction, deductions: row.deductions, netSalary: row.netSalary, status: "PENDING" } });
+        await tx.payslip.create({ data: { code: await generateCode("CompanyPayslip", "payroll", undefined, tx), batchId: created.id, workerId: row.workerId, employmentType: "EMPLOYEE", regularHours: 0, overtimeHours: 0, basicSalary: row.basicSalary, overtimeSalary: 0, allowances: row.allowances, leaveSalary: row.leaveSalary, gosiBase: row.gosiBase, gosiEmployee: row.gosiEmployee, gosiEmployer: row.gosiEmployer, eosbAccrual: row.eosbAccrual, penaltyDeduction: row.penaltyDeduction, loanDeduction: row.loanDeduction, deductions: row.deductions, netSalary: row.netSalary, status: "PENDING", statutorySnapshot: JSON.stringify(row.policySnapshot) } });
         for (const recovery of row.recoveries) {
           const loan = await tx.workerLoan.findUniqueOrThrow({ where: { id: recovery.loanId } });
           const remaining = roundHalala(loan.remainingBalance - recovery.installment);

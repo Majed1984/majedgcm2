@@ -1,4 +1,8 @@
+> Current work and verification: [ERP completion record, 3 December 2026](ERP-COMPLETION-2026-12-03.md). This document retains the earlier baseline and its historical evidence.
+
 # Enterprise review verification
+
+**Current review: 3 December 2026.** See [the main/remediation comparison and end-to-end review](END-TO-END-REVIEW-2026-12-03.md) for runtime `0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5` and exact CI evidence. The entries below are historical checkpoints; their old open native/browser labels are superseded where the current report records an executed result. Overall release remains NO-GO pending the listed external gates.
 
 Review date: 2026-12-01 (Asia/Riyadh). Baseline commit: `07833d1cb6ca177bf4aebd8e3efb8fe903854718`. Local checks ran on Node.js 24.11.1 / npm 11.6.2; CI targets Node.js 22, which still requires remote execution. The original hardening review was pushed as `60b2ca9`. The follow-on document-storage work below is local and has not been pushed or deployed. No production migration or Financial Controller approval is claimed.
 
