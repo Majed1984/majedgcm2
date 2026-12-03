@@ -37,6 +37,37 @@ import DeploymentGroupForm from "./manpower/DeploymentGroupForm";
 import MobilizationList from "./manpower/MobilizationList";
 import MatchWorkers from "./manpower/MatchWorkers";
 import { PageBreadcrumb } from "./SharedComponents";
+import { hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
+
+function RequireManpowerPermission({
+  action,
+  label,
+  children,
+}: {
+  action: string;
+  label: string;
+  children: React.ReactElement;
+}) {
+  const role = getAuthenticatedRole();
+  if (!hasPermission(role, "manpower", action)) {
+    return (
+      <div className="max-w-xl mx-auto my-8 bg-white border border-rose-200 rounded-xl p-6 text-center shadow-xs space-y-3">
+        <div className="text-rose-600 font-bold text-base">Access Restricted</div>
+        <p className="text-sm text-slate-600">
+          Your role (<strong>{role}</strong>) does not have permission to {label}.
+        </p>
+        <Link
+          to="/manpower"
+          className="inline-block px-4 py-2 text-xs font-bold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+        >
+          Back to Manpower Control Tower
+        </Link>
+      </div>
+    );
+  }
+  return children;
+}
 
 export default function ManpowerModule() {
   const location = useLocation();
@@ -247,30 +278,30 @@ export default function ManpowerModule() {
           <Route path="/" element={<Dashboard />} />
 
           <Route path="/requirements" element={<RequirementList />} />
-          <Route path="/requirements/new" element={<RequirementForm />} />
+          <Route path="/requirements/new" element={<RequireManpowerPermission action="create" label="create manpower requirements"><RequirementForm /></RequireManpowerPermission>} />
           <Route path="/requirements/:id" element={<RequirementDetail />} />
-          <Route path="/requirements/:id/edit" element={<RequirementForm />} />
-          <Route path="/requirements/:id/matching" element={<MatchWorkers />} />
-          <Route path="/requirements/:id/match" element={<MatchWorkers />} />
+          <Route path="/requirements/:id/edit" element={<RequireManpowerPermission action="edit" label="edit manpower requirements"><RequirementForm /></RequireManpowerPermission>} />
+          <Route path="/requirements/:id/matching" element={<RequireManpowerPermission action="edit" label="match workers to requirements"><MatchWorkers /></RequireManpowerPermission>} />
+          <Route path="/requirements/:id/match" element={<RequireManpowerPermission action="edit" label="match workers to requirements"><MatchWorkers /></RequireManpowerPermission>} />
 
           <Route path="/deployment-groups" element={<DeploymentGroupList />} />
-          <Route path="/deployment-groups/new" element={<DeploymentGroupForm />} />
+          <Route path="/deployment-groups/new" element={<RequireManpowerPermission action="create" label="create deployment groups"><DeploymentGroupForm /></RequireManpowerPermission>} />
           <Route path="/deployment-groups/:id" element={<DeploymentGroupDetail />} />
-          <Route path="/deployment-groups/:id/edit" element={<DeploymentGroupForm />} />
+          <Route path="/deployment-groups/:id/edit" element={<RequireManpowerPermission action="edit" label="edit deployment groups"><DeploymentGroupForm /></RequireManpowerPermission>} />
           <Route path="/deployments" element={<DeploymentGroupList />} />
-          <Route path="/deployments/new" element={<DeploymentGroupForm />} />
+          <Route path="/deployments/new" element={<RequireManpowerPermission action="create" label="create deployment groups"><DeploymentGroupForm /></RequireManpowerPermission>} />
           <Route path="/deployments/:id" element={<DeploymentGroupDetail />} />
-          <Route path="/deployments/:id/edit" element={<DeploymentGroupForm />} />
+          <Route path="/deployments/:id/edit" element={<RequireManpowerPermission action="edit" label="edit deployment groups"><DeploymentGroupForm /></RequireManpowerPermission>} />
 
           <Route path="/workers" element={<WorkerList />} />
-          <Route path="/workers/new" element={<WorkerForm />} />
+          <Route path="/workers/new" element={<RequireManpowerPermission action="create" label="register workers"><WorkerForm /></RequireManpowerPermission>} />
           <Route path="/workers/:id" element={<WorkerDetail />} />
-          <Route path="/workers/:id/edit" element={<WorkerForm />} />
+          <Route path="/workers/:id/edit" element={<RequireManpowerPermission action="edit" label="edit worker profiles"><WorkerForm /></RequireManpowerPermission>} />
 
           <Route path="/assignments" element={<AssignmentList />} />
-          <Route path="/assignments/new" element={<AssignmentForm />} />
+          <Route path="/assignments/new" element={<RequireManpowerPermission action="create" label="create worker assignments"><AssignmentForm /></RequireManpowerPermission>} />
           <Route path="/assignments/:id" element={<AssignmentDetail />} />
-          <Route path="/assignments/:id/edit" element={<AssignmentForm />} />
+          <Route path="/assignments/:id/edit" element={<RequireManpowerPermission action="edit" label="edit worker assignments"><AssignmentForm /></RequireManpowerPermission>} />
 
           <Route path="/mobilization" element={<MobilizationList />} />
           <Route path="/mobilizations" element={<MobilizationList />} />
@@ -278,16 +309,17 @@ export default function ManpowerModule() {
           <Route path="/muster-matrix" element={<WeeklyMusterMatrix />} />
           <Route path="/monthly-muster" element={<MonthlyMusterMatrix />} />
           <Route path="/attendance" element={<AttendanceList />} />
-          <Route path="/attendance/new" element={<AttendanceForm />} />
+          <Route path="/attendance/new" element={<RequireManpowerPermission action="edit" label="log worker attendance"><AttendanceForm /></RequireManpowerPermission>} />
 
           <Route path="/group-timesheets" element={<TimesheetList />} />
-          <Route path="/group-timesheets/new" element={<TimesheetForm />} />
+          <Route path="/group-timesheets/new" element={<RequireManpowerPermission action="edit" label="create group timesheets"><TimesheetForm /></RequireManpowerPermission>} />
           <Route path="/group-timesheets/:id" element={<TimesheetDetail />} />
 
           <Route path="/analytics" element={<ManpowerAnalyticsHub initialTab="margin" />} />
           <Route path="/payroll-ready" element={<ManpowerAnalyticsHub initialTab="processing" />} />
           <Route path="/processing-hub" element={<ManpowerAnalyticsHub initialTab="processing" />} />
           <Route path="/reports" element={<ManpowerAnalyticsHub initialTab="reports" />} />
+          <Route path="*" element={<Dashboard />} />
         </Routes>
       </div>
     </div>

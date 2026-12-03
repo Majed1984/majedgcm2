@@ -69,6 +69,20 @@ const router = express.Router();
         }
       }
 
+      const nonNegFields = [
+        "estimatedValue",
+        "estMaterials", "estManpower", "estEquipment", "estSubcontractor", "estTransportation", "estOverhead", "estOtherCosts",
+        "actMaterials", "actManpower", "actEquipment", "actSubcontractor", "actTransportation", "actOverhead", "actOtherCosts"
+      ];
+      for (const field of nonNegFields) {
+        if (data[field] !== undefined && data[field] !== null && data[field] !== "") {
+          const parsed = parseFloat(data[field]);
+          if (isNaN(parsed) || parsed < 0) {
+            return res.status(400).json({ error: `Validation Blocked: Stage ${field} cannot be negative.` });
+          }
+        }
+      }
+
       // Only recompute actualCost from category buckets when a category cost field was explicitly modified
       const hasActCategoryEdit = [
         "actMaterials", "actManpower", "actEquipment", "actSubcontractor",
@@ -314,8 +328,26 @@ const router = express.Router();
       });
       const currentTotalWeight = otherStages.reduce((sum, s) => sum + s.weight, 0);
       const newWeight = parseFloat(weight || 0);
-      if (currentTotalWeight + newWeight > 100) {
-        return res.status(400).json({ error: `Validation Blocked: The sum of stage weights (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per milestone.` });
+      if (isNaN(newWeight) || newWeight < 0 || currentTotalWeight + newWeight > 100) {
+        return res.status(400).json({ error: `Validation Blocked: Stage weight must be non-negative and total (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per milestone.` });
+      }
+      for (const [k, v] of [
+        ["estimatedValue", estimatedValue],
+        ["actualCost", actualCost],
+        ["estMaterials", estMaterials],
+        ["estManpower", estManpower],
+        ["estEquipment", estEquipment],
+        ["estSubcontractor", estSubcontractor],
+        ["estTransportation", estTransportation],
+        ["estOverhead", estOverhead],
+        ["estOtherCosts", estOtherCosts],
+      ] as const) {
+        if (v !== undefined && v !== null && v !== "") {
+          const parsed = parseFloat(v);
+          if (isNaN(parsed) || parsed < 0) {
+            return res.status(400).json({ error: `Validation Blocked: Stage ${k} cannot be negative.` });
+          }
+        }
       }
 
       const code = await generateCode("STG", "Stage");
@@ -395,6 +427,11 @@ const router = express.Router();
       if (!itemName) {
         return res.status(400).json({ error: "Item name is required" });
       }
+      const parsedQty = quantity !== undefined && quantity !== "" && quantity !== null ? parseFloat(quantity) : 1;
+      const parsedUnitPrice = unitPrice !== undefined && unitPrice !== "" && unitPrice !== null ? parseFloat(unitPrice) : 0;
+      if (isNaN(parsedQty) || parsedQty < 0 || isNaN(parsedUnitPrice) || parsedUnitPrice < 0) {
+        return res.status(400).json({ error: "Line item quantity and unitPrice cannot be negative." });
+      }
 
       const validCategories = ["MATERIALS", "MANPOWER", "EQUIPMENT", "SUBCONTRACTOR", "TRANSPORTATION", "OVERHEAD", "OTHER"];
       const upperCat = (category || "OTHER").toUpperCase();
@@ -407,8 +444,8 @@ const router = express.Router();
           isActual: Boolean(isActual),
           itemName,
           unit: unit || "unit",
-          quantity: parseFloat(quantity) || 1,
-          unitPrice: parseFloat(unitPrice) || 0
+          quantity: parsedQty,
+          unitPrice: parsedUnitPrice
         }
       });
 

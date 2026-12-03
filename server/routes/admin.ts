@@ -15,6 +15,7 @@ import {
   runSerializableUserWriteTransaction,
   validateCanonicalEmail,
 } from "../lib/email-identity";
+import { validatePasswordComplexity } from "../lib/admin-provisioning";
 
 const router = express.Router();
 
@@ -68,9 +69,17 @@ router.post("/users", async (req, res) => {
     if (!ROLES.includes(newUserRole as any)) {
       return res.status(400).json({ error: `Invalid role: ${newUserRole}` });
     }
+    if (process.env.NODE_ENV === "production") {
+      const pwCheck = validatePasswordComplexity(rawPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ error: pwCheck.errors[0], errors: pwCheck.errors, code: "WEAK_PASSWORD" });
+      }
+    } else if (rawPassword.length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters long.", code: "WEAK_PASSWORD" });
+    }
 
     const canonicalEmail = emailCheck.normalizedEmail;
-    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const passwordHash = await bcrypt.hash(rawPassword, 12);
 
     const user = await runSerializableUserWriteTransaction(prisma, async (tx) => {
       await assertNormalizedEmailAvailableInTx(tx, canonicalEmail);
@@ -513,6 +522,7 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
 
     let inv = await prisma.financeInvoice.findFirst({
       where: {
+        isIssued: false,
         OR: [
           { zatcaClearanceStatus: null },
           { zatcaClearanceStatus: "PENDING" },
@@ -522,14 +532,7 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
     });
 
     if (!inv) {
-      inv = await prisma.financeInvoice.findFirst({
-        include: { client: true },
-        orderBy: { createdAt: "desc" },
-      });
-    }
-
-    if (!inv) {
-      return res.status(404).json({ error: "No invoice found to clear." });
+      return res.status(404).json({ error: "No pending unissued draft invoice found for simulated clearance." });
     }
 
     const settings = await getSystemSettings();

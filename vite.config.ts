@@ -12,6 +12,38 @@ export default defineConfig(() => {
       },
       dedupe: ['react', 'react-dom', 'react-router', 'react-router-dom'],
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('/recharts/') || id.includes('/d3-') || id.includes('/victory-vendor/')) {
+              return 'vendor-recharts';
+            }
+            if (id.includes('/lucide-react/')) {
+              return 'vendor-lucide';
+            }
+            if (
+              id.includes('/react/') ||
+              id.includes('/react-dom/') ||
+              id.includes('/react-router') ||
+              id.includes('/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (
+              id.includes('/axios/') ||
+              id.includes('/date-fns/') ||
+              id.includes('/qrcode/') ||
+              id.includes('/clsx/') ||
+              id.includes('/tailwind-merge/')
+            ) {
+              return 'vendor-utils';
+            }
+          },
+        },
+      },
+    },
     optimizeDeps: {
       noDiscovery: true,
       entries: ['index.html', 'src/**/*.{ts,tsx}'],

@@ -58,15 +58,24 @@ router.post("/warehouses", async (req, res) => {
     }
 
     const whCode = code ? String(code).trim().toUpperCase() : await generateCode("Warehouse", "materials");
-    const created = await prisma.warehouse.create({
-      data: {
-        code: whCode,
-        name: String(name).trim(),
-        location: location ? String(location).trim() : null,
-        managerName: managerName ? String(managerName).trim() : null,
-        isDefault: Boolean(isDefault),
-        isActive: true,
-      },
+    const makeDefault = Boolean(isDefault);
+    const created = await withSerializableTransaction(async (tx) => {
+      if (makeDefault) {
+        await tx.warehouse.updateMany({
+          where: { isDefault: true },
+          data: { isDefault: false },
+        });
+      }
+      return tx.warehouse.create({
+        data: {
+          code: whCode,
+          name: String(name).trim(),
+          location: location ? String(location).trim() : null,
+          managerName: managerName ? String(managerName).trim() : null,
+          isDefault: makeDefault,
+          isActive: true,
+        },
+      });
     });
 
     await logAudit("CREATE", "Warehouse", created.id, `Created Warehouse ${created.code} (${created.name})`, user || role);
@@ -121,7 +130,7 @@ router.post("/replenish", async (req, res) => {
                 description: mat.name,
                 quantity: orderQty,
                 unit: mat.unit,
-                estimatedCost: totalAmount,
+                estimatedCost: unitPrice,
               },
             ],
           },
@@ -262,8 +271,8 @@ router.post("/transfers", async (req, res) => {
     }
 
     const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes } = req.body;
-    const qty = Number(quantity || 0);
-    if (!materialId || !fromWarehouseId || !toWarehouseId || qty <= 0) {
+    const qty = Number(quantity ?? 0);
+    if (!materialId || !fromWarehouseId || !toWarehouseId || !Number.isFinite(qty) || qty <= 0) {
       return res.status(400).json({ error: "materialId, fromWarehouseId, toWarehouseId, and positive quantity are required." });
     }
     if (fromWarehouseId === toWarehouseId) {
@@ -410,12 +419,18 @@ router.post("/adjustments", async (req, res) => {
     const { materialId, warehouseId, adjustmentType, quantityDelta, reason, unitCost: customUnitCost } = req.body;
     const allowedTypes = ["DAMAGED", "LOST", "CORRECTION", "OPENING_BALANCE"];
     const type = String(adjustmentType || "CORRECTION").trim().toUpperCase();
-    const delta = Number(quantityDelta || 0);
+    const delta = Number(quantityDelta ?? 0);
 
-    if (!materialId || !allowedTypes.includes(type) || delta === 0 || !String(reason || "").trim()) {
+    if (!materialId || !allowedTypes.includes(type) || !Number.isFinite(delta) || delta === 0 || !String(reason || "").trim()) {
       return res.status(400).json({
         error: `materialId, valid adjustmentType (${allowedTypes.join(", ")}), non-zero quantityDelta, and reason are required.`,
       });
+    }
+    if (customUnitCost !== undefined && customUnitCost !== null && customUnitCost !== "") {
+      const parsedCost = Number(customUnitCost);
+      if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+        return res.status(400).json({ error: "unitCost must be a valid non-negative number." });
+      }
     }
     if ((type === "DAMAGED" || type === "LOST") && delta > 0) {
       return res.status(400).json({ error: `Adjustment type ${type} must have a negative quantityDelta.` });
@@ -618,6 +633,11 @@ router.post("/cycle-counts", async (req, res) => {
         const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: mat.id } });
         const systemQty = ws ? ws.quantity : (otherStocksCount === 0 ? mat.quantity : 0);
         const countedQty = Number(raw.countedQty ?? 0);
+        if (!Number.isFinite(countedQty) || countedQty < 0) {
+          const err: any = new Error(`Invalid countedQty for material ${mat.code}: must be a non-negative number.`);
+          err.httpStatus = 400;
+          throw err;
+        }
         const varianceQty = roundHalala(countedQty - systemQty);
         const unitCost = roundHalala(ws?.avgUnitCost || mat.unitCost);
         prepared.push({
@@ -662,9 +682,9 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
       return res.status(400).json({ error: "Invalid entryDate provided." });
     }
 
-    const jvCode = await AccountingAutomationService.generateJvCode("JV-CC");
     const reconciled = await withSerializableTransaction(async (tx) => {
       await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+      const jvCode = await AccountingAutomationService.generateJvCode("JV-CC", tx);
 
       const cc = await tx.cycleCount.findUnique({
         where: { id: req.params.id },
@@ -683,8 +703,33 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
 
       let netVarianceValue = 0;
       for (const item of cc.items) {
-        if (Math.abs(item.varianceQty) < 0.0001) continue;
-        netVarianceValue = roundHalala(netVarianceValue + item.varianceValue);
+        // Re-read live warehouseStock and material quantities inside tx to avoid stale snapshot overwrites
+        const liveWs = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId: cc.warehouseId, materialId: item.materialId } },
+        });
+        const otherStocksCount = liveWs ? 1 : await tx.warehouseStock.count({ where: { materialId: item.materialId } });
+        const liveMat = await tx.material.findUnique({ where: { id: item.materialId } });
+        const liveSystemQty = liveWs
+          ? Number(liveWs.quantity)
+          : otherStocksCount === 0
+            ? Number(liveMat?.quantity ?? item.material.quantity)
+            : 0;
+        const avgUnitCost = roundHalala(Number(liveWs?.avgUnitCost || liveMat?.unitCost || item.unitCost || 0));
+        const liveVarianceQty = roundHalala(Number(item.countedQty) - liveSystemQty);
+        const liveVarianceValue = roundHalala(liveVarianceQty * avgUnitCost);
+
+        await tx.cycleCountItem.update({
+          where: { id: item.id },
+          data: {
+            systemQty: liveSystemQty,
+            varianceQty: liveVarianceQty,
+            unitCost: avgUnitCost,
+            varianceValue: liveVarianceValue,
+          },
+        });
+
+        if (Math.abs(liveVarianceQty) < 0.0001) continue;
+        netVarianceValue = roundHalala(netVarianceValue + liveVarianceValue);
 
         await tx.warehouseStock.upsert({
           where: { warehouseId_materialId: { warehouseId: cc.warehouseId, materialId: item.materialId } },
@@ -694,12 +739,12 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
             materialId: item.materialId,
             quantity: item.countedQty,
             reservedQuantity: 0,
-            avgUnitCost: item.unitCost,
+            avgUnitCost,
           },
         });
         await tx.material.update({
           where: { id: item.materialId },
-          data: { quantity: Math.max(0, roundHalala(item.material.quantity + item.varianceQty)) },
+          data: { quantity: Math.max(0, roundHalala(Number(liveMat?.quantity ?? item.material.quantity) + liveVarianceQty)) },
         });
       }
 

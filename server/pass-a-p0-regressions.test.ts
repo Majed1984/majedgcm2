@@ -108,7 +108,15 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
     const acc1010 = await prisma.account.findUnique({ where: { code: "1010" } });
     const acc4010 = await prisma.account.findUnique({ where: { code: "4010" } });
     const acc5010 = await prisma.account.findUnique({ where: { code: "5010" } });
-    const isoYear = 2075 + (Date.now() % 15);
+    const existingFys = await prisma.fiscalYear.findMany({ select: { code: true, startDate: true } });
+    const existingYears = new Set<number>();
+    for (const fy of existingFys) {
+      const m = String(fy.code || "").match(/(\d{4})/);
+      if (m) existingYears.add(Number(m[1]));
+      if (fy.startDate) existingYears.add(new Date(fy.startDate).getUTCFullYear());
+    }
+    let isoYear = 2075;
+    while (existingYears.has(isoYear)) isoYear++;
 
     // Create isolated FY
     const fyRes = await fetch(`${baseUrl}/treasury/fiscal-years`, {

@@ -5,6 +5,7 @@ import {
   Trash2, Building, RefreshCw, ShoppingBag, X, Calendar, DollarSign
 } from "lucide-react";
 import { formatSafe } from "../../lib/dateUtils";
+import { hasPermission } from "../../lib/erp-engines";
 import { ActionButton, StatusBadge, EmptyState } from "../SharedComponents";
 
 interface SiteRequisitionsTabProps {
@@ -52,13 +53,17 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
     fetchSmrs();
   }, []);
 
+  const isRestrictedVal = (val: unknown): boolean =>
+    typeof val === "string" && (val.toLowerCase().includes("restrict") || (val.trim() !== "" && Number.isNaN(Number(val))));
+
   // Filter stages based on selected project
   const selectedProject = projects.find(p => p.id === selectedProjectId);
   const stages = selectedProject?.milestones?.flatMap((m: any) => m.stages || []) || [];
   const selectedStage = stages.find((s: any) => s.id === selectedStageId);
-  const stageEstMaterials = Number(selectedStage?.estMaterials || 0);
-  const stageActMaterials = Number(selectedStage?.actMaterials || 0);
-  const remainingStageBudget = selectedStage ? Math.max(0, stageEstMaterials - stageActMaterials) : 0;
+  const stageBudgetRestricted = isRestrictedVal(selectedStage?.estMaterials) || isRestrictedVal(selectedStage?.actMaterials);
+  const stageEstMaterials = stageBudgetRestricted ? 0 : Number(selectedStage?.estMaterials || 0);
+  const stageActMaterials = stageBudgetRestricted ? 0 : Number(selectedStage?.actMaterials || 0);
+  const remainingStageBudget = selectedStage && !stageBudgetRestricted ? Math.max(0, stageEstMaterials - stageActMaterials) : 0;
 
   const handleAddItem = () => {
     setItems([...items, { description: "", quantity: 1, unit: "PCS", estimatedCost: 0 }]);
@@ -160,6 +165,21 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
     }
   };
 
+  const handleCancelSmr = async (smrId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await axios.patch(`/api/procurement/requisitions/${smrId}/cancel`, {
+        reason: "Cancelled by procurement user"
+      });
+      setSuccess(`Requisition ${res.data.code} cancelled and committed stage budget rolled back.`);
+      await fetchSmrs();
+    } catch (err: any) {
+      const errMsg = err.response?.data?.error || err.response?.data?.details || "Failed to cancel requisition.";
+      setError(errMsg);
+    }
+  };
+
   const handleCreatePoFromSmr = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSmrForPo || !poSupplierName.trim()) {
@@ -229,13 +249,15 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
           </button>
-          <ActionButton
-            variant="primary"
-            icon={Plus}
-            onClick={() => setShowModal(true)}
-          >
-            New Site Requisition
-          </ActionButton>
+          {(hasPermission(currentRole, "procurement", "create") || hasPermission(currentRole, "projects", "edit")) && (
+            <ActionButton
+              variant="primary"
+              icon={Plus}
+              onClick={() => setShowModal(true)}
+            >
+              New Site Requisition
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -291,7 +313,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
                     <option value="">-- No specific stage / Project level --</option>
                     {stages.map((s: any) => (
                       <option key={s.id} value={s.id}>
-                        {s.code} • {s.name} (Budget: SAR {Number(s.estMaterials || 0).toLocaleString()})
+                        {s.code} • {s.name} (Budget: {isRestrictedVal(s.estMaterials) ? "Restricted" : `SAR ${Number(s.estMaterials || 0).toLocaleString()}`})
                       </option>
                     ))}
                   </select>
@@ -540,10 +562,13 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {smrs.map((r: any) => {
-                  const reqTotal = (r.items || []).reduce(
-                    (sum: number, it: any) => sum + (Number(it.quantity || 0) * Number(it.estimatedCost || 0)), 
-                    0
-                  );
+                  const hasRestrictedCost = (r.items || []).some((it: any) => isRestrictedVal(it.estimatedCost));
+                  const reqTotal = hasRestrictedCost
+                    ? 0
+                    : (r.items || []).reduce(
+                        (sum: number, it: any) => sum + (Number(it.quantity || 0) * Number(it.estimatedCost || 0)),
+                        0
+                      );
 
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
@@ -565,7 +590,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
                         {r.requiredDate ? formatSafe(r.requiredDate, "yyyy-MM-dd") : "Asap"}
                       </td>
                       <td className="p-3.5 font-mono font-bold text-right text-slate-900">
-                        SAR {reqTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {hasRestrictedCost ? "Restricted" : `SAR ${reqTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                       </td>
                       <td className="p-3.5">
                         <StatusBadge
@@ -608,7 +633,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
                               <ShoppingBag size={12} /> Create PO
                             </button>
                             <button
-                              onClick={() => handleRejectSmr(r.id)}
+                              onClick={() => handleCancelSmr(r.id)}
                               title="Cancel/Rollback approved requisition budget"
                               className="inline-flex items-center gap-1 px-2 py-1.5 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 rounded-lg text-[11px] font-medium transition-colors cursor-pointer"
                             >

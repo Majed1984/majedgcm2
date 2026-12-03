@@ -9,6 +9,7 @@ import {
   roundHalala,
   getSystemSettings,
   withSerializableTransaction,
+  sanitizeCsvCell,
 } from "../utils";
 import { zatcaProvider, UblInvoiceLineInput } from "../lib/zatcaProvider";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -127,16 +128,21 @@ export async function executeDurableInvoiceIssuance(params: {
       throw new Error("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE: Database write failed after gateway acceptance.");
     }
 
-    const { issuedInvoice, journalEntry } = await withSerializableTransaction(async (tx) => {
-      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
-      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
-        await tx.$executeRaw`SELECT "id" FROM "FinanceInvoice" WHERE "id" = ${inv.id} FOR UPDATE`;
-      }
-      // Acquire immediate write lock on FinanceInvoice row first to prevent SHARED->RESERVED deadlocks
-      await tx.financeInvoice.updateMany({
-        where: { id: inv.id },
-        data: { updatedAt: new Date() },
-      });
+    let issuedInvoice: any;
+    let journalEntry: any;
+    try {
+      const txRes = await withSerializableTransaction(async (tx) => {
+        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+
+        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "FinanceInvoice" WHERE "id" = ${inv.id} FOR UPDATE`;
+        }
+        // Acquire immediate write lock on FinanceInvoice row first to prevent SHARED->RESERVED deadlocks
+        await tx.financeInvoice.updateMany({
+          where: { id: inv.id },
+          data: { updatedAt: new Date() },
+        });
 
       const arAccount = await tx.account.findUnique({ where: { code: "1200" } });
       const revAccount = await tx.account.findUnique({ where: { code: "4010" } });
@@ -258,6 +264,18 @@ export async function executeDurableInvoiceIssuance(params: {
 
       return { issuedInvoice: updatedInv, journalEntry: jv };
     });
+      issuedInvoice = txRes.issuedInvoice;
+      journalEntry = txRes.journalEntry;
+    } catch (finErr: any) {
+      if (finErr?.httpStatus === 423 || finErr?.code === "ACCOUNTING_PERIOD_LOCKED" || finErr?.code === "FISCAL_YEAR_CLOSED") {
+        return {
+          httpStatus: finErr.httpStatus || 423,
+          ok: false,
+          errorBody: { error: finErr.message, code: finErr.code || "ACCOUNTING_PERIOD_LOCKED" },
+        };
+      }
+      throw finErr;
+    }
 
     return {
       httpStatus: 200,
@@ -318,6 +336,20 @@ export async function executeDurableInvoiceIssuance(params: {
       },
       true
     );
+  }
+
+  // 2b. Accounting Period Lock Pre-Check BEFORE claiming or submitting to ZATCA
+  try {
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), prisma);
+  } catch (periodErr: any) {
+    if (periodErr?.httpStatus === 423 || periodErr?.code === "ACCOUNTING_PERIOD_LOCKED" || periodErr?.code === "FISCAL_YEAR_CLOSED") {
+      return {
+        httpStatus: periodErr.httpStatus || 423,
+        ok: false,
+        errorBody: { error: periodErr.message, code: periodErr.code || "ACCOUNTING_PERIOD_LOCKED" },
+      };
+    }
+    throw periodErr;
   }
 
   // 3. Atomic Database Claim: Only one concurrent request can transition DRAFT/REJECTED/FAILED_RETRYABLE -> CLAIMED
@@ -408,6 +440,7 @@ export async function executeDurableInvoiceIssuance(params: {
     vatRate: Number(l.vatRate ?? vatRate),
     taxExemptionReasonCode: l.taxExemptionReasonCode || null,
     taxExemptionReason: l.taxExemptionReason || null,
+    discountAmount: roundHalala(l.discountAmount || 0),
     lineExtensionAmount: roundHalala(l.lineExtensionAmount),
     taxAmount: roundHalala(l.taxAmount),
     roundingAmount: roundHalala(l.roundingAmount),
@@ -638,19 +671,23 @@ router.get("/export", async (req, res) => {
 
     const headers = ["Date", "Invoice Number", "Customer", "Net Amount", "VAT", "Gross Total", "Status", "Total Paid"];
     const csvRows = [];
-    csvRows.push(headers.join(","));
+    csvRows.push(headers.map((h) => sanitizeCsvCell(h)).join(","));
 
     for (const inv of invoices) {
       const date = inv.createdAt.toISOString().split("T")[0];
       const invNumber = inv.code;
-      const customer = `"${(inv.client?.name || "").replace(/"/g, '""')}"`;
+      const customer = inv.client?.name || "";
       const netAmt = roundHalala(inv.amount);
       const vatAmt = inv.vatAmount !== null && inv.vatAmount !== undefined ? roundHalala(inv.vatAmount) : roundHalala(netAmt * vatRate);
       const grossAmt = inv.grossAmount !== null && inv.grossAmount !== undefined ? roundHalala(inv.grossAmount) : roundHalala(netAmt + vatAmt);
       const status = inv.status;
       const totalPaid = roundHalala(inv.payments.reduce((sum, p) => sum + p.amount, 0)).toFixed(2);
 
-      csvRows.push([date, invNumber, customer, netAmt.toFixed(2), vatAmt.toFixed(2), grossAmt.toFixed(2), status, totalPaid].join(","));
+      csvRows.push(
+        [date, invNumber, customer, netAmt.toFixed(2), vatAmt.toFixed(2), grossAmt.toFixed(2), status, totalPaid]
+          .map((cell) => sanitizeCsvCell(cell))
+          .join(",")
+      );
     }
 
     const csvData = csvRows.join("\n");
@@ -698,13 +735,21 @@ router.get("/aging", async (req, res) => {
     const now = new Date();
     const maskFin = shouldMask(role, "finance_totals");
 
-    const [invoices, vendorBills, bankAccounts, cashAcc] = await Promise.all([
+    const [invoices, issuedCreditNotes, vendorBills, bankAccounts, cashAcc] = await Promise.all([
       prisma.financeInvoice.findMany({
         where: {
           status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] },
           invoiceTypeCode: { not: "381" },
         },
         include: { client: true, payments: true },
+      }),
+      prisma.financeInvoice.findMany({
+        where: {
+          invoiceTypeCode: "381",
+          isIssued: true,
+          status: { not: "CANCELLED" },
+          originalInvoiceId: { not: null },
+        },
       }),
       prisma.vendorBill.findMany({
         where: { status: "APPROVED" },
@@ -714,13 +759,24 @@ router.get("/aging", async (req, res) => {
       prisma.account.findUnique({ where: { code: "1010" } }),
     ]);
 
+    const creditByOriginalId = new Map<string, number>();
+    for (const cn of issuedCreditNotes) {
+      if (!cn.originalInvoiceId) continue;
+      const cnGross = roundHalala(Number(cn.grossAmount ?? (Number(cn.amount || 0) + Number(cn.vatAmount || 0))));
+      creditByOriginalId.set(
+        cn.originalInvoiceId,
+        roundHalala((creditByOriginalId.get(cn.originalInvoiceId) || 0) + cnGross)
+      );
+    }
+
     const arBuckets = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90Plus: 0, totalOutstanding: 0 };
     const arByClientMap = new Map<string, { clientId: string; clientName: string; invoiceCount: number; outstanding: number; oldestDays: number }>();
 
     for (const inv of invoices) {
       const gross = roundHalala(Number(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0))));
       const paid = roundHalala((inv.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0));
-      const due = roundHalala(Math.max(0, gross - paid));
+      const credited = creditByOriginalId.get(inv.id) || 0;
+      const due = roundHalala(Math.max(0, gross - paid - credited));
       if (due <= 0.01) continue;
 
       const ageDays = Math.max(0, Math.floor((now.getTime() - new Date(inv.createdAt).getTime()) / 86400000));
@@ -889,6 +945,15 @@ router.post("/invoices", async (req, res) => {
           error: `Invoice-ready record is not eligible for invoicing (current status: ${irr.status}).`,
           code: "BILLING_SOURCE_NOT_APPROVED",
         });
+      }
+      if (irr.group_timesheet_id) {
+        const sourceTs = await prisma.groupTimesheet.findUnique({ where: { id: irr.group_timesheet_id } });
+        if (!sourceTs || !["APPROVED", "PROCESSED"].includes(sourceTs.status)) {
+          return res.status(400).json({
+            error: `Source group timesheet is not approved for billing (current status: ${sourceTs?.status || "MISSING"}).`,
+            code: "BILLING_SOURCE_NOT_APPROVED",
+          });
+        }
       }
       const dupIrrInv = await prisma.financeInvoice.findFirst({
         where: { invoiceReadyRecordId, status: { not: "CANCELLED" } },
@@ -1080,10 +1145,10 @@ router.post("/invoices", async (req, res) => {
     const code = req.body.code || `INV-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
     const inv = await withSerializableTransaction(async (tx) => {
-      // Double-check duplicate inside transaction
-      if (requestId) {
+      // Double-check duplicate inside transaction using resolved paired IDs
+      if (resolvedRequestId) {
         const dupReq = await tx.financeInvoice.findFirst({
-          where: { requestId, status: { not: "CANCELLED" } },
+          where: { requestId: resolvedRequestId, status: { not: "CANCELLED" } },
         });
         if (dupReq) {
           const err: any = new Error("An active invoice already exists for this billing request.");
@@ -1092,9 +1157,9 @@ router.post("/invoices", async (req, res) => {
           throw err;
         }
       }
-      if (invoiceReadyRecordId) {
+      if (resolvedIrrId) {
         const dupIrr = await tx.financeInvoice.findFirst({
-          where: { invoiceReadyRecordId, status: { not: "CANCELLED" } },
+          where: { invoiceReadyRecordId: resolvedIrrId, status: { not: "CANCELLED" } },
         });
         if (dupIrr) {
           const err: any = new Error("An active invoice already exists for this invoice-ready record.");
@@ -1192,9 +1257,9 @@ router.post("/invoices/from-timesheet/:id", async (req, res) => {
     if (!ts) {
       return res.status(404).json({ error: "Group timesheet not found." });
     }
-    if (ts.status !== "APPROVED") {
+    if (!["APPROVED", "PROCESSED"].includes(ts.status)) {
       return res.status(400).json({
-        error: `Group timesheet ${ts.code} must be APPROVED before generating a consolidated ZATCA invoice (current status: ${ts.status}).`,
+        error: `Group timesheet ${ts.code} must be APPROVED or PROCESSED before generating a consolidated ZATCA invoice (current status: ${ts.status}).`,
         code: "TIMESHEET_NOT_APPROVED",
       });
     }
@@ -1424,6 +1489,12 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
 
     return res.status(outcome.httpStatus).json(responsePayload);
   } catch (e: any) {
+    if (e.httpStatus) {
+      return res.status(e.httpStatus).json({
+        error: e.message,
+        ...(e.code ? { code: e.code } : {}),
+      });
+    }
     if (e.message?.includes("GL_ACCOUNT_MISSING")) {
       return res.status(500).json({
         error: e.message,
@@ -1453,29 +1524,43 @@ router.post("/invoices/:id/cancel", async (req, res) => {
       return res.status(400).json({ error: "Cancellation reason is required" });
     }
 
-    const inv = await prisma.financeInvoice.findUnique({
-      where: { id: req.params.id },
-      include: { payments: true },
-    });
-    if (!inv) return res.status(404).json({ error: "Invoice not found" });
-    if (inv.status === "CANCELLED") {
-      return res.status(400).json({ error: "Invoice is already cancelled.", code: "INVOICE_ALREADY_CANCELLED" });
-    }
-    if (
-      inv.isIssued ||
-      ["ISSUED", "CLAIMED", "SUBMITTED_ACCEPTED"].includes(inv.issuanceStatus || "") ||
-      ["CLEARED", "REPORTED"].includes(inv.zatcaClearanceStatus || "")
-    ) {
-      return res.status(400).json({
-        error: "Cannot cancel an issued or ZATCA-submitted tax invoice. Issue a statutory ZATCA Credit Note to reverse posted GL balances.",
-        code: "INVOICE_CANCEL_BLOCKED_ISSUED",
-      });
-    }
-    if (inv.payments && inv.payments.length > 0) {
-      return res.status(400).json({ error: "Cannot cancel an invoice that already has recorded payments." });
-    }
-
     const updated = await withSerializableTransaction(async (tx) => {
+      const inv = await tx.financeInvoice.findUnique({
+        where: { id: req.params.id },
+        include: {
+          payments: true,
+          lines: true,
+        },
+      });
+      if (!inv) {
+        const err: any = new Error("Invoice not found");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (inv.status === "CANCELLED") {
+        const err: any = new Error("Invoice is already cancelled.");
+        err.httpStatus = 400;
+        err.code = "INVOICE_ALREADY_CANCELLED";
+        throw err;
+      }
+      if (
+        inv.isIssued ||
+        ["ISSUED", "CLAIMED", "SUBMITTED_ACCEPTED"].includes(inv.issuanceStatus || "") ||
+        ["CLEARED", "REPORTED"].includes(inv.zatcaClearanceStatus || "")
+      ) {
+        const err: any = new Error(
+          "Cannot cancel an issued or ZATCA-submitted tax invoice. Issue a statutory ZATCA Credit Note to reverse posted GL balances."
+        );
+        err.httpStatus = 400;
+        err.code = "INVOICE_CANCEL_BLOCKED_ISSUED";
+        throw err;
+      }
+      if (inv.payments && inv.payments.length > 0) {
+        const err: any = new Error("Cannot cancel an invoice that already has recorded payments.");
+        err.httpStatus = 400;
+        throw err;
+      }
+
       const cancelled = await tx.financeInvoice.update({
         where: { id: inv.id },
         data: {
@@ -1484,18 +1569,96 @@ router.post("/invoices/:id/cancel", async (req, res) => {
         },
       });
 
-      if (inv.invoiceReadyRecordId) {
-        await tx.invoiceReadyRecord.update({
-          where: { id: inv.invoiceReadyRecordId },
-          data: { status: "PENDING" },
-        });
-      }
+      // Reset ALL linked InvoiceReadyRecords (single or consolidated multi-worker timesheet invoices)
+      await tx.invoiceReadyRecord.updateMany({
+        where: {
+          OR: [
+            { financeInvoiceId: inv.id },
+            ...(inv.invoiceReadyRecordId ? [{ id: inv.invoiceReadyRecordId }] : []),
+          ],
+        },
+        data: { status: "PENDING", financeInvoiceId: null },
+      });
 
       if (inv.requestId) {
         await tx.invoiceRequest.update({
           where: { id: inv.requestId },
           data: { status: "APPROVED" },
         });
+      }
+
+      // Revert DeliveryNote status and SalesOrder invoicedAmount/status if this draft came from O2C
+      let dnItemsForRevert: Array<{ salesOrderItemId: string | null; quantity: number }> = [];
+      if (inv.deliveryNoteId) {
+        const dn = await tx.deliveryNote.findUnique({
+          where: { id: inv.deliveryNoteId },
+          include: { items: true },
+        });
+        if (dn) {
+          dnItemsForRevert = dn.items.map((it) => ({
+            salesOrderItemId: it.salesOrderItemId,
+            quantity: it.quantity,
+          }));
+          if (dn.status === "INVOICED") {
+            await tx.deliveryNote.update({
+              where: { id: dn.id },
+              data: { status: "DISPATCHED" },
+            });
+          }
+        }
+      }
+
+      if (inv.salesOrderId) {
+        const so = await tx.salesOrder.findUnique({
+          where: { id: inv.salesOrderId },
+          include: { items: true },
+        });
+        if (so) {
+          const invGross = roundHalala(Number(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0))));
+          const nextInvoicedAmount = roundHalala(Math.max(0, Number(so.invoicedAmount || 0) - invGross));
+
+          if (dnItemsForRevert.length > 0) {
+            for (const di of dnItemsForRevert) {
+              if (!di.salesOrderItemId) continue;
+              const soItem = so.items.find((i) => i.id === di.salesOrderItemId);
+              if (soItem) {
+                const nextQty = roundHalala(Math.max(0, Number(soItem.invoicedQuantity || 0) - Number(di.quantity || 0)));
+                await tx.salesOrderItem.update({
+                  where: { id: soItem.id },
+                  data: { invoicedQuantity: nextQty },
+                });
+              }
+            }
+          } else if (inv.lines && inv.lines.length > 0) {
+            for (const ln of inv.lines) {
+              const soItem = so.items.find((i) =>
+                ln.materialId ? i.materialId === ln.materialId : i.description === ln.name
+              );
+              if (soItem) {
+                const nextQty = roundHalala(Math.max(0, Number(soItem.invoicedQuantity || 0) - Number(ln.quantity || 0)));
+                await tx.salesOrderItem.update({
+                  where: { id: soItem.id },
+                  data: { invoicedQuantity: nextQty },
+                });
+              }
+            }
+          }
+
+          let nextSoStatus = so.status;
+          if (so.status === "INVOICED" && nextInvoicedAmount < so.grossTotal - 0.01) {
+            const allDelivered = so.items.length > 0 && so.items.every((it) => it.deliveredQuantity >= it.quantity - 0.0001);
+            const anyDelivered = so.items.some((it) => it.deliveredQuantity > 0);
+            nextSoStatus = allDelivered ? "DELIVERED" : anyDelivered ? "PARTIALLY_DELIVERED" : "CONFIRMED";
+          }
+
+          await tx.salesOrder.update({
+            where: { id: so.id },
+            data: {
+              invoicedAmount: nextInvoicedAmount,
+              status: nextSoStatus,
+            },
+          });
+        }
       }
 
       await logAudit(
@@ -1512,6 +1675,9 @@ router.post("/invoices/:id/cancel", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
+    if (e.httpStatus) {
+      return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     res.status(500).json({ error: "Failed to cancel invoice", details: e.message });
   }
 });
@@ -1537,147 +1703,175 @@ async function handleCreateAdjustmentNote(
       });
     }
 
-    const original = await prisma.financeInvoice.findUnique({
-      where: { id: req.params.id },
-      include: {
-        lines: { orderBy: { lineNumber: "asc" } },
-        adjustmentNotes: { where: { invoiceTypeCode: "381", status: { not: "CANCELLED" } } },
-      },
-    });
-    if (!original) {
-      return res.status(404).json({ error: "Original invoice not found." });
-    }
-    if (!original.isIssued) {
-      return res.status(400).json({
-        error: "Credit/Debit Notes can only be issued against an already-issued tax invoice.",
-        code: "ORIGINAL_INVOICE_NOT_ISSUED",
-      });
-    }
-
     const rawLines = Array.isArray(req.body?.lines) && req.body.lines.length > 0 ? req.body.lines : null;
     const requestedAmount = req.body?.amount !== undefined ? roundHalala(Number(req.body.amount)) : null;
 
-    let noteLines: any[] = [];
-    if (rawLines) {
-      noteLines = rawLines.map((rl: any, idx: number) => {
-        const qty = Number(rl.quantity || 1);
-        const unitPrice = roundHalala(Number(rl.unitPrice || 0));
-        const rawCat = String(rl.taxCategoryCode || "S").toUpperCase();
-        const taxCategoryCode = ["S", "Z", "E", "O"].includes(rawCat) ? rawCat : "S";
-        const vatRate = taxCategoryCode !== "S" ? 0 : Number(rl.vatRate ?? 0.15);
-        const lineExt = roundHalala(qty * unitPrice);
-        const lineTax = roundHalala(lineExt * vatRate);
-        return {
-          lineNumber: idx + 1,
-          materialId: rl.materialId || null,
-          name: String(rl.name || rl.description || `Adjustment Line ${idx + 1}`).trim(),
-          description: String(rl.description || rl.name || reason).trim(),
-          quantity: qty,
-          unitCode: String(rl.unitCode || "PCE"),
-          unitPrice,
-          taxCategoryCode,
-          vatRate,
-          taxExemptionReasonCode: taxCategoryCode !== "S" ? (rl.taxExemptionReasonCode || "VATEX-SA-29") : null,
-          taxExemptionReason: taxCategoryCode !== "S" ? (rl.taxExemptionReason || reason) : null,
-          discountAmount: 0,
-          lineExtensionAmount: lineExt,
-          taxAmount: lineTax,
-          roundingAmount: roundHalala(lineExt + lineTax),
-        };
-      });
-    } else if (requestedAmount && requestedAmount > 0) {
-      const rate = original.lines[0]?.vatRate ?? 0.15;
-      const cat = original.lines[0]?.taxCategoryCode || "S";
-      const lineTax = roundHalala(requestedAmount * (cat === "S" ? rate : 0));
-      noteLines = [
-        {
-          lineNumber: 1,
-          materialId: original.lines[0]?.materialId || null,
-          name: `${noteTypeCode === "381" ? "Credit Note" : "Debit Note"} for ${original.code}`,
-          description: reason,
-          quantity: 1,
-          unitCode: "PCE",
-          unitPrice: requestedAmount,
-          taxCategoryCode: cat,
-          vatRate: cat === "S" ? rate : 0,
-          taxExemptionReasonCode: original.lines[0]?.taxExemptionReasonCode || null,
-          taxExemptionReason: original.lines[0]?.taxExemptionReason || null,
-          discountAmount: 0,
-          lineExtensionAmount: requestedAmount,
-          taxAmount: lineTax,
-          roundingAmount: roundHalala(requestedAmount + lineTax),
-        },
-      ];
-    } else {
-      // Full Credit Note mirroring original lines
-      noteLines = original.lines.map((l, idx) => ({
-        lineNumber: idx + 1,
-        materialId: l.materialId,
-        name: l.name,
-        description: l.description || reason,
-        quantity: l.quantity,
-        unitCode: l.unitCode,
-        unitPrice: l.unitPrice,
-        taxCategoryCode: l.taxCategoryCode,
-        vatRate: l.vatRate,
-        taxExemptionReasonCode: l.taxExemptionReasonCode,
-        taxExemptionReason: l.taxExemptionReason,
-        discountAmount: l.discountAmount,
-        lineExtensionAmount: l.lineExtensionAmount,
-        taxAmount: l.taxAmount,
-        roundingAmount: l.roundingAmount,
-      }));
-    }
-
-    const netAmount = roundHalala(noteLines.reduce((s, l) => s + l.lineExtensionAmount, 0));
-    const vatAmount = roundHalala(noteLines.reduce((s, l) => s + l.taxAmount, 0));
-    const grossAmount = roundHalala(netAmount + vatAmount);
-
-    if (netAmount <= 0) {
-      return res.status(400).json({ error: "Adjustment note net amount must be greater than zero." });
-    }
-
-    if (noteTypeCode === "381") {
-      const alreadyCredited = roundHalala(original.adjustmentNotes.reduce((s, n) => s + Number(n.amount || 0), 0));
-      if (roundHalala(alreadyCredited + netAmount) > roundHalala(original.amount) + 0.01) {
-        return res.status(400).json({
-          error: `Total Credit Notes (SAR ${roundHalala(alreadyCredited + netAmount).toFixed(2)}) cannot exceed original invoice net amount (SAR ${original.amount.toFixed(2)}).`,
-          code: "CREDIT_NOTE_EXCEEDS_ORIGINAL",
-        });
+    const createdNote = await withSerializableTransaction(async (tx) => {
+      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "FinanceInvoice" WHERE "id" = ${req.params.id} FOR UPDATE`;
       }
-    }
+      await tx.financeInvoice.updateMany({
+        where: { id: req.params.id },
+        data: { updatedAt: new Date() },
+      });
 
-    const prefix = noteTypeCode === "381" ? "CN" : "DN";
-    const noteCode = `${prefix}-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const original = await tx.financeInvoice.findUnique({
+        where: { id: req.params.id },
+        include: {
+          lines: { orderBy: { lineNumber: "asc" } },
+          adjustmentNotes: { where: { invoiceTypeCode: "381", status: { not: "CANCELLED" } } },
+        },
+      });
+      if (!original) {
+        const err: any = new Error("Original invoice not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (!original.isIssued) {
+        const err: any = new Error("Credit/Debit Notes can only be issued against an already-issued tax invoice.");
+        err.httpStatus = 400;
+        err.code = "ORIGINAL_INVOICE_NOT_ISSUED";
+        throw err;
+      }
+      if ((original.invoiceTypeCode || "388") !== "388") {
+        const err: any = new Error(
+          `Credit/Debit Notes can only be issued against a Tax Invoice (Type 388), not against document type ${original.invoiceTypeCode}.`
+        );
+        err.httpStatus = 400;
+        err.code = "INVALID_ADJUSTMENT_TARGET";
+        throw err;
+      }
 
-    const createdNote = await prisma.financeInvoice.create({
-      data: {
-        code: noteCode,
-        clientId: original.clientId,
-        originalInvoiceId: original.id,
-        salesOrderId: original.salesOrderId,
-        deliveryNoteId: original.deliveryNoteId,
-        invoiceTypeCode: noteTypeCode,
-        invoiceSubtype: original.invoiceSubtype || "0100000",
-        adjustmentReason: reason,
-        amount: netAmount,
-        vatAmount,
-        grossAmount,
-        status: "DRAFT",
-        issuanceStatus: "DRAFT",
-        isIssued: false,
-        lines: { create: noteLines },
-      },
-      include: { client: true, lines: true, originalInvoice: true },
+      let noteLines: any[] = [];
+      if (rawLines) {
+        noteLines = rawLines.map((rl: any, idx: number) => {
+          const qty = Number(rl.quantity || 1);
+          const unitPrice = roundHalala(Number(rl.unitPrice || 0));
+          const rawCat = String(rl.taxCategoryCode || "S").toUpperCase();
+          const taxCategoryCode = ["S", "Z", "E", "O"].includes(rawCat) ? rawCat : "S";
+          const vatRate = taxCategoryCode !== "S" ? 0 : Number(rl.vatRate ?? 0.15);
+          const lineExt = roundHalala(qty * unitPrice);
+          const lineTax = roundHalala(lineExt * vatRate);
+          return {
+            lineNumber: idx + 1,
+            materialId: rl.materialId || null,
+            name: String(rl.name || rl.description || `Adjustment Line ${idx + 1}`).trim(),
+            description: String(rl.description || rl.name || reason).trim(),
+            quantity: qty,
+            unitCode: String(rl.unitCode || "PCE"),
+            unitPrice,
+            taxCategoryCode,
+            vatRate,
+            taxExemptionReasonCode: taxCategoryCode !== "S" ? (rl.taxExemptionReasonCode || "VATEX-SA-29") : null,
+            taxExemptionReason: taxCategoryCode !== "S" ? (rl.taxExemptionReason || reason) : null,
+            discountAmount: 0,
+            lineExtensionAmount: lineExt,
+            taxAmount: lineTax,
+            roundingAmount: roundHalala(lineExt + lineTax),
+          };
+        });
+      } else if (requestedAmount && requestedAmount > 0) {
+        const rate = original.lines[0]?.vatRate ?? 0.15;
+        const cat = original.lines[0]?.taxCategoryCode || "S";
+        const lineTax = roundHalala(requestedAmount * (cat === "S" ? rate : 0));
+        noteLines = [
+          {
+            lineNumber: 1,
+            materialId: original.lines[0]?.materialId || null,
+            name: `${noteTypeCode === "381" ? "Credit Note" : "Debit Note"} for ${original.code}`,
+            description: reason,
+            quantity: 1,
+            unitCode: "PCE",
+            unitPrice: requestedAmount,
+            taxCategoryCode: cat,
+            vatRate: cat === "S" ? rate : 0,
+            taxExemptionReasonCode: original.lines[0]?.taxExemptionReasonCode || null,
+            taxExemptionReason: original.lines[0]?.taxExemptionReason || null,
+            discountAmount: 0,
+            lineExtensionAmount: requestedAmount,
+            taxAmount: lineTax,
+            roundingAmount: roundHalala(requestedAmount + lineTax),
+          },
+        ];
+      } else {
+        // Full Credit Note mirroring original lines
+        noteLines = original.lines.map((l, idx) => ({
+          lineNumber: idx + 1,
+          materialId: l.materialId,
+          name: l.name,
+          description: l.description || reason,
+          quantity: l.quantity,
+          unitCode: l.unitCode,
+          unitPrice: l.unitPrice,
+          taxCategoryCode: l.taxCategoryCode,
+          vatRate: l.vatRate,
+          taxExemptionReasonCode: l.taxExemptionReasonCode,
+          taxExemptionReason: l.taxExemptionReason,
+          discountAmount: l.discountAmount,
+          lineExtensionAmount: l.lineExtensionAmount,
+          taxAmount: l.taxAmount,
+          roundingAmount: l.roundingAmount,
+        }));
+      }
+
+      const netAmount = roundHalala(noteLines.reduce((s, l) => s + l.lineExtensionAmount, 0));
+      const vatAmount = roundHalala(noteLines.reduce((s, l) => s + l.taxAmount, 0));
+      const grossAmount = roundHalala(netAmount + vatAmount);
+
+      if (netAmount <= 0) {
+        const err: any = new Error("Adjustment note net amount must be greater than zero.");
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      if (noteTypeCode === "381") {
+        const alreadyCredited = roundHalala(original.adjustmentNotes.reduce((s, n) => s + Number(n.amount || 0), 0));
+        if (roundHalala(alreadyCredited + netAmount) > roundHalala(original.amount) + 0.01) {
+          const err: any = new Error(
+            `Total Credit Notes (SAR ${roundHalala(alreadyCredited + netAmount).toFixed(2)}) cannot exceed original invoice net amount (SAR ${original.amount.toFixed(2)}).`
+          );
+          err.httpStatus = 400;
+          err.code = "CREDIT_NOTE_EXCEEDS_ORIGINAL";
+          throw err;
+        }
+      }
+
+      const prefix = noteTypeCode === "381" ? "CN" : "DN";
+      const noteCode = `${prefix}-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+      const created = await tx.financeInvoice.create({
+        data: {
+          code: noteCode,
+          clientId: original.clientId,
+          originalInvoiceId: original.id,
+          salesOrderId: original.salesOrderId,
+          deliveryNoteId: original.deliveryNoteId,
+          invoiceTypeCode: noteTypeCode,
+          invoiceSubtype: original.invoiceSubtype || "0100000",
+          adjustmentReason: reason,
+          amount: netAmount,
+          vatAmount,
+          grossAmount,
+          status: "DRAFT",
+          issuanceStatus: "DRAFT",
+          isIssued: false,
+          lines: { create: noteLines },
+        },
+        include: { client: true, lines: true, originalInvoice: true },
+      });
+
+      await logAudit(
+        "CREATE",
+        "FinanceInvoice",
+        created.id,
+        `Created ZATCA ${noteTypeCode === "381" ? "Credit Note (381)" : "Debit Note (383)"} ${created.code} against ${original.code} for SAR ${grossAmount.toFixed(2)}. Reason: ${reason}`,
+        user || role,
+        tx
+      );
+
+      return created;
     });
-
-    await logAudit(
-      "CREATE",
-      "FinanceInvoice",
-      createdNote.id,
-      `Created ZATCA ${noteTypeCode === "381" ? "Credit Note (381)" : "Debit Note (383)"} ${createdNote.code} against ${original.code} for SAR ${grossAmount.toFixed(2)}. Reason: ${reason}`,
-      user || role
-    );
 
     if (req.body?.autoIssue !== false) {
       const outcome = await executeDurableInvoiceIssuance({
@@ -1699,6 +1893,9 @@ async function handleCreateAdjustmentNote(
 
     return res.status(201).json(maskEntity(createdNote, role));
   } catch (e: any) {
+    if (e.httpStatus) {
+      return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     return res.status(500).json({ error: `Failed to create ${noteTypeCode === "381" ? "Credit Note" : "Debit Note"}`, details: e.message });
   }
 }
@@ -1944,6 +2141,12 @@ router.post("/invoices/:id/payments", async (req, res) => {
         err.httpStatus = 400;
         throw err;
       }
+      if (inv.invoiceTypeCode === "381") {
+        const err: any = new Error("Cannot record customer payments directly against a Credit Note (Type 381).");
+        err.httpStatus = 400;
+        err.code = "CANNOT_PAY_CREDIT_NOTE";
+        throw err;
+      }
       if (!inv.isIssued) {
         const err: any = new Error("Cannot record payments on a draft invoice. Please issue the invoice first.");
         err.httpStatus = 400;
@@ -1961,13 +2164,34 @@ router.post("/invoices/:id/payments", async (req, res) => {
           ? roundHalala(inv.grossAmount)
           : roundHalala(netAmount + vatAmount);
 
-      const allPayments = await tx.payment.findMany({ where: { invoiceId: inv.id } });
+      const [allPayments, issuedCreditNotes] = await Promise.all([
+        tx.payment.findMany({ where: { invoiceId: inv.id } }),
+        tx.financeInvoice.findMany({
+          where: {
+            originalInvoiceId: inv.id,
+            invoiceTypeCode: "381",
+            isIssued: true,
+            status: { not: "CANCELLED" },
+          },
+        }),
+      ]);
       const totalPaidAlready = roundHalala(allPayments.reduce((sum, p) => sum + p.amount, 0));
-      const balanceDue = roundHalala(grossAmount - totalPaidAlready);
+      const totalCredited = roundHalala(
+        issuedCreditNotes.reduce((sum, cn) => {
+          const cnNet = roundHalala(cn.amount);
+          const cnVat = cn.vatAmount !== null && cn.vatAmount !== undefined ? roundHalala(cn.vatAmount) : roundHalala(cnNet * defaultVatRate);
+          const cnGross = cn.grossAmount !== null && cn.grossAmount !== undefined ? roundHalala(cn.grossAmount) : roundHalala(cnNet + cnVat);
+          return roundHalala(sum + cnGross);
+        }, 0)
+      );
+      const effectiveGrossDue = roundHalala(Math.max(0, grossAmount - totalCredited));
+      const balanceDue = roundHalala(Math.max(0, effectiveGrossDue - totalPaidAlready));
 
-      if (paymentAmount > balanceDue + 0.005) {
+      if (balanceDue <= 0.01 || paymentAmount > balanceDue + 0.005) {
         const err: any = new Error(
-          `Payment amount (SAR ${paymentAmount.toFixed(2)}) cannot exceed the remaining gross balance due (SAR ${balanceDue.toFixed(2)}).`
+          balanceDue <= 0.01
+            ? `Invoice ${inv.code} has no remaining balance due after payments and issued Credit Notes.`
+            : `Payment amount (SAR ${paymentAmount.toFixed(2)}) cannot exceed the remaining gross balance due (SAR ${balanceDue.toFixed(2)}).`
         );
         err.httpStatus = 400;
         err.code = "OVERPAYMENT_REJECTED";
@@ -2023,8 +2247,8 @@ router.post("/invoices/:id/payments", async (req, res) => {
       });
 
       const newTotalPaid = roundHalala(totalPaidAlready + paymentAmount);
-      const newRemainingBalance = roundHalala(Math.max(0, grossAmount - newTotalPaid));
-      const status = newTotalPaid >= grossAmount - 0.005 ? "PAID" : "PARTIAL";
+      const newRemainingBalance = roundHalala(Math.max(0, effectiveGrossDue - newTotalPaid));
+      const status = newTotalPaid >= effectiveGrossDue - 0.005 ? "PAID" : "PARTIAL";
 
       await tx.financeInvoice.update({
         where: { id: inv.id },
@@ -2243,7 +2467,22 @@ router.post("/journal-entries", async (req, res) => {
       });
     }
 
-    const RESERVED_REF_TYPES = ["INVOICE", "GRN", "PAYROLL_BATCH", "PAYMENT", "VENDOR_BILL"];
+    const RESERVED_REF_TYPES = [
+      "INVOICE",
+      "GRN",
+      "PAYROLL_BATCH",
+      "PAYROLL_ACCRUAL",
+      "PAYMENT",
+      "VENDOR_BILL",
+      "VENDOR_BILL_PAYMENT",
+      "POS_SALE",
+      "POS_REFUND",
+      "DELIVERY_NOTE",
+      "REVERSAL",
+      "FISCAL_CLOSE",
+      "STOCK_ADJUSTMENT",
+      "CYCLE_COUNT",
+    ];
     const sanitizedRefType = referenceType ? String(referenceType).trim().toUpperCase() : "MANUAL";
     if (RESERVED_REF_TYPES.includes(sanitizedRefType)) {
       return res.status(400).json({
@@ -2395,6 +2634,13 @@ router.put("/accounts/:id", async (req, res) => {
     }
 
     const { name, nameAr, category, isActive } = req.body;
+    const CORE_SOCPA_ACCOUNTS = new Set(["1010", "1200", "2010", "2050", "4010", "5010"]);
+    if (isActive === false && CORE_SOCPA_ACCOUNTS.has(existing.code) && Math.abs(Number(existing.balance || 0)) > 0.01) {
+      return res.status(400).json({
+        error: `Cannot deactivate core SOCPA control account ${existing.code} (${existing.name}) while it carries a non-zero balance (SAR ${Number(existing.balance).toFixed(2)}).`,
+        code: "CORE_ACCOUNT_NONZERO_BALANCE",
+      });
+    }
     const updated = await prisma.account.update({
       where: { id: existing.id },
       data: {
@@ -2441,6 +2687,13 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
       if (original.status === "REVERSED") {
         const err: any = new Error(`Journal Entry ${original.code} has already been reversed.`);
         err.httpStatus = 409;
+        err.code = "ALREADY_REVERSED";
+        throw err;
+      }
+      if (original.status !== "POSTED") {
+        const err: any = new Error(`Only POSTED journal entries can be reversed (current status: ${original.status}).`);
+        err.httpStatus = 400;
+        err.code = "JOURNAL_ENTRY_NOT_POSTED";
         throw err;
       }
       if (["REVERSAL", "FISCAL_CLOSE"].includes(String(original.referenceType || "").toUpperCase())) {
@@ -2506,7 +2759,7 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reverse journal entry" });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reverse journal entry", ...(e.code ? { code: e.code } : {}) });
   }
 });
 
@@ -2820,7 +3073,22 @@ router.get("/statements/cash-flow", async (req, res) => {
 
     const operatingNet = roundHalala(operatingInflows - operatingOutflows);
     const netChangeInCash = roundHalala(operatingNet + investingNet + financingNet);
-    const closingCashBalance = roundHalala(cashAccounts.reduce((s, a) => s + Number(a.balance || 0), 0));
+    let closingCashBalance = roundHalala(cashAccounts.reduce((s, a) => s + Number(a.balance || 0), 0));
+    if (endDate && cashIds.length > 0) {
+      const cumulativeCashLines = await prisma.journalEntryLine.findMany({
+        where: {
+          accountId: { in: cashIds },
+          journalEntry: {
+            status: { in: ["POSTED", "REVERSED"] },
+            entryDate: { lte: endDate },
+          },
+        },
+        select: { debit: true, credit: true },
+      });
+      closingCashBalance = roundHalala(
+        cumulativeCashLines.reduce((s, l) => s + (Number(l.debit || 0) - Number(l.credit || 0)), 0)
+      );
+    }
 
     res.json(
       maskEntity(
@@ -2858,18 +3126,29 @@ router.get("/statements/vat-return", async (req, res) => {
     if (startDate) dateFilter.gte = startDate;
     if (endDate) dateFilter.lte = endDate;
 
-    const [issuedInvoices, approvedBills, accounts] = await Promise.all([
+    const hasDateFilter = Object.keys(dateFilter).length > 0;
+    const cumulativeEndFilter = endDate ? { entryDate: { lte: endDate } } : {};
+
+    const [issuedInvoices, approvedBills, accounts, cumulativeEquityAccounts] = await Promise.all([
       prisma.financeInvoice.findMany({
         where: {
           isIssued: true,
           status: { not: "CANCELLED" },
-          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
+          ...(hasDateFilter
+            ? {
+                OR: [
+                  { zatcaSubmittedAt: dateFilter },
+                  { zatcaSubmittedAt: null, createdAt: dateFilter },
+                ],
+              }
+            : {}),
         },
+        include: { lines: true },
       }),
       prisma.vendorBill.findMany({
         where: {
           status: { in: ["APPROVED", "PAID"] },
-          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
+          ...(hasDateFilter ? { createdAt: dateFilter } : {}),
         },
       }),
       prisma.account.findMany({
@@ -2878,7 +3157,20 @@ router.get("/statements/vat-return", async (req, res) => {
             where: {
               journalEntry: {
                 status: { in: ["POSTED", "REVERSED"] },
-                ...(Object.keys(dateFilter).length > 0 ? { entryDate: dateFilter } : {}),
+                ...(hasDateFilter ? { entryDate: dateFilter } : {}),
+              },
+            },
+          },
+        },
+      }),
+      prisma.account.findMany({
+        where: { type: "EQUITY" },
+        include: {
+          lines: {
+            where: {
+              journalEntry: {
+                status: { in: ["POSTED", "REVERSED"] },
+                ...cumulativeEndFilter,
               },
             },
           },
@@ -2887,19 +3179,32 @@ router.get("/statements/vat-return", async (req, res) => {
     ]);
 
     // Credit Notes (ZATCA Type 381) reduce taxable sales and Output VAT; Invoices (388) and Debit Notes (383) increase them.
-    const standardRatedSales = roundHalala(
-      issuedInvoices.reduce((s, inv) => {
-        const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-        return s + sign * Number(inv.amount || 0);
-      }, 0)
-    );
-    const outputVat = roundHalala(
-      issuedInvoices.reduce((s, inv) => {
-        const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-        const vat = Number(inv.vatAmount ?? roundHalala(Number(inv.amount || 0) * 0.15));
-        return s + sign * vat;
-      }, 0)
-    );
+    // Separate Standard-Rated (S) from Zero/Exempt/Out-of-Scope (Z/E/O) lines when invoice lines are present.
+    let standardRatedSales = 0;
+    let zeroOrExemptSales = 0;
+    let outputVat = 0;
+    for (const inv of issuedInvoices) {
+      const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
+      if (Array.isArray(inv.lines) && inv.lines.length > 0) {
+        let invStandard = 0;
+        let invZeroExempt = 0;
+        for (const ln of inv.lines) {
+          const cat = String(ln.taxCategoryCode || "S").toUpperCase();
+          const lineNet = Number(ln.lineExtensionAmount ?? roundHalala(Number(ln.quantity || 0) * Number(ln.unitPrice || 0) - Number(ln.discountAmount || 0)));
+          if (cat === "S" && Number(ln.vatRate ?? 0.15) > 0) {
+            invStandard = roundHalala(invStandard + lineNet);
+          } else {
+            invZeroExempt = roundHalala(invZeroExempt + lineNet);
+          }
+        }
+        standardRatedSales = roundHalala(standardRatedSales + sign * invStandard);
+        zeroOrExemptSales = roundHalala(zeroOrExemptSales + sign * invZeroExempt);
+      } else {
+        standardRatedSales = roundHalala(standardRatedSales + sign * Number(inv.amount || 0));
+      }
+      const vat = Number(inv.vatAmount ?? roundHalala(Number(inv.amount || 0) * 0.15));
+      outputVat = roundHalala(outputVat + sign * vat);
+    }
 
     const standardRatedPurchases = roundHalala(approvedBills.reduce((s, b) => s + Number(b.subtotal || 0), 0));
     const inputVatFromBills = roundHalala(approvedBills.reduce((s, b) => s + Number(b.vatAmount || 0), 0));
@@ -2912,13 +3217,17 @@ router.get("/statements/vat-return", async (req, res) => {
     const inputVat = Math.max(inputVatFromBills, glInputVat);
     const netVatPayable = roundHalala(outputVat - inputVat);
 
-    // Saudi Zakat Provision Estimate (2.5% of positive Zakatable base: Equity + Net Profit)
+    // Saudi Zakat Provision Estimate (2.5% of positive Zakatable base: Cumulative Equity + Period Net Profit)
     let equityBase = 0;
+    for (const acc of cumulativeEquityAccounts) {
+      const dr = acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
+      const cr = acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
+      equityBase += (cr - dr);
+    }
     let netProfitBase = 0;
     for (const acc of accounts) {
       const dr = acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
       const cr = acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
-      if (acc.type === "EQUITY") equityBase += (cr - dr);
       if (acc.type === "REVENUE") netProfitBase += (cr - dr);
       if (acc.type === "EXPENSE") netProfitBase -= (dr - cr);
     }
@@ -2936,6 +3245,7 @@ router.get("/statements/vat-return", async (req, res) => {
             issuedInvoiceCount: issuedInvoices.length,
             approvedVendorBillCount: approvedBills.length,
             standardRatedSales,
+            zeroOrExemptSales,
             outputVat,
             standardRatedPurchases,
             inputVat,

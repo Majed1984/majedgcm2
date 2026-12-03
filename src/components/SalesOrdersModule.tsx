@@ -15,6 +15,8 @@ import {
   FormSuccess,
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
+import { hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 
 const formatSAR = (n: number | string | null | undefined) => {
   if (typeof n === "string" && n.toLowerCase().includes("restricted")) return "SAR [RESTRICTED]";
@@ -25,6 +27,8 @@ const formatSAR = (n: number | string | null | undefined) => {
 
 export default function SalesOrdersModule() {
   const navigate = useNavigate();
+  const currentRole = getAuthenticatedRole();
+  const canCreateOrder = hasPermission(currentRole, "rfqs", "create") || hasPermission(currentRole, "finance", "edit");
   const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "catalogue" | "commissions">("orders");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,9 +64,10 @@ export default function SalesOrdersModule() {
 
   const loadAll = async () => {
     setLoading(true);
+    setError(null);
     try {
       const [ordRes, dnRes, catRes, plRes, cliRes, whRes, commRes] = await Promise.all([
-        axios.get("/api/sales/orders").catch(() => ({ data: [] })),
+        axios.get("/api/sales/orders"),
         axios.get("/api/sales/delivery-notes").catch(() => ({ data: [] })),
         axios.get("/api/sales/catalogue").catch(() => ({ data: [] })),
         axios.get("/api/sales/price-lists").catch(() => ({ data: [] })),
@@ -78,6 +83,8 @@ export default function SalesOrdersModule() {
       setClients(clientList);
       setWarehouses(Array.isArray(whRes.data) ? whRes.data : []);
       setCommissions(commRes.data || { summary: [], orders: [] });
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to load Sales Orders workspace.");
     } finally {
       setLoading(false);
     }
@@ -196,8 +203,13 @@ export default function SalesOrdersModule() {
     }
   };
 
-  const totalOrderValue = orders.reduce((s, o) => s + Number(o.grossTotal || 0), 0);
-  const totalCommissions = orders.reduce((s, o) => s + Number(o.commissionAmount || 0), 0);
+  const hasRestrictedOrderVal = orders.some((o) => typeof o.grossTotal === "string" && o.grossTotal.toLowerCase().includes("restrict"));
+  const totalOrderValue: number | string = hasRestrictedOrderVal
+    ? "Restricted"
+    : orders.reduce((s, o) => s + (Number.isFinite(Number(o.grossTotal)) ? Number(o.grossTotal) : 0), 0);
+  const totalCommissions: number | string = hasRestrictedOrderVal
+    ? "Restricted"
+    : orders.reduce((s, o) => s + (Number.isFinite(Number(o.commissionAmount)) ? Number(o.commissionAmount) : 0), 0);
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
@@ -223,9 +235,11 @@ export default function SalesOrdersModule() {
           <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll} disabled={loading}>
             Refresh
           </ActionButton>
-          <ActionButton variant="primary" icon={Plus} onClick={() => { setActiveTab("orders"); setShowOrderForm(true); }}>
-            New Sales Order
-          </ActionButton>
+          {canCreateOrder && (
+            <ActionButton variant="primary" icon={Plus} onClick={() => { setActiveTab("orders"); setShowOrderForm(true); }}>
+              New Sales Order
+            </ActionButton>
+          )}
         </div>
       </div>
 

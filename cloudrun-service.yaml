@@ -23,6 +23,7 @@ spec:
         run.googleapis.com/cloudsql-instances: "$PROJECT_ID:me-central2:gcm-postgres"
         run.googleapis.com/startup-cpu-boost: "true"
     spec:
+      serviceAccountName: gcm-erp-runtime@$PROJECT_ID.iam.gserviceaccount.com
       containerConcurrency: 80
       timeoutSeconds: 300
       containers:
@@ -37,8 +38,12 @@ spec:
               value: "Asia/Riyadh"
             - name: APP_URL
               value: "https://erp.gcm.com.sa"
+            - name: GCS_BUCKET_NAME
+              value: "gcm-erp-production-artifacts"
             - name: ZATCA_SIMULATION_MODE
               value: "false"
+            - name: ZATCA_ENVIRONMENT
+              value: "production"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -59,10 +64,20 @@ spec:
                 secretKeyRef:
                   name: gcm-erp-gemini-key
                   key: latest
+            - name: ZATCA_CSID
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-zatca-csid
+                  key: latest
             - name: ZATCA_SECRET
               valueFrom:
                 secretKeyRef:
                   name: gcm-erp-zatca-secret
+                  key: latest
+            - name: ZATCA_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-zatca-private-key
                   key: latest
           resources:
             limits:

@@ -354,17 +354,28 @@ router.post("/orders", async (req, res) => {
     let vatTotal = 0;
 
     const preparedItems = items.map((raw: any, idx: number) => {
-      const qty = Number(raw.quantity || 0);
-      const unitPrice = roundHalala(Number(raw.unitPrice || 0));
-      const discountPct = Math.max(0, Math.min(100, Number(raw.discountPct ?? client.defaultDiscountPct ?? 0)));
-      if (qty <= 0 || unitPrice < 0) {
+      const qty = Number(raw.quantity ?? 0);
+      const unitPrice = roundHalala(Number(raw.unitPrice ?? 0));
+      const rawDiscountPct = Number(raw.discountPct ?? client.defaultDiscountPct ?? 0);
+      if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0) {
         throw new Error(`Invalid quantity or unit price on line ${idx + 1}.`);
       }
+      if (!Number.isFinite(rawDiscountPct) || rawDiscountPct < 0 || rawDiscountPct > 100) {
+        throw new Error(`Invalid discountPct on line ${idx + 1}.`);
+      }
+      const discountPct = rawDiscountPct;
 
       const grossBeforeDiscount = roundHalala(qty * unitPrice);
-      const discountAmount = raw.discountAmount !== undefined
-        ? roundHalala(Number(raw.discountAmount))
-        : roundHalala(grossBeforeDiscount * (discountPct / 100));
+      let discountAmount = 0;
+      if (raw.discountAmount !== undefined && raw.discountAmount !== null && raw.discountAmount !== "") {
+        const parsedDiscount = Number(raw.discountAmount);
+        if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
+          throw new Error(`Invalid discountAmount on line ${idx + 1}.`);
+        }
+        discountAmount = roundHalala(parsedDiscount);
+      } else {
+        discountAmount = roundHalala(grossBeforeDiscount * (discountPct / 100));
+      }
       const lineTotal = roundHalala(Math.max(0, grossBeforeDiscount - discountAmount));
       const { taxCategoryCode, vatRate } = normalizeTaxCategory(raw.taxCategoryCode, raw.vatRate);
       if (taxCategoryCode !== "S" && !String(raw.taxExemptionReasonCode || "").trim()) {
@@ -665,7 +676,7 @@ router.post("/orders/:id/cancel", async (req, res) => {
         err.httpStatus = 409;
         throw err;
       }
-      if (order.deliveryNotes.some((dn) => dn.status === "DELIVERED" || dn.status === "INVOICED")) {
+      if (order.deliveryNotes.some((dn) => ["DISPATCHED", "DELIVERED", "INVOICED"].includes(dn.status))) {
         const err: any = new Error(`Cannot cancel Sales Order ${order.code}: goods have already been delivered.`);
         err.httpStatus = 409;
         throw err;
@@ -866,6 +877,28 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
     const wh = dn.warehouse || (await ensureDefaultWarehouse(tx));
     let totalCogs = 0;
 
+    // Validate live SalesOrderItem remaining quantities inside serializable tx to prevent concurrent/duplicate over-delivery
+    const soItemMap = new Map<string, any>((dn.salesOrder.items || []).map((it: any) => [String(it.id), it]));
+    const dispatchAccum = new Map<string, number>();
+    for (const item of dn.items) {
+      if (item.salesOrderItemId) {
+        const soItem = soItemMap.get(item.salesOrderItemId);
+        if (soItem) {
+          const prevAdded = dispatchAccum.get(soItem.id) || 0;
+          const projected = roundHalala(Number(soItem.deliveredQuantity || 0) + prevAdded + Number(item.quantity || 0));
+          if (projected > Number(soItem.quantity || 0) + 0.0001) {
+            const err: any = new Error(
+              `Over-delivery blocked for '${soItem.description}': projected delivered quantity (${projected}) exceeds ordered quantity (${soItem.quantity}).`
+            );
+            err.httpStatus = 409;
+            err.code = "OVER_DELIVERY_BLOCKED";
+            throw err;
+          }
+          dispatchAccum.set(soItem.id, roundHalala(prevAdded + Number(item.quantity || 0)));
+        }
+      }
+    }
+
     for (const item of dn.items) {
       if (item.materialId && item.material?.itemType === "PRODUCT") {
         const ws = await tx.warehouseStock.findUnique({
@@ -900,6 +933,19 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
             avgUnitCost: unitCost,
           },
         });
+
+        // If dispatching from a different warehouse than the SalesOrder's reserved warehouse, release reservation there too
+        if (dn.salesOrder.warehouseId && dn.salesOrder.warehouseId !== wh.id) {
+          const orderWs = await tx.warehouseStock.findUnique({
+            where: { warehouseId_materialId: { warehouseId: dn.salesOrder.warehouseId, materialId: item.materialId } },
+          });
+          if (orderWs && orderWs.reservedQuantity > 0) {
+            await tx.warehouseStock.update({
+              where: { id: orderWs.id },
+              data: { reservedQuantity: Math.max(0, orderWs.reservedQuantity - item.quantity) },
+            });
+          }
+        }
 
         // Decrement global Material.quantity atomically
         await tx.material.update({
@@ -1168,8 +1214,8 @@ router.post("/delivery-notes/:id/generate-invoice", async (req, res) => {
         err.httpStatus = 404;
         throw err;
       }
-      if (dn.status !== "DELIVERED") {
-        const err: any = new Error(`Delivery Note must be DELIVERED before invoicing (current: ${dn.status}).`);
+      if (!["DELIVERED", "DISPATCHED"].includes(dn.status)) {
+        const err: any = new Error(`Delivery Note must be DELIVERED or DISPATCHED before invoicing (current: ${dn.status}).`);
         err.httpStatus = 400;
         throw err;
       }

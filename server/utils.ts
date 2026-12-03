@@ -235,7 +235,7 @@ export const authenticateToken = (req: any, res: any, next: any) => {
     return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
   }
 
-  jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
+  jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
     if (err || !decoded) {
       return res.status(401).json({
         error: "Unauthorized",
@@ -542,18 +542,23 @@ export const ai = new GoogleGenAI({
   });
 
   // --- Helper: Secure Masking & RBAC Enforcer ---
-  function maskEntity(entity: any, role: string, seen: WeakSet<object> = new WeakSet()): any {
+  function maskEntity(entity: any, role: string, seen: WeakMap<object, any> = new WeakMap()): any {
     if (!entity || typeof entity !== "object") return entity;
     if (entity instanceof Date) return entity;
-    if (seen.has(entity)) return entity;
-    seen.add(entity);
+    if (seen.has(entity)) return seen.get(entity);
     
-    // If it's an array, map over it
+    // If it's an array, map over it and memoize masked result
     if (Array.isArray(entity)) {
-      return entity.map(item => maskEntity(item, role, seen));
+      const arrCopy: any[] = [];
+      seen.set(entity, arrCopy);
+      for (let i = 0; i < entity.length; i++) {
+        arrCopy[i] = maskEntity(entity[i], role, seen);
+      }
+      return arrCopy;
     }
 
-    const copy = { ...entity };
+    const copy: any = { ...entity };
+    seen.set(entity, copy);
     
     // finance gross totals
     if (shouldMask(role, "finance_totals")) {
@@ -568,7 +573,7 @@ export const ai = new GoogleGenAI({
         "totalVatAmount", "grandTotalInclVat", "costPricePerUnitExVat", "sellingPricePerUnitExVat",
         "totalIncVat", "allocatedValue",
         "totalReceivables", "totalPaid", "totalOutstanding",
-        "client_regular_rate", "client_overtime_rate", "billing_amount", "total_billable_amount", "total_billing",
+        "client_regular_rate", "client_overtime_rate", "billing_rate", "billing_amount", "total_billable_amount", "total_billing",
         "calculated_billing_amount", "estimated_billing",
         // Wave 1-5 financial statement, sales, POS & treasury fields
         "netIncome", "totalRevenue", "totalExpenses", "totalAssets", "totalLiabilities", "totalEquity",
@@ -579,7 +584,16 @@ export const ai = new GoogleGenAI({
         "currentBalance", "openingBalance", "statementBalance", "bookBalance", "difference",
         "advanceAmount", "advanceRecovered", "certifiedAmount", "retentionHeld", "retentionReleased",
         "netPayableAmount", "budgetAmount", "actualAmount", "fxGainLoss", "baseAmount", "foreignAmount",
-        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit"
+        "codAmount", "courierFee", "netRemittance", "netSales", "grossSales", "vatCollected", "grossProfit",
+        // Financial statement, Treasury FX/COD/Budget & Sales summary properties
+        "periodDebit", "periodCredit", "debitBalance", "creditBalance",
+        "totalCogs", "totalOperatingExpenses", "grossMarginPct", "netMarginPct",
+        "currentPeriodNetIncome", "totalLiabilitiesAndEquity",
+        "inflows", "outflows", "net", "netChangeInCash", "closingCashBalance",
+        "standardRatedSales", "standardRatedPurchases", "zakatableBase", "estimatedProvision",
+        "bookedSar", "settledSar", "fxGainLossSar", "collectedAmount", "netSettlementAmount",
+        "annualAmount", "budgeted", "actual", "variance",
+        "totalSalesNet", "totalCommission", "sellingPrice", "effectiveUnitPrice", "lineTotal"
       ];
       for (const f of financeFields) {
         if (f in copy) {
@@ -588,7 +602,7 @@ export const ai = new GoogleGenAI({
       }
     }
     
-    // payroll salaries & worker compensation (including overtime_rate, nested payslip fields, and banking/ID PII)
+    // payroll salaries & worker compensation (including overtime_rate, nested payslip fields, GOSI/EOSB, and banking/ID PII)
     if (shouldMask(role, "payroll_salaries")) {
       const payrollFields = [
         "hourly_rate", "overtime_rate", "salary", "paymentAmount", "base_salary",
@@ -596,8 +610,12 @@ export const ai = new GoogleGenAI({
         "hourlyRate", "overtimeRate", "baseSalary", "housingAllowance", "transportationAllowance", "transportAllowance", "otherAllowances",
         "basicSalary", "overtimeSalary", "allowances", "deductions", "netSalary",
         "worker_regular_cost_rate", "worker_overtime_cost_rate", "hourly_cost_rate", "overtime_cost_rate",
+        "default_worker_cost_rate",
         "calculated_cost_amount", "total_cost", "payroll_amount", "gross_pay_amount",
-        "gosiEmployee", "gosiEmployer", "eosbAccrual", "eosbAmount", "loanDeduction",
+        "regular_cost_amount", "overtime_cost_amount", "allowances_amount", "deductions_amount",
+        "gosiEmployee", "gosiEmployer", "gosiBase", "totalGosi", "totalEmployeeGosi", "totalEmployerGosi", "totalPayableToGosi",
+        "eosbAccrual", "eosbAmount", "monthlyWageBase", "fullTerminationAward", "resignationAward", "monthlyAccrualProvision",
+        "paidSalary", "loanDeduction",
         "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
         "iban", "bank_account", "passport_number"
@@ -864,6 +882,20 @@ export async function updateSystemSettings(
   );
 }
 
+export function sanitizeCsvCell(val: unknown): string {
+  if (val === null || val === undefined) return "";
+  let str = String(val).replace(/\r\n/g, " ").replace(/[\r\n]/g, " ");
+  // Neutralize Excel / LibreOffice CSV formula injection triggers (=, +, -, @, tab)
+  const isFormulaRisk = /^\s*[=+\-@\t]/.test(str);
+  if (isFormulaRisk) {
+    str = `'${str}`;
+  }
+  if (isFormulaRisk || /[",]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
 export { Type, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, ROLES, PERMISSIONS, normalizeRole, formatAuditUser, EXECUTIVE_DASHBOARD_ROLES, canAccessExecutiveDashboard };
 
 export const RfqUpdateSchema = z.object({
@@ -979,7 +1011,7 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
   PayrollBatch: {
     "DRAFT": ["APPROVED", "REJECTED", "DRAFT"],
     "APPROVED": ["PAID", "DRAFT", "APPROVED"],
-    "REJECTED": ["DRAFT", "REJECTED"],
+    "REJECTED": ["REJECTED"],
     "PAID": ["PAID"]
   },
   PurchaseOrder: {

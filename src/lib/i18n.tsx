@@ -895,7 +895,30 @@ export const ARABIC_TERMS: Record<string, string> = {
   "MOL Compliant TXT File": "ملف نصي معتمد من وزارة الموارد البشرية",
   "Access Restricted": "الوصول محظور",
   "[RESTRICTED]": "[محظور]",
-  "SAR [RESTRICTED]": "[محظور] ر.س"
+  "SAR [RESTRICTED]": "[محظور] ر.س",
+
+  // Wave 2-5 Modules (Sales Orders, POS, Inventory Hub, HR Portal, Treasury & Governance)
+  "Sales Orders & Delivery": "أوامر البيع والتسليم",
+  "Sales Orders": "أوامر البيع",
+  "Delivery Notes": "سندات التسليم",
+  "Price Lists": "قوائم الأسعار",
+  "Point of Sale (POS)": "نقطة البيع (POS)",
+  "POS Register": "سجل نقطة البيع",
+  "Cashier Shifts": "ورديات الكاشير",
+  "Warehouses & Valuation": "المستودعات وتقييم المخزون",
+  "Stock Transfers": "تحويلات المخزون",
+  "Cycle Counts": "الجرد الدوري",
+  "HR & Employee Portal": "الموارد البشرية وبوابة الموظفين",
+  "Employee Self-Service Portal": "بوابة الخدمة الذاتية للموظفين",
+  "Saudi GOSI & EOSB Compliance": "امتثال التأمينات (GOSI) ومكافأة نهاية الخدمة",
+  "Treasury & Fiscal": "الخزينة والحوكمة المالية",
+  "Treasury & Fiscal Governance": "الخزينة والحوكمة المالية",
+  "Bank Reconciliation": "المطابقة البنكية",
+  "Post-Dated Cheques": "الشيكات المؤجلة (PDC)",
+  "Multi-Currency & FX": "تعدد العملات وفروقات الصرف",
+  "Fiscal Years & Period Locks": "السنوات المالية وإقفال الفترات",
+  "SOCPA Audit Trail": "سجل التدقيق النظامي (SOCPA)",
+  "Page Not Found": "الصفحة غير موجودة"
 };
 
 // Lowercase index for case-insensitive lookup
@@ -1106,18 +1129,24 @@ const translations: Record<Language, Record<string, string>> = {
     "nav.proposals": "Proposals Matrix",
     "nav.transactions": "Enterprise Quotes",
     "nav.contracts": "Contracts & Scope",
+    "nav.sales_orders": "Sales Orders & Delivery",
+    "nav.pos": "Point of Sale (POS)",
     "nav.projects": "Projects Control",
     "nav.manpower": "Manpower Logistics",
     "nav.fleet": "Heavy Fleet Logistics",
     "nav.procurement": "Procurement POs",
     "nav.materials": "Materials & Stock",
+    "nav.inventory_hub": "Warehouses & Valuation",
     "nav.payroll": "Payroll & Comp",
+    "nav.hr_portal": "HR & Employee Portal",
     "nav.finance_invoices": "Finance & Invoices",
+    "nav.treasury": "Treasury & Fiscal",
     "nav.billing_requests": "Billing Requests",
     "nav.documents": "Scope Documents",
     "nav.reports": "System Reports",
     "nav.admin": "Master Admin Console",
     "nav.audit": "SOCPA Audit Trail",
+    "nav.audit_trail": "SOCPA Audit Trail",
     "nav.zatca": "ZATCA EGS Compliance",
     "nav.simulator": "Pipeline Simulator & UAT",
     "nav.ai_copilot": "ERP AI Copilot",
@@ -1194,18 +1223,24 @@ const translations: Record<Language, Record<string, string>> = {
     "nav.proposals": "العروض الفنية والمالية",
     "nav.transactions": "عروض الأسعار المؤسسية",
     "nav.contracts": "العقود ونطاق العمل",
+    "nav.sales_orders": "أوامر البيع والتسليم",
+    "nav.pos": "نقطة البيع (POS)",
     "nav.projects": "مراقبة وإدارة المشاريع",
     "nav.manpower": "تشغيل القوى العاملة",
     "nav.fleet": "أسطول المعدات الثقيلة",
     "nav.procurement": "أوامر الشراء والمشتريات",
     "nav.materials": "المستودع ومخزون المواد",
+    "nav.inventory_hub": "المستودعات وتقييم المخزون",
     "nav.payroll": "الرواتب والأجور الشهرية",
+    "nav.hr_portal": "الموارد البشرية وبوابة الموظفين",
     "nav.finance_invoices": "المالية وفواتير العملاء",
+    "nav.treasury": "الخزينة والحوكمة المالية",
     "nav.billing_requests": "طلبات الفوترة والمستخلصات",
     "nav.documents": "مستندات المشاريع والمستودع",
     "nav.reports": "تقارير النظام والامتثال",
     "nav.admin": "لوحة التحكم الإدارية",
     "nav.audit": "سجل التدقيق النظامي (SOCPA)",
+    "nav.audit_trail": "سجل التدقيق النظامي (SOCPA)",
     "nav.zatca": "الربط والامتثال لهيئة الزكاة (ZATCA)",
     "nav.simulator": "محاكي دورة العمليات والفحص (UAT)",
     "nav.ai_copilot": "المساعد الذكي للمؤسسة",
@@ -1270,8 +1305,9 @@ const LanguageContext = createContext<LanguageContextType>({
   formatCurrency: (amount) => `SAR ${amount ?? 0}`
 });
 
-// WeakMap to track original English text of Text nodes for seamless bi-directional switching
+// WeakMaps to track original English text and last translated output of Text nodes for seamless, stale-free bi-directional switching
 const originalTextNodes = new WeakMap<Node, string>();
+const lastTranslatedNodes = new WeakMap<Node, string>();
 
 function shouldSkipNode(node: Node): boolean {
   const parent = node.parentElement;
@@ -1303,36 +1339,42 @@ function processTextNode(node: Node, lang: Language) {
   const currentVal = node.nodeValue;
   if (!currentVal) return;
 
-  const trimmed = currentVal.trim();
-  if (!trimmed) return;
-
-  // If purely digits, punctuation, symbols, or already pure Arabic text without English letters
-  if (/^[0-9\s.,:%()\-+/\\#@$*=<>|&_`~^'"]+$/.test(trimmed)) return;
-  if (/[\u0600-\u06FF]/.test(trimmed) && !/[a-zA-Z]/.test(trimmed)) return;
-
-  if (lang === "ar") {
-    if (!originalTextNodes.has(node)) {
-      originalTextNodes.set(node, currentVal);
-    }
-    const orig = originalTextNodes.get(node) || currentVal;
-    const origTrimmed = orig.trim();
-    const translated = translateTerm(origTrimmed, "ar");
-    if (translated && translated !== origTrimmed) {
-      const leading = orig.match(/^\s*/)?.[0] || "";
-      const trailing = orig.match(/\s*$/)?.[0] || "";
-      const newVal = leading + translated + trailing;
-      if (node.nodeValue !== newVal) {
-        node.nodeValue = newVal;
-      }
-    }
-  } else {
-    // English restoration
-    if (originalTextNodes.has(node)) {
+  if (lang === "en") {
+    // Restore only if the node still holds our translated Arabic text
+    if (originalTextNodes.has(node) && lastTranslatedNodes.get(node) === currentVal) {
       const orig = originalTextNodes.get(node)!;
       if (node.nodeValue !== orig) {
         node.nodeValue = orig;
       }
     }
+    originalTextNodes.delete(node);
+    lastTranslatedNodes.delete(node);
+    return;
+  }
+
+  const trimmed = currentVal.trim();
+  if (!trimmed) return;
+
+  // If this node already holds our latest translation, nothing to redo
+  if (lastTranslatedNodes.get(node) === currentVal) return;
+
+  // If purely digits, punctuation, symbols, or already pure Arabic text without English letters
+  if (/^[0-9\s.,:%()\-+/\\#@$*=<>|&_`~^'"]+$/.test(trimmed)) return;
+  if (/[\u0600-\u06FF]/.test(trimmed) && !/[a-zA-Z]/.test(trimmed)) return;
+
+  // React updated this node's text (or it's a newly mounted node): record the fresh original text
+  originalTextNodes.set(node, currentVal);
+  const translated = translateTerm(trimmed, "ar");
+  if (translated && translated !== trimmed) {
+    const leading = currentVal.match(/^\s*/)?.[0] || "";
+    const trailing = currentVal.match(/\s*$/)?.[0] || "";
+    const newVal = leading + translated + trailing;
+    if (node.nodeValue !== newVal) {
+      node.nodeValue = newVal;
+    }
+    lastTranslatedNodes.set(node, newVal);
+  } else {
+    lastTranslatedNodes.delete(node);
   }
 }
 
@@ -1404,13 +1446,20 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     };
 
+    // In English mode, perform a one-shot restoration pass for any previously translated nodes and do NOT observe the DOM
+    if (language === "en") {
+      translateSubtree(document.body, "en");
+      processPlaceholders(document, "en");
+      return;
+    }
+
     const runSync = () => {
       if (isSyncing) return;
       isSyncing = true;
       if (observer) observer.disconnect();
       try {
-        translateSubtree(document.body, language);
-        processPlaceholders(document, language);
+        translateSubtree(document.body, "ar");
+        processPlaceholders(document, "ar");
       } finally {
         if (observer) {
           observer.observe(document.body, {

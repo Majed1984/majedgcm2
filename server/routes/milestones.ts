@@ -54,6 +54,18 @@ const router = express.Router();
           return res.status(400).json({ error: "Validation Blocked: Approved progress must be between 0% and 100%." });
         }
       }
+      for (const [fieldName, rawVal] of [
+        ["estimatedValue", estimatedValue],
+        ["estimatedCost", estimatedCost],
+        ["actualCost", actualCost],
+      ] as const) {
+        if (rawVal !== undefined && rawVal !== null && rawVal !== "") {
+          const parsed = parseFloat(rawVal);
+          if (isNaN(parsed) || parsed < 0) {
+            return res.status(400).json({ error: `Validation Blocked: Milestone ${fieldName} cannot be negative.` });
+          }
+        }
+      }
 
       const updated = await prisma.milestone.update({
         where: { id: req.params.id },
@@ -127,6 +139,11 @@ const router = express.Router();
       if (isNaN(newWeight) || newWeight < 0 || currentTotalWeight + newWeight > 100) {
         return res.status(400).json({ error: `Validation Blocked: Milestone weight must be non-negative and total (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per project.` });
       }
+      const parsedEstVal = estimatedValue !== undefined && estimatedValue !== null && estimatedValue !== "" ? parseFloat(estimatedValue) : 0;
+      const parsedEstCost = estimatedCost !== undefined && estimatedCost !== null && estimatedCost !== "" ? parseFloat(estimatedCost) : 0;
+      if (isNaN(parsedEstVal) || parsedEstVal < 0 || isNaN(parsedEstCost) || parsedEstCost < 0) {
+        return res.status(400).json({ error: "Validation Blocked: Milestone estimatedValue and estimatedCost cannot be negative." });
+      }
 
       const code = await generateCode("MS", "Milestone");
       const ms = await prisma.milestone.create({
@@ -136,8 +153,8 @@ const router = express.Router();
           name: name || "New Milestone",
           description,
           weight: newWeight,
-          estimatedValue: parseFloat(estimatedValue || 0),
-          estimatedCost: parseFloat(estimatedCost || 0),
+          estimatedValue: parsedEstVal,
+          estimatedCost: parsedEstCost,
           plannedStartDate,
           plannedEndDate,
           status: "NOT_STARTED",
@@ -181,8 +198,27 @@ const router = express.Router();
       });
       const currentTotalWeight = otherStages.reduce((sum, s) => sum + s.weight, 0);
       const newWeight = parseFloat(weight || 0);
-      if (currentTotalWeight + newWeight > 100) {
-        return res.status(400).json({ error: `Validation Blocked: The sum of stage weights (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per milestone.` });
+      if (isNaN(newWeight) || newWeight < 0 || currentTotalWeight + newWeight > 100) {
+        return res.status(400).json({ error: `Validation Blocked: Stage weight must be non-negative and total (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per milestone.` });
+      }
+      const stageCostFields = [
+        ["estimatedValue", estimatedValue],
+        ["actualCost", actualCost],
+        ["estMaterials", estMaterials],
+        ["estManpower", estManpower],
+        ["estEquipment", estEquipment],
+        ["estSubcontractor", estSubcontractor],
+        ["estTransportation", estTransportation],
+        ["estOverhead", estOverhead],
+        ["estOtherCosts", estOtherCosts],
+      ] as const;
+      for (const [k, v] of stageCostFields) {
+        if (v !== undefined && v !== null && v !== "") {
+          const parsed = parseFloat(v);
+          if (isNaN(parsed) || parsed < 0) {
+            return res.status(400).json({ error: `Validation Blocked: Stage ${k} cannot be negative.` });
+          }
+        }
       }
       
       const stage = await prisma.stage.create({

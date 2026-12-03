@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Truck, Activity, Layers, MapPin, Clock, ShieldCheck, Plus } from 'lucide-react';
@@ -15,7 +16,7 @@ export default function FleetView() {
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<FleetTab>('dashboard');
   const [initialAction, setInitialAction] = useState<'register' | 'mobilize' | 'log' | null>(null);
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = getAuthenticatedRole();
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
 
   useEffect(() => {

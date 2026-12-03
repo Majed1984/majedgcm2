@@ -1,10 +1,99 @@
 import express from "express";
-import { prisma, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit, roundHalala } from "../utils";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
 
 const router = express.Router();
 
 const VALID_MOVEMENT_TYPES = new Set(["RECEIVE", "ISSUE"]);
 const materialLocks = new Map<string, Promise<any>>();
+
+async function postMaterialMovementGl(
+  tx: any,
+  params: {
+    movementId: string;
+    movementCode: string;
+    materialCode: string;
+    materialName: string;
+    type: "RECEIVE" | "ISSUE";
+    quantity: number;
+    unitCost: number;
+  }
+) {
+  const totalValue = roundHalala(Number(params.quantity || 0) * Number(params.unitCost || 0));
+  if (totalValue <= 0) return null;
+
+  const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
+  if (!invAcc || !invAcc.isActive) return null;
+
+  let debitAcc: any = null;
+  let creditAcc: any = null;
+  let description = "";
+
+  if (params.type === "RECEIVE") {
+    const grnAccrualAcc = await tx.account.findUnique({ where: { code: "2020" } });
+    const apAcc = grnAccrualAcc?.isActive ? grnAccrualAcc : await tx.account.findUnique({ where: { code: "2010" } });
+    if (!apAcc || !apAcc.isActive) return null;
+    debitAcc = invAcc;
+    creditAcc = apAcc;
+    description = `Material Receipt ${params.movementCode}: ${params.materialName} (${params.materialCode}) x ${params.quantity}`;
+  } else {
+    const cogsAcc = await tx.account.findUnique({ where: { code: "5010" } });
+    if (!cogsAcc || !cogsAcc.isActive) return null;
+    debitAcc = cogsAcc;
+    creditAcc = invAcc;
+    description = `Material Issuance ${params.movementCode}: ${params.materialName} (${params.materialCode}) x ${params.quantity}`;
+  }
+
+  const jvCode = await AccountingAutomationService.generateJvCode("JV-MAT", tx);
+  const entryDate = new Date();
+  const jv = await tx.journalEntry.create({
+    data: {
+      code: jvCode,
+      entryDate,
+      description,
+      referenceType: "MATERIAL_MOVEMENT",
+      referenceId: params.movementId,
+      status: "POSTED",
+      totalDebit: totalValue,
+      totalCredit: totalValue,
+      lines: {
+        create: [
+          {
+            accountId: debitAcc.id,
+            debit: totalValue,
+            credit: 0,
+            description: `Debit ${debitAcc.code} (${debitAcc.name}) for ${params.movementCode}`,
+          },
+          {
+            accountId: creditAcc.id,
+            debit: 0,
+            credit: totalValue,
+            description: `Credit ${creditAcc.code} (${creditAcc.name}) for ${params.movementCode}`,
+          },
+        ],
+      },
+    },
+  });
+
+  const applyDelta = async (acc: { id: string; type: string }, debit: number, credit: number) => {
+    const isDebitNormal = acc.type === "ASSET" || acc.type === "EXPENSE";
+    const delta = roundHalala(isDebitNormal ? debit - credit : credit - debit);
+    if (delta === 0) return;
+    await tx.account.update({
+      where: { id: acc.id },
+      data: { balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) } },
+    });
+  };
+  await applyDelta(debitAcc, totalValue, 0);
+  await applyDelta(creditAcc, 0, totalValue);
+
+  await tx.materialMovement.update({
+    where: { id: params.movementId },
+    data: { journalEntryId: jv.id },
+  });
+
+  return jv;
+}
 
 async function ensureDefaultWarehouse(tx: any) {
   let wh = await tx.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
@@ -348,8 +437,12 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         return res.status(400).json({ error: "Invalid quantity specified." });
       }
 
+      await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), prisma);
+
       const result = await withMaterialLock(matId, async () => {
         return await prisma.$transaction(async (tx) => {
+          await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+
           const mat = await tx.material.findUnique({ where: { id: matId } });
           if (!mat) {
             const err: any = new Error("Material not found");
@@ -389,6 +482,16 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             data: { quantity: { increment: qty } }
           });
 
+          const jv = await postMaterialMovementGl(tx, {
+            movementId: mvt.id,
+            movementCode: mvt.code,
+            materialCode: mat.code,
+            materialName: mat.name,
+            type: "RECEIVE",
+            quantity: qty,
+            unitCost: Number(mat.unitCost || 0),
+          });
+
           await logAudit(
             "CREATE",
             "MaterialMovement",
@@ -398,14 +501,14 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             tx
           );
 
-          return mvt;
+          return { ...mvt, journalEntryId: jv?.id || mvt.journalEntryId || null };
         });
       });
 
-      res.json(result);
+      res.json(maskEntity(result, role));
     } catch (e: any) {
-      if (e?.httpStatus === 404) {
-        return res.status(404).json({ error: e.message });
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to record stock receipt." });
@@ -426,8 +529,12 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         return res.status(400).json({ error: "Invalid quantity specified." });
       }
 
+      await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), prisma);
+
       const result = await withMaterialLock(matId, async () => {
         return await prisma.$transaction(async (tx) => {
+          await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+
           const mat = await tx.material.findUnique({ where: { id: matId } });
           if (!mat) {
             const err: any = new Error("Material not found");
@@ -526,6 +633,16 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             }
           }
 
+          const jv = await postMaterialMovementGl(tx, {
+            movementId: mvt.id,
+            movementCode: mvt.code,
+            materialCode: mat.code,
+            materialName: mat.name,
+            type: "ISSUE",
+            quantity: qty,
+            unitCost: Number(mat.unitCost || 0),
+          });
+
           await logAudit(
             "CREATE",
             "MaterialMovement",
@@ -535,7 +652,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             tx
           );
 
-          return mvt;
+          return { ...mvt, journalEntryId: jv?.id || mvt.journalEntryId || null };
         });
       });
 
@@ -571,8 +688,12 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
       }
       const type = rawType as "RECEIVE" | "ISSUE";
 
+      await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), prisma);
+
       const result = await withMaterialLock(matId, async () => {
         return await prisma.$transaction(async (tx) => {
+          await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+
           const mat = await tx.material.findUnique({ where: { id: matId } });
           if (!mat) {
             const err: any = new Error("Material not found");
@@ -641,6 +762,16 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             }
           });
 
+          const jv = await postMaterialMovementGl(tx, {
+            movementId: mvt.id,
+            movementCode: mvt.code,
+            materialCode: mat.code,
+            materialName: mat.name,
+            type,
+            quantity: qty,
+            unitCost: Number(mat.unitCost || 0),
+          });
+
           await logAudit(
             "CREATE",
             "MaterialMovement",
@@ -650,7 +781,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             tx
           );
 
-          return mvt;
+          return { ...mvt, journalEntryId: jv?.id || mvt.journalEntryId || null };
         });
       });
 

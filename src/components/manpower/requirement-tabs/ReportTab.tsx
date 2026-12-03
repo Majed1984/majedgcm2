@@ -40,18 +40,28 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
   const totalRemaining = lines.reduce((sum: number, l: any) => sum + (l.remaining_quantity || 0), 0);
   const avgFulfilment = totalRequired > 0 ? Math.round((totalMobilized / totalRequired) * 100) : 0;
 
-  // Cost estimates
-  const totalLaborCostEst = lines.reduce((sum: number, l: any) => {
-    const rate = Number(l.default_worker_cost_rate || 0);
-    const qty = Number(l.required_quantity || 0);
-    return sum + (rate * 8 * 26 * qty); // 8 hrs/day * 26 days/mo
-  }, 0);
+  const isRestrictedVal = (val: unknown): boolean =>
+    typeof val === "string" && (val.toLowerCase().includes("restrict") || (val.trim() !== "" && Number.isNaN(Number(val))));
 
-  const totalBillingEst = lines.reduce((sum: number, l: any) => {
-    const rate = Number(l.client_regular_rate || 0);
-    const qty = Number(l.required_quantity || 0);
-    return sum + (rate * 8 * 26 * qty);
-  }, 0);
+  // Cost estimates
+  const isCostRestricted = lines.some((l: any) => isRestrictedVal(l.default_worker_cost_rate));
+  const isBillingRestricted = lines.some((l: any) => isRestrictedVal(l.client_regular_rate));
+
+  const totalLaborCostEst = isCostRestricted
+    ? 0
+    : lines.reduce((sum: number, l: any) => {
+        const rate = Number(l.default_worker_cost_rate || 0);
+        const qty = Number(l.required_quantity || 0);
+        return sum + (Number.isFinite(rate) ? rate * 8 * 26 * qty : 0); // 8 hrs/day * 26 days/mo
+      }, 0);
+
+  const totalBillingEst = isBillingRestricted
+    ? 0
+    : lines.reduce((sum: number, l: any) => {
+        const rate = Number(l.client_regular_rate || 0);
+        const qty = Number(l.required_quantity || 0);
+        return sum + (Number.isFinite(rate) ? rate * 8 * 26 * qty : 0);
+      }, 0);
 
   const handleExportCsv = () => {
     let headers: string[] = [];
@@ -80,7 +90,9 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
         a.worker?.iqama_number || a.worker?.passport_number || "",
         a.status || "",
         formatSafe(a.start_date, "yyyy-MM-dd") || "",
-        `SAR ${Number(a.worker?.hourly_rate || 0).toFixed(2)}`
+        isRestrictedVal(a.worker?.hourly_rate)
+          ? "Restricted"
+          : `SAR ${(Number.isFinite(Number(a.worker?.hourly_rate || 0)) ? Number(a.worker?.hourly_rate || 0) : 0).toFixed(2)}`
       ]);
     } else if (reportType === "ATTENDANCE") {
       headers = ["Attendance ID", "Worker Name", "Date", "Regular Hours", "Overtime Hours", "Status", "Site Location"];
@@ -96,8 +108,10 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
     } else if (reportType === "COST") {
       headers = ["Line Code", "Trade", "Quantity", "Worker Hourly Cost (SAR)", "Client Regular Rate (SAR)", "Est. Monthly Labor Cost (SAR)", "Est. Monthly Billing (SAR)", "Margin (SAR)"];
       rows = lines.map((l: any) => {
-        const costRate = Number(l.default_worker_cost_rate || 0);
-        const billRate = Number(l.client_regular_rate || 0);
+        const costRestricted = isRestrictedVal(l.default_worker_cost_rate);
+        const billRestricted = isRestrictedVal(l.client_regular_rate);
+        const costRate = costRestricted ? 0 : Number(l.default_worker_cost_rate || 0);
+        const billRate = billRestricted ? 0 : Number(l.client_regular_rate || 0);
         const qty = Number(l.required_quantity || 0);
         const monthlyCost = costRate * 8 * 26 * qty;
         const monthlyBill = billRate * 8 * 26 * qty;
@@ -106,11 +120,11 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
           l.code || "",
           `"${l.trade || ""}"`,
           String(qty),
-          `SAR ${costRate.toFixed(2)}`,
-          `SAR ${billRate.toFixed(2)}`,
-          `SAR ${monthlyCost.toFixed(2)}`,
-          `SAR ${monthlyBill.toFixed(2)}`,
-          `SAR ${margin.toFixed(2)}`
+          costRestricted ? "Restricted" : `SAR ${costRate.toFixed(2)}`,
+          billRestricted ? "Restricted" : `SAR ${billRate.toFixed(2)}`,
+          costRestricted ? "Restricted" : `SAR ${monthlyCost.toFixed(2)}`,
+          billRestricted ? "Restricted" : `SAR ${monthlyBill.toFixed(2)}`,
+          costRestricted || billRestricted ? "Restricted" : `SAR ${margin.toFixed(2)}`
         ];
       });
     }
@@ -326,19 +340,21 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Est. Monthly Labor Cost</span>
                   <div className="text-xl font-bold text-slate-900 mt-1 font-mono">
-                    SAR {totalLaborCostEst.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {isCostRestricted ? "Restricted" : `SAR ${totalLaborCostEst.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
                   </div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Est. Monthly Client Billing</span>
                   <div className="text-xl font-bold text-indigo-700 mt-1 font-mono">
-                    SAR {totalBillingEst.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {isBillingRestricted ? "Restricted" : `SAR ${totalBillingEst.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
                   </div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Gross Margin Estimate</span>
                   <div className="text-xl font-bold text-emerald-700 mt-1 font-mono">
-                    SAR {(totalBillingEst - totalLaborCostEst).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {isCostRestricted || isBillingRestricted
+                      ? "Restricted"
+                      : `SAR ${(totalBillingEst - totalLaborCostEst).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
                   </div>
                 </div>
               </div>
@@ -359,16 +375,24 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {lines.map((l: any) => {
-                      const cost = Number(l.default_worker_cost_rate || 0);
-                      const bill = Number(l.client_regular_rate || 0);
+                      const costRestricted = isRestrictedVal(l.default_worker_cost_rate);
+                      const billRestricted = isRestrictedVal(l.client_regular_rate);
+                      const cost = costRestricted ? 0 : Number(l.default_worker_cost_rate || 0);
+                      const bill = billRestricted ? 0 : Number(l.client_regular_rate || 0);
                       const margin = bill - cost;
                       return (
                         <tr key={l.id} className="hover:bg-slate-50">
                           <td className="px-6 py-3 font-semibold text-slate-900">{l.trade}</td>
                           <td className="px-6 py-3 font-mono">{l.required_quantity}</td>
-                          <td className="px-6 py-3 text-right font-mono text-slate-700">SAR {cost.toFixed(2)}</td>
-                          <td className="px-6 py-3 text-right font-mono font-bold text-indigo-700">SAR {bill.toFixed(2)}</td>
-                          <td className="px-6 py-3 text-right font-mono font-bold text-emerald-700">SAR {margin.toFixed(2)}</td>
+                          <td className="px-6 py-3 text-right font-mono text-slate-700">
+                            {costRestricted ? "Restricted" : `SAR ${cost.toFixed(2)}`}
+                          </td>
+                          <td className="px-6 py-3 text-right font-mono font-bold text-indigo-700">
+                            {billRestricted ? "Restricted" : `SAR ${bill.toFixed(2)}`}
+                          </td>
+                          <td className="px-6 py-3 text-right font-mono font-bold text-emerald-700">
+                            {costRestricted || billRestricted ? "Restricted" : `SAR ${margin.toFixed(2)}`}
+                          </td>
                         </tr>
                       );
                     })}

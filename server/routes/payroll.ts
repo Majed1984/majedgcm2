@@ -44,7 +44,7 @@ const router = express.Router();
 
       const missingIbanWorkers = activeWorkers.filter((w) => !w.iban || String(w.iban).trim().length < 10);
 
-      res.json({
+      const payload = {
         approvedTimesheetsPending,
         pendingLeaveRequests,
         pendingAdjustmentsCount,
@@ -53,7 +53,8 @@ const router = express.Router();
         activeWorkersMissingIban: missingIbanWorkers.length,
         missingIbanWorkers: missingIbanWorkers.slice(0, 10),
         readyForRun: pendingLeaveRequests === 0 && missingIbanWorkers.length === 0,
-      });
+      };
+      res.json(shouldMask(role, "payroll_salaries") ? maskEntity(payload, role) : payload);
     } catch (e: any) {
       res.status(500).json({ error: "Failed to compute payroll readiness checklist", details: e.message });
     }
@@ -772,11 +773,10 @@ const router = express.Router();
           const rawHousing = Number(data.member?.housing_allowance?.toString() || "0") || 0;
           const rawTransport = Number(data.member?.transportation_allowance?.toString() || "0") || 0;
           const rawOther = Number(data.member?.other_allowances?.toString() || "0") || 0;
-          const baseAllowances =
-            isFreelancer && !allowanceEligible
-              ? 0
-              : roundHalala(rawHousing + rawTransport + rawOther);
-          const gosiHousing = isFreelancer && !allowanceEligible ? 0 : rawHousing;
+          const baseAllowances = !allowanceEligible
+            ? 0
+            : roundHalala(rawHousing + rawTransport + rawOther);
+          const gosiHousing = !allowanceEligible ? 0 : rawHousing;
 
           // Saudi GOSI (9.75% Saudi employee / 11.75% Saudi employer, 2% Expat employer hazard, 0% Freelancer)
           const gosi = calculateSaudiGosi({
@@ -830,6 +830,9 @@ const router = express.Router();
 
           let loanDeduction = 0;
           const loanUpdates: Array<{ loanId: string; installment: number; nextRemaining: number; nextRecovered: number }> = [];
+          // Cap penaltyDeduction so statutory + penalty deductions never exceed grossEarnings (preventing negative WPS SIF net pay)
+          const maxPenaltyHeadroom = Math.max(0, roundHalala(grossEarnings - gosi.gosiEmployee));
+          penaltyDeduction = roundHalala(Math.min(penaltyDeduction, maxPenaltyHeadroom));
           const availableAfterStatutory = Math.max(0, roundHalala(grossEarnings - gosi.gosiEmployee - penaltyDeduction));
 
           for (const loan of activeLoans) {
@@ -850,7 +853,7 @@ const router = express.Router();
             });
           }
 
-          const totalDeductions = roundHalala(gosi.gosiEmployee + loanDeduction + penaltyDeduction);
+          const totalDeductions = roundHalala(Math.min(grossEarnings, gosi.gosiEmployee + loanDeduction + penaltyDeduction));
           const net = roundHalala(Math.max(0, grossEarnings - totalDeductions));
 
           totalAmount = roundHalala(totalAmount + net);
@@ -1566,7 +1569,12 @@ const router = express.Router();
       // Employee Records (SDR): Iqama/ID, Name, Bank Code, IBAN, Basic Salary, Housing, Other Earnings, Deductions
       const employeeRecords = batch.payslips.map(ps => {
         const worker = ps.worker;
-        const empName = (worker?.full_name || `${worker?.first_name || "Employee"} ${worker?.last_name || ""}`).trim();
+        const empName = String(
+          worker?.full_name || `${worker?.first_name || ""} ${worker?.last_name || ""}`
+        )
+          .replace(/[|\r\n\t\x00-\x1F\x7F]+/g, " ")
+          .trim()
+          .slice(0, 70) || "EMPLOYEE";
         const rawId = (worker?.iqama_number || "").trim();
         const rawIban = (worker?.iban || "").toUpperCase().replace(/\s+/g, "");
 
@@ -1584,8 +1592,9 @@ const router = express.Router();
         const housingNum = roundHalala(Math.min(Number(worker?.housing_allowance || 0), totalAllowancesNum));
         const nonHousingAllowances = roundHalala(Math.max(0, totalAllowancesNum - housingNum));
         const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances + Number(ps.leaveSalary || 0));
-        const deductionsNum = roundHalala(Number(ps.deductions || 0));
-        const rowNet = roundHalala(basicNum + housingNum + otherEarningsNum - deductionsNum);
+        const grossRow = roundHalala(basicNum + housingNum + otherEarningsNum);
+        const deductionsNum = roundHalala(Math.min(grossRow, Math.max(0, Number(ps.deductions || 0))));
+        const rowNet = roundHalala(grossRow - deductionsNum);
         reconciledTotal = roundHalala(reconciledTotal + rowNet);
 
         return `SDR|${rawId}|${empName}|${empBankCode}|${rawIban}|${basicNum.toFixed(2)}|${housingNum.toFixed(2)}|${otherEarningsNum.toFixed(2)}|${deductionsNum.toFixed(2)}`;

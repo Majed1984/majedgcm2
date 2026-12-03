@@ -295,16 +295,32 @@ export default function LinkedTransaction() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-brand-border font-semibold">
-                {transaction.lineItems?.map((item: any) => (
+                {transaction.lineItems?.map((item: any) => {
+                  const isRestricted = (v: unknown) => typeof v === "string" && v.toLowerCase().includes("restrict");
+                  const fmtRate = (v: unknown) => {
+                    if (isRestricted(v)) return "Restricted";
+                    const n = Number(v ?? 0);
+                    return Number.isFinite(n)
+                      ? `SAR ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : "Restricted";
+                  };
+                  const fmtPct = (v: unknown) => {
+                    if (isRestricted(v)) return "Restricted";
+                    if (v === null || v === undefined || v === "") return "0.00%";
+                    const n = Number(v);
+                    return Number.isFinite(n) ? `${n.toFixed(2)}%` : "Restricted";
+                  };
+                  return (
                   <tr key={item.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="px-4 py-3 font-extrabold text-slate-900">{item.description}</td>
                     <td className="px-4 py-3 text-right font-mono">{item.quantity} {item.unit || "EA"}</td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">SAR {Number(item.costPricePerUnitExVat || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    <td className="px-4 py-3 text-right font-mono font-bold text-brand-purple">SAR {Number(item.sellingPricePerUnitExVat || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-600">{item.markupPercentage?.toFixed(2) || "0.00"}%</td>
-                    <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">{item.grossMarginPercentage?.toFixed(2) || "0.00"}%</td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-700">{fmtRate(item.costPricePerUnitExVat)}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-brand-purple">{fmtRate(item.sellingPricePerUnitExVat)}</td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-600">{fmtPct(item.markupPercentage)}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">{fmtPct(item.grossMarginPercentage)}</td>
                   </tr>
-                ))}
+                  );
+                })}
                 {(!transaction.lineItems || transaction.lineItems.length === 0) && (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-slate-400 italic">

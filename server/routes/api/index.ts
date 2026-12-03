@@ -256,7 +256,8 @@ apiRouter.post("/procurement/vendor-bills", async (req, res) => {
     }
 
     const simFail =
-      req.headers["x-simulate-gl-failure"] === "true" || simulateGlFailure === true;
+      process.env.NODE_ENV !== "production" &&
+      (req.headers["x-simulate-gl-failure"] === "true" || simulateGlFailure === true);
 
     const { vendorBill, matchResult, journalEntry } =
       await ThreeWayMatchingService.processAndPostVendorBill({
@@ -270,12 +271,20 @@ apiRouter.post("/procurement/vendor-bills", async (req, res) => {
         simulateGlFailure: simFail,
       });
 
-    res.status(201).json({
-      vendorBill: maskEntity(vendorBill, role),
-      matchResult,
-      journalEntry: journalEntry ? maskEntity(journalEntry, role) : null,
-    });
+    res.status(201).json(
+      maskEntity(
+        {
+          vendorBill,
+          matchResult,
+          journalEntry: journalEntry || null,
+        },
+        role
+      )
+    );
   } catch (e: any) {
+    if (e.httpStatus) {
+      return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e.statusCode === 404) {
       return res.status(404).json({ error: e.message });
     }

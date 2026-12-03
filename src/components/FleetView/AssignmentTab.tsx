@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
@@ -48,7 +49,7 @@ export default function AssignmentTab({
   onActionConsumed,
 }: AssignmentTabProps) {
   const [searchParams] = useSearchParams();
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = getAuthenticatedRole();
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');
@@ -100,9 +101,7 @@ export default function AssignmentTab({
 
       const rawProjs = Array.isArray(projRes.data)
         ? projRes.data
-        : Array.isArray(projRes.data?.data)
-          ? projRes.data.data
-          : [];
+        : (projRes.data?.items || projRes.data?.data || []);
       setProjects(
         rawProjs.map((p: any) => ({
           id: p.id,
@@ -114,9 +113,7 @@ export default function AssignmentTab({
 
       const rawClients = Array.isArray(clientRes.data)
         ? clientRes.data
-        : Array.isArray(clientRes.data?.data)
-          ? clientRes.data.data
-          : [];
+        : (clientRes.data?.items || clientRes.data?.data || []);
       setClients(
         rawClients.map((c: any) => ({
           id: c.id,

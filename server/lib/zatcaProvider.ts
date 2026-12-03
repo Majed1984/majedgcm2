@@ -100,15 +100,11 @@ export interface ZatcaProvider {
 export function encodeZatcaTlvTag(tagNumber: number, value: string | Buffer): Buffer {
   const valueBuffer = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf-8");
   const len = valueBuffer.length;
-  let lengthBuffer: Buffer;
-  if (len < 128) {
-    lengthBuffer = Buffer.from([len]);
-  } else if (len <= 255) {
-    lengthBuffer = Buffer.from([0x81, len]);
-  } else {
-    lengthBuffer = Buffer.from([0x82, (len >> 8) & 0xff, len & 0xff]);
+  if (len > 255) {
+    throw new RangeError(`ZATCA TLV tag ${tagNumber} length (${len}) exceeds single-byte unsigned maximum (255).`);
   }
   const tagBuffer = Buffer.from([tagNumber]);
+  const lengthBuffer = Buffer.from([len]);
   return Buffer.concat([tagBuffer, lengthBuffer, valueBuffer]);
 }
 
@@ -130,23 +126,16 @@ export function generateZatcaTlvQrCode(params: {
 }
 
 /**
- * Decodes a Base64-encoded ZATCA TLV QR code into individual Tag values (supports BER multi-byte lengths)
+ * Decodes a Base64-encoded ZATCA TLV QR code into individual Tag values (single-byte unsigned length 0..255)
  */
 export function decodeZatcaTlvQrCode(base64Tlv: string): Record<number, string> {
   const buf = Buffer.from(base64Tlv, "base64");
   const tags: Record<number, string> = {};
   let i = 0;
-  while (i < buf.length) {
+  while (i + 1 < buf.length) {
     const tag = buf[i];
-    let len = buf[i + 1];
-    let offset = 2;
-    if (len === 0x81) {
-      len = buf[i + 2];
-      offset = 3;
-    } else if (len === 0x82) {
-      len = (buf[i + 2] << 8) | buf[i + 3];
-      offset = 4;
-    }
+    const len = buf[i + 1];
+    const offset = 2;
     const valBuf = buf.subarray(i + offset, i + offset + len);
     tags[tag] = tag <= 5 ? valBuf.toString("utf-8") : valBuf.toString("base64");
     i += offset + len;
@@ -235,7 +224,7 @@ export function generateUbl21Xml(params: {
 /**
  * Computes ECDSA SHA-256 cryptographic stamp for ZATCA Phase 2 UBL 2.1 signing.
  * Uses configured ZATCA_PRIVATE_KEY & ZATCA_CERTIFICATE/ZATCA_CSID in live mode,
- * or ephemeral prime256v1 ECDSA keypair in simulation mode.
+ * or ephemeral secp256k1 ECDSA keypair in simulation mode.
  */
 function signInvoiceDigest(hashBuffer: Buffer, isSimulation: boolean): {
   signatureBase64: string;
@@ -417,12 +406,26 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     }
 
     const sumLineNet = roundHalala(
-      effectiveLines.reduce((sum, l) => roundHalala(sum + roundHalala(Number(l.quantity) * Number(l.unitPrice))), 0)
+      effectiveLines.reduce((sum, l) => {
+        const ext =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(Number(l.lineExtensionAmount))
+            : roundHalala(Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount || 0));
+        return roundHalala(sum + ext);
+      }, 0)
     );
     const sumLineVat = roundHalala(
       effectiveLines.reduce((sum, l) => {
-        const ext = roundHalala(Number(l.quantity) * Number(l.unitPrice));
-        const rate = l.vatRate !== undefined ? Number(l.vatRate) : 0.15;
+        const ext =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(Number(l.lineExtensionAmount))
+            : roundHalala(Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount || 0));
+        const rate =
+          l.taxCategoryCode && l.taxCategoryCode !== "S"
+            ? 0
+            : l.vatRate !== undefined
+              ? Number(l.vatRate)
+              : 0.15;
         return roundHalala(sum + roundHalala(ext * rate));
       }, 0)
     );
@@ -599,20 +602,32 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
 
       const data = response.data;
       const isCleared = data.clearanceStatus === "CLEARED";
+      const decodedClearedXml = data.clearedInvoice
+        ? Buffer.from(data.clearedInvoice, "base64").toString("utf-8")
+        : signedUblXml;
+
+      // Extract Fatoora's officially stamped Phase 2 QR code from the cleared UBL XML when returned
+      let effectiveQrCode = qrCode;
+      if (isCleared && data.clearedInvoice) {
+        const qrMatch = decodedClearedXml.match(
+          /<cbc:ID>\s*QR\s*<\/cbc:ID>[\s\S]*?<cbc:EmbeddedDocumentBinaryObject[^>]*>([^<]+)<\/cbc:EmbeddedDocumentBinaryObject>/i
+        );
+        if (qrMatch && qrMatch[1] && qrMatch[1].trim().length > 16) {
+          effectiveQrCode = qrMatch[1].trim();
+        }
+      }
 
       return {
         uuid,
         invoiceHash,
         previousInvoiceHash: previousHash,
-        qrCode,
+        qrCode: effectiveQrCode,
         status: isCleared ? "CLEARED" : "REJECTED",
         clearedAt: timestamp,
         signatureValue: cryptoStamp.signatureBase64,
         simulationMode: false,
         complianceStatus: isCleared ? "LIVE_ZATCA_GATEWAY" : "REJECTED",
-        clearedInvoiceXml: data.clearedInvoice
-          ? Buffer.from(data.clearedInvoice, "base64").toString("utf-8")
-          : signedUblXml,
+        clearedInvoiceXml: decodedClearedXml,
         rejectionReason: !isCleared
           ? data.validationResults?.errorMessages?.[0]?.message || "ZATCA clearance rejected."
           : undefined,

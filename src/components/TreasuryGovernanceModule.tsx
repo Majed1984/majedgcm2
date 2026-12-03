@@ -18,6 +18,8 @@ import {
   ArrowLeftRight,
 } from "lucide-react";
 import { formatSafe } from "../lib/dateUtils";
+import { hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 import {
   PageBreadcrumb,
   SummaryCardGrid,
@@ -30,14 +32,19 @@ import {
 
 type TabId = "BANKS" | "PDC" | "COD_ADJ" | "FX" | "FISCAL_BUDGET" | "TAX_RETENTION";
 
+const isRestrictedVal = (val: unknown): boolean =>
+  typeof val === "string" && (val.toLowerCase().includes("restrict") || (val.trim() !== "" && Number.isNaN(Number(val))));
+
 const formatSAR = (val: unknown) => {
-  if (typeof val === "string" && val.toLowerCase().includes("restrict")) return "SAR [RESTRICTED]";
+  if (isRestrictedVal(val)) return "Restricted";
   const num = Number(val || 0);
-  if (!Number.isFinite(num)) return "SAR 0.00";
+  if (!Number.isFinite(num)) return "Restricted";
   return `SAR ${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
 export default function TreasuryGovernanceModule() {
+  const currentRole = getAuthenticatedRole();
+  const canEditFinance = hasPermission(currentRole, "finance", "edit");
   const [activeTab, setActiveTab] = useState<TabId>("BANKS");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -69,13 +76,15 @@ export default function TreasuryGovernanceModule() {
   const [taxForm, setTaxForm] = useState({ code: "WHT-5", name: "Withholding Tax 5% (Technical Services)", taxType: "WHT", rate: "0.05", zatcaCategory: "", glAccountCode: "2050" });
   const [cblForm, setCblForm] = useState({ contractId: "", entryType: "IPC_PROGRESS", amount: "100000", retentionPct: "10", progressPct: "25", notes: "" });
   const [codSettleFees, setCodSettleFees] = useState<Record<string, string>>({});
+  const [codSettleBanks, setCodSettleBanks] = useState<Record<string, string>>({});
+  const [confirmCloseFyId, setConfirmCloseFyId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const [bRes, rRes, pRes, cRes, aRes, fxRes, fyRes, budRes, accRes, taxRes, cblRes, conRes] = await Promise.all([
-        axios.get("/api/treasury/banks").catch(() => ({ data: [] })),
+        axios.get("/api/treasury/banks"),
         axios.get("/api/treasury/reconciliations").catch(() => ({ data: [] })),
         axios.get("/api/treasury/pdcs").catch(() => ({ data: [] })),
         axios.get("/api/treasury/cod").catch(() => ({ data: [] })),
@@ -147,9 +156,12 @@ export default function TreasuryGovernanceModule() {
     { id: "TAX_RETENTION", label: `Tax Codes & Advances/Retention (${contractLedger.length})`, icon: Receipt },
   ];
 
-  const totalBankBalance = banks.reduce((s, b) => s + Number(b.currentBalance || 0), 0);
-  const openPdcTotal = pdcs.filter((p) => !["CLEARED", "BOUNCED", "CANCELLED"].includes(p.status)).reduce((s, p) => s + Number(p.amount || 0), 0);
-  const pendingCodTotal = cods.filter((c) => c.status !== "SETTLED_TO_BANK").reduce((s, c) => s + Number(c.codAmount || 0), 0);
+  const hasMaskedBankBalance = banks.some((b) => isRestrictedVal(b.currentBalance));
+  const hasMaskedPdc = pdcs.some((p) => isRestrictedVal(p.amount));
+  const hasMaskedCod = cods.some((c) => isRestrictedVal(c.codAmount));
+  const totalBankBalance = hasMaskedBankBalance ? "Restricted" : banks.reduce((s, b) => s + Number(b.currentBalance || 0), 0);
+  const openPdcTotal = hasMaskedPdc ? "Restricted" : pdcs.filter((p) => !["CLEARED", "BOUNCED", "CANCELLED"].includes(p.status)).reduce((s, p) => s + Number(p.amount || 0), 0);
+  const pendingCodTotal = hasMaskedCod ? "Restricted" : cods.filter((c) => c.status !== "SETTLED_TO_BANK").reduce((s, c) => s + Number(c.codAmount || 0), 0);
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -418,11 +430,23 @@ export default function TreasuryGovernanceModule() {
                         <div className="text-[11px] font-mono text-slate-600">COD: {formatSAR(c.codAmount)} {c.courierFee > 0 ? `• Fee: ${formatSAR(c.courierFee)} • Net: ${formatSAR(c.netSettlementAmount)}` : ""}</div>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        {c.status === "PENDING_COLLECTION" && (
+                        {c.status === "PENDING_COLLECTION" && canEditFinance && (
                           <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/cod/${c.id}/collect`, {}); return `COD ${c.code} collected (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-blue-600 text-white rounded-lg text-[10px] font-bold cursor-pointer">Mark Collected</button>
                         )}
-                        {c.status === "COLLECTED_BY_COURIER" && (
-                          <div className="flex items-center gap-1">
+                        {c.status === "COLLECTED_BY_COURIER" && canEditFinance && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {banks.length > 0 && (
+                              <select
+                                title="Destination Bank Account"
+                                value={codSettleBanks[c.id] ?? banks[0]?.id ?? ""}
+                                onChange={(e) => setCodSettleBanks((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                                className="max-w-[130px] px-1.5 py-1 border rounded-lg text-[10px] bg-white"
+                              >
+                                {banks.map((b) => (
+                                  <option key={b.id} value={b.id}>{b.bankName} ({b.code})</option>
+                                ))}
+                              </select>
+                            )}
                             <input
                               type="number"
                               min="0"
@@ -437,8 +461,9 @@ export default function TreasuryGovernanceModule() {
                               onClick={() =>
                                 handleAction(async () => {
                                   const fee = Math.max(0, Number(codSettleFees[c.id] ?? 0) || 0);
+                                  const targetBankId = codSettleBanks[c.id] || banks[0]?.id;
                                   const r = await axios.put(`/api/treasury/cod/${c.id}/settle`, {
-                                    bankAccountId: banks[0]?.id,
+                                    bankAccountId: targetBankId,
                                     courierFee: fee,
                                   });
                                   return `COD ${c.code} settled to bank (${r.data.journalEntry?.code}).`;
@@ -611,15 +636,39 @@ export default function TreasuryGovernanceModule() {
                       <div className="flex items-center gap-2">
                         <StatusBadge status={fy.status} variant={fy.status === "OPEN" ? "success" : "neutral"} />
                         {fy.status === "OPEN" && (
-                          <button
-                            onClick={() => handleAction(async () => {
-                              const res = await axios.post(`/api/treasury/fiscal-years/${fy.id}/close`);
-                              return `Closed ${fy.code} (Net Income: ${formatSAR(res.data.summary.netIncome)})${res.data.closingJournalEntry ? ` via ${res.data.closingJournalEntry.code}` : ""}.`;
-                            })}
-                            className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold hover:bg-rose-700 cursor-pointer"
-                          >
-                            Run Year-End Closing (Retained Earnings 3020)
-                          </button>
+                          confirmCloseFyId === fy.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-bold text-rose-700">Confirm permanent close of {fy.code}?</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmCloseFyId(null);
+                                  handleAction(async () => {
+                                    const res = await axios.post(`/api/treasury/fiscal-years/${fy.id}/close`);
+                                    return `Closed ${fy.code} (Net Income: ${formatSAR(res.data.summary.netIncome)})${res.data.closingJournalEntry ? ` via ${res.data.closingJournalEntry.code}` : ""}.`;
+                                  });
+                                }}
+                                className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-[11px] font-bold hover:bg-rose-700 cursor-pointer"
+                              >
+                                Confirm Year-End Close
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCloseFyId(null)}
+                                className="px-2.5 py-1 bg-white border border-slate-300 text-slate-700 rounded-lg text-[11px] font-bold hover:bg-slate-100 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCloseFyId(fy.id)}
+                              className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold hover:bg-rose-700 cursor-pointer"
+                            >
+                              Run Year-End Closing (Retained Earnings 3020)
+                            </button>
+                          )
                         )}
                       </div>
                     </div>

@@ -613,7 +613,7 @@ const router = express.Router();
             type: "Proposal",
             code: p.code,
             title: `Proposal: ${p.title}`,
-            subtitle: `Client: ${p.client.name}`,
+            subtitle: `Client: ${p.client?.name || "Unknown Client"}`,
             amount: shouldMask(role, "finance_totals") ? "Restricted" : p.value,
             date: p.createdAt,
             status: p.status,
@@ -634,7 +634,7 @@ const router = express.Router();
             type: "Contract",
             code: c.code,
             title: `Contract: ${c.title}`,
-            subtitle: `Client: ${c.client.name}`,
+            subtitle: `Client: ${c.client?.name || "Unknown Client"}`,
             amount: shouldMask(role, "finance_totals") ? "Restricted" : c.value,
             date: c.createdAt,
             status: "PENDING_APPROVAL",
@@ -645,7 +645,7 @@ const router = express.Router();
 
       if (canViewManpower) {
         const pendingTimesheets = await prisma.groupTimesheet.findMany({
-          where: { status: "SUBMITTED" },
+          where: { status: { in: ["SUBMITTED", "PENDING_VERIFICATION"] } },
           include: { workers: true },
           take: 8
         });
@@ -660,7 +660,7 @@ const router = express.Router();
             subtitle: `Hours: ${regHours + otHours}`,
             amount: null,
             date: ts.created_at,
-            status: "SUBMITTED",
+            status: ts.status,
             route: `/manpower`
           });
         });
@@ -707,6 +707,7 @@ const router = express.Router();
       if (canViewDocuments) {
         const expiringDocs = await prisma.document.findMany({
           where: { expiry: { not: null } },
+          orderBy: { expiry: "asc" },
           take: 12
         });
         const settings = await getSystemSettings();
@@ -751,7 +752,7 @@ const router = express.Router();
             type: "invoice_overdue",
             category: "finance",
             code: inv.code,
-            title: inv.client.name,
+            title: inv.client?.name || "Unknown Client",
             message: `Overdue invoice: ${shouldMask(role, "finance_totals") ? "Restricted" : "SAR " + inv.amount.toLocaleString()}`,
             route: `/finance`
           });
@@ -849,206 +850,52 @@ const router = express.Router();
       if (isPayrollMasked) maskedFields.push("payroll_salaries");
       if (isProcurementMasked) maskedFields.push("procurement_costs");
 
-      // 2. Query actual real counts/data from database
-      const activeRfqsCount = await prisma.rfq.count({
-        where: {
-          status: {
-            in: [
-              "Pending Review", "Accepted", "Assigned", "On Sourcing",
-              "Proposal Preparation", "Internal Approval Pending",
-              "Ready for Submission", "Submitted", "Proposal Submitted",
-              "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED"
-            ]
-          }
-        }
-      });
-      const pendingRfqsCount = await prisma.rfq.count({ where: { status: "Pending Review" } });
-      const assignedRfqsCount = await prisma.rfq.count({ where: { status: "Assigned" } });
-      const sourcingRfqsCount = await prisma.rfq.count({ where: { status: "On Sourcing" } });
-
-      const pendingProposalsCount = await prisma.proposal.count({
-        where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } }
-      });
-      const submittedProposalsCount = await prisma.proposal.count({ where: { status: "SUBMITTED" } });
-      const wonProposalsCount = await prisma.proposal.count({ where: { status: "WON" } });
-      const lostProposalsCount = await prisma.proposal.count({ where: { status: "LOST" } });
-      const revisionProposalsCount = await prisma.proposal.count({
-        where: { status: { in: ["REVISION_STAGE", "UNDER_REVISION", "REVISION"] } }
-      });
-
-      const proposalsList = await prisma.proposal.findMany({ select: { value: true } });
-      const totalProposalValueRaw = roundHalala(proposalsList.reduce((sum, p) => sum + p.value, 0));
-
-      const expiredTxCount = await prisma.transactionHeader.count({ where: { status: "Expired" } });
-      const draftTxCount = await prisma.transactionHeader.count({ where: { status: "Draft" } });
-      const pendingContractsCount = await prisma.contract.count({ where: { status: "PENDING_APPROVAL" } });
-      const activeContractsCount = await prisma.contract.count({ where: { status: "ACTIVE" } });
-
-      const activeProjectsCount = await prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } });
-      const milestonesPendingCount = await prisma.milestone.count({
-        where: { status: { notIn: ["COMPLETED", "APPROVED"] } }
-      });
-      const stagesPendingCount = await prisma.stage.count({
-        where: { progress: { lt: 100 } }
-      });
-      const pendingInvoiceRequestsCount = await prisma.invoiceRequest.count({
-        where: { status: "PENDING" }
-      });
-
-      const totalWorkers = await prisma.worker.count();
-      const activeWorkers = await prisma.worker.count({ where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } } });
-      const activeWorkerAssignmentsCount = await prisma.workerAssignment.count({ where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } } });
-      const pendingTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: { in: ["PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED"] } } });
-      const approvedTimesheetsCount = await prisma.groupTimesheet.count({ where: { status: "APPROVED" } });
-      const payrollReadyTimesheetsCount = await prisma.payrollReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } });
-      const pendingPayrollBatchesCount = await prisma.payrollBatch.count({ where: { status: "DRAFT" } });
-      const pendingPayslipsCount = await prisma.payslip.count({ where: { status: { not: "PAID" } } });
-      const latestPayrollBatch = await prisma.payrollBatch.findFirst({
-        orderBy: { createdAt: "desc" },
-        select: { status: true }
-      });
-      const latestPayrollStatus = latestPayrollBatch?.status || "NO_BATCHES";
-
-      const oneWeekAgo = new Date();
-      oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-      const weeklyLines = await prisma.groupTimesheetWorker.findMany({
-        where: { group_timesheet: { created_at: { gte: oneWeekAgo } } },
-        select: { regular_hours: true, overtime_hours: true }
-      });
-      const manpowerHoursThisWeekRaw = weeklyLines.reduce(
-        (sum, l) => sum + (l.regular_hours || 0) + (l.overtime_hours || 0),
-        0
-      );
-
-      const startOfYear = new Date(new Date().getFullYear(), 0, 1);
-      const [loansAgg, penaltiesAgg] = await Promise.all([
-        prisma.workerLoan.aggregate({
-          where: { createdAt: { gte: startOfYear } },
-          _sum: { principalAmount: true }
-        }),
-        prisma.payrollAdjustment.aggregate({
-          where: {
-            createdAt: { gte: startOfYear },
-            adjustmentType: { in: ["PENALTY", "DEDUCTION"] }
-          },
-          _sum: { amount: true }
-        }),
-      ]);
-      const advancesYtdRaw = roundHalala(loansAgg._sum?.principalAmount || 0);
-      const deductionsYtdRaw = roundHalala(penaltiesAgg._sum?.amount || 0);
-
-      const totalAssets = await prisma.equipment.count();
-      const availableAssets = await prisma.equipment.count({ where: { status: "AVAILABLE" } });
-      const assignedAssets = await prisma.equipment.count({ where: { status: "ASSIGNED" } });
-      const maintenanceAssets = await prisma.equipment.count({ where: { status: "MAINTENANCE" } });
-      const usagesPendingCount = await prisma.equipmentUsage.count({ where: { status: "DRAFT" } });
-      const fleetInvoiceReadyCount = await prisma.equipmentUsage.count({ where: { status: "INVOICE_READY" } });
-
-      const pendingSmrCount = await prisma.siteMaterialRequisition.count({ where: { status: "PENDING_APPROVAL" } });
-      const pendingPoCount = await prisma.purchaseOrder.count({ where: { status: { in: ["PENDING_APPROVAL", "DRAFT", "PENDING"] } } });
-      const orderedPoCount = await prisma.purchaseOrder.count({ where: { status: "ORDERED" } });
-      const grnPendingCount = await prisma.purchaseOrder.count({ where: { status: "GRN_PENDING" } });
-      const pendingVendorBillsCount = await prisma.vendorBill.count({
-        where: { status: { in: ["PENDING", "DISCREPANCY"] } }
-      });
-
-      const unpaidInvoicesCount = await prisma.financeInvoice.count({ where: { status: "UNPAID", isIssued: true } });
-      const overdueInvoicesCount = await prisma.financeInvoice.count({ where: { status: "OVERDUE", isIssued: true } });
-      const partialInvoicesCount = await prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } });
-      const issuedInvoicesCount = await prisma.financeInvoice.count({ where: { isIssued: true } });
-      const invoiceReadyCount = await prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } });
-
-      const materialsList = await prisma.material.findMany();
-      const lowStockMaterialsCount = materialsList.filter(m => m.quantity <= m.minStock).length;
-
+      // 2. Shared helpers & lazily populated role-scoped queries (eliminates 65-query waterfall)
       const now = new Date();
-      const totalDocsCount = await prisma.document.count();
-      const expiredDocsCount = await prisma.document.count({
-        where: { expiry: { lt: now } }
-      });
-      const expiringDocsCount = await prisma.document.count({
-        where: { expiry: { gte: now, lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) } }
-      });
+      const startOfYear = new Date(now.getFullYear(), 0, 1);
+      const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const thirtyDaysFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const ACTIVE_RFQ_STATUSES = [
+        "Pending Review", "Accepted", "Assigned", "On Sourcing",
+        "Proposal Preparation", "Internal Approval Pending",
+        "Ready for Submission", "Submitted", "Proposal Submitted",
+        "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED"
+      ];
 
-      const totalLogsCount = await prisma.auditLog.count();
+      let cachedLowStockCount: number | null = null;
+      let cachedOverdueInvoicesCount: number | null = null;
 
-      const invoices = await prisma.financeInvoice.findMany({ where: { isIssued: true, status: { not: "CANCELLED" } }, include: { payments: true } });
-      const totalReceivablesRaw = roundHalala(
-        invoices.reduce((sum, inv) => {
-          const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
-          return sum + gross;
-        }, 0)
-      );
-      const totalVatOutputRaw = roundHalala(
-        invoices.reduce((sum, inv) => sum + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)), 0)
-      );
-      const totalPaidRaw = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
-      const accountsReceivableRaw = roundHalala(Math.max(0, totalReceivablesRaw - totalPaidRaw));
+      const getLowStockCount = async (): Promise<number> => {
+        if (cachedLowStockCount !== null) return cachedLowStockCount;
+        const materialsList = await prisma.material.findMany({ select: { quantity: true, minStock: true } });
+        cachedLowStockCount = materialsList.filter(m => m.quantity <= m.minStock).length;
+        return cachedLowStockCount;
+      };
 
-      const paymentsYtd = await prisma.payment.findMany({
-        where: { paymentDate: { gte: startOfYear } },
-        select: { amount: true }
-      });
-      const totalIncomeYtdRaw = roundHalala(paymentsYtd.reduce((sum, p) => sum + p.amount, 0));
+      const computeFinanceArAndVat = async () => {
+        const invoices = await prisma.financeInvoice.findMany({
+          where: { isIssued: true, status: { not: "CANCELLED" } },
+          include: { payments: { select: { amount: true } } }
+        });
+        const totalReceivablesRaw = roundHalala(
+          invoices.reduce((sum, inv) => {
+            const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+            return sum + gross;
+          }, 0)
+        );
+        const totalVatOutputRaw = roundHalala(
+          invoices.reduce((sum, inv) => sum + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)), 0)
+        );
+        const totalPaidRaw = roundHalala(
+          invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0)
+        );
+        return {
+          accountsReceivableRaw: roundHalala(Math.max(0, totalReceivablesRaw - totalPaidRaw)),
+          totalVatOutputRaw,
+        };
+      };
 
-      // Accounts Payable strictly from APPROVED VendorBills
-      const approvedBillsAll = await prisma.vendorBill.findMany({
-        where: { status: "APPROVED" },
-        select: { totalAmount: true }
-      });
-      const accountsPayableRaw = roundHalala(approvedBillsAll.reduce((sum, vb) => sum + vb.totalAmount, 0));
-
-      // Real rolled-up YTD expenses from APPROVED vendor bills + non-DRAFT fleet usages + PAID payroll disbursements
-      const [vendorBillsYtdAgg, usagesYtdAgg, payslipsYtdAgg] = await Promise.all([
-        prisma.vendorBill.aggregate({
-          where: { createdAt: { gte: startOfYear }, status: "APPROVED" },
-          _sum: { totalAmount: true }
-        }),
-        prisma.equipmentUsage.aggregate({
-          where: { date: { gte: startOfYear }, status: { not: "DRAFT" } },
-          _sum: { cost: true }
-        }),
-        prisma.payslip.aggregate({
-          where: { createdAt: { gte: startOfYear }, status: "PAID" },
-          _sum: { netSalary: true }
-        })
-      ]);
-      const totalExpensesRaw = roundHalala(
-        (vendorBillsYtdAgg._sum.totalAmount || 0) +
-        (usagesYtdAgg._sum.cost || 0) +
-        (payslipsYtdAgg._sum.netSalary || 0)
-      );
-      const activeSequencesCount = await prisma.numberingSequence.count();
-      const totalUsersCount = await prisma.user.count({ where: { isActive: true } });
-      const recentDownloadsCount = await prisma.auditLog.count({ where: { action: "document downloaded" } });
-      const recentExportsCount = await prisma.auditLog.count({ where: { action: "export_report" } });
-      const realPermissionChangesCount = await prisma.auditLog.count({
-        where: {
-          OR: [
-            { action: { contains: "permission" } },
-            { action: { contains: "PERM" } },
-            { action: { contains: "role" } },
-          ]
-        }
-      });
-      const realFailedLoginsCount = await prisma.auditLog.count({
-        where: {
-          OR: [
-            { action: { contains: "failed_login" } },
-            { action: { contains: "LOGIN_FAILED" } },
-            { action: { contains: "AUTH_RATE_LIMIT" } },
-            { action: { contains: "unauthorized" } },
-          ]
-        }
-      });
-      let systemDiagnosticsStatus = "Healthy";
-      try {
-        await prisma.$queryRaw`SELECT 1`;
-      } catch {
-        systemDiagnosticsStatus = "Degraded";
-      }
-
-      // 3. Populate dynamic elements based on 17 approved roles
+      // 3. Populate dynamic elements based on 17 approved roles (running ONLY role-relevant queries in parallel)
       const kpis: any[] = [];
       const quickActions: any[] = [];
       const tasks: any[] = [];
@@ -1090,7 +937,46 @@ const router = express.Router();
       };
 
       switch (normRole) {
-        case "MD / Executive Director":
+        case "MD / Executive Director": {
+          const [
+            expiredTxCount,
+            draftTxCount,
+            activeRfqsCount,
+            pendingProposalsCount,
+            pendingContractsCount,
+            activeContractsCount,
+            activeProjectsCount,
+            invoiceReadyCount,
+            arVat,
+            paymentsYtdAgg,
+            apBillsAgg,
+            vendorBillsYtdAgg,
+            usagesYtdAgg,
+            payslipsYtdAgg,
+          ] = await Promise.all([
+            prisma.transactionHeader.count({ where: { status: "Expired" } }),
+            prisma.transactionHeader.count({ where: { status: "Draft" } }),
+            prisma.rfq.count({ where: { status: { in: ACTIVE_RFQ_STATUSES } } }),
+            prisma.proposal.count({ where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } } }),
+            prisma.contract.count({ where: { status: "PENDING_APPROVAL" } }),
+            prisma.contract.count({ where: { status: "ACTIVE" } }),
+            prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
+            prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
+            isFinanceMasked ? Promise.resolve({ accountsReceivableRaw: 0, totalVatOutputRaw: 0 }) : computeFinanceArAndVat(),
+            isFinanceMasked ? Promise.resolve({ _sum: { amount: 0 } }) : prisma.payment.aggregate({ where: { paymentDate: { gte: startOfYear } }, _sum: { amount: true } }),
+            isProcurementMasked ? Promise.resolve({ _sum: { totalAmount: 0 } }) : prisma.vendorBill.aggregate({ where: { status: "APPROVED" }, _sum: { totalAmount: true } }),
+            isExpensesMasked ? Promise.resolve({ _sum: { totalAmount: 0 } }) : prisma.vendorBill.aggregate({ where: { createdAt: { gte: startOfYear }, status: "APPROVED" }, _sum: { totalAmount: true } }),
+            isExpensesMasked ? Promise.resolve({ _sum: { cost: 0 } }) : prisma.equipmentUsage.aggregate({ where: { date: { gte: startOfYear }, status: { not: "DRAFT" } }, _sum: { cost: true } }),
+            isExpensesMasked ? Promise.resolve({ _sum: { netSalary: 0 } }) : prisma.payslip.aggregate({ where: { createdAt: { gte: startOfYear }, status: "PAID" }, _sum: { netSalary: true } }),
+          ]);
+          const totalIncomeYtdRaw = roundHalala(paymentsYtdAgg._sum.amount || 0);
+          const accountsPayableRaw = roundHalala(apBillsAgg._sum.totalAmount || 0);
+          const totalExpensesRaw = roundHalala(
+            (vendorBillsYtdAgg._sum.totalAmount || 0) +
+            (usagesYtdAgg._sum.cost || 0) +
+            (payslipsYtdAgg._sum.netSalary || 0)
+          );
+
           addKpi("Expired Quotes", expiredTxCount, "Need attention", "/transactions", "transactions");
           addKpi("Transactions Drafts", draftTxCount, "Sourcing stage", "/transactions", "transactions");
           addKpi("Active RFQs", activeRfqsCount, "Sourcing & Prep", "/rfqs", "rfqs");
@@ -1099,7 +985,7 @@ const router = express.Router();
           addKpi("Active Contracts", activeContractsCount, "Under active execution", "/contracts", "contracts");
           addKpi("Project Progress", `${activeProjectsCount} Active`, "Operations status", "/projects", "projects");
           addKpi("Invoice-Ready", invoiceReadyCount, "Ready to bill", "/finance", "finance");
-          addKpi("Accounts Receivable", isFinanceMasked ? "Restricted" : `SAR ${accountsReceivableRaw.toLocaleString()}`, "Unpaid client dues", "/finance", "finance", isFinanceMasked);
+          addKpi("Accounts Receivable", isFinanceMasked ? "Restricted" : `SAR ${arVat.accountsReceivableRaw.toLocaleString()}`, "Unpaid client dues", "/finance", "finance", isFinanceMasked);
           addKpi("Accounts Payable", isProcurementMasked ? "Restricted" : `SAR ${accountsPayableRaw.toLocaleString()}`, "Vendor commitments", "/procurement", "procurement", isProcurementMasked);
           addKpi("Income YTD", isFinanceMasked ? "Restricted" : `SAR ${totalIncomeYtdRaw.toLocaleString()}`, "Total payments received", "/finance", "finance", isFinanceMasked);
           addKpi("Expenses YTD", isExpensesMasked ? "Restricted" : `SAR ${totalExpensesRaw.toLocaleString()}`, "Rolled up costs", "/finance", "finance", isExpensesMasked);
@@ -1110,8 +996,27 @@ const router = express.Router();
           addAction("Open Project Progress", "Wrench", "/projects", "projects");
           addAction("Open Reports", "BarChart3", "/reports", "reports");
           break;
+        }
 
-        case "Admin":
+        case "Admin": {
+          const [
+            totalLogsCount,
+            activeSequencesCount,
+            activeRfqsCount,
+            activeContractsCount,
+            pendingTimesheetsCount,
+            pendingProposalsCount,
+            totalDocsCount,
+          ] = await Promise.all([
+            prisma.auditLog.count(),
+            prisma.numberingSequence.count(),
+            prisma.rfq.count({ where: { status: { in: ACTIVE_RFQ_STATUSES } } }),
+            prisma.contract.count({ where: { status: "ACTIVE" } }),
+            prisma.groupTimesheet.count({ where: { status: { in: ["PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED"] } } }),
+            prisma.proposal.count({ where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } } }),
+            prisma.document.count(),
+          ]);
+
           addKpi("System Activity", totalLogsCount, "Audit log records", "/admin", "admin");
           addKpi("Sequence Status", activeSequencesCount, "Numbering rules active", "/admin", "admin");
           addKpi("Open RFQs", activeRfqsCount, "CRM entries", "/rfqs", "rfqs");
@@ -1125,8 +1030,37 @@ const router = express.Router();
           addAction("Open Documents", "Folder", "/documents", "documents");
           addAction("Open Reports", "BarChart3", "/reports", "reports");
           break;
+        }
 
-        case "Sales Manager":
+        case "Sales Manager": {
+          const [
+            activeRfqsCount,
+            assignedRfqsCount,
+            pendingRfqsCount,
+            pendingProposalsCount,
+            submittedProposalsCount,
+            sourcingRfqsCount,
+            wonProposalsCount,
+            lostProposalsCount,
+            activePipelineAgg,
+          ] = await Promise.all([
+            prisma.rfq.count({ where: { status: { in: ACTIVE_RFQ_STATUSES } } }),
+            prisma.rfq.count({ where: { status: "Assigned" } }),
+            prisma.rfq.count({ where: { status: "Pending Review" } }),
+            prisma.proposal.count({ where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } } }),
+            prisma.proposal.count({ where: { status: "SUBMITTED" } }),
+            prisma.rfq.count({ where: { status: "On Sourcing" } }),
+            prisma.proposal.count({ where: { status: "WON" } }),
+            prisma.proposal.count({ where: { status: "LOST" } }),
+            isFinanceMasked
+              ? Promise.resolve({ _sum: { value: 0 } })
+              : prisma.proposal.aggregate({
+                  where: { status: { notIn: ["LOST", "REJECTED"] } },
+                  _sum: { value: true }
+                }),
+          ]);
+          const totalProposalValueRaw = roundHalala(activePipelineAgg._sum.value || 0);
+
           addKpi("Active RFQs", activeRfqsCount, "In pipeline", "/rfqs", "rfqs");
           addKpi("Assigned RFQs", assignedRfqsCount, "Allocated to staff", "/rfqs", "rfqs");
           addKpi("Prep Pending", pendingRfqsCount, "No proposal yet", "/rfqs", "rfqs");
@@ -1135,7 +1069,7 @@ const router = express.Router();
           addKpi("RFQs On Sourcing", sourcingRfqsCount, "Currently sourcing", "/rfqs", "rfqs");
           addKpi("Closed Won", wonProposalsCount, "Successful bids", "/proposals", "proposals");
           addKpi("Closed Lost", lostProposalsCount, "Declined bids", "/proposals", "proposals");
-          addKpi("Opportunity Value", isFinanceMasked ? "Restricted" : `SAR ${totalProposalValueRaw.toLocaleString()}`, "Total Pipeline", "/proposals", "proposals", isFinanceMasked);
+          addKpi("Opportunity Value", isFinanceMasked ? "Restricted" : `SAR ${totalProposalValueRaw.toLocaleString()}`, "Active Pipeline", "/proposals", "proposals", isFinanceMasked);
 
           addAction("Create RFQ", "PlusCircle", "/rfqs/new", "rfqs");
           addAction("Assign RFQ", "UserCheck", "/rfqs", "rfqs");
@@ -1143,8 +1077,27 @@ const router = express.Router();
           addAction("Follow Up Proposal", "Clock", "/proposals", "proposals");
           addAction("View Sales Reports", "BarChart3", "/reports", "reports");
           break;
+        }
 
-        case "Salesperson":
+        case "Salesperson": {
+          const [
+            expiredTxCount,
+            assignedRfqsCount,
+            submittedProposalsCount,
+            sourcingRfqsCount,
+            revisionProposalsCount,
+            wonProposalsCount,
+            lostProposalsCount,
+          ] = await Promise.all([
+            prisma.transactionHeader.count({ where: { status: "Expired" } }),
+            prisma.rfq.count({ where: { status: "Assigned" } }),
+            prisma.proposal.count({ where: { status: "SUBMITTED" } }),
+            prisma.rfq.count({ where: { status: "On Sourcing" } }),
+            prisma.proposal.count({ where: { status: { in: ["REVISION_STAGE", "UNDER_REVISION", "REVISION"] } } }),
+            prisma.proposal.count({ where: { status: "WON" } }),
+            prisma.proposal.count({ where: { status: "LOST" } }),
+          ]);
+
           addKpi("My Expired Quotes", expiredTxCount, "Need attention", "/transactions", "transactions");
           addKpi("My Assigned RFQs", assignedRfqsCount, "Assigned to me", "/rfqs", "rfqs");
           addKpi("My Proposals", submittedProposalsCount, "Proposals made", "/proposals", "proposals");
@@ -1160,8 +1113,23 @@ const router = express.Router();
           addAction("Open Clients", "Users", "/clients", "crm");
           addAction("Upload Proposal Document", "Upload", "/documents", "documents");
           break;
+        }
 
-        case "Team Lead":
+        case "Team Lead": {
+          const [
+            assignedRfqsCount,
+            activeProjectsCount,
+            activeWorkers,
+            assignedAssets,
+            lowStockMaterialsCount,
+          ] = await Promise.all([
+            prisma.rfq.count({ where: { status: "Assigned" } }),
+            prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
+            prisma.worker.count({ where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } } }),
+            prisma.equipment.count({ where: { status: "ASSIGNED" } }),
+            getLowStockCount(),
+          ]);
+
           addKpi("Assigned RFQs", assignedRfqsCount, "Operational scope", "/rfqs", "rfqs");
           addKpi("Project Tasks", activeProjectsCount, "Milestones in progress", "/projects", "projects");
           addKpi("Manpower Assignments", activeWorkers, "Team members deployed", "/manpower", "manpower");
@@ -1174,8 +1142,23 @@ const router = express.Router();
           addAction("Open Manpower Assignment", "Users", "/manpower", "manpower");
           addAction("Open Fleet Usage", "Truck", "/fleet", "fleet");
           break;
+        }
 
-        case "Project Manager":
+        case "Project Manager": {
+          const [
+            activeProjectsCount,
+            milestonesPendingCount,
+            stagesPendingCount,
+            pendingInvoiceRequestsCount,
+            expiringDocsCount,
+          ] = await Promise.all([
+            prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
+            prisma.milestone.count({ where: { status: { notIn: ["COMPLETED", "APPROVED"] } } }),
+            prisma.stage.count({ where: { progress: { lt: 100 } } }),
+            prisma.invoiceRequest.count({ where: { status: "PENDING" } }),
+            prisma.document.count({ where: { expiry: { gte: now, lte: thirtyDaysFromNow } } }),
+          ]);
+
           addKpi("Active Projects", activeProjectsCount, "Under active management", "/projects", "projects");
           addKpi("Delayed Projects", 0, "Overdue milestones", "/projects", "projects");
           addKpi("Milestones Pending", milestonesPendingCount, "Deliverables", "/projects", "projects");
@@ -1192,8 +1175,25 @@ const router = express.Router();
           addAction("Create Invoice Request", "FileSpreadsheet", "/projects", "projects");
           addAction("Upload Project Document", "Upload", "/documents", "documents");
           break;
+        }
 
-        case "Supervisor":
+        case "Supervisor": {
+          const [
+            activeProjectsCount,
+            stagesPendingCount,
+            activeWorkers,
+            totalWorkers,
+            usagesPendingCount,
+            lowStockMaterialsCount,
+          ] = await Promise.all([
+            prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
+            prisma.stage.count({ where: { progress: { lt: 100 } } }),
+            prisma.worker.count({ where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } } }),
+            prisma.worker.count(),
+            prisma.equipmentUsage.count({ where: { status: "DRAFT" } }),
+            getLowStockCount(),
+          ]);
+
           addKpi("Assigned Projects", activeProjectsCount, "Field execution active", "/projects", "projects");
           addKpi("Assigned Stages", stagesPendingCount, "Direct tasks", "/projects", "projects");
           addKpi("Daily Progress Tasks", activeWorkers, "Today's field targets", "/projects", "projects");
@@ -1207,8 +1207,34 @@ const router = express.Router();
           addAction("Request Material Issue", "Layers", "/materials", "materials");
           addAction("Upload Site Document", "Upload", "/documents", "documents");
           break;
+        }
 
-        case "Manpower Manager":
+        case "Manpower Manager": {
+          const [
+            activeWorkers,
+            activeWorkerAssignmentsCount,
+            pendingTimesheetsCount,
+            payrollReadyTimesheetsCount,
+            invoiceReadyCount,
+            weeklyLines,
+          ] = await Promise.all([
+            prisma.worker.count({ where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } } }),
+            prisma.workerAssignment.count({ where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } } }),
+            prisma.groupTimesheet.count({ where: { status: { in: ["PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED"] } } }),
+            prisma.payrollReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
+            prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
+            isPayrollMasked
+              ? Promise.resolve([])
+              : prisma.groupTimesheetWorker.findMany({
+                  where: { group_timesheet: { created_at: { gte: oneWeekAgo } } },
+                  select: { regular_hours: true, overtime_hours: true }
+                }),
+          ]);
+          const manpowerHoursThisWeekRaw = weeklyLines.reduce(
+            (sum, l) => sum + (l.regular_hours || 0) + (l.overtime_hours || 0),
+            0
+          );
+
           addKpi("Active Workers", activeWorkers, "Direct workforce", "/manpower", "manpower");
           addKpi("Active Assignments", activeWorkerAssignmentsCount, "Client site allocations", "/manpower", "manpower");
           addKpi("Timesheets Pending Submission", pendingTimesheetsCount, "Unsubmitted hours", "/manpower", "manpower");
@@ -1224,8 +1250,35 @@ const router = express.Router();
           addAction("Send Payroll-Ready", "CheckCircle", "/manpower/payroll-ready", "manpower");
           addAction("Send Invoice-Ready", "FileSpreadsheet", "/manpower/invoice-ready", "manpower");
           break;
+        }
 
-        case "HR / Payroll":
+        case "HR / Payroll": {
+          const [
+            payrollReadyTimesheetsCount,
+            pendingPayrollBatchesCount,
+            pendingPayslipsCount,
+            latestPayrollBatch,
+            loansAgg,
+            penaltiesAgg,
+          ] = await Promise.all([
+            prisma.payrollReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
+            prisma.payrollBatch.count({ where: { status: "DRAFT" } }),
+            prisma.payslip.count({ where: { status: { not: "PAID" } } }),
+            prisma.payrollBatch.findFirst({ orderBy: { createdAt: "desc" }, select: { status: true } }),
+            isPayrollMasked
+              ? Promise.resolve({ _sum: { principalAmount: 0 } })
+              : prisma.workerLoan.aggregate({ where: { createdAt: { gte: startOfYear } }, _sum: { principalAmount: true } }),
+            isPayrollMasked
+              ? Promise.resolve({ _sum: { amount: 0 } })
+              : prisma.payrollAdjustment.aggregate({
+                  where: { createdAt: { gte: startOfYear }, adjustmentType: { in: ["PENALTY", "DEDUCTION"] } },
+                  _sum: { amount: true }
+                }),
+          ]);
+          const advancesYtdRaw = roundHalala(loansAgg._sum?.principalAmount || 0);
+          const deductionsYtdRaw = roundHalala(penaltiesAgg._sum?.amount || 0);
+          const latestPayrollStatus = latestPayrollBatch?.status || "NO_BATCHES";
+
           addKpi("Payroll-Ready Records", payrollReadyTimesheetsCount, "Awaiting payroll batch", "/payroll", "payroll");
           addKpi("Payroll Batches Pending", pendingPayrollBatchesCount, "Draft status batches", "/payroll", "payroll");
           addKpi("Payslips Pending", pendingPayslipsCount, "Individual records", "/payroll", "payroll");
@@ -1240,8 +1293,25 @@ const router = express.Router();
           addAction("Record Deduction", "MinusCircle", "/payroll", "payroll");
           addAction("Export WPS (SIF)", "Download", "/payroll", "payroll");
           break;
+        }
 
-        case "Fleet Manager":
+        case "Fleet Manager": {
+          const [
+            totalAssets,
+            availableAssets,
+            assignedAssets,
+            maintenanceAssets,
+            usagesPendingCount,
+            fleetInvoiceReadyCount,
+          ] = await Promise.all([
+            prisma.equipment.count(),
+            prisma.equipment.count({ where: { status: "AVAILABLE" } }),
+            prisma.equipment.count({ where: { status: "ASSIGNED" } }),
+            prisma.equipment.count({ where: { status: "MAINTENANCE" } }),
+            prisma.equipmentUsage.count({ where: { status: "DRAFT" } }),
+            prisma.equipmentUsage.count({ where: { status: "INVOICE_READY" } }),
+          ]);
+
           addKpi("Active Assets", totalAssets - maintenanceAssets, "Operational assets", "/fleet", "fleet");
           addKpi("Assigned Assets", assignedAssets, "Allocated to projects", "/fleet", "fleet");
           addKpi("Available Assets", availableAssets, "Yard reserve", "/fleet", "fleet");
@@ -1257,8 +1327,23 @@ const router = express.Router();
           addAction("Approve Usage", "CheckSquare", "/fleet", "fleet");
           addAction("Schedule Maintenance", "Calendar", "/fleet", "fleet");
           break;
+        }
 
-        case "Procurement Manager":
+        case "Procurement Manager": {
+          const [
+            pendingSmrCount,
+            pendingPoCount,
+            orderedPoCount,
+            grnPendingCount,
+            pendingVendorBillsCount,
+          ] = await Promise.all([
+            prisma.siteMaterialRequisition.count({ where: { status: "PENDING_APPROVAL" } }),
+            prisma.purchaseOrder.count({ where: { status: { in: ["PENDING_APPROVAL", "DRAFT", "PENDING"] } } }),
+            prisma.purchaseOrder.count({ where: { status: "ORDERED" } }),
+            prisma.purchaseOrder.count({ where: { status: "GRN_PENDING" } }),
+            prisma.vendorBill.count({ where: { status: { in: ["PENDING", "DISCREPANCY"] } } }),
+          ]);
+
           addKpi("Purchase Requests Pending", pendingSmrCount, "Needs sourcing", "/procurement", "procurement");
           addKpi("Supplier Quotes Pending", pendingSmrCount, "Needs quotes input", "/procurement", "procurement");
           addKpi("Quote Comparisons", orderedPoCount, "Analysis stage", "/procurement", "procurement");
@@ -1274,17 +1359,41 @@ const router = express.Router();
           addAction("Approve PO", "ShieldCheck", "/procurement", "procurement");
           addAction("Create GRN", "Folder", "/procurement", "procurement");
           break;
+        }
 
-        case "Finance Manager":
+        case "Finance Manager": {
+          const [
+            invoiceReadyCount,
+            issuedInvoicesCount,
+            unpaidInvoicesCount,
+            overdueInvoicesCount,
+            partialInvoicesCount,
+            arVat,
+            paymentsYtdAgg,
+            apBillsAgg,
+          ] = await Promise.all([
+            prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
+            prisma.financeInvoice.count({ where: { isIssued: true } }),
+            prisma.financeInvoice.count({ where: { status: "UNPAID", isIssued: true } }),
+            prisma.financeInvoice.count({ where: { status: "OVERDUE", isIssued: true } }),
+            prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } }),
+            isFinanceMasked ? Promise.resolve({ accountsReceivableRaw: 0, totalVatOutputRaw: 0 }) : computeFinanceArAndVat(),
+            isFinanceMasked ? Promise.resolve({ _sum: { amount: 0 } }) : prisma.payment.aggregate({ where: { paymentDate: { gte: startOfYear } }, _sum: { amount: true } }),
+            isProcurementMasked ? Promise.resolve({ _sum: { totalAmount: 0 } }) : prisma.vendorBill.aggregate({ where: { status: "APPROVED" }, _sum: { totalAmount: true } }),
+          ]);
+          cachedOverdueInvoicesCount = overdueInvoicesCount;
+          const totalIncomeYtdRaw = roundHalala(paymentsYtdAgg._sum.amount || 0);
+          const accountsPayableRaw = roundHalala(apBillsAgg._sum.totalAmount || 0);
+
           addKpi("Invoice-Ready Queue", invoiceReadyCount, "Pending billing", "/finance", "finance");
           addKpi("Invoices Issued", issuedInvoicesCount, "Issued to clients", "/finance", "finance");
           addKpi("Unpaid Invoices", unpaidInvoicesCount, "Outstanding", "/finance", "finance");
           addKpi("Overdue Invoices", overdueInvoicesCount, "Grace period exceeded", "/finance", "finance");
           addKpi("Partially Paid", partialInvoicesCount, "Balance remaining", "/finance", "finance");
           addKpi("Payments Received", isFinanceMasked ? "Restricted" : `SAR ${totalIncomeYtdRaw.toLocaleString()}`, "Payment transactions YTD", "/finance", "finance", isFinanceMasked);
-          addKpi("Accounts Receivable", isFinanceMasked ? "Restricted" : `SAR ${accountsReceivableRaw.toLocaleString()}`, "Client outstanding balance", "/finance", "finance", isFinanceMasked);
+          addKpi("Accounts Receivable", isFinanceMasked ? "Restricted" : `SAR ${arVat.accountsReceivableRaw.toLocaleString()}`, "Client outstanding balance", "/finance", "finance", isFinanceMasked);
           addKpi("Accounts Payable", isProcurementMasked ? "Restricted" : `SAR ${accountsPayableRaw.toLocaleString()}`, "Sourcing cost liabilities", "/procurement", "procurement", isProcurementMasked);
-          addKpi("VAT Summary", isFinanceMasked ? "Restricted" : `SAR ${totalVatOutputRaw.toLocaleString()}`, "Output VAT on issued invoices", "/finance", "finance", isFinanceMasked);
+          addKpi("VAT Summary", isFinanceMasked ? "Restricted" : `SAR ${arVat.totalVatOutputRaw.toLocaleString()}`, "Output VAT on issued invoices", "/finance", "finance", isFinanceMasked);
 
           addAction("Create Invoice", "PlusCircle", "/finance/invoices/new", "finance");
           addAction("Issue Invoice", "Send", "/finance", "finance");
@@ -1293,8 +1402,23 @@ const router = express.Router();
           addAction("Record Supplier Payment", "DollarSign", "/finance", "finance");
           addAction("Open Finance Reports", "BarChart3", "/reports", "reports");
           break;
+        }
 
-        case "Collector":
+        case "Collector": {
+          const [
+            overdueInvoicesCount,
+            unpaidInvoicesCount,
+            partialInvoicesCount,
+            paymentsYtdAgg,
+          ] = await Promise.all([
+            prisma.financeInvoice.count({ where: { status: "OVERDUE", isIssued: true } }),
+            prisma.financeInvoice.count({ where: { status: "UNPAID", isIssued: true } }),
+            prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } }),
+            isFinanceMasked ? Promise.resolve({ _sum: { amount: 0 } }) : prisma.payment.aggregate({ where: { paymentDate: { gte: startOfYear } }, _sum: { amount: true } }),
+          ]);
+          cachedOverdueInvoicesCount = overdueInvoicesCount;
+          const totalIncomeYtdRaw = roundHalala(paymentsYtdAgg._sum.amount || 0);
+
           addKpi("Overdue Invoices", overdueInvoicesCount, "Immediate action needed", "/finance", "finance");
           addKpi("Unpaid Invoices", unpaidInvoicesCount, "Payment monitoring", "/finance", "finance");
           addKpi("Partially Paid Invoices", partialInvoicesCount, "Under payment plan", "/finance", "finance");
@@ -1307,8 +1431,21 @@ const router = express.Router();
           addAction("Schedule Follow-up", "Clock", "/finance", "finance");
           addAction("Update Payment Status", "CheckCircle", "/finance", "finance");
           break;
+        }
 
-        case "Document Controller":
+        case "Document Controller": {
+          const [
+            totalDocsCount,
+            expiredDocsCount,
+            expiringDocsCount,
+            recentDownloadsCount,
+          ] = await Promise.all([
+            prisma.document.count(),
+            prisma.document.count({ where: { expiry: { lt: now } } }),
+            prisma.document.count({ where: { expiry: { gte: now, lte: thirtyDaysFromNow } } }),
+            prisma.auditLog.count({ where: { action: "document downloaded" } }),
+          ]);
+
           addKpi("Uploaded This Week", totalDocsCount, "Doc registry", "/documents", "documents");
           addKpi("Missing Required", expiringDocsCount, "Compliance issues", "/documents", "documents");
           addKpi("Expiring Documents", expiringDocsCount, "Expires in 30 days", "/documents", "documents");
@@ -1322,8 +1459,11 @@ const router = express.Router();
           addAction("Update Expiry", "Calendar", "/documents", "documents");
           addAction("Open Linked Record", "Link", "/documents", "documents");
           break;
+        }
 
-        case "Reports User":
+        case "Reports User": {
+          const recentExportsCount = await prisma.auditLog.count({ where: { action: "export_report" } });
+
           addKpi("Available Reports", 9, "Full ERP suite reports", "/reports", "reports");
           addKpi("Recent Exports", recentExportsCount, "My generated reports", "/reports", "reports");
           addKpi("Scheduled Reports", "Unavailable", "Automation scheduler not modeled", "/reports", "reports");
@@ -1334,8 +1474,41 @@ const router = express.Router();
           addAction("Export Report (PDF)", "Download", "/reports", "reports");
           addAction("Export Report (XLSX)", "Download", "/reports", "reports");
           break;
+        }
 
-        case "System Admin":
+        case "System Admin": {
+          const [
+            totalUsersCount,
+            activeSequencesCount,
+            realPermissionChangesCount,
+            realFailedLoginsCount,
+            dbHealthy,
+          ] = await Promise.all([
+            prisma.user.count({ where: { isActive: true } }),
+            prisma.numberingSequence.count(),
+            prisma.auditLog.count({
+              where: {
+                OR: [
+                  { action: { contains: "permission" } },
+                  { action: { contains: "PERM" } },
+                  { action: { contains: "role" } },
+                ]
+              }
+            }),
+            prisma.auditLog.count({
+              where: {
+                OR: [
+                  { action: { contains: "failed_login" } },
+                  { action: { contains: "LOGIN_FAILED" } },
+                  { action: { contains: "AUTH_RATE_LIMIT" } },
+                  { action: { contains: "unauthorized" } },
+                ]
+              }
+            }),
+            prisma.$queryRaw`SELECT 1`.then(() => true).catch(() => false),
+          ]);
+          const systemDiagnosticsStatus = dbHealthy ? "Healthy" : "Degraded";
+
           addKpi("Total Users", totalUsersCount, "Active accounts", "/admin", "admin");
           addKpi("Total Roles", ROLES.length, "Permissions structure", "/admin", "admin");
           addKpi("Permission Changes", realPermissionChangesCount, "Security audit log events", "/admin", "admin");
@@ -1349,9 +1522,15 @@ const router = express.Router();
           addAction("Manage Permissions", "ShieldAlert", "/admin", "admin");
           addAction("Sequence Settings", "Settings", "/admin", "admin");
           break;
+        }
 
         case "Viewer":
-        default:
+        default: {
+          const [activeRfqsCount, activeProjectsCount] = await Promise.all([
+            prisma.rfq.count({ where: { status: { in: ACTIVE_RFQ_STATUSES } } }),
+            prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
+          ]);
+
           addKpi("Allowed Modules", allowedModules.length, "Viewable areas", "/dashboard", "dashboard");
           addKpi("Read-Only Records", activeRfqsCount + activeProjectsCount, "CRM & Projects data", "/rfqs", "dashboard");
           addKpi("Restricted Finance", 3, "Accounts Receivable/Payable hidden", "/finance", "dashboard");
@@ -1362,113 +1541,123 @@ const router = express.Router();
           addAction("View Projects", "Folder", "/projects", "projects");
           addAction("View Documents", "FolderOpen", "/documents", "documents");
           break;
+        }
       }
 
-      // 4. Gather Tasks, Approvals, Alerts & Recent Records
-      // Proposals pending
-      const activeProposals = await prisma.proposal.findMany({
-        where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
-        include: { client: true },
-        take: 3
-      });
-      // Active Rfqs
-      const activeRfqs = await prisma.rfq.findMany({
-        where: { status: "Pending Review" },
-        include: { client: true },
-        take: 3
-      });
-      // Active Timesheets
-      const activeTimesheets = await prisma.groupTimesheet.findMany({
-        where: { status: "SUBMITTED" },
-        include: { workers: true },
-        take: 3
-      });
+      // 4. Gather Tasks, Approvals, Alerts & Recent Records (gated by role permissions & run in parallel)
+      const [
+        activeProposals,
+        activeRfqs,
+        activeTimesheets,
+        lowStockCount,
+        overdueCount,
+        recentClients,
+        recentProjects,
+      ] = await Promise.all([
+        hasPermission(role, "proposals", "approve")
+          ? prisma.proposal.findMany({
+              where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
+              include: { client: true },
+              take: 3
+            })
+          : Promise.resolve([]),
+        hasPermission(role, "rfqs", "view")
+          ? prisma.rfq.findMany({
+              where: { status: "Pending Review" },
+              include: { client: true },
+              take: 3
+            })
+          : Promise.resolve([]),
+        hasPermission(role, "manpower", "approve")
+          ? prisma.groupTimesheet.findMany({
+              where: { status: { in: ["SUBMITTED", "PENDING_VERIFICATION"] } },
+              include: { workers: true },
+              take: 3
+            })
+          : Promise.resolve([]),
+        hasPermission(role, "materials", "view") ? getLowStockCount() : Promise.resolve(0),
+        hasPermission(role, "finance", "view")
+          ? (cachedOverdueInvoicesCount !== null
+              ? Promise.resolve(cachedOverdueInvoicesCount)
+              : prisma.financeInvoice.count({ where: { status: "OVERDUE", isIssued: true } }))
+          : Promise.resolve(0),
+        hasPermission(role, "crm", "view")
+          ? prisma.client.findMany({ orderBy: { createdAt: "desc" }, take: 2 })
+          : Promise.resolve([]),
+        hasPermission(role, "projects", "view")
+          ? prisma.project.findMany({ orderBy: { createdAt: "desc" }, take: 2 })
+          : Promise.resolve([]),
+      ]);
 
-      // Tasks - only visible if role has permission to view RFQs
-      if (hasPermission(role, "rfqs", "view")) {
-        activeRfqs.forEach(rfq => {
-          tasks.push({
-            id: rfq.id,
-            taskType: "Review RFQ Inquiry",
-            sourceModule: "rfqs",
-            sourceRecordCode: rfq.code,
-            title: rfq.title,
-            dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-            priority: "HIGH",
-            route: `/rfqs/${rfq.id}`,
-            actionRequired: "Review scope and details"
-          });
+      activeRfqs.forEach(rfq => {
+        tasks.push({
+          id: rfq.id,
+          taskType: "Review RFQ Inquiry",
+          sourceModule: "rfqs",
+          sourceRecordCode: rfq.code,
+          title: rfq.title,
+          dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          priority: "HIGH",
+          route: `/rfqs/${rfq.id}`,
+          actionRequired: "Review scope and details"
         });
-      }
+      });
 
-      // Approvals
-      if (hasPermission(role, "proposals", "approve")) {
-        activeProposals.forEach(p => {
-          approvals.push({
-            id: p.id,
-            type: "Proposal",
-            sourceModule: "proposals",
-            sourceRecordCode: p.code,
-            title: `Approve Bid: ${p.title}`,
-            dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-            priority: "HIGH",
-            route: `/proposals/${p.id}/approval`,
-            actionRequired: "Approve or Reject pricing"
-          });
+      activeProposals.forEach(p => {
+        approvals.push({
+          id: p.id,
+          type: "Proposal",
+          sourceModule: "proposals",
+          sourceRecordCode: p.code,
+          title: `Approve Bid: ${p.title}`,
+          dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+          priority: "HIGH",
+          route: `/proposals/${p.id}/approval`,
+          actionRequired: "Approve or Reject pricing"
         });
-      }
+      });
 
-      if (hasPermission(role, "manpower", "approve")) {
-        activeTimesheets.forEach(ts => {
-          approvals.push({
-            id: ts.id,
-            type: "Timesheet",
-            sourceModule: "manpower",
-            sourceRecordCode: ts.code,
-            title: `Timesheet: ${(ts as any).workers?.[0]?.worker?.first_name || ts.code}`,
-            dueDate: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-            priority: "MEDIUM",
-            route: `/manpower`,
-            actionRequired: "Approve attendance hours"
-          });
+      activeTimesheets.forEach(ts => {
+        approvals.push({
+          id: ts.id,
+          type: "Timesheet",
+          sourceModule: "manpower",
+          sourceRecordCode: ts.code,
+          title: `Timesheet: ${(ts as any).workers?.[0]?.worker?.first_name || ts.code}`,
+          dueDate: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+          priority: "MEDIUM",
+          route: `/manpower`,
+          actionRequired: "Approve attendance hours"
         });
-      }
+      });
 
-      // Alerts
-      if (lowStockMaterialsCount > 0 && hasPermission(role, "materials", "view")) {
+      if (lowStockCount > 0 && hasPermission(role, "materials", "view")) {
         alerts.push({
           type: "low_stock",
           category: "materials",
           code: "MAT-ALRT",
           title: "Low Material Stock",
-          message: `${lowStockMaterialsCount} materials are below minimum levels.`,
+          message: `${lowStockCount} materials are below minimum levels.`,
           route: "/materials"
         });
       }
-      if (overdueInvoicesCount > 0 && hasPermission(role, "finance", "view")) {
+      if (overdueCount > 0 && hasPermission(role, "finance", "view")) {
         alerts.push({
           type: "invoice_overdue",
           category: "finance",
           code: "FIN-ALRT",
           title: "Overdue Invoices",
-          message: `${overdueInvoicesCount} invoices are currently overdue.`,
+          message: `${overdueCount} invoices are currently overdue.`,
           route: "/finance"
         });
       }
 
-      // Recent Records relevant to the view permissions
-      if (hasPermission(role, "crm", "view")) {
-        const recentClients = await prisma.client.findMany({ orderBy: { createdAt: "desc" }, take: 2 });
-        recentClients.forEach(c => {
-          recentRecords.push({ id: c.id, code: c.code, name: c.name, type: "Client", route: `/clients/${c.id}` });
-        });
-      }
-      if (hasPermission(role, "projects", "view")) {
-        const recentProjects = await prisma.project.findMany({ orderBy: { createdAt: "desc" }, take: 2 });
-        recentProjects.forEach(p => {
-          recentRecords.push({ id: p.id, code: p.code, name: p.title, type: "Project", route: `/projects/${p.id}` });
-        });
-      }
+      recentClients.forEach(c => {
+        recentRecords.push({ id: c.id, code: c.code, name: c.name, type: "Client", route: `/clients/${c.id}` });
+      });
+      recentProjects.forEach(p => {
+        recentRecords.push({ id: p.id, code: p.code, name: p.title, type: "Project", route: `/projects/${p.id}` });
+      });
 
       const authUser = (req as any).user;
       res.json({
@@ -1510,21 +1699,26 @@ const router = express.Router();
       const tasks: any[] = [];
       const approvals: any[] = [];
 
-      // Proposals pending
-      const activeProposals = await prisma.proposal.findMany({
-        where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
-        include: { client: true }
-      });
-      // Active Rfqs
-      const activeRfqs = await prisma.rfq.findMany({
-        where: { status: "Pending Review" },
-        include: { client: true }
-      });
-      // Active Timesheets
-      const activeTimesheets = await prisma.groupTimesheet.findMany({
-        where: { status: "SUBMITTED" },
-        include: { workers: true }
-      });
+      const [activeProposals, activeRfqs, activeTimesheets] = await Promise.all([
+        hasPermission(role, "proposals", "approve")
+          ? prisma.proposal.findMany({
+              where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
+              include: { client: true }
+            })
+          : Promise.resolve([]),
+        hasPermission(role, "rfqs", "view")
+          ? prisma.rfq.findMany({
+              where: { status: "Pending Review" },
+              include: { client: true }
+            })
+          : Promise.resolve([]),
+        hasPermission(role, "manpower", "approve")
+          ? prisma.groupTimesheet.findMany({
+              where: { status: { in: ["SUBMITTED", "PENDING_VERIFICATION"] } },
+              include: { workers: true }
+            })
+          : Promise.resolve([]),
+      ]);
 
       // Regular Tasks - only visible if role has permission to view RFQs
       if (hasPermission(role, "rfqs", "view")) {

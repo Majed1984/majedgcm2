@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { 
@@ -45,7 +46,7 @@ export default function DeploymentGroupForm() {
     notes: "",
   });
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   useEffect(() => {
     apiFetch("/api/manpower/requirements?pageSize=500", {

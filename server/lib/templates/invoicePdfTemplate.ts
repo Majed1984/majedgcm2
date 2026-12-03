@@ -69,7 +69,7 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>TAX INVOICE / فاتورة ضريبية - ${invoice.code}</title>
+      <title>TAX INVOICE / فاتورة ضريبية - ${escapeHtml(invoice.code)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 
@@ -385,8 +385,8 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
           <div class="header-title-box">
             <h2>TAX INVOICE</h2>
             <h3>فاتورة ضريبية</h3>
-            <span class="status-badge ${invoice.status ? invoice.status.toLowerCase() : 'draft'}">
-              ${invoice.status || 'DRAFT'} / ${invoice.status === 'PAID' ? 'مدفوعة' : invoice.status === 'UNPAID' ? 'مستحقة' : 'مسودة'}
+            <span class="status-badge ${escapeHtml(invoice.status ? invoice.status.toLowerCase() : 'draft')}">
+              ${escapeHtml(invoice.status || 'DRAFT')} / ${invoice.status === 'PAID' ? 'مدفوعة' : invoice.status === 'UNPAID' ? 'مستحقة' : 'مسودة'}
             </span>
           </div>
         </div>
@@ -395,7 +395,7 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
         <div class="meta-bar">
           <div class="meta-item">
             <div class="meta-label">Invoice Number / رقم الفاتورة</div>
-            <div class="meta-val" style="font-family: 'Inter', monospace">${invoice.code}</div>
+            <div class="meta-val" style="font-family: 'Inter', monospace">${escapeHtml(invoice.code)}</div>
           </div>
           <div class="meta-item">
             <div class="meta-label">Issue Date / تاريخ الإصدار</div>
@@ -408,7 +408,7 @@ export async function generateInvoiceHtml(data: InvoiceTemplateData): Promise<st
           <div class="meta-item">
             <div class="meta-label">ZATCA Clearance / حالة الاعتماد</div>
             <div class="meta-val" style="color: ${isZatcaCleared ? '#15803d' : '#b45309'}">
-              ${invoice.zatcaClearanceStatus || 'REPORTED'}
+              ${escapeHtml(invoice.zatcaClearanceStatus || 'REPORTED')}
             </div>
           </div>
         </div>

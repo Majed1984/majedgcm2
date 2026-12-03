@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -118,7 +119,7 @@ export default function InvoiceDetail() {
     }
   };
 
-  const getActiveRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const getActiveRole = () => getAuthenticatedRole();
 
   const fetchInvoice = async () => {
     try {
@@ -208,8 +209,8 @@ export default function InvoiceDetail() {
       const res = await axios.post(`/api/finance/invoices/${id}/issue`, {}, {
         headers: { "x-user-role": role }
       });
-      const modeLabel = res.data?.zatcaSimulationMode ? "ZATCA Sandbox Simulation" : "ZATCA Phase 2 Live Gateway";
-      setSuccess(`Invoice issued via ${modeLabel}.${formatJournalSummary(res.data?.journalEntry)}`);
+      const modeLabel = res.data?.zatcaSimulationMode ? "ZATCA Phase 2 (Sandbox Simulation)" : "ZATCA Phase 2 Live Gateway";
+      setSuccess(`Invoice successfully issued, cleared by ${modeLabel}.${formatJournalSummary(res.data?.journalEntry)}`);
       await fetchInvoice();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to issue invoice.");
@@ -268,7 +269,7 @@ export default function InvoiceDetail() {
       const resourcePath = `/api/finance/invoices/${invoice.id}/ubl-xml`;
       const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
       const scopedToken = tokenRes.data.downloadToken;
-      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
     } catch (err: any) {
       setError(err?.response?.data?.error || "Failed to generate secure UBL XML download link.");
     }

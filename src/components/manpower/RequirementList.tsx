@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
@@ -37,7 +38,7 @@ export default function RequirementList() {
   const [totalItems, setTotalItems] = useState(0);
   const pageSize = 15;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const fetchRequirements = () => {
     setLoading(true);

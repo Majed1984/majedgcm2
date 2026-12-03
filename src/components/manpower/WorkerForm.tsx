@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { 
@@ -65,7 +66,7 @@ export default function WorkerForm() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const workerLifecycleSteps: WorkflowStep[] = [
     { id: "kyc", stepNumber: 1, label: "Registration & KYC", title: "Registration & KYC", subtitle: "Identity & passport info", href: "#", state: "current" },

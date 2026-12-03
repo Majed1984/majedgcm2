@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, MessageSquare, Send } from "lucide-react";
@@ -63,7 +64,7 @@ export default function RfqChat() {
     );
   }
 
-  const currentRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const currentRole = getAuthenticatedRole();
 
   return (
     <div className="w-full space-y-6 animate-fade-in pb-16 flex flex-col min-h-[75vh]">

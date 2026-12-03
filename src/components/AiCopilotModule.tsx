@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useRef, useEffect } from "react";
 import { 
   Bot, Sparkles, Send, Loader2, ArrowRight, MessageSquare, Terminal, 
@@ -250,7 +251,7 @@ export default function AiCopilotModule() {
               </div>
             </div>
             <span className="text-[11px] text-brand-text-secondary font-mono">
-              Role: <strong className="text-brand-purple">{localStorage.getItem("gcm_user_role") || "Admin"}</strong>
+              Role: <strong className="text-brand-purple">{getAuthenticatedRole()}</strong>
             </span>
           </div>
 

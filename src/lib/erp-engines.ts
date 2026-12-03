@@ -30,6 +30,7 @@ const PREFIX_MAP: Record<string, string> = {
   InvoiceReadyRecord: "IR",
   FinanceInvoice: "INV",
   Payment: "PAYM",
+  PayrollAdjustment: "PADJ",
   Document: "DOC",
   AuditLog: "AUD"
 };
@@ -48,6 +49,8 @@ const CANONICAL_RECORD_TYPE: Record<string, string> = {
   IRR: "InvoiceReadyRecord",
   INV: "FinanceInvoice",
   PAYM: "Payment",
+  PayrollAdj: "PayrollAdjustment",
+  PADJ: "PayrollAdjustment",
   DOC: "Document",
   AUD: "AuditLog"
 };
@@ -499,11 +502,34 @@ function computeHmacSha256Hex(key: string, data: string): string {
     .slice(0, 64);
 }
 
+let _ephemeralDocSigningKey: string | null = null;
+
+function getDocumentSigningSecret(): string {
+  if (typeof process !== "undefined" && process.env?.JWT_SECRET && process.env.JWT_SECRET.trim()) {
+    return process.env.JWT_SECRET.trim();
+  }
+  if (typeof process !== "undefined" && process.env?.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET must be configured in production to sign document URLs.");
+  }
+  if (!_ephemeralDocSigningKey) {
+    try {
+      if (typeof process !== "undefined" && typeof (process as any).versions?.node !== "undefined") {
+        const nodeCrypto = require("crypto");
+        _ephemeralDocSigningKey = nodeCrypto.randomBytes(32).toString("hex");
+      }
+    } catch {}
+    if (!_ephemeralDocSigningKey) {
+      _ephemeralDocSigningKey = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    }
+  }
+  return _ephemeralDocSigningKey;
+}
+
 export function getDocumentDownloadUrl(docCode: string): { signedUrl: string; expiry: Date; status: string } {
   const expiry = new Date();
   expiry.setHours(expiry.getHours() + 1); // 1 hour link expiry
   const expiresAt = expiry.getTime();
-  const secret = (typeof process !== "undefined" && process.env?.JWT_SECRET) || "erp_secure_doc_hmac_signing_key_2026";
+  const secret = getDocumentSigningSecret();
   const signature = computeHmacSha256Hex(secret, `${docCode}:${expiresAt}`);
 
   return {

@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { 
@@ -38,7 +39,7 @@ export default function AssignmentForm() {
   const [errorMessage, setErrorMessage] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   useEffect(() => {
     setLoading(true);

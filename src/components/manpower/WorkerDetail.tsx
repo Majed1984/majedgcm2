@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -63,7 +64,7 @@ export default function WorkerDetail() {
     notes: "",
   });
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
   const isFinancialMasked = shouldMask(activeRole, "payroll_salaries");
   const canEditManpower = hasPermission(activeRole, "manpower", "edit");
 

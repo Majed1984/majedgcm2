@@ -89,10 +89,14 @@ export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
     if (!text) return "";
     return text
       .replace(/(?:SAR|SR|\$)\s*-?[\d,]+(?:\.\d+)?/gi, "Restricted")
-      .replace(/(?:Value|Amount|Cost|Salary|Net|Gross|VAT|Price|Total|Balance|Debit|Credit):\s*-?[\d,]+(?:\.\d+)?/gi, (m) => {
-        const label = m.split(":")[0];
-        return `${label}: Restricted`;
-      });
+      .replace(
+        /"([a-zA-Z_]*(?:value|amount|cost|salary|net|gross|vat|price|total|balance|debit|credit|rate|payable|budget|revenue|expense)[a-zA-Z_]*)"\s*:\s*-?[\d,]+(?:\.\d+)?/gi,
+        '"$1": "Restricted"'
+      )
+      .replace(
+        /\b([a-zA-Z_]*(?:value|amount|cost|salary|net|gross|vat|price|total|balance|debit|credit|rate|payable|budget|revenue|expense)[a-zA-Z_]*)(\s*[:=]\s*)-?[\d,]+(?:\.\d+)?/gi,
+        "$1$2Restricted"
+      );
   };
 
   return logs

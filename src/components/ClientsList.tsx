@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
@@ -17,7 +18,7 @@ import {
 } from "./SharedComponents";
 import { hasPermission } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => getAuthenticatedRole();
 
 function shouldMask(role: string): boolean {
   if (role === "Admin" || role === "System Admin" || role === "MD / Executive Director") {

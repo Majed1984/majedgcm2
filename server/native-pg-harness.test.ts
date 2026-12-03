@@ -22,11 +22,11 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("1. Verifies all M1-M11 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("1. Verifies all M1-M17 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(11);
+    expect(result.checkedCount).toBe(17);
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );

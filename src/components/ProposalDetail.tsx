@@ -18,6 +18,16 @@ import {
   FormError 
 } from "./SharedComponents";
 
+const isRestrictedVal = (val: unknown): boolean =>
+  typeof val === "string" && (val.toLowerCase().includes("restrict") || (val.trim() !== "" && Number.isNaN(Number(val))));
+
+const formatSafeSAR = (val: unknown): string => {
+  if (isRestrictedVal(val)) return "Restricted";
+  const num = Number(val ?? 0);
+  if (!Number.isFinite(num)) return "Restricted";
+  return `SAR ${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
 export default function ProposalDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -265,7 +275,7 @@ export default function ProposalDetail() {
                 const resourcePath = `/api/proposals/${proposal.id}/pdf`;
                 const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                 const scopedToken = tokenRes.data.downloadToken;
-                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
               } catch (e: any) {
                 setFormError(e?.response?.data?.error || "Failed to generate secure proposal PDF link.");
               }
@@ -290,14 +300,20 @@ export default function ProposalDetail() {
       <SummaryCardGrid>
         <SummaryCard
           title="Total Proposal Value"
-          value={`SAR ${(proposal.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          value={formatSafeSAR(proposal.value)}
           icon={DollarSign}
           color="purple"
           trend={{ value: "Commercial Gross Value", isPositive: true }}
         />
         <SummaryCard
           title="Target Gross Margin"
-          value={proposal.targetMargin ? `${proposal.targetMargin}%` : "Not Set"}
+          value={
+            isRestrictedVal(proposal.targetMargin)
+              ? "Restricted"
+              : proposal.targetMargin
+              ? `${proposal.targetMargin}%`
+              : "Not Set"
+          }
           icon={TrendingUp}
           color="blue"
           trend={{ value: "Target Profit Threshold", isPositive: true }}
@@ -468,13 +484,17 @@ export default function ProposalDetail() {
                 <div className="py-2.5 flex justify-between items-center">
                   <span className="text-brand-text-secondary">Total Value</span>
                   <span className="font-mono font-bold text-brand-text-primary">
-                    SAR {(proposal.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatSafeSAR(proposal.value)}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
                   <span className="text-brand-text-secondary">Target Gross Margin</span>
                   <span className="font-mono font-bold text-brand-text-primary">
-                    {proposal.targetMargin ? `${proposal.targetMargin}%` : "—"}
+                    {isRestrictedVal(proposal.targetMargin)
+                      ? "Restricted"
+                      : proposal.targetMargin
+                      ? `${proposal.targetMargin}%`
+                      : "—"}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
@@ -548,10 +568,12 @@ export default function ProposalDetail() {
           </div>
 
           {transaction ? (() => {
-            const costExVat = Number(transaction.financialSummary?.totalCostExVat ?? transaction.totalCostExVat ?? 0);
-            const sellExVat = Number(transaction.financialSummary?.totalRevenueExVat ?? transaction.financialSummary?.totalSellingExVat ?? transaction.totalSellingExVat ?? 0);
-            const vatAmt = Number(transaction.financialSummary?.vatAmount ?? transaction.totalVatAmount ?? (sellExVat * 0.15));
-            const grandTotal = Number(transaction.financialSummary?.totalWithVat ?? transaction.grandTotalInclVat ?? (sellExVat + vatAmt));
+            const rawCostExVat = transaction.financialSummary?.totalCostExVat ?? transaction.totalCostExVat ?? 0;
+            const rawSellExVat = transaction.financialSummary?.totalRevenueExVat ?? transaction.financialSummary?.totalSellingExVat ?? transaction.totalSellingExVat ?? 0;
+            const sellExVatNum = isRestrictedVal(rawSellExVat) ? NaN : Number(rawSellExVat);
+            const rawVatAmt = transaction.financialSummary?.vatAmount ?? transaction.totalVatAmount ?? (Number.isFinite(sellExVatNum) ? sellExVatNum * 0.15 : "Restricted");
+            const vatAmtNum = isRestrictedVal(rawVatAmt) ? NaN : Number(rawVatAmt);
+            const rawGrandTotal = transaction.financialSummary?.totalWithVat ?? transaction.grandTotalInclVat ?? (Number.isFinite(sellExVatNum) && Number.isFinite(vatAmtNum) ? sellExVatNum + vatAmtNum : "Restricted");
 
             return (
             <div className="space-y-4">
@@ -559,25 +581,25 @@ export default function ProposalDetail() {
                 <div>
                   <span className="text-brand-text-secondary block">Cost Excl. VAT</span>
                   <span className="font-mono font-bold text-brand-text-primary text-sm">
-                    SAR {costExVat.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatSafeSAR(rawCostExVat)}
                   </span>
                 </div>
                 <div>
                   <span className="text-brand-text-secondary block">Selling Excl. VAT</span>
                   <span className="font-mono font-bold text-brand-text-primary text-sm">
-                    SAR {sellExVat.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatSafeSAR(rawSellExVat)}
                   </span>
                 </div>
                 <div>
                   <span className="text-brand-text-secondary block">15% VAT Amount</span>
                   <span className="font-mono font-bold text-brand-text-primary text-sm">
-                    SAR {vatAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatSafeSAR(rawVatAmt)}
                   </span>
                 </div>
                 <div>
                   <span className="text-brand-text-secondary block">Grand Total (Incl. VAT)</span>
                   <span className="font-mono font-black text-brand-purple text-sm">
-                    SAR {grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatSafeSAR(rawGrandTotal)}
                   </span>
                 </div>
               </div>
@@ -595,15 +617,19 @@ export default function ProposalDetail() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-brand-border">
-                      {transaction.lineItems.map((item: any, i: number) => (
+                      {transaction.lineItems.map((item: any, i: number) => {
+                        const unitSell = item.sellingPricePerUnitExVat ?? item.unitSellingPrice ?? 0;
+                        const totalSell = item.totalSellingExVat ?? item.totalSellingPrice ?? (isRestrictedVal(unitSell) ? "Restricted" : Number(unitSell || 0) * Number(item.quantity || 1));
+                        return (
                         <tr key={item.id || i} className="hover:bg-slate-50">
                           <td className="p-3 font-mono text-brand-text-secondary">{i + 1}</td>
                           <td className="p-3 font-semibold text-brand-text-primary">{item.description || item.name}</td>
                           <td className="p-3 text-right font-mono">{item.quantity || 1}</td>
-                          <td className="p-3 text-right font-mono">SAR {(item.unitSellingPrice || 0).toLocaleString()}</td>
-                          <td className="p-3 text-right font-mono font-bold">SAR {(item.totalSellingPrice || 0).toLocaleString()}</td>
+                          <td className="p-3 text-right font-mono">{formatSafeSAR(unitSell)}</td>
+                          <td className="p-3 text-right font-mono font-bold">{formatSafeSAR(totalSell)}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

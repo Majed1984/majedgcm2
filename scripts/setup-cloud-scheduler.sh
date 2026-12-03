@@ -104,5 +104,12 @@ create_or_update_job \
   "/api/cron/fleet-maintenance-check" \
   "Scans equipment operating hours and dispatches routine maintenance alerts"
 
+# 4. Expired Single-Use Download Token Cleanup (03:00 AM AST)
+create_or_update_job \
+  "gcm-cleanup-consumed-tokens" \
+  "0 3 * * *" \
+  "/api/cron/cleanup-consumed-tokens" \
+  "Prunes expired ConsumedDownloadToken entries while retaining active replay-protection JTIs"
+
 echo ""
 echo "✅ Cloud Scheduler configuration verified for Gulf Contracting & Manpower Co."

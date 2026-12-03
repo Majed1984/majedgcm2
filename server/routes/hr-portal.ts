@@ -9,8 +9,10 @@ import {
   logAudit,
   roundHalala,
   withSerializableTransaction,
+  sanitizeCsvCell,
   ROLES,
 } from "../utils";
+import { validatePasswordComplexity } from "../lib/admin-provisioning";
 import { normalizeRole } from "../../src/lib/erp-engines";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import {
@@ -175,11 +177,20 @@ router.post("/portal/provision-account", async (req, res) => {
       return res.status(400).json({ error: emailCheck.error || "Invalid email address." });
     }
 
-    const rawPassword = String(password || "Welcome@2026!");
+    if (typeof password !== "string" || password.trim().length === 0) {
+      return res.status(400).json({ error: "An explicit initial password is required." });
+    }
+    const rawPassword = password;
     if (rawPassword.length < 8) {
       return res.status(400).json({ error: "Initial password must be at least 8 characters." });
     }
-    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    if (process.env.NODE_ENV === "production") {
+      const pwCheck = validatePasswordComplexity(rawPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ error: pwCheck.errors?.[0] || "Password does not meet complexity requirements.", errors: pwCheck.errors });
+      }
+    }
+    const passwordHash = await bcrypt.hash(rawPassword, 12);
 
     const provisioned = await withSerializableTransaction(async (tx) => {
       const worker = await tx.worker.findUnique({ where: { id: String(workerId) } });
@@ -259,11 +270,20 @@ router.get("/leaves", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    const isHrOrAdmin = hasPermission(role, "payroll", "view") || hasPermission(role, "manpower", "view") || hasPermission(role, "admin", "view");
+    const isHrOrAdmin =
+      (hasPermission(role, "payroll", "edit") && !shouldMask(role, "payroll_salaries")) ||
+      hasPermission(role, "admin", "edit");
 
     const where: any = {};
     if (!isHrOrAdmin) {
-      const ownWorker = await prisma.worker.findFirst({ where: { OR: [{ userId: user?.id }, { email: user?.email }] } });
+      const ownWorker = await prisma.worker.findFirst({
+        where: {
+          OR: [
+            ...(user?.id ? [{ userId: user.id }] : []),
+            ...(user?.email ? [{ email: user.email }] : []),
+          ],
+        },
+      });
       if (!ownWorker) return res.json([]);
       where.workerId = ownWorker.id;
     }
@@ -273,7 +293,7 @@ router.get("/leaves", async (req, res) => {
       include: { worker: { select: { id: true, code: true, full_name: true, trade: true, annualLeaveBalance: true } } },
       orderBy: { createdAt: "desc" },
     });
-    res.json(maskEntity(leaves, role));
+    res.json(isHrOrAdmin ? maskEntity(leaves, role) : leaves);
   } catch (e: any) {
     res.status(500).json({ error: "Failed to list leave requests", message: e.message });
   }
@@ -323,6 +343,21 @@ router.post("/leaves", async (req, res) => {
       });
     }
 
+    const overlappingLeave = await prisma.leaveRequest.findFirst({
+      where: {
+        workerId: worker.id,
+        status: { in: ["PENDING", "APPROVED"] },
+        startDate: { lte: end },
+        endDate: { gte: start },
+      },
+    });
+    if (overlappingLeave) {
+      return res.status(409).json({
+        error: `Overlapping leave request (${overlappingLeave.code}) already exists for this worker in the selected date range.`,
+        code: "OVERLAPPING_LEAVE_DATES",
+      });
+    }
+
     const monthlyTotal = roundHalala(
       Number(worker.base_salary || 0) +
         Number(worker.housing_allowance || 0) +
@@ -359,13 +394,23 @@ router.put("/leaves/:id/review", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "manpower", "edit") && !hasPermission(role, "admin", "edit")) {
-      return res.status(403).json({ error: "Access denied: HR/Payroll or Admin approval required." });
+    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "manpower", "approve")) {
+      return res.status(403).json({ error: "Access denied: HR/Payroll edit or Manpower approval authority required." });
     }
 
     const decision = String(req.body?.status || "").trim().toUpperCase();
     if (!["APPROVED", "REJECTED"].includes(decision)) {
       return res.status(400).json({ error: "Decision status must be APPROVED or REJECTED." });
+    }
+
+    if (
+      req.body?.encashLeaveSalary === true &&
+      !hasPermission(role, "payroll", "edit") &&
+      !hasPermission(role, "admin", "edit")
+    ) {
+      return res.status(403).json({
+        error: "Access denied: HR/Payroll or Admin authority is required to authorize leave salary encashment.",
+      });
     }
 
     const updated = await withSerializableTransaction(async (tx) => {
@@ -375,6 +420,18 @@ router.put("/leaves/:id/review", async (req, res) => {
         err.httpStatus = 404;
         throw err;
       }
+
+      // Segregation of Duties: block self-approval/self-review
+      const isSelfReview = Boolean(
+        (leave.worker?.userId && user?.id && leave.worker.userId === user.id) ||
+        (leave.worker?.email && user?.email && leave.worker.email.toLowerCase() === String(user.email).toLowerCase())
+      );
+      if (isSelfReview) {
+        const err: any = new Error("Segregation of Duties: You cannot approve or review your own leave request.");
+        err.httpStatus = 403;
+        throw err;
+      }
+
       if (leave.status !== "PENDING") {
         const err: any = new Error(`Leave request ${leave.code} has already been ${leave.status}.`);
         err.httpStatus = 409;
@@ -408,12 +465,11 @@ router.put("/leaves/:id/review", async (req, res) => {
       let attendanceSyncedDays = 0;
 
       if (decision === "APPROVED") {
-        // Wave C4: Auto-create PayrollAdjustment for Unpaid Leave deduction or Paid Vacation Salary
+        // Wave C4: Auto-create PayrollAdjustment for Unpaid Leave deduction (salaried workers only — hourly/timesheet workers already get 0h ON_LEAVE attendance) or Paid Vacation Salary Encashment
         const workerBase = Number(leave.worker.base_salary || 0);
-        const workerHourly = Number(leave.worker.hourly_rate || 0);
-        const dailyWage = workerBase > 0 ? roundHalala(workerBase / 30) : roundHalala(workerHourly * 8);
+        const dailyWage = workerBase > 0 ? roundHalala(workerBase / 30) : 0;
 
-        if (leave.leaveType === "UNPAID" && dailyWage > 0 && leave.days > 0) {
+        if (leave.leaveType === "UNPAID" && workerBase > 0 && dailyWage > 0 && leave.days > 0) {
           const deductionAmt = roundHalala(dailyWage * leave.days);
           const adjCode = await generateCode("PayrollAdjustment", "hr", undefined, tx);
           payrollAdjustmentCreated = await tx.payrollAdjustment.create({
@@ -718,7 +774,13 @@ router.get("/adjustments", async (req, res) => {
       include: { worker: { select: { id: true, code: true, full_name: true } } },
       orderBy: { createdAt: "desc" },
     });
-    res.json(maskEntity(items, role));
+    const maskSalary = shouldMask(role, "payroll_salaries");
+    const processed = items.map((item) => {
+      const masked = maskEntity(item, role);
+      masked.amount = maskSalary ? "Restricted" : item.amount;
+      return masked;
+    });
+    res.json(processed);
   } catch (e: any) {
     res.status(500).json({ error: "Failed to list payroll adjustments", message: e.message });
   }
@@ -739,7 +801,7 @@ router.post("/adjustments", async (req, res) => {
       return res.status(400).json({ error: "workerId, valid adjustmentType (PENALTY/DEDUCTION/BONUS/LEAVE_ENCASHMENT/LEAVE_SALARY), positive amount, and reason are required." });
     }
 
-    const code = await generateCode("PayrollAdj", "hr");
+    const code = await generateCode("PayrollAdjustment", "hr");
     const created = await prisma.payrollAdjustment.create({
       data: {
         code,
@@ -753,7 +815,11 @@ router.post("/adjustments", async (req, res) => {
     });
 
     await logAudit("CREATE", "PayrollAdjustment", created.id, `Logged ${type} adjustment ${created.code} of SAR ${amt.toFixed(2)} for ${created.worker.full_name}: ${created.reason}`, user || role);
-    res.status(201).json(maskEntity(created, role));
+    const maskedCreated = maskEntity(created, role);
+    if (!shouldMask(role, "payroll_salaries")) {
+      maskedCreated.amount = created.amount;
+    }
+    res.status(201).json(maskedCreated);
   } catch (e: any) {
     res.status(500).json({ error: "Failed to log payroll adjustment", message: e.message });
   }
@@ -782,8 +848,8 @@ router.post("/contracts", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "manpower", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
+    if (!hasPermission(role, "payroll", "edit") && !hasPermission(role, "admin", "edit")) {
+      return res.status(403).json({ error: "Access denied: HR/Payroll or Admin permission required to create employment contracts." });
     }
     const { workerId, contractType, startDate, endDate, basicSalary, housingAllowance, transportAllowance, notes } = req.body;
     if (!workerId || !startDate || Number(basicSalary || 0) <= 0) {
@@ -814,12 +880,20 @@ router.post("/contracts", async (req, res) => {
 
 router.get("/eosb/:workerId", async (req, res) => {
   try {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "manpower", "view")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
+    const user = (req as any).user;
+    const role = user?.role as string;
+    const hasPayrollClearance = hasPermission(role, "payroll", "view") && !shouldMask(role, "payroll_salaries");
+
     const worker = await prisma.worker.findUnique({ where: { id: req.params.workerId } });
     if (!worker) return res.status(404).json({ error: "Worker not found" });
+
+    const isSelfWorker = Boolean(
+      (worker.userId && user?.id && worker.userId === user.id) ||
+      (worker.email && user?.email && worker.email.toLowerCase() === String(user.email).toLowerCase())
+    );
+    if (!hasPayrollClearance && !isSelfWorker) {
+      return res.status(403).json({ error: "Access denied: Payroll salary clearance or self-ownership required to view EOSB calculation." });
+    }
 
     const monthlyWage = roundHalala(
       Number(worker.base_salary || 0) +
@@ -834,7 +908,11 @@ router.get("/eosb/:workerId", async (req, res) => {
       monthlyWageBase: monthlyWage,
     });
 
-    res.json(maskEntity({ worker: { id: worker.id, code: worker.code, full_name: worker.full_name, employmentType: worker.employmentType, hireDate: worker.hireDate || worker.createdAt }, eosb }, role));
+    const payload = {
+      worker: { id: worker.id, code: worker.code, full_name: worker.full_name, employmentType: worker.employmentType, hireDate: worker.hireDate || worker.createdAt },
+      eosb,
+    };
+    res.json(isSelfWorker ? payload : maskEntity(payload, role));
   } catch (e: any) {
     res.status(500).json({ error: "Failed to calculate EOSB", message: e.message });
   }
@@ -843,8 +921,8 @@ router.get("/eosb/:workerId", async (req, res) => {
 router.get("/gosi-report", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
-      return res.status(403).json({ error: "Access denied" });
+    if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
+      return res.status(403).json({ error: "Access denied: Payroll salary clearance required to view GOSI statutory report." });
     }
     const workers = await prisma.worker.findMany({
       where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED"] } },
@@ -915,10 +993,7 @@ router.get("/gosi-report", async (req, res) => {
 router.get("/gosi-report/csv", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (
-      (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) ||
-      shouldMask(role, "payroll_salaries")
-    ) {
+    if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
       return res.status(403).json({ error: "Access denied: Payroll salary clearance required to export GOSI CSV." });
     }
     const workers = await prisma.worker.findMany({
@@ -926,7 +1001,6 @@ router.get("/gosi-report/csv", async (req, res) => {
       orderBy: { code: "asc" },
     });
 
-    const csvEscape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const header = [
       "Worker Code",
       "Full Name",
@@ -938,7 +1012,7 @@ router.get("/gosi-report/csv", async (req, res) => {
       "Employee GOSI (SAR)",
       "Employer GOSI (SAR)",
       "Total GOSI Due (SAR)",
-    ].join(",");
+    ].map(sanitizeCsvCell).join(",");
 
     const lines = workers.map((w) => {
       const basic = Number(w.base_salary || 0) > 0 ? Number(w.base_salary) : roundHalala(Number(w.hourly_rate || 0) * 176);
@@ -951,16 +1025,16 @@ router.get("/gosi-report/csv", async (req, res) => {
         housingAllowance: housing,
       });
       return [
-        csvEscape(w.code),
-        csvEscape(w.full_name),
-        csvEscape(w.iqama_number || ""),
-        csvEscape(w.nationality || ""),
-        csvEscape(w.employmentType),
-        csvEscape(gosi.scheme),
-        gosi.gosiBase.toFixed(2),
-        gosi.gosiEmployee.toFixed(2),
-        gosi.gosiEmployer.toFixed(2),
-        gosi.totalGosi.toFixed(2),
+        sanitizeCsvCell(w.code),
+        sanitizeCsvCell(w.full_name),
+        sanitizeCsvCell(w.iqama_number || ""),
+        sanitizeCsvCell(w.nationality || ""),
+        sanitizeCsvCell(w.employmentType),
+        sanitizeCsvCell(gosi.scheme),
+        sanitizeCsvCell(gosi.gosiBase.toFixed(2)),
+        sanitizeCsvCell(gosi.gosiEmployee.toFixed(2)),
+        sanitizeCsvCell(gosi.gosiEmployer.toFixed(2)),
+        sanitizeCsvCell(gosi.totalGosi.toFixed(2)),
       ].join(",");
     });
 

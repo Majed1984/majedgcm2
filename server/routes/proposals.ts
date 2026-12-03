@@ -295,7 +295,7 @@ export async function validateProposalAwardForContract(
       await logAudit("upload", "Proposal", proposal.id, `Final proposal file uploaded (Rev ${revNum})`, user || role);
       await sendNotification("Admin", "Internal approval pending", `Proposal ${proposal.code} requires Admin approval.`);
       await sendNotification("Team Lead", "Internal approval pending", `Proposal ${proposal.code} requires Team Lead approval.`);
-      res.json(updatedProposal);
+      res.json(maskEntity(updatedProposal, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to upload final proposal" });
@@ -471,7 +471,7 @@ export async function validateProposalAwardForContract(
       });
       await logAudit("submit", "Proposal", updated.id, `Proposal Submitted to Client`, user || role);
       await sendNotification("Team", "Proposal submitted", `Proposal ${updated.code} has been submitted.`);
-      res.json(updated);
+      res.json(maskEntity(updated, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to submit proposal" });
@@ -527,7 +527,7 @@ export async function validateProposalAwardForContract(
       });
 
       await sendNotification("Team", "Revision requested", `Client requested revision on ${updated.code}`);
-      res.json(updated);
+      res.json(maskEntity(updated, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to process revision" });
@@ -541,8 +541,8 @@ export async function validateProposalAwardForContract(
       return res.status(403).json({ error: "Access denied" });
     }
     
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = parseInt(req.query.pageSize as string) || 25;
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const pageSize = Math.min(500, Math.max(1, parseInt(req.query.pageSize as string) || 25));
     const search = (req.query.search as string || "").trim();
     
     const where: any = search ? {

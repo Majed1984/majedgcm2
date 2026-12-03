@@ -2,7 +2,7 @@ import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, formatAuditUser } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 
@@ -419,8 +419,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       
       const trade = req.query.trade as string || "ALL";
@@ -631,6 +631,16 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         },
       });
 
+      if (updated.certType === "IQAMA" && (req.body.expiryDate !== undefined || req.body.certNumber !== undefined)) {
+        await prisma.worker.update({
+          where: { id: updated.workerId },
+          data: {
+            ...(req.body.certNumber !== undefined ? { iqama_number: updated.certNumber } : {}),
+            ...(req.body.expiryDate !== undefined ? { iqama_expiry: updated.expiryDate } : {}),
+          },
+        });
+      }
+
       await logAudit("UPDATE", "WorkerCertification", updated.id, `Updated ${updated.certType} certification (${updated.status})`, user || role);
       res.json(updated);
     } catch (e) {
@@ -836,6 +846,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             : undefined);
 
       const parseNumField = (v: any) => (v !== undefined && v !== "" && v !== null && v !== "Restricted" ? parseFloat(v) : undefined);
+      const maskSalary = shouldMask(role, "payroll_salaries");
 
       const updated = await prisma.worker.update({
         where: { id: req.params.id },
@@ -854,28 +865,28 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           ...(data.trade !== undefined ? { trade: data.trade } : {}),
           ...(data.job_title !== undefined ? { job_title: data.job_title } : {}),
           ...(data.skill_level !== undefined ? { skill_level: data.skill_level } : {}),
-          ...(data.email !== undefined ? { email: data.email } : {}),
+          ...(!maskSalary && data.email !== undefined ? { email: data.email } : {}),
           ...(data.phone !== undefined ? { phone: data.phone } : {}),
           ...(data.emergency_contact_name !== undefined ? { emergency_contact_name: data.emergency_contact_name } : {}),
           ...(data.emergency_contact_phone !== undefined ? { emergency_contact_phone: data.emergency_contact_phone } : {}),
-          ...(data.bank_name !== undefined ? { bank_name: data.bank_name } : {}),
-          ...(data.iban !== undefined ? { iban: data.iban } : {}),
+          ...(!maskSalary && data.bank_name !== undefined ? { bank_name: data.bank_name } : {}),
+          ...(!maskSalary && data.iban !== undefined ? { iban: data.iban } : {}),
           ...(data.accommodation_location !== undefined ? { accommodation_location: data.accommodation_location } : {}),
           ...(data.transport_route !== undefined ? { transport_route: data.transport_route } : {}),
-          ...(data.payroll_eligibility !== undefined ? { payroll_eligibility: Boolean(data.payroll_eligibility) } : {}),
+          ...(!maskSalary && data.payroll_eligibility !== undefined ? { payroll_eligibility: Boolean(data.payroll_eligibility) } : {}),
           ...(data.billing_eligibility !== undefined ? { billing_eligibility: Boolean(data.billing_eligibility) } : {}),
           ...(data.employmentType !== undefined ? { employmentType: data.employmentType } : {}),
           ...(data.isSaudiNational !== undefined ? { isSaudiNational: Boolean(data.isSaudiNational) } : {}),
-          ...(data.allowanceEligible !== undefined ? { allowanceEligible: Boolean(data.allowanceEligible) } : {}),
+          ...(!maskSalary && data.allowanceEligible !== undefined ? { allowanceEligible: Boolean(data.allowanceEligible) } : {}),
           ...(data.hireDate !== undefined ? { hireDate: data.hireDate ? new Date(data.hireDate) : null } : {}),
-          ...(parseNumField(data.annualLeaveBalance) !== undefined ? { annualLeaveBalance: parseNumField(data.annualLeaveBalance) } : {}),
+          ...(!maskSalary && parseNumField(data.annualLeaveBalance) !== undefined ? { annualLeaveBalance: parseNumField(data.annualLeaveBalance) } : {}),
           ...(data.status !== undefined ? { status: data.status } : {}),
-          ...(parseNumField(data.base_salary) !== undefined ? { base_salary: parseNumField(data.base_salary) } : {}),
-          ...(parseNumField(data.hourly_rate) !== undefined ? { hourly_rate: parseNumField(data.hourly_rate) } : {}),
-          ...(parseNumField(data.overtime_rate) !== undefined ? { overtime_rate: parseNumField(data.overtime_rate) } : {}),
-          ...(parseNumField(data.housing_allowance) !== undefined ? { housing_allowance: parseNumField(data.housing_allowance) } : {}),
-          ...(parseNumField(data.transportation_allowance) !== undefined ? { transportation_allowance: parseNumField(data.transportation_allowance) } : {}),
-          ...(parseNumField(data.other_allowances) !== undefined ? { other_allowances: parseNumField(data.other_allowances) } : {}),
+          ...(!maskSalary && parseNumField(data.base_salary) !== undefined ? { base_salary: parseNumField(data.base_salary) } : {}),
+          ...(!maskSalary && parseNumField(data.hourly_rate) !== undefined ? { hourly_rate: parseNumField(data.hourly_rate) } : {}),
+          ...(!maskSalary && parseNumField(data.overtime_rate) !== undefined ? { overtime_rate: parseNumField(data.overtime_rate) } : {}),
+          ...(!maskSalary && parseNumField(data.housing_allowance) !== undefined ? { housing_allowance: parseNumField(data.housing_allowance) } : {}),
+          ...(!maskSalary && parseNumField(data.transportation_allowance) !== undefined ? { transportation_allowance: parseNumField(data.transportation_allowance) } : {}),
+          ...(!maskSalary && parseNumField(data.other_allowances) !== undefined ? { other_allowances: parseNumField(data.other_allowances) } : {}),
           ...(data.notes !== undefined ? { notes: data.notes } : {})
         }
       });
@@ -894,8 +905,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1023,6 +1034,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
 
       // Create lines if provided
+      const canSetBillingRates = !shouldMask(role, "finance_totals") || hasPermission(role, "manpower", "create");
+      const canSetCostRates = !shouldMask(role, "payroll_salaries") || hasPermission(role, "manpower", "create");
       if (Array.isArray(data.lines) && data.lines.length > 0) {
         for (let i = 0; i < data.lines.length; i++) {
           const line = data.lines[i];
@@ -1035,9 +1048,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               job_title: line.job_title || line.trade,
               required_quantity: reqQty,
               remaining_quantity: reqQty,
-              client_regular_rate: line.client_regular_rate ? parseFloat(line.client_regular_rate) : 0,
-              client_overtime_rate: line.client_overtime_rate ? parseFloat(line.client_overtime_rate) : 0,
-              default_worker_cost_rate: line.default_worker_cost_rate ? parseFloat(line.default_worker_cost_rate) : 0,
+              client_regular_rate: canSetBillingRates && line.client_regular_rate && line.client_regular_rate !== "Restricted" ? parseFloat(line.client_regular_rate) : 0,
+              client_overtime_rate: canSetBillingRates && line.client_overtime_rate && line.client_overtime_rate !== "Restricted" ? parseFloat(line.client_overtime_rate) : 0,
+              default_worker_cost_rate: canSetCostRates && line.default_worker_cost_rate && line.default_worker_cost_rate !== "Restricted" ? parseFloat(line.default_worker_cost_rate) : 0,
               start_date: line.start_date ? new Date(line.start_date) : new Date()
             }
           });
@@ -1096,6 +1109,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
 
       if (Array.isArray(data.lines) && data.lines.length > 0) {
+        const canSetBillingRates = !shouldMask(role, "finance_totals") || hasPermission(role, "manpower", "create");
+        const canSetCostRates = !shouldMask(role, "payroll_salaries") || hasPermission(role, "manpower", "create");
         for (let i = 0; i < data.lines.length; i++) {
           const line = data.lines[i];
           const reqQty = Math.max(1, parseInt(line.required_quantity) || 1);
@@ -1106,9 +1121,15 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 trade: line.trade,
                 job_title: line.job_title || line.trade,
                 required_quantity: reqQty,
-                client_regular_rate: line.client_regular_rate !== undefined ? parseFloat(line.client_regular_rate) : undefined,
-                client_overtime_rate: line.client_overtime_rate !== undefined ? parseFloat(line.client_overtime_rate) : undefined,
-                default_worker_cost_rate: line.default_worker_cost_rate !== undefined ? parseFloat(line.default_worker_cost_rate) : undefined,
+                ...(canSetBillingRates && line.client_regular_rate !== undefined && line.client_regular_rate !== "Restricted"
+                  ? { client_regular_rate: parseFloat(line.client_regular_rate) }
+                  : {}),
+                ...(canSetBillingRates && line.client_overtime_rate !== undefined && line.client_overtime_rate !== "Restricted"
+                  ? { client_overtime_rate: parseFloat(line.client_overtime_rate) }
+                  : {}),
+                ...(canSetCostRates && line.default_worker_cost_rate !== undefined && line.default_worker_cost_rate !== "Restricted"
+                  ? { default_worker_cost_rate: parseFloat(line.default_worker_cost_rate) }
+                  : {}),
                 start_date: line.start_date ? new Date(line.start_date) : undefined
               }
             });
@@ -1122,9 +1143,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 job_title: line.job_title || line.trade,
                 required_quantity: reqQty,
                 remaining_quantity: reqQty,
-                client_regular_rate: line.client_regular_rate ? parseFloat(line.client_regular_rate) : 0,
-                client_overtime_rate: line.client_overtime_rate ? parseFloat(line.client_overtime_rate) : 0,
-                default_worker_cost_rate: line.default_worker_cost_rate ? parseFloat(line.default_worker_cost_rate) : 0,
+                client_regular_rate: canSetBillingRates && line.client_regular_rate && line.client_regular_rate !== "Restricted" ? parseFloat(line.client_regular_rate) : 0,
+                client_overtime_rate: canSetBillingRates && line.client_overtime_rate && line.client_overtime_rate !== "Restricted" ? parseFloat(line.client_overtime_rate) : 0,
+                default_worker_cost_rate: canSetCostRates && line.default_worker_cost_rate && line.default_worker_cost_rate !== "Restricted" ? parseFloat(line.default_worker_cost_rate) : 0,
                 start_date: line.start_date ? new Date(line.start_date) : new Date()
               }
             });
@@ -1147,8 +1168,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const requirementId = (req.query.manpower_requirement_id as string || "").trim();
@@ -1301,8 +1322,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1389,6 +1410,19 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           include: { manpower_requirement: { include: { lines: true } } }
         });
         if (!dg) return res.status(404).json({ error: "Deployment group not found" });
+      }
+
+      // Block dispatching TERMINATED workers
+      const terminatedWorkers = await prisma.worker.findMany({
+        where: { id: { in: worker_ids }, status: "TERMINATED" },
+        select: { id: true, code: true, full_name: true }
+      });
+      if (terminatedWorkers.length > 0) {
+        const names = terminatedWorkers.map(w => `${w.full_name || w.code || w.id}`).join(", ");
+        return res.status(400).json({
+          error: `Cannot assign terminated worker(s): ${names}.`,
+          code: "WORKER_TERMINATED"
+        });
       }
 
       // Double-booking prevention: ensure none of the selected workers are already actively deployed in another crew
@@ -1490,6 +1524,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         createdAssignments.push(asg);
       }
 
+      await syncWorkerDeploymentStatus(worker_ids);
+
       res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments: createdAssignments }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -1505,8 +1541,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "ALL").trim();
 
@@ -1590,6 +1626,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           await recomputeRequirementLineCounters(prisma, updated.worker_assignment.manpower_requirement_line_id);
         }
       }
+      const mobWorkerId = updated.worker_id || updated.worker_assignment?.worker_id;
+      if (mobWorkerId) {
+        await syncWorkerDeploymentStatus([mobWorkerId]);
+      }
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -1605,8 +1645,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const deploymentGroupId = (req.query.deployment_group_id as string || "").trim();
@@ -1680,6 +1720,27 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         where: { id: deployment_group_id as string }
       });
       if (!dg) return res.status(404).json({ error: "Deployment group not found" });
+
+      // Validate daily hour bounds across all rows before mutating DB
+      for (const row of attendance_rows) {
+        const attStatus = String(row.attendance_status || row.status || "PRESENT").trim().toUpperCase();
+        const isZeroHoursStatus = ["ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus);
+        if (!isZeroHoursStatus) {
+          const rawReg = row.regular_hours !== undefined && row.regular_hours !== "" && row.regular_hours !== null ? Number(row.regular_hours) : 8.0;
+          const rawOt = row.overtime_hours !== undefined && row.overtime_hours !== "" && row.overtime_hours !== null ? Number(row.overtime_hours) : 0.0;
+          const rawHol = row.holiday_hours !== undefined && row.holiday_hours !== "" && row.holiday_hours !== null ? Number(row.holiday_hours) : 0.0;
+          const rawNight = row.night_shift_hours !== undefined && row.night_shift_hours !== "" && row.night_shift_hours !== null ? Number(row.night_shift_hours) : 0.0;
+          if (!Number.isFinite(rawReg) || !Number.isFinite(rawOt) || !Number.isFinite(rawHol) || !Number.isFinite(rawNight)) {
+            return res.status(400).json({ error: "Attendance hours must be valid numbers" });
+          }
+          if (rawReg < 0 || rawOt < 0 || rawHol < 0 || rawNight < 0) {
+            return res.status(400).json({ error: "Attendance hours cannot be negative" });
+          }
+          if (rawReg + rawOt > 24) {
+            return res.status(400).json({ error: "Total daily regular + overtime hours cannot exceed 24 hours" });
+          }
+        }
+      }
 
       const savedAttendance = [];
       for (const row of attendance_rows) {
@@ -1814,8 +1875,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1958,6 +2019,21 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       sDate.setHours(0, 0, 0, 0);
       eDate.setHours(23, 59, 59, 999);
 
+      const overlappingTs = await prisma.groupTimesheet.findFirst({
+        where: {
+          deployment_group_id: dg.id,
+          status: { not: "REJECTED" },
+          period_start: { lte: eDate },
+          period_end: { gte: sDate }
+        }
+      });
+      if (overlappingTs) {
+        return res.status(409).json({
+          error: `An active timesheet (${overlappingTs.code}) already overlaps this period for this deployment group.`,
+          code: "OVERLAPPING_TIMESHEET_PERIOD"
+        });
+      }
+
       // Fetch all attendance records for this deployment group in the date range
       const attendanceRecords = await prisma.attendance.findMany({
         where: {
@@ -2042,192 +2118,255 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const { status, comments, workers } = req.body;
       const user = (req as any).user;
 
-      const ts = await prisma.groupTimesheet.findUnique({
-        where: { id: req.params.id },
-        include: { workers: { include: { worker: true, deployment_group_worker: true } }, deployment_group: true }
-      });
-      if (!ts) return res.status(404).json({ error: "Timesheet not found" });
-
-      if (ts.status === "PROCESSED" || ts.status === "APPROVED") {
-        return res.status(400).json({
-          error: `Timesheet ${ts.code} is already ${ts.status} and locked against retroactive modification or duplicate approval.`
-        });
-      }
-
       if (status && !["DRAFT", "PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED", "APPROVED", "REJECTED"].includes(status)) {
         return res.status(400).json({ error: `Invalid timesheet status transition target: ${status}` });
       }
-      if (!hasPermission(role, "manpower", "approve") && status === "APPROVED") {
-        return res.status(403).json({ error: "Access denied: Only authorized roles can approve timesheets" });
+      if ((status === "APPROVED" || status === "REJECTED") && !hasPermission(role, "manpower", "approve")) {
+        return res.status(403).json({ error: "Access denied: Only authorized roles can approve or reject timesheets" });
       }
 
-      // 1. If worker rows are provided for adjustments, verify ownership and non-negative hours
-      let final_approved_reg = ts.total_approved_regular_hours;
-      let final_approved_ot = ts.total_approved_overtime_hours;
-
       if (workers && Array.isArray(workers)) {
-        let total_reg = 0;
-        let total_ot = 0;
         for (const w of workers) {
           const regHrs = parseFloat(w.approved_regular_hours);
           const otHrs = parseFloat(w.approved_overtime_hours);
           if ((!isNaN(regHrs) && regHrs < 0) || (!isNaN(otHrs) && otHrs < 0)) {
             return res.status(400).json({ error: "Approved regular and overtime hours cannot be negative." });
           }
-          const updateRes = await prisma.groupTimesheetWorker.updateMany({
-            where: { id: w.id, group_timesheet_id: ts.id },
-            data: {
-              approved_regular_hours: isNaN(regHrs) ? 0 : regHrs,
-              approved_overtime_hours: isNaN(otHrs) ? 0 : otHrs,
-              notes: w.notes || "Adjusted during review"
-            }
-          });
-          if (updateRes.count > 0) {
-            total_reg += isNaN(regHrs) ? 0 : regHrs;
-            total_ot += isNaN(otHrs) ? 0 : otHrs;
-          }
         }
-        final_approved_reg = total_reg;
-        final_approved_ot = total_ot;
       }
 
-      const approverIdentity = user?.email || user?.name || role;
+      const approverIdentity = formatAuditUser(user || role);
 
-      // 2. Perform main Timesheet status/comments update
-      const updated = await prisma.groupTimesheet.update({
-        where: { id: req.params.id },
-        data: {
-          status: status || ts.status,
-          approved_by: status === "APPROVED" ? approverIdentity : null,
-          approved_at: status === "APPROVED" ? new Date() : null,
-          reviewed_by: ["APPROVED", "REJECTED", "DRAFT"].includes(status) ? approverIdentity : ts.reviewed_by,
-          reviewed_at: ["APPROVED", "REJECTED", "DRAFT"].includes(status) ? new Date() : ts.reviewed_at,
-          rejection_reason: status === "REJECTED" ? (comments || "Rejected during verification") : ts.rejection_reason,
-          send_back_comment: comments || null,
-          total_approved_regular_hours: final_approved_reg,
-          total_approved_overtime_hours: final_approved_ot
+      const updated = await withSerializableTransaction(async (tx: any) => {
+        const ts = await tx.groupTimesheet.findUnique({
+          where: { id: req.params.id },
+          include: {
+            workers: { include: { worker: true, deployment_group_worker: true } },
+            deployment_group: true,
+            payroll_batch_source: true
+          }
+        });
+        if (!ts) {
+          const err: any = new Error("Timesheet not found");
+          err.httpStatus = 404;
+          throw err;
         }
-      });
 
-      // 3. If approved, trigger idempotent creation of PayrollReadyRecord, InvoiceReadyRecord, and ProjectCost
-      if (status === "APPROVED") {
-        const settings = await getSystemSettings();
-        const vatRate = Number(settings.vatRate ?? 0.15);
-        const refreshedWorkers = await prisma.groupTimesheetWorker.findMany({
+        if (ts.status === "PROCESSED" || Boolean(ts.payroll_batch_source)) {
+          const err: any = new Error(`Timesheet ${ts.code} has already been consumed by payroll and cannot be modified.`);
+          err.httpStatus = 409;
+          err.code = "TIMESHEET_CONSUMED_BY_PAYROLL";
+          throw err;
+        }
+
+        if (ts.status === "APPROVED") {
+          if (status === "APPROVED") {
+            // Idempotent return for concurrent or repeated approval requests
+            return ts;
+          }
+          const err: any = new Error(`Timesheet ${ts.code} is already ${ts.status} and locked against retroactive modification or duplicate approval.`);
+          err.httpStatus = 400;
+          throw err;
+        }
+
+        // 1. Update worker approved hours inside the transaction (preserving explicit 0 hours)
+        if (workers && Array.isArray(workers)) {
+          for (const w of workers) {
+            const regHrs = parseFloat(w.approved_regular_hours);
+            const otHrs = parseFloat(w.approved_overtime_hours);
+            await tx.groupTimesheetWorker.updateMany({
+              where: { id: w.id, group_timesheet_id: ts.id },
+              data: {
+                approved_regular_hours: isNaN(regHrs) ? 0 : regHrs,
+                approved_overtime_hours: isNaN(otHrs) ? 0 : otHrs,
+                notes: w.notes || "Adjusted during review"
+              }
+            });
+          }
+        } else if (status === "APPROVED") {
+          // If no explicit worker overrides were sent and approved hours were uninitialized (0), default to logged hours
+          for (const w of ts.workers) {
+            if (
+              ts.approved_at === null &&
+              Number(w.approved_regular_hours || 0) === 0 &&
+              Number(w.approved_overtime_hours || 0) === 0 &&
+              (Number(w.regular_hours || 0) > 0 || Number(w.overtime_hours || 0) > 0)
+            ) {
+              await tx.groupTimesheetWorker.update({
+                where: { id: w.id },
+                data: {
+                  approved_regular_hours: Number(w.regular_hours || 0),
+                  approved_overtime_hours: Number(w.overtime_hours || 0),
+                }
+              });
+            }
+          }
+        }
+
+        const refreshedWorkers = await tx.groupTimesheetWorker.findMany({
           where: { group_timesheet_id: ts.id },
           include: { worker: true, deployment_group_worker: true }
         });
 
-        let totalTimesheetPayrollCost = 0;
-        let totalTimesheetHours = 0;
+        const final_approved_reg = roundHalala(
+          refreshedWorkers.reduce((sum: number, w: any) => sum + Number(w.approved_regular_hours || 0), 0)
+        );
+        const final_approved_ot = roundHalala(
+          refreshedWorkers.reduce((sum: number, w: any) => sum + Number(w.approved_overtime_hours || 0), 0)
+        );
 
-        for (const workerTs of refreshedWorkers) {
-          const workerObj = workerTs.worker;
-          const dgw = workerTs.deployment_group_worker;
+        const nextStatus = status || ts.status;
+        const now = new Date();
 
-          const roundH = (v: number) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
-          const { regularRate: rateRegular, overtimeRate: rateOvertime } = computeWorkerEffectiveRates(workerObj);
-          const payAmount = roundH((workerTs.approved_regular_hours * rateRegular) + (workerTs.approved_overtime_hours * rateOvertime));
-          totalTimesheetPayrollCost = roundH(totalTimesheetPayrollCost + payAmount);
-          totalTimesheetHours = roundH(totalTimesheetHours + workerTs.approved_regular_hours + workerTs.approved_overtime_hours);
-
-          const existingPr = await prisma.payrollReadyRecord.findFirst({
-            where: { group_timesheet_worker_id: workerTs.id }
-          });
-          if (!existingPr) {
-            const prCode = `PR-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-            await prisma.payrollReadyRecord.create({
-              data: {
-                code: prCode,
-                manpower_requirement_id: ts.manpower_requirement_id,
-                manpower_requirement_line_id: dgw?.manpower_requirement_line_id || null,
-                deployment_group_id: ts.deployment_group_id,
-                group_timesheet_id: ts.id,
-                group_timesheet_worker_id: workerTs.id,
-                assignment_id: dgw?.worker_assignment_id || null,
-                workerAssignmentId: dgw?.worker_assignment_id || null,
-                worker_id: workerTs.worker_id,
-                normal_hours: workerTs.approved_regular_hours,
-                approved_regular_hours: workerTs.approved_regular_hours,
-                overtime_hours: workerTs.approved_overtime_hours,
-                approved_overtime_hours: workerTs.approved_overtime_hours,
-                hourly_cost_rate: rateRegular,
-                hourly_rate: rateRegular,
-                overtime_cost_rate: rateOvertime,
-                total_cost: payAmount,
-                payroll_amount: payAmount,
-                gross_pay_amount: payAmount,
-                status: "PENDING",
-                processing_status: "PENDING",
-                period_start: ts.period_start,
-                period_end: ts.period_end,
-                source_module: "MANPOWER",
-                source_type: "TIMESHEET",
-                source_key: `${ts.code}-${workerObj.code}-PR`
-              }
-            });
+        // 2. Compare-and-swap main Timesheet status/comments update
+        const cas = await tx.groupTimesheet.updateMany({
+          where: { id: req.params.id, status: { notIn: ["APPROVED", "PROCESSED"] } },
+          data: {
+            status: nextStatus,
+            approved_by: nextStatus === "APPROVED" ? approverIdentity : null,
+            approved_at: nextStatus === "APPROVED" ? now : null,
+            reviewed_by: ["APPROVED", "REJECTED", "DRAFT"].includes(nextStatus) ? approverIdentity : ts.reviewed_by,
+            reviewed_at: ["APPROVED", "REJECTED", "DRAFT"].includes(nextStatus) ? now : ts.reviewed_at,
+            rejection_reason: nextStatus === "REJECTED" ? (comments || "Rejected during verification") : ts.rejection_reason,
+            send_back_comment: comments !== undefined ? (comments || null) : ts.send_back_comment,
+            total_approved_regular_hours: final_approved_reg,
+            total_approved_overtime_hours: final_approved_ot
           }
+        });
 
-          // 2. Invoice Ready (Billing to Client)
-          const clientRateRegular = Number(dgw?.client_regular_rate || 0);
-          const clientRateOvertime = Number(dgw?.client_overtime_rate || 0);
-          const billingAmount = roundH((workerTs.approved_regular_hours * clientRateRegular) + (workerTs.approved_overtime_hours * clientRateOvertime));
-          const vatAmt = roundH(billingAmount * vatRate);
-          const totalAmt = roundH(billingAmount + vatAmt);
-
-          const existingIrr = await prisma.invoiceReadyRecord.findFirst({
-            where: { group_timesheet_id: ts.id, worker_id: workerTs.worker_id }
-          });
-          if (!existingIrr) {
-            const invCode = await generateCode("InvoiceReadyRecord", "manpower");
-            await prisma.invoiceReadyRecord.create({
-              data: {
-                code: invCode,
-                manpower_requirement_id: ts.manpower_requirement_id,
-                deployment_group_id: ts.deployment_group_id,
-                group_timesheet_id: ts.id,
-                assignment_id: dgw?.worker_assignment_id || null,
-                client_id: ts.client_id,
-                clientId: ts.client_id,
-                contract_id: ts.contract_id,
-                contractId: ts.contract_id,
-                project_id: ts.project_id,
-                projectId: ts.project_id,
-                worker_id: workerTs.worker_id,
-                period_start: ts.period_start,
-                period_end: ts.period_end,
-                total_billable_hours: workerTs.approved_regular_hours + workerTs.approved_overtime_hours,
-                billing_amount: billingAmount,
-                total_billable_amount: billingAmount,
-                total_billing: billingAmount,
-                amount: billingAmount,
-                vatAmount: vatAmt,
-                totalAmount: totalAmt,
-                status: "PENDING",
-                source_module: "MANPOWER",
-                sourceModule: "manpower",
-                source_type: "TIMESHEET",
-                sourceType: "timesheet",
-                source_key: `${ts.code}-${workerObj.code}-INV`
-              }
-            });
+        if (cas.count === 0) {
+          const latest = await tx.groupTimesheet.findUnique({ where: { id: req.params.id } });
+          if (latest?.status === "PROCESSED") {
+            const err: any = new Error(`Timesheet ${ts.code} has already been consumed by payroll.`);
+            err.httpStatus = 409;
+            err.code = "TIMESHEET_CONSUMED_BY_PAYROLL";
+            throw err;
           }
+          if (latest?.status === "APPROVED" && nextStatus === "APPROVED") {
+            return latest;
+          }
+          const err: any = new Error(`Timesheet ${ts.code} was concurrently modified.`);
+          err.httpStatus = 409;
+          throw err;
         }
 
-        // 4. Automatic Manpower -> ProjectCost posting (idempotent via MP-TS-${ts.id})
-        if (ts.project_id && totalTimesheetPayrollCost > 0) {
-          try {
+        const updatedTs = await tx.groupTimesheet.findUnique({ where: { id: req.params.id } });
+
+        // 3. If approved, atomically create PayrollReadyRecord, InvoiceReadyRecord, and ProjectCost inside tx
+        if (nextStatus === "APPROVED") {
+          const settings = await getSystemSettings(tx);
+          const vatRate = Number(settings.vatRate ?? 0.15);
+
+          let totalTimesheetPayrollCost = 0;
+          let totalTimesheetHours = 0;
+
+          for (const workerTs of refreshedWorkers) {
+            const workerObj = workerTs.worker;
+            const dgw = workerTs.deployment_group_worker;
+
+            const roundH = (v: number) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
+            const { regularRate: rateRegular, overtimeRate: rateOvertime } = computeWorkerEffectiveRates(workerObj);
+            const payAmount = roundH((workerTs.approved_regular_hours * rateRegular) + (workerTs.approved_overtime_hours * rateOvertime));
+            totalTimesheetPayrollCost = roundH(totalTimesheetPayrollCost + payAmount);
+            totalTimesheetHours = roundH(totalTimesheetHours + workerTs.approved_regular_hours + workerTs.approved_overtime_hours);
+
+            const existingPr = await tx.payrollReadyRecord.findFirst({
+              where: { group_timesheet_worker_id: workerTs.id }
+            });
+            if (!existingPr) {
+              const prCode = `PR-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+              await tx.payrollReadyRecord.create({
+                data: {
+                  code: prCode,
+                  manpower_requirement_id: ts.manpower_requirement_id,
+                  manpower_requirement_line_id: dgw?.manpower_requirement_line_id || null,
+                  deployment_group_id: ts.deployment_group_id,
+                  group_timesheet_id: ts.id,
+                  group_timesheet_worker_id: workerTs.id,
+                  assignment_id: dgw?.worker_assignment_id || null,
+                  workerAssignmentId: dgw?.worker_assignment_id || null,
+                  worker_id: workerTs.worker_id,
+                  normal_hours: workerTs.approved_regular_hours,
+                  approved_regular_hours: workerTs.approved_regular_hours,
+                  overtime_hours: workerTs.approved_overtime_hours,
+                  approved_overtime_hours: workerTs.approved_overtime_hours,
+                  hourly_cost_rate: rateRegular,
+                  hourly_rate: rateRegular,
+                  overtime_cost_rate: rateOvertime,
+                  total_cost: payAmount,
+                  payroll_amount: payAmount,
+                  gross_pay_amount: payAmount,
+                  status: "PENDING",
+                  processing_status: "PENDING",
+                  period_start: ts.period_start,
+                  period_end: ts.period_end,
+                  source_module: "MANPOWER",
+                  source_type: "TIMESHEET",
+                  source_key: `${ts.code}-${workerObj.code}-PR`
+                }
+              });
+            }
+
+            // Invoice Ready (Billing to Client)
+            const clientRateRegular = Number(dgw?.client_regular_rate || 0);
+            const clientRateOvertime = Number(dgw?.client_overtime_rate || 0);
+            const billingAmount = roundH((workerTs.approved_regular_hours * clientRateRegular) + (workerTs.approved_overtime_hours * clientRateOvertime));
+            const vatAmt = roundH(billingAmount * vatRate);
+            const totalAmt = roundH(billingAmount + vatAmt);
+
+            const existingIrr = await tx.invoiceReadyRecord.findFirst({
+              where: { group_timesheet_id: ts.id, worker_id: workerTs.worker_id }
+            });
+            if (!existingIrr) {
+              const invCode = `INV-RDY-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+              await tx.invoiceReadyRecord.create({
+                data: {
+                  code: invCode,
+                  manpower_requirement_id: ts.manpower_requirement_id,
+                  deployment_group_id: ts.deployment_group_id,
+                  group_timesheet_id: ts.id,
+                  assignment_id: dgw?.worker_assignment_id || null,
+                  client_id: ts.client_id,
+                  clientId: ts.client_id,
+                  contract_id: ts.contract_id,
+                  contractId: ts.contract_id,
+                  project_id: ts.project_id,
+                  projectId: ts.project_id,
+                  worker_id: workerTs.worker_id,
+                  period_start: ts.period_start,
+                  period_end: ts.period_end,
+                  total_billable_hours: workerTs.approved_regular_hours + workerTs.approved_overtime_hours,
+                  billing_amount: billingAmount,
+                  total_billable_amount: billingAmount,
+                  total_billing: billingAmount,
+                  amount: billingAmount,
+                  vatAmount: vatAmt,
+                  totalAmount: totalAmt,
+                  status: "PENDING",
+                  source_module: "MANPOWER",
+                  sourceModule: "manpower",
+                  source_type: "TIMESHEET",
+                  sourceType: "timesheet",
+                  source_key: `${ts.code}-${workerObj.code}-INV`
+                }
+              });
+            }
+          }
+
+          // 4. Automatic Manpower -> ProjectCost posting + atomic Project.actualCost rollup (idempotent via MP-TS-${ts.id})
+          if (ts.project_id && totalTimesheetPayrollCost > 0) {
             const pcSourceKey = `MP-TS-${ts.id}`;
-            const existingPc = await prisma.projectCost.findFirst({
+            const existingPc = await tx.projectCost.findFirst({
               where: { sourceKey: pcSourceKey }
             });
             if (!existingPc) {
-              const pcCode = await generateCode("PC", "projects");
+              const pcCode = `PC-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
               const unitCost = totalTimesheetHours > 0
                 ? roundHalala(totalTimesheetPayrollCost / totalTimesheetHours)
                 : roundHalala(totalTimesheetPayrollCost);
               const periodLabel = `${format(new Date(ts.period_start), "yyyy-MM-dd")} to ${format(new Date(ts.period_end), "yyyy-MM-dd")}`;
-              await prisma.projectCost.create({
+              const postedCost = roundHalala(totalTimesheetPayrollCost);
+              await tx.projectCost.create({
                 data: {
                   code: pcCode,
                   projectId: ts.project_id,
@@ -2237,7 +2376,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                   unit: "hr",
                   unitCost,
                   estimatedCost: 0,
-                  actualCost: roundHalala(totalTimesheetPayrollCost),
+                  actualCost: postedCost,
                   supplier: "Internal Manpower Division",
                   reference: ts.code,
                   sourceModule: "MANPOWER",
@@ -2245,16 +2384,24 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                   notes: ts.deployment_group?.name ? `Crew: ${ts.deployment_group.name}` : null,
                 }
               });
+              await tx.project.update({
+                where: { id: ts.project_id },
+                data: { actualCost: { increment: postedCost } }
+              });
             }
-          } catch (pcErr) {
-            console.error("Failed to auto-post Manpower ProjectCost:", pcErr);
           }
         }
-      }
 
-      await logAudit("update", "GroupTimesheet", updated.id, `Timesheet ${updated.code} updated to status ${updated.status}`, user || role);
+        const auditAction = nextStatus === "APPROVED" ? "APPROVE" : nextStatus === "REJECTED" ? "REJECT" : "UPDATE";
+        await logAudit(auditAction, "GroupTimesheet", updatedTs.id, `Timesheet ${updatedTs.code} updated to status ${updatedTs.status}`, user || role, tx);
+        return updatedTs;
+      });
+
       res.json(maskEntity(updated, role));
     } catch (e: any) {
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to update timesheet" });
     }
@@ -2808,10 +2955,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
              });
 
              if (mob.worker_assignment.manpower_requirement_line_id) {
-               await prisma.manpowerRequirementLine.update({
-                 where: { id: mob.worker_assignment.manpower_requirement_line_id },
-                 data: { mobilized_quantity: { increment: 1 }, active_quantity: { increment: 1 } }
-               });
+               await recomputeRequirementLineCounters(prisma, mob.worker_assignment.manpower_requirement_line_id);
              }
            }
          }
@@ -2881,6 +3025,23 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }
       sDate.setHours(0, 0, 0, 0);
       eDate.setHours(23, 59, 59, 999);
+
+      if (targetGroup?.id) {
+        const overlappingTs = await prisma.groupTimesheet.findFirst({
+          where: {
+            deployment_group_id: targetGroup.id,
+            status: { not: "REJECTED" },
+            period_start: { lte: eDate },
+            period_end: { gte: sDate }
+          }
+        });
+        if (overlappingTs) {
+          return res.status(409).json({
+            error: `An active timesheet (${overlappingTs.code}) already overlaps this period for this deployment group.`,
+            code: "OVERLAPPING_TIMESHEET_PERIOD"
+          });
+        }
+      }
 
       // Load real attendance records for the period to avoid fabricating 176h when attendance exists
       const attendanceRecords = await prisma.attendance.findMany({
@@ -3361,6 +3522,19 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (!dg) return res.status(404).json({ error: "Deployment group not found" });
       if (!dg.manpower_requirement.lines || dg.manpower_requirement.lines.length === 0) {
         return res.status(400).json({ error: "Manpower requirement has no trade lines configured." });
+      }
+
+      // Block dispatching TERMINATED workers
+      const terminatedWorkers = await prisma.worker.findMany({
+        where: { id: { in: worker_ids }, status: "TERMINATED" },
+        select: { id: true, code: true, full_name: true }
+      });
+      if (terminatedWorkers.length > 0) {
+        const names = terminatedWorkers.map(w => `${w.full_name || w.code || w.id}`).join(", ");
+        return res.status(400).json({
+          error: `Cannot add terminated worker(s) to deployment group: ${names}.`,
+          code: "WORKER_TERMINATED"
+        });
       }
 
       // Double-booking prevention
@@ -3903,223 +4077,175 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
   router.post("/deployment-groups/:id/generate-outputs", async (req, res) => {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "manpower", "approve")) {
-      return res.status(403).json({ error: "Access denied. Manpower approval authority required to generate payroll and billing outputs." });
+    if (!hasPermission(role, "manpower", "edit")) {
+      return res.status(403).json({ error: "Access denied. Manpower edit authority required to generate timesheet outputs." });
     }
     try {
       const dgId = req.params.id;
-      const dg = await prisma.deploymentGroup.findUnique({
-        where: { id: dgId },
-        include: {
-          workers: { include: { worker: true } },
-          manpower_requirement: { include: { lines: true } }
-        }
-      });
-      if (!dg) return res.status(404).json({ error: "Deployment group not found" });
+      const actorIdentity = formatAuditUser(user || role);
 
-      // Find attendance records for this group (respecting optional period_start/period_end filter)
-      const attWhere: any = { deployment_group_id: dgId };
-      if (req.body?.period_start || req.body?.period_end) {
-        attWhere.work_date = {};
-        if (req.body.period_start) attWhere.work_date.gte = new Date(req.body.period_start);
-        if (req.body.period_end) {
-          const endD = new Date(req.body.period_end);
-          endD.setUTCHours(23, 59, 59, 999);
-          attWhere.work_date.lte = endD;
-        }
-      }
-      const attendances = await prisma.attendance.findMany({ where: attWhere });
-
-      if (attendances.length === 0) {
-        return res.status(400).json({ error: "No attendance records found for this deployment group in the selected period" });
-      }
-
-      const period_start = req.body?.period_start
-        ? new Date(req.body.period_start)
-        : new Date(Math.min(...attendances.map(a => new Date(a.work_date).getTime())));
-      const period_end = req.body?.period_end
-        ? new Date(req.body.period_end)
-        : new Date(Math.max(...attendances.map(a => new Date(a.work_date).getTime())));
-
-      const existingOverlap = await prisma.groupTimesheet.findFirst({
-        where: {
-          deployment_group_id: dgId,
-          status: { in: ["APPROVED", "PROCESSED"] },
-          period_start: { lte: period_end },
-          period_end: { gte: period_start }
-        }
-      });
-      if (existingOverlap) {
-        return res.status(409).json({
-          error: `Outputs have already been generated and approved for this period under timesheet ${existingOverlap.code}.`,
-          code: "DUPLICATE_TIMESHEET_OUTPUTS"
+      const result = await withSerializableTransaction(async (tx: any) => {
+        const dg = await tx.deploymentGroup.findUnique({
+          where: { id: dgId },
+          include: {
+            workers: { include: { worker: true } },
+            manpower_requirement: { include: { lines: true } }
+          }
         });
-      }
+        if (!dg) {
+          const err: any = new Error("Deployment group not found");
+          err.httpStatus = 404;
+          throw err;
+        }
 
-      const settings = await getSystemSettings();
-      const vatRate = Number(settings.vatRate ?? 0.15);
+        // Serialize concurrent output generations for this deployment group across processes
+        await tx.deploymentGroup.update({
+          where: { id: dgId },
+          data: { updated_at: new Date() }
+        });
 
-      // 1. Create timesheet (include ACTIVE workers or any worker who logged attendance during this period)
-      const code = `TS-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+        // Find attendance records for this group (respecting optional period_start/period_end filter)
+        const attWhere: any = { deployment_group_id: dgId };
+        if (req.body?.period_start || req.body?.period_end) {
+          attWhere.work_date = {};
+          if (req.body.period_start) attWhere.work_date.gte = new Date(req.body.period_start);
+          if (req.body.period_end) {
+            const endD = new Date(req.body.period_end);
+            endD.setUTCHours(23, 59, 59, 999);
+            attWhere.work_date.lte = endD;
+          }
+        }
+        const attendances = await tx.attendance.findMany({ where: attWhere });
 
-      let total_regular_hours = 0;
-      let total_overtime_hours = 0;
+        if (attendances.length === 0) {
+          const err: any = new Error("No attendance records found for this deployment group in the selected period");
+          err.httpStatus = 400;
+          throw err;
+        }
 
-      const eligibleDgws = dg.workers.filter(
-        dgw => dgw.status === "ACTIVE" || attendances.some(a => a.worker_id === dgw.worker_id)
-      );
+        const period_start = req.body?.period_start
+          ? new Date(req.body.period_start)
+          : new Date(Math.min(...attendances.map((a: any) => new Date(a.work_date).getTime())));
+        const period_end = req.body?.period_end
+          ? new Date(req.body.period_end)
+          : new Date(Math.max(...attendances.map((a: any) => new Date(a.work_date).getTime())));
 
-      const workerHourSummaries = eligibleDgws.map(dgw => {
-        const workerAtts = attendances.filter(a => a.worker_id === dgw.worker_id);
-        const reg = workerAtts.reduce((sum, a) => sum + (a.regular_hours || 0), 0);
-        const ot = workerAtts.reduce((sum, a) => sum + (a.overtime_hours || 0), 0);
-        total_regular_hours += reg;
-        total_overtime_hours += ot;
+        // Idempotency check: if a non-rejected timesheet already exists for this group & period, return it cleanly
+        const existingTs = await tx.groupTimesheet.findFirst({
+          where: {
+            deployment_group_id: dgId,
+            status: { not: "REJECTED" },
+            period_start: { lte: period_end },
+            period_end: { gte: period_start }
+          },
+          include: {
+            workers: { include: { worker: true, deployment_group_worker: true } },
+            payroll_records: true,
+            invoice_records: true
+          },
+          orderBy: { created_at: "desc" }
+        });
+
+        if (existingTs) {
+          return {
+            statusCode: 200,
+            payload: {
+              idempotent: true,
+              timesheet: existingTs,
+              payrollRecords: existingTs.payroll_records || [],
+              invoiceRecords: existingTs.invoice_records || []
+            }
+          };
+        }
+
+        // Create unapproved PENDING_VERIFICATION timesheet (requires explicit manpower.approve before creating payroll/invoice records)
+        const code = `TS-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+
+        let total_regular_hours = 0;
+        let total_overtime_hours = 0;
+
+        const eligibleDgws = dg.workers.filter(
+          (dgw: any) => dgw.status === "ACTIVE" || attendances.some((a: any) => a.worker_id === dgw.worker_id)
+        );
+
+        const workerHourSummaries = eligibleDgws.map((dgw: any) => {
+          const workerAtts = attendances.filter((a: any) => a.worker_id === dgw.worker_id);
+          const reg = workerAtts.reduce((sum: number, a: any) => sum + (a.regular_hours || 0), 0);
+          const ot = workerAtts.reduce((sum: number, a: any) => sum + (a.overtime_hours || 0), 0);
+          total_regular_hours += reg;
+          total_overtime_hours += ot;
+          return {
+            dgw,
+            worker: dgw.worker,
+            regular_hours: reg,
+            overtime_hours: ot
+          };
+        });
+
+        const timesheet = await tx.groupTimesheet.create({
+          data: {
+            code,
+            manpower_requirement_id: dg.manpower_requirement_id,
+            deployment_group_id: dg.id,
+            client_id: dg.client_id,
+            contract_id: dg.contract_id,
+            project_id: dg.project_id,
+            period_start,
+            period_end,
+            status: "PENDING_VERIFICATION",
+            submitted_by: actorIdentity,
+            submitted_at: new Date(),
+            approved_by: null,
+            approved_at: null,
+            worker_count: eligibleDgws.length,
+            total_regular_hours,
+            total_overtime_hours,
+            total_approved_regular_hours: 0,
+            total_approved_overtime_hours: 0,
+            send_back_comment: "Generated from site biometric attendance — pending verification & approval"
+          }
+        });
+
+        for (const item of workerHourSummaries) {
+          await tx.groupTimesheetWorker.create({
+            data: {
+              group_timesheet_id: timesheet.id,
+              deployment_group_worker_id: item.dgw.id,
+              worker_id: item.worker.id,
+              regular_hours: item.regular_hours,
+              overtime_hours: item.overtime_hours,
+              approved_regular_hours: 0,
+              approved_overtime_hours: 0,
+              notes: "Aggregated from biometric attendance logs"
+            }
+          });
+        }
+
+        await logAudit(
+          "GENERATE_OUTPUTS",
+          "GroupTimesheet",
+          timesheet.id,
+          `Generated unapproved timesheet ${timesheet.code} for group ${dg.code} (${eligibleDgws.length} workers)`,
+          user || role,
+          tx
+        );
+
         return {
-          dgw,
-          worker: dgw.worker,
-          regular_hours: reg,
-          overtime_hours: ot
+          statusCode: 201,
+          payload: {
+            idempotent: false,
+            timesheet,
+            payrollRecords: [],
+            invoiceRecords: []
+          }
         };
       });
 
-      const timesheet = await prisma.groupTimesheet.create({
-        data: {
-          code,
-          manpower_requirement_id: dg.manpower_requirement_id,
-          deployment_group_id: dg.id,
-          client_id: dg.client_id,
-          contract_id: dg.contract_id,
-          project_id: dg.project_id,
-          period_start,
-          period_end,
-          status: "APPROVED",
-          approved_by: user?.email || user?.name || role,
-          approved_at: new Date(),
-          worker_count: dg.workers.length,
-          total_regular_hours,
-          total_overtime_hours,
-          total_approved_regular_hours: total_regular_hours,
-          total_approved_overtime_hours: total_overtime_hours,
-          send_back_comment: "Auto-generated and approved from site biometric attendance"
-        }
-      });
-
-      const createdPayrollRecords = [];
-      const createdInvoiceRecords = [];
-
-      for (const item of workerHourSummaries) {
-        const workerTs = await prisma.groupTimesheetWorker.create({
-          data: {
-            group_timesheet_id: timesheet.id,
-            deployment_group_worker_id: item.dgw.id,
-            worker_id: item.worker.id,
-            regular_hours: item.regular_hours,
-            overtime_hours: item.overtime_hours,
-            approved_regular_hours: item.regular_hours,
-            approved_overtime_hours: item.overtime_hours,
-            notes: "Aggregated from biometric attendance logs"
-          }
-        });
-
-        const roundH = (v: number) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
-        const { regularRate: rateRegular, overtimeRate: rateOvertime } = computeWorkerEffectiveRates(item.worker);
-        const payAmount = roundH((item.regular_hours * rateRegular) + (item.overtime_hours * rateOvertime));
-
-        // Delete existing PR if any
-        await prisma.payrollReadyRecord.deleteMany({
-          where: { group_timesheet_worker_id: workerTs.id }
-        });
-
-        const prCode = `PR-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const pr = await prisma.payrollReadyRecord.create({
-          data: {
-            code: prCode,
-            manpower_requirement_id: timesheet.manpower_requirement_id,
-            manpower_requirement_line_id: item.dgw.manpower_requirement_line_id || null,
-            deployment_group_id: timesheet.deployment_group_id,
-            group_timesheet_id: timesheet.id,
-            group_timesheet_worker_id: workerTs.id,
-            assignment_id: item.dgw.worker_assignment_id || null,
-            workerAssignmentId: item.dgw.worker_assignment_id || null,
-            worker_id: item.worker.id,
-            normal_hours: item.regular_hours,
-            approved_regular_hours: item.regular_hours,
-            overtime_hours: item.overtime_hours,
-            approved_overtime_hours: item.overtime_hours,
-            hourly_cost_rate: rateRegular,
-            hourly_rate: rateRegular,
-            overtime_cost_rate: rateOvertime,
-            total_cost: payAmount,
-            payroll_amount: payAmount,
-            gross_pay_amount: payAmount,
-            status: "PENDING",
-            processing_status: "PENDING",
-            period_start: timesheet.period_start,
-            period_end: timesheet.period_end,
-            source_module: "MANPOWER",
-            source_type: "TIMESHEET",
-            source_key: `${timesheet.code}-${item.worker.code}-PR`
-          }
-        });
-        createdPayrollRecords.push(pr);
-
-        // Invoice Ready Record
-        const clientRateRegular = Number(item.dgw.client_regular_rate || 0);
-        const clientRateOvertime = Number(item.dgw.client_overtime_rate || 0);
-        const billingAmount = roundH((item.regular_hours * clientRateRegular) + (item.overtime_hours * clientRateOvertime));
-        const vatAmt = roundH(billingAmount * vatRate);
-        const totalAmt = roundH(billingAmount + vatAmt);
-
-        await prisma.invoiceReadyRecord.deleteMany({
-          where: {
-            group_timesheet_id: timesheet.id,
-            worker_id: item.worker.id
-          }
-        });
-
-        const invCode = `INV-RDY-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const ir = await prisma.invoiceReadyRecord.create({
-          data: {
-            code: invCode,
-            manpower_requirement_id: timesheet.manpower_requirement_id,
-            deployment_group_id: timesheet.deployment_group_id,
-            group_timesheet_id: timesheet.id,
-            assignment_id: item.dgw.worker_assignment_id || null,
-            client_id: timesheet.client_id,
-            clientId: timesheet.client_id,
-            contract_id: timesheet.contract_id,
-            contractId: timesheet.contract_id,
-            project_id: timesheet.project_id,
-            projectId: timesheet.project_id,
-            worker_id: item.worker.id,
-            period_start: timesheet.period_start,
-            period_end: timesheet.period_end,
-            total_billable_hours: item.regular_hours + item.overtime_hours,
-            billing_amount: billingAmount,
-            total_billable_amount: billingAmount,
-            total_billing: billingAmount,
-            amount: billingAmount,
-            vatAmount: vatAmt,
-            totalAmount: totalAmt,
-            status: "PENDING",
-            description: `Manpower billing for ${item.worker.trade || item.worker.first_name} under group ${dg.name}`,
-            source_module: "MANPOWER",
-            sourceModule: "manpower",
-            source_type: "TIMESHEET",
-            sourceType: "timesheet",
-            source_key: `${timesheet.code}-${item.worker.code}-INV`
-          }
-        });
-        createdInvoiceRecords.push(ir);
-      }
-
-      res.status(201).json(maskEntity({
-        timesheet,
-        payrollRecords: createdPayrollRecords,
-        invoiceRecords: createdInvoiceRecords
-      }, role));
+      res.status(result.statusCode).json(maskEntity(result.payload, role));
     } catch (e: any) {
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to generate outputs", details: e.message });
     }
@@ -4129,12 +4255,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
   router.get(["/outputs/payroll", "/outputs/payroll-ready"], async (req, res) => {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view")) {
+    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view") && !hasPermission(role, "manpower", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
 
       const where: any = search ? {
@@ -4193,8 +4319,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(2000, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
 
       const baseWhere = {

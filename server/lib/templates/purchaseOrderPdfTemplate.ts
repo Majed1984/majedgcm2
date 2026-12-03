@@ -40,7 +40,7 @@ export function generatePurchaseOrderHtml(data: PurchaseOrderTemplateData): stri
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>PURCHASE ORDER - ${po.code}</title>
+      <title>PURCHASE ORDER - ${escapeHtml(po.code)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }
@@ -252,7 +252,7 @@ export function generatePurchaseOrderHtml(data: PurchaseOrderTemplateData): stri
           <div class="header-title-box">
             <h2>OFFICIAL PURCHASE ORDER</h2>
             <h3>أمر شراء وتوريد رسمي</h3>
-            <span class="status-badge">${po.status || "APPROVED"}</span>
+            <span class="status-badge">${escapeHtml(po.status || "APPROVED")}</span>
           </div>
         </div>
 
@@ -260,7 +260,7 @@ export function generatePurchaseOrderHtml(data: PurchaseOrderTemplateData): stri
         <div class="meta-bar">
           <div class="meta-item">
             <div class="meta-label">PO Code / رقم أمر الشراء</div>
-            <div class="meta-val" style="font-family: 'Inter', monospace">${po.code}</div>
+            <div class="meta-val" style="font-family: 'Inter', monospace">${escapeHtml(po.code)}</div>
           </div>
           <div class="meta-item">
             <div class="meta-label">Date / تاريخ الأمر</div>
@@ -268,7 +268,7 @@ export function generatePurchaseOrderHtml(data: PurchaseOrderTemplateData): stri
           </div>
           <div class="meta-item">
             <div class="meta-label">Project Code / المشروع</div>
-            <div class="meta-val" style="font-family: 'Inter', monospace">${po.projectId || "CENTRAL-SUPPLY"}</div>
+            <div class="meta-val" style="font-family: 'Inter', monospace">${escapeHtml(po.projectId || "CENTRAL-SUPPLY")}</div>
           </div>
           <div class="meta-item">
             <div class="meta-label">Currency / العملة</div>
@@ -324,7 +324,7 @@ export function generatePurchaseOrderHtml(data: PurchaseOrderTemplateData): stri
               return `
                 <tr>
                   <td style="text-align: center">${idx + 1}</td>
-                  <td>${it.description}</td>
+                  <td>${escapeHtml(it.description)}</td>
                   <td style="text-align: center" class="num">${Number(it.quantity || 0).toLocaleString()}</td>
                   <td class="num">SAR ${Number(it.unitPrice || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</td>
                   <td class="num" style="font-weight: 700">SAR ${lineTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}</td>

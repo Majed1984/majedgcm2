@@ -9,6 +9,7 @@ export interface GrnPostingParams {
   performedByRole?: string;
   debitAccountCode?: string;
   creditAccountCode?: string;
+  txClient?: any;
 }
 
 export interface InvoicePostingParams {
@@ -360,102 +361,101 @@ export class AccountingAutomationService {
       performedByRole = "Storekeeper",
       debitAccountCode = "5010",
       creditAccountCode = "2010",
+      txClient,
     } = params;
 
-    const existingJv = await prisma.journalEntry.findUnique({
-      where: {
-        referenceType_referenceId: {
-          referenceType: "GRN",
-          referenceId: grnId,
-        },
-      },
-      include: { lines: { include: { account: true } } },
-    });
-    if (existingJv) {
-      return existingJv;
-    }
-
-    const grn = await prisma.grn.findUnique({
-      where: { id: grnId },
-      include: {
-        po: {
-          include: {
-            items: true,
+    const runInTx = async (tx: any) => {
+      const existingJv = await tx.journalEntry.findUnique({
+        where: {
+          referenceType_referenceId: {
+            referenceType: "GRN",
+            referenceId: grnId,
           },
         },
-      },
-    });
-
-    if (!grn) {
-      throw new Error(`GRN with ID ${grnId} not found.`);
-    }
-
-    let amount = params.totalReceivedValue;
-    if (amount === undefined || amount <= 0) {
-      if (grn.po && grn.po.items.length > 0) {
-        amount = grn.po.items.reduce((sum, item) => {
-          const qty = item.receivedQuantity > 0 ? item.receivedQuantity : item.quantity;
-          return roundHalala(sum + roundHalala(qty * item.unitPrice));
-        }, 0);
-      } else {
-        amount = grn.po?.totalAmount || 0;
+        include: { lines: { include: { account: true } } },
+      });
+      if (existingJv) {
+        return existingJv;
       }
-    }
 
-    const postingAmount = roundHalala(amount);
-    if (postingAmount <= 0) {
-      console.warn(`[AccountingAutomation] Skipping GL posting for GRN ${grn.code}: Calculated amount is 0.`);
-      return null;
-    }
+      const grn = await tx.grn.findUnique({
+        where: { id: grnId },
+        include: {
+          po: {
+            include: {
+              items: true,
+            },
+          },
+        },
+      });
 
-    const totalDebit = postingAmount;
-    const totalCredit = postingAmount;
-    if (Math.abs(totalDebit - totalCredit) >= 0.001) {
-      throw new Error(`Unbalanced GRN journal entry: Debit ${totalDebit} !== Credit ${totalCredit}`);
-    }
+      if (!grn) {
+        throw new Error(`GRN with ID ${grnId} not found.`);
+      }
 
-    const debitAccountMeta = debitAccountCode === "1300"
-      ? {
-          code: "1300",
-          name: "Inventory & Materials In-Transit",
-          nameAr: "المخزون والمواد في الطريق",
-          type: "ASSET",
-          category: "CURRENT_ASSETS",
+      let amount = params.totalReceivedValue;
+      if (amount === undefined) {
+        if (grn.po && grn.po.items.length > 0) {
+          amount = grn.po.items.reduce((sum: number, item: any) => {
+            const qty = item.receivedQuantity > 0 ? item.receivedQuantity : item.quantity;
+            return roundHalala(sum + roundHalala(qty * item.unitPrice));
+          }, 0);
+        } else {
+          amount = grn.po?.totalAmount || 0;
         }
-      : {
-          code: debitAccountCode,
-          name: "Direct Operating & Mobilization Costs (COGS)",
-          nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
-          type: "EXPENSE",
-          category: "COGS",
-        };
+      }
 
-    const creditAccountMeta = creditAccountCode === "2020"
-      ? {
-          code: "2020",
-          name: "GRN Accrual & Unbilled Payables",
-          nameAr: "مستحقات استلام المواد وفواتير الموردين غير المصدرة",
-          type: "LIABILITY",
-          category: "CURRENT_LIABILITIES",
-        }
-      : {
-          code: creditAccountCode,
-          name: "Accounts Payable / GRNI Clearing",
-          nameAr: "الموردون والذمم الدائنة / حساب وسيط استلام البضائع",
-          type: "LIABILITY",
-          category: "CURRENT_LIABILITIES",
-        };
+      const postingAmount = roundHalala(amount);
+      if (postingAmount <= 0) {
+        console.warn(`[AccountingAutomation] Skipping GL posting for GRN ${grn.code}: Calculated amount is 0.`);
+        return null;
+      }
 
-    const [debitAccount, creditAccount] = await Promise.all([
-      this.getOrCreateAccount(debitAccountMeta),
-      this.getOrCreateAccount(creditAccountMeta),
-    ]);
+      const totalDebit = postingAmount;
+      const totalCredit = postingAmount;
+      if (Math.abs(totalDebit - totalCredit) >= 0.001) {
+        throw new Error(`Unbalanced GRN journal entry: Debit ${totalDebit} !== Credit ${totalCredit}`);
+      }
 
-    const jvCode = await this.generateJvCode("JV-GRN");
-    const entryDate = new Date();
+      const debitAccountMeta = debitAccountCode === "1300"
+        ? {
+            code: "1300",
+            name: "Inventory & Materials In-Transit",
+            nameAr: "المخزون والمواد في الطريق",
+            type: "ASSET",
+            category: "CURRENT_ASSETS",
+          }
+        : {
+            code: debitAccountCode,
+            name: "Direct Operating & Mobilization Costs (COGS)",
+            nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
+            type: "EXPENSE",
+            category: "COGS",
+          };
 
-    const journalEntry = await prisma.$transaction(async (tx) => {
+      const creditAccountMeta = creditAccountCode === "2020"
+        ? {
+            code: "2020",
+            name: "GRN Accrual & Unbilled Payables",
+            nameAr: "مستحقات استلام المواد وفواتير الموردين غير المصدرة",
+            type: "LIABILITY",
+            category: "CURRENT_LIABILITIES",
+          }
+        : {
+            code: creditAccountCode,
+            name: "Accounts Payable / GRNI Clearing",
+            nameAr: "الموردون والذمم الدائنة / حساب وسيط استلام البضائع",
+            type: "LIABILITY",
+            category: "CURRENT_LIABILITIES",
+          };
+
+      const debitAccount = await this.getOrCreateAccount(debitAccountMeta, tx);
+      const creditAccount = await this.getOrCreateAccount(creditAccountMeta, tx);
+
+      const jvCode = await this.generateJvCode("JV-GRN", tx);
+      const entryDate = new Date();
       await this.assertAccountingPeriodOpen(entryDate, tx);
+
       const entry = await tx.journalEntry.create({
         data: {
           code: jvCode,
@@ -486,27 +486,37 @@ export class AccountingAutomationService {
         include: { lines: { include: { account: true } } },
       });
 
-      await tx.account.update({
-        where: { id: debitAccount.id },
-        data: { balance: { increment: totalDebit } },
-      });
-      await tx.account.update({
-        where: { id: creditAccount.id },
-        data: { balance: { increment: totalCredit } },
-      });
+      const applyAccountDelta = async (account: { id: string; type: string }, debit: number, credit: number) => {
+        const isDebitNormal = account.type === "ASSET" || account.type === "EXPENSE";
+        const delta = roundHalala(isDebitNormal ? debit - credit : credit - debit);
+        if (delta === 0) return;
+        await tx.account.update({
+          where: { id: account.id },
+          data: {
+            balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) },
+          },
+        });
+      };
+
+      await applyAccountDelta(debitAccount, totalDebit, 0);
+      await applyAccountDelta(creditAccount, 0, totalCredit);
+
+      await logAudit(
+        "CREATE",
+        "JournalEntry",
+        entry.id,
+        `Posted automated GL journal ${entry.code} for GRN ${grn.code}: SAR ${postingAmount.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
+        performedByRole,
+        tx
+      );
 
       return entry;
-    });
+    };
 
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      journalEntry.id,
-      `Posted automated GL journal ${journalEntry.code} for GRN ${grn.code}: SAR ${postingAmount.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
-      performedByRole
-    );
-
-    return journalEntry;
+    if (txClient) {
+      return await runInTx(txClient);
+    }
+    return await prisma.$transaction(async (tx) => runInTx(tx));
   }
 
   /**

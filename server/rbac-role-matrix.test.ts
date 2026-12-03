@@ -12,7 +12,7 @@ import {
   type Role,
 } from "../src/lib/erp-engines";
 
-const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; executiveOnly?: boolean }> = [
+const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; modules?: string[]; executiveOnly?: boolean }> = [
   { path: "/dashboard/executive", module: "dashboard", executiveOnly: true },
   { path: "/dashboard/my", module: "dashboard" },
   { path: "/clients?type=CLIENT", module: "crm" },
@@ -21,27 +21,34 @@ const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; executiveOnl
   { path: "/proposals", module: "proposals" },
   { path: "/contracts", module: "contracts" },
   { path: "/transactions", module: "transactions" },
+  { path: "/sales", module: "rfqs", modules: ["rfqs", "finance"] },
+  { path: "/pos", module: "finance", modules: ["finance", "rfqs"] },
   { path: "/projects", module: "projects" },
   { path: "/manpower", module: "manpower" },
   { path: "/fleet", module: "fleet" },
   { path: "/procurement", module: "procurement" },
   { path: "/materials", module: "materials" },
+  { path: "/inventory", module: "materials", modules: ["materials", "finance", "rfqs"] },
   { path: "/payroll", module: "payroll" },
+  { path: "/hr-portal", module: "dashboard" },
   { path: "/finance", module: "finance" },
+  { path: "/treasury", module: "finance" },
   { path: "/invoice-requests", module: "finance" },
   { path: "/admin/zatca", module: "admin" },
   { path: "/documents", module: "documents" },
   { path: "/reports", module: "reports" },
   { path: "/admin", module: "admin" },
   { path: "/audit", module: "admin" },
-  { path: "/ai-copilot", module: "reports" },
+  { path: "/ai-copilot", module: "ai" },
 ];
 
 function expectedSidebarPathsForRole(role: Role): string[] {
   const isExec = canAccessExecutiveDashboard(role);
   return EXPECTED_SIDEBAR_ITEMS.filter((item) => {
     if (item.executiveOnly && !isExec) return false;
-    return hasPermission(role, item.module, "read");
+    return Array.isArray(item.modules)
+      ? item.modules.some((mod) => hasPermission(role, mod, "read"))
+      : hasPermission(role, item.module, "read");
   }).map((i) => i.path);
 }
 

@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { 
@@ -21,7 +22,7 @@ import {
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => getAuthenticatedRole();
 
 export default function ContractApproval({ role: propRole }: { role?: string } = {}) {
   const { id } = useParams();

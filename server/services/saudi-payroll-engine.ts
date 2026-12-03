@@ -23,6 +23,7 @@ export interface GosiCalculationResult {
 
 export function isSaudiWorker(isSaudiNational?: boolean | null, nationality?: string | null): boolean {
   if (isSaudiNational === true) return true;
+  if (isSaudiNational === false) return false;
   if (!nationality) return false;
   const norm = nationality.trim().toLowerCase();
   return norm === "saudi" || norm === "saudi arabia" || norm === "saudi arabian" || norm === "ksa" || norm === "sa";
@@ -103,10 +104,14 @@ export function calculateSaudiEosb(params: {
     };
   }
 
-  const start = params.hireDate ? new Date(params.hireDate) : new Date();
-  const end = params.asOfDate || new Date();
-  const diffMs = Math.max(0, end.getTime() - start.getTime());
-  const yearsOfService = Number((diffMs / (365.25 * 24 * 60 * 60 * 1000)).toFixed(2));
+  const parsedStart = params.hireDate ? new Date(params.hireDate) : new Date();
+  const parsedEnd = params.asOfDate ? new Date(params.asOfDate) : new Date();
+  const endMs = Number.isFinite(parsedEnd.getTime()) ? parsedEnd.getTime() : Date.now();
+  const startMs = Number.isFinite(parsedStart.getTime()) ? parsedStart.getTime() : endMs;
+  const diffMs = Math.max(0, endMs - startMs);
+  const yearsOfService = Number.isFinite(diffMs)
+    ? Number((diffMs / (365.25 * 24 * 60 * 60 * 1000)).toFixed(2))
+    : 0;
 
   const firstFiveYears = Math.min(5, yearsOfService);
   const beyondFiveYears = Math.max(0, yearsOfService - 5);
@@ -131,9 +136,27 @@ export function calculateSaudiEosb(params: {
   };
 }
 
-export function calculateLeaveSalary(monthlyTotalSalary: number, days: number, leaveType: string): number {
+/**
+ * Saudi Labor Law Leave Salary Calculator
+ * - ANNUAL / EMERGENCY / PAID: 100% daily wage (monthlyTotalSalary / 30)
+ * - SICK (Article 117): First 30 days at 100%, days 31-90 at 75%, days 91+ at 0% (unpaid)
+ * - UNPAID: 0%
+ */
+export function calculateLeaveSalary(
+  monthlyTotalSalary: number,
+  days: number,
+  leaveType: string,
+  priorSickDaysUsed = 0
+): number {
   const norm = String(leaveType || "ANNUAL").toUpperCase();
   if (norm === "UNPAID" || days <= 0 || monthlyTotalSalary <= 0) return 0;
   const dailyRate = monthlyTotalSalary / 30;
+  if (norm === "SICK") {
+    const startDay = Math.max(0, Number(priorSickDaysUsed || 0));
+    const endDay = startDay + days;
+    const fullPayDays = Math.max(0, Math.min(endDay, 30) - Math.min(startDay, 30));
+    const threeQuarterPayDays = Math.max(0, Math.min(endDay, 90) - Math.max(startDay, 30));
+    return roundHalala(dailyRate * fullPayDays + dailyRate * 0.75 * threeQuarterPayDays);
+  }
   return roundHalala(dailyRate * days);
 }

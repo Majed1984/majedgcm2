@@ -38,7 +38,7 @@ export function generateProposalHtml(data: ProposalTemplateData): string {
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>COMMERCIAL & TECHNICAL PROPOSAL - ${proposal.code}</title>
+      <title>COMMERCIAL & TECHNICAL PROPOSAL - ${escapeHtml(proposal.code)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }
@@ -236,7 +236,7 @@ export function generateProposalHtml(data: ProposalTemplateData): string {
           <div class="header-title-box">
             <h2>TECHNICAL & COMMERCIAL PROPOSAL</h2>
             <h3>عرض فني ومالي رسمي</h3>
-            <span class="status-badge">${proposal.status || "DRAFT"}</span>
+            <span class="status-badge">${escapeHtml(proposal.status || "DRAFT")}</span>
           </div>
         </div>
 

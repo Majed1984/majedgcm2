@@ -23,7 +23,9 @@ import {
   FormError,
   FormSuccess
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
+import { apiFetch } from "../lib/apiFetch";
 
 // Strict SAR Currency Formatter
 const formatSAR = (amount: number) => {
@@ -66,7 +68,7 @@ const maskIban = (iban?: string | null): string => {
 export default function PayrollModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const currentRole = getAuthenticatedRole();
 
   const [batches, setBatches] = useState<any[]>([]);
   const [approvedTimesheets, setApprovedTimesheets] = useState<any[]>([]);
@@ -136,6 +138,23 @@ export default function PayrollModule() {
   // Sub-routes dispatcher
   const path = location.pathname;
   if (path === "/payroll/batches/new") {
+    if (!hasPermission(currentRole, "payroll", "create")) {
+      return (
+        <div className="max-w-xl mx-auto my-12 bg-white border border-rose-200 rounded-xl p-6 text-center shadow-xs space-y-3">
+          <div className="text-rose-600 font-bold text-base">Access Restricted</div>
+          <p className="text-sm text-slate-600">
+            Your role (<strong>{currentRole}</strong>) does not have permission to compile new payroll batches.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate("/payroll")}
+            className="px-4 py-2 text-xs font-bold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+          >
+            Back to Payroll
+          </button>
+        </div>
+      );
+    }
     return (
       <CompileBatchForm 
         approvedTimesheets={approvedTimesheets} 
@@ -1093,12 +1112,7 @@ function BatchDetails({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const token = localStorage.getItem("gcm_token") || localStorage.getItem("token") || "";
-      const response = await fetch(`/api/payroll/batches/${batchId}/export-sif`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
+      const response = await apiFetch(`/api/payroll/batches/${batchId}/export-sif`);
       if (!response.ok) {
         throw new Error("Failed to export official WPS SIF file from server");
       }
@@ -1405,7 +1419,7 @@ function BatchDetails({
                             const resourcePath = `/api/payroll/payslips/${ps.id}/pdf`;
                             const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                             const scopedToken = tokenRes.data.downloadToken;
-                            window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+                            window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
                           } catch (e: any) {
                             setErrorMsg(e?.response?.data?.error || "Failed to generate secure payslip download link.");
                           }
@@ -1516,12 +1530,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
 
   const handleDownloadSIF = async () => {
     try {
-      const token = localStorage.getItem("gcm_token") || localStorage.getItem("token") || "";
-      const response = await fetch(`/api/payroll/batches/${batch.id}/export-sif`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
+      const response = await apiFetch(`/api/payroll/batches/${batch.id}/export-sif`);
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));
         const details = Array.isArray(errBody.validationErrors) && errBody.validationErrors.length > 0

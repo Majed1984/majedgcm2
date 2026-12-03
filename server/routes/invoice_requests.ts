@@ -74,27 +74,6 @@ const router = express.Router();
     }
 
     try {
-      const current = await prisma.invoiceRequest.findUnique({ where: { id: req.params.id } });
-      if (!current) return res.status(404).json({ error: "Not found" });
-      
-      if (validation.data.status && !checkTransition("InvoiceRequest", current.status, validation.data.status)) {
-        return res.status(400).json({ error: "Invalid status transition" });
-      }
-
-      if (validation.data.status === "APPROVED") {
-        if (!hasPermission(role, "finance", "approve")) {
-          return res.status(403).json({ error: "Access denied: Insufficient permissions to approve invoice request." });
-        }
-        // Unconditional SOD check (including executives)
-        const firstAudit = await prisma.auditLog.findFirst({
-          where: { entity: "InvoiceRequest", entityId: current.id, action: { in: ["create", "CREATE"] } },
-          orderBy: { createdAt: "asc" }
-        });
-        if (firstAudit && isSameActor(firstAudit.details, user, role)) {
-          return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own billing request." });
-        }
-      }
-
       const settings = await getSystemSettings();
       const configuredVatRate = Number(settings.vatRate ?? 0.15);
 
@@ -103,6 +82,37 @@ const router = express.Router();
       if (validation.data.description !== undefined) safeUpdateData.description = validation.data.description;
 
       const result = await withSerializableTransaction(async (tx) => {
+        const current = await tx.invoiceRequest.findUnique({ where: { id: req.params.id } });
+        if (!current) {
+          const err: any = new Error("Not found");
+          err.httpStatus = 404;
+          throw err;
+        }
+
+        if (validation.data.status && !checkTransition("InvoiceRequest", current.status, validation.data.status)) {
+          const err: any = new Error("Invalid status transition");
+          err.httpStatus = 400;
+          throw err;
+        }
+
+        if (validation.data.status === "APPROVED") {
+          if (!hasPermission(role, "finance", "approve")) {
+            const err: any = new Error("Access denied: Insufficient permissions to approve invoice request.");
+            err.httpStatus = 403;
+            throw err;
+          }
+          // Unconditional SOD check (including executives)
+          const firstAudit = await tx.auditLog.findFirst({
+            where: { entity: "InvoiceRequest", entityId: current.id, action: { in: ["create", "CREATE"] } },
+            orderBy: { createdAt: "asc" }
+          });
+          if (firstAudit && isSameActor(firstAudit.details, user, role)) {
+            const err: any = new Error("Separation of duties: Requester cannot approve their own billing request.");
+            err.httpStatus = 403;
+            throw err;
+          }
+        }
+
         const ir = await tx.invoiceRequest.update({
           where: { id: req.params.id },
           data: safeUpdateData
@@ -174,6 +184,19 @@ const router = express.Router();
               data: { status: "READY" }
             });
           }
+
+          if (current.milestoneId) {
+            await tx.milestone.updateMany({
+              where: { id: current.milestoneId },
+              data: { invoiceStatus: "INVOICE_READY" }
+            });
+          }
+          if (current.stageId) {
+            await tx.stage.updateMany({
+              where: { id: current.stageId },
+              data: { invoiceRequestStatus: "APPROVED" }
+            });
+          }
         }
         return ir;
       });
@@ -188,6 +211,9 @@ const router = express.Router();
       
       res.json(maskEntity(result, role));
     } catch(e: any) {
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message });
+      }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to update IR" });
     }
@@ -417,13 +443,19 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied: Insufficient permissions to reject billing requests." });
     }
     try {
-      const current = await prisma.invoiceRequest.findUnique({ where: { id: req.params.id } });
-      if (!current) return res.status(404).json({ error: "Invoice request not found" });
-      if (current.status !== "PENDING") {
-        return res.status(400).json({ error: `Cannot reject invoice request in status '${current.status}'. Only PENDING requests may be rejected.` });
-      }
       const reason = String(req.body?.reason || "Rejected during review").trim();
       const updated = await withSerializableTransaction(async (tx) => {
+        const current = await tx.invoiceRequest.findUnique({ where: { id: req.params.id } });
+        if (!current) {
+          const err: any = new Error("Invoice request not found");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (current.status !== "PENDING") {
+          const err: any = new Error(`Cannot reject invoice request in status '${current.status}'. Only PENDING requests may be rejected.`);
+          err.httpStatus = 400;
+          throw err;
+        }
         const rec = await tx.invoiceRequest.update({
           where: { id: current.id },
           data: {
@@ -442,6 +474,9 @@ const router = express.Router();
       });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message });
+      }
       console.error("Failed to reject billing request:", e);
       res.status(500).json({ error: "Failed to reject billing request" });
     }

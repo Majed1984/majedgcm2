@@ -1,7 +1,8 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
+import { sanitizeAuditLogsForRole } from "./audit";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateContractHtml } from "../lib/templates/contractPdfTemplate";
 import { validateProposalAwardForContract } from "./proposals";
@@ -39,8 +40,9 @@ const router = express.Router();
     }
     
     const isExplicitlyPaginated = req.query.page !== undefined;
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = req.query.pageSize ? parseInt(req.query.pageSize as string) : (isExplicitlyPaginated ? 25 : 1000);
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const rawPageSize = req.query.pageSize ? parseInt(req.query.pageSize as string) : (isExplicitlyPaginated ? 25 : 1000);
+    const pageSize = Math.min(1000, Math.max(1, Number.isFinite(rawPageSize) ? rawPageSize : 25));
     const search = (req.query.search as string || "").trim();
     
     const status = req.query.status as string || "ALL";
@@ -273,7 +275,7 @@ const router = express.Router();
         },
         orderBy: { createdAt: "desc" }
       });
-      res.json(logs);
+      res.json(sanitizeAuditLogsForRole(logs, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to fetch contract approval history" });
     }
@@ -330,7 +332,7 @@ const router = express.Router();
     }
     
     try {
-      const result = await prisma.$transaction(async (tx) => {
+      const result = await withSerializableTransaction(async (tx) => {
         const contract = await tx.contract.findUnique({
           where: { id: req.params.id },
           include: { scopeRoutes: true }
@@ -338,6 +340,7 @@ const router = express.Router();
         if (!contract) {
           return { errorStatus: 404, errorBody: { error: "Contract not found" } };
         }
+        await tx.contract.update({ where: { id: req.params.id }, data: { updatedAt: new Date() } });
         if (!["APPROVED", "ACTIVE"].includes(contract.status)) {
           return {
             errorStatus: 400,
@@ -431,7 +434,7 @@ const router = express.Router();
 
       const userIdentifier = (req as any).user?.name || (req as any).user?.email || "System Admin";
 
-      const txResult = await prisma.$transaction(async (tx) => {
+      const txResult = await withSerializableTransaction(async (tx) => {
         const contract = await tx.contract.findUnique({
           where: { id: req.params.id },
           include: { scopeRoutes: true, client: true }
@@ -440,6 +443,7 @@ const router = express.Router();
         if (!contract) {
           return { errorStatus: 404, errorBody: { error: "Contract not found" } };
         }
+        await tx.contract.update({ where: { id: req.params.id }, data: { updatedAt: new Date() } });
 
         if (contract.status !== "ACTIVE") {
           return {
@@ -543,7 +547,7 @@ const router = express.Router();
         "contract_auto_partitioned",
         "Contract",
         txResult.contractId,
-        `Auto-partitioned budget of SAR ${txResult.partitionedTotal.toFixed(2)} (${civilRaw}% Civil, ${manpowerRaw}% Manpower, ${fleetRaw}% Fleet, ${materialsRaw}% Materials)`,
+        `Auto-partitioned budget of SAR ${txResult.partitionedTotal.toFixed(2)} via Yanbu Industrial Standard Split (${civilRaw}% Civil, ${manpowerRaw}% Manpower, ${fleetRaw}% Fleet, ${materialsRaw}% Materials)`,
         (req as any).user || role
       );
 
@@ -567,6 +571,13 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const contract = await prisma.contract.findUnique({ where: { id: req.params.id } });
+      if (!contract) return res.status(404).json({ error: "Contract not found" });
+      if (["COMPLETED", "CLOSED", "CANCELLED"].includes(contract.status)) {
+        return res.status(400).json({
+          error: `Cannot delete scope route on a contract in terminal '${contract.status}' status.`
+        });
+      }
       await prisma.contractScopeRoute.delete({
         where: { id: req.params.routeId, contractId: req.params.id }
       });
@@ -575,7 +586,7 @@ const router = express.Router();
         "Contract",
         req.params.id,
         `Revoked scope route ${req.params.routeId}`,
-        role
+        (req as any).user || role
       );
       res.json({ success: true });
     } catch (e) {

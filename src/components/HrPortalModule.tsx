@@ -34,10 +34,13 @@ import {
 
 type TabId = "PORTAL" | "LEAVES" | "GOSI_EOSB" | "LOANS_ADJ" | "CONTRACTS_PROVISION";
 
+const isRestrictedVal = (val: unknown): boolean =>
+  typeof val === "string" && (val.toLowerCase().includes("restrict") || (val.trim() !== "" && Number.isNaN(Number(val))));
+
 const formatSAR = (val: unknown) => {
-  if (typeof val === "string" && val.toLowerCase().includes("restrict")) return "SAR [RESTRICTED]";
+  if (isRestrictedVal(val)) return "Restricted";
   const num = Number(val || 0);
-  if (!Number.isFinite(num)) return "SAR 0.00";
+  if (!Number.isFinite(num)) return "Restricted";
   return `SAR ${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
@@ -104,7 +107,7 @@ export default function HrPortalModule() {
   const [provisionForm, setProvisionForm] = useState({
     workerId: "",
     email: "",
-    password: "Welcome@2026!",
+    password: "",
     portalRole: "Viewer",
   });
 
@@ -145,8 +148,8 @@ export default function HrPortalModule() {
         setContracts(Array.isArray(results[5]?.data) ? results[5].data : []);
         setEmailConflicts(results[6]?.data || { count: 0, conflicts: [] });
 
-        if (wList.length > 0 && !selectedEosbWorkerId) {
-          setSelectedEosbWorkerId(wList[0].id);
+        if (wList.length > 0) {
+          setSelectedEosbWorkerId((prev) => prev || wList[0].id);
         }
       }
     } catch (e: any) {
@@ -154,7 +157,7 @@ export default function HrPortalModule() {
     } finally {
       setLoading(false);
     }
-  }, [isHrOrAdmin, loadPortal, selectedPortalWorkerId, selectedEosbWorkerId]);
+  }, [isHrOrAdmin, loadPortal, selectedPortalWorkerId]);
 
   useEffect(() => {
     loadAll();
@@ -173,7 +176,7 @@ export default function HrPortalModule() {
       const resourcePath = `/api/payroll/payslips/${payslipId}/pdf`;
       const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
       const scopedToken = tokenRes.data.downloadToken;
-      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to generate secure payslip download link.");
     }
@@ -579,7 +582,9 @@ export default function HrPortalModule() {
                                     <div className="text-[10px] text-slate-400">{ps.status}</div>
                                   </td>
                                   <td className="p-3 font-mono">
-                                    {formatSAR(Number(ps.basicSalary || 0) + Number(ps.allowances || 0) + Number(ps.overtimeSalary || 0))}
+                                    {isRestrictedVal(ps.basicSalary) || isRestrictedVal(ps.allowances) || isRestrictedVal(ps.overtimeSalary)
+                                      ? "Restricted"
+                                      : formatSAR(Number(ps.basicSalary || 0) + Number(ps.allowances || 0) + Number(ps.overtimeSalary || 0))}
                                   </td>
                                   <td className="p-3 font-mono text-red-600">{formatSAR(ps.deductions)}</td>
                                   <td className="p-3 font-mono font-bold text-emerald-700">{formatSAR(ps.netSalary)}</td>

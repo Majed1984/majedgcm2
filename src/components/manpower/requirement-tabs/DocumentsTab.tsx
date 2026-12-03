@@ -87,9 +87,28 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
     }
   };
 
-  const handleDownload = (doc: any) => {
-    const targetUrl = doc.signedUrl || doc.fileUrl || doc.url || `/api/documents/${doc.id}/download`;
-    window.open(targetUrl, "_blank");
+  const handleDownload = async (doc: any) => {
+    setError(null);
+    const resourcePath = `/api/documents/${doc.id}/download`;
+    try {
+      const tokenRes = await apiFetch("/api/auth/download-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resourcePath }),
+      });
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.json().catch(() => ({}));
+        throw new Error(errBody.error || "Unable to authorize document download.");
+      }
+      const data = await tokenRes.json();
+      const baseUrl =
+        data.url ||
+        `${resourcePath}?downloadToken=${encodeURIComponent(data.downloadToken)}`;
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      window.open(`${baseUrl}${sep}raw=true`, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      setError(err.message || "Failed to download document.");
+    }
   };
 
   return (

@@ -386,6 +386,12 @@ router.put("/:id", async (req, res) => {
     });
     if (!existing) return res.status(404).json({ error: "Quotation not found" });
 
+    if (["Pending Approval", "Approved", "Converted"].includes(existing.status)) {
+      return res.status(400).json({
+        error: `Quotation is locked in ${existing.status} status. Create a new revision to modify quotation header details.`
+      });
+    }
+
     const { subject, transactionType, clientId, rfqId, proposalId, projectId, currency } = req.body;
     const updateData: any = {};
     if (subject !== undefined) updateData.subject = String(subject).trim();
@@ -452,7 +458,7 @@ router.post("/:id/line-items", async (req, res) => {
     });
     if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
 
-    if (txHeader.status === "Approved" || txHeader.status === "Converted") {
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
       return res.status(400).json({
         error: `Quotation is locked in ${txHeader.status} status. Create a new revision to modify BoQ line items.`
       });
@@ -534,7 +540,7 @@ router.put("/:id/line-items/:lineItemId", async (req, res) => {
   try {
     const txHeader = await prisma.transactionHeader.findUnique({ where: { id: transactionId } });
     if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
-    if (txHeader.status === "Approved" || txHeader.status === "Converted") {
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
       return res.status(400).json({
         error: `Quotation is locked in ${txHeader.status} status. Create a new revision to edit BoQ line items.`
       });
@@ -675,6 +681,11 @@ router.put("/:id/terms", async (req, res) => {
   try {
     const txHeader = await prisma.transactionHeader.findUnique({ where: { id: transactionId } });
     if (!txHeader) return res.status(404).json({ error: "Quotation not found" });
+    if (["Pending Approval", "Approved", "Converted"].includes(txHeader.status)) {
+      return res.status(400).json({
+        error: `Quotation is locked in ${txHeader.status} status. Create a new revision to update commercial terms.`
+      });
+    }
 
     const minDays = Math.max(1, Number(deliveryWindowMinDays) || 7);
     const maxDays = Math.max(minDays, Number(deliveryWindowMaxDays) || 14);
@@ -1042,6 +1053,9 @@ router.post("/:id/workflow", async (req, res) => {
       if (!hasPermission(role, "transactions", "approve")) {
         return res.status(403).json({ error: "Access denied: approval authority required" });
       }
+      if (txHeader.status === "Converted") {
+        return res.status(400).json({ error: "Cannot reject a quotation that has already been Converted to a Proposal." });
+      }
 
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
@@ -1066,6 +1080,9 @@ router.post("/:id/workflow", async (req, res) => {
     } else if (normalizedAction === "REVISE") {
       if (!hasPermission(role, "transactions", "edit")) {
         return res.status(403).json({ error: "Access denied" });
+      }
+      if (txHeader.status === "Converted") {
+        return res.status(400).json({ error: "Cannot revise a quotation that has already been Converted to a Proposal." });
       }
 
       const nextRev = (txHeader.revisionCount || 0) + 1;
@@ -1104,6 +1121,9 @@ router.post("/:id/workflow", async (req, res) => {
     } else if (normalizedAction === "EXPIRE") {
       if (!hasPermission(role, "transactions", "edit")) {
         return res.status(403).json({ error: "Access denied" });
+      }
+      if (txHeader.status === "Converted") {
+        return res.status(400).json({ error: "Cannot expire a quotation that has already been Converted to a Proposal." });
       }
 
       await prisma.transactionHeader.update({

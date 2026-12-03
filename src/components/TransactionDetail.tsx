@@ -437,37 +437,69 @@ export default function TransactionDetail() {
     }
   ];
 
-  const totalCost =
-    Number(tx.totalCostExVat) ||
-    Number(tx.financialSummary?.totalCostExVat) ||
-    tx.lineItems?.reduce(
-      (acc: number, item: any) =>
-        acc + (Number(item.costPricePerUnitExVat) || 0) * (Number(item.quantity) || 1),
-      0
-    ) ||
-    0;
-  const totalSell =
-    Number(tx.totalSellingExVat) ||
-    Number(tx.financialSummary?.totalRevenueExVat) ||
-    tx.lineItems?.reduce(
-      (acc: number, item: any) =>
-        acc + (Number(item.sellingPricePerUnitExVat) || 0) * (Number(item.quantity) || 1),
-      0
-    ) ||
-    0;
+  const isRestrictedVal = (val: unknown): boolean =>
+    typeof val === "string" && (val.toLowerCase().includes("restrict") || (val.trim() !== "" && Number.isNaN(Number(val))));
+  const formatTxSAR = (val: unknown, decimals = 2): string => {
+    if (isRestrictedVal(val)) return "Restricted";
+    const num = Number(val ?? 0);
+    if (!Number.isFinite(num)) return "Restricted";
+    return `SAR ${num.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+  };
+
+  const isCostRestricted =
+    isRestrictedVal(tx.totalCostExVat) ||
+    isRestrictedVal(tx.financialSummary?.totalCostExVat) ||
+    (tx.lineItems || []).some((item: any) => isRestrictedVal(item.costPricePerUnitExVat));
+  const isSellRestricted =
+    isRestrictedVal(tx.totalSellingExVat) ||
+    isRestrictedVal(tx.financialSummary?.totalRevenueExVat) ||
+    (tx.lineItems || []).some((item: any) => isRestrictedVal(item.sellingPricePerUnitExVat));
+
+  const totalCost = isCostRestricted
+    ? 0
+    : Number(tx.totalCostExVat) ||
+      Number(tx.financialSummary?.totalCostExVat) ||
+      tx.lineItems?.reduce(
+        (acc: number, item: any) =>
+          acc + (Number(item.costPricePerUnitExVat) || 0) * (Number(item.quantity) || 1),
+        0
+      ) ||
+      0;
+  const totalSell = isSellRestricted
+    ? 0
+    : Number(tx.totalSellingExVat) ||
+      Number(tx.financialSummary?.totalRevenueExVat) ||
+      tx.lineItems?.reduce(
+        (acc: number, item: any) =>
+          acc + (Number(item.sellingPricePerUnitExVat) || 0) * (Number(item.quantity) || 1),
+        0
+      ) ||
+      0;
   const netProfit = totalSell - totalCost;
-  const vatAmount =
-    Number(tx.totalVatAmount) ||
-    Number(tx.financialSummary?.clientVatAmount) ||
-    totalSell * 0.15 ||
-    0;
-  const grandTotal =
-    Number(tx.grandTotalInclVat) ||
-    Number(tx.financialSummary?.clientGrandTotalIncVat) ||
-    totalSell + vatAmount ||
-    0;
-  const grossMargin = totalSell > 0 ? (((totalSell - totalCost) / totalSell) * 100).toFixed(1) : "0.0";
-  const markupPct = totalCost > 0 ? (((totalSell - totalCost) / totalCost) * 100).toFixed(1) : "0.0";
+  const vatAmount = isSellRestricted
+    ? 0
+    : Number(tx.totalVatAmount) ||
+      Number(tx.financialSummary?.clientVatAmount) ||
+      totalSell * 0.15 ||
+      0;
+  const grandTotal = isSellRestricted
+    ? 0
+    : Number(tx.grandTotalInclVat) ||
+      Number(tx.financialSummary?.clientGrandTotalIncVat) ||
+      totalSell + vatAmount ||
+      0;
+  const grossMargin =
+    isCostRestricted || isSellRestricted
+      ? "Restricted"
+      : totalSell > 0
+      ? `${(((totalSell - totalCost) / totalSell) * 100).toFixed(1)}%`
+      : "0.0%";
+  const markupPct =
+    isCostRestricted || isSellRestricted
+      ? "Restricted"
+      : totalCost > 0
+      ? `${(((totalSell - totalCost) / totalCost) * 100).toFixed(1)}%`
+      : "0.0%";
 
   return (
     <div className="w-full space-y-6 animate-fade-in pb-12">
@@ -671,45 +703,34 @@ export default function TransactionDetail() {
       <SummaryCardGrid>
         <SummaryCard
           title="Total Cost Excl. VAT"
-          value={`SAR ${Number(totalCost).toLocaleString(undefined, {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-          })}`}
+          value={isCostRestricted ? "Restricted" : formatTxSAR(totalCost)}
           icon={DollarSign}
           color="slate"
-          trend={{ value: `Markup: ${markupPct}%`, isPositive: true }}
+          trend={{ value: `Markup: ${markupPct}`, isPositive: true }}
         />
         <SummaryCard
           title="Total Selling Excl. VAT"
-          value={`SAR ${Number(totalSell).toLocaleString(undefined, {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-          })}`}
+          value={isSellRestricted ? "Restricted" : formatTxSAR(totalSell)}
           icon={Receipt}
           color="blue"
           trend={{
-            value: `Net Profit: SAR ${Number(netProfit).toLocaleString(undefined, {
-              maximumFractionDigits: 0
-            })} (${grossMargin}% Margin)`,
-            isPositive: netProfit >= 0
+            value:
+              isCostRestricted || isSellRestricted
+                ? "Net Profit: Restricted"
+                : `Net Profit: ${formatTxSAR(netProfit, 0)} (${grossMargin} Margin)`,
+            isPositive: isCostRestricted || isSellRestricted ? true : netProfit >= 0
           }}
         />
         <SummaryCard
           title="15% ZATCA VAT Amount"
-          value={`SAR ${Number(vatAmount).toLocaleString(undefined, {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-          })}`}
+          value={isSellRestricted ? "Restricted" : formatTxSAR(vatAmount)}
           icon={Percent}
           color="amber"
           trend={{ value: "Standard KSA Tax Rate (15%)", isPositive: true }}
         />
         <SummaryCard
           title="Grand Total (Incl. VAT)"
-          value={`SAR ${Number(grandTotal).toLocaleString(undefined, {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-          })}`}
+          value={isSellRestricted ? "Restricted" : formatTxSAR(grandTotal)}
           icon={CheckCircle2}
           color="purple"
           trend={{ value: "Client Payable Total", isPositive: true }}
@@ -779,14 +800,24 @@ export default function TransactionDetail() {
               ) : (
                 tx.lineItems.map((li: any, idx: number) => {
                   const isEditingThis = editingLineId === li.id;
-                  const lineCost = (Number(li.costPricePerUnitExVat) || 0) * (Number(li.quantity) || 1);
-                  const lineSell = (Number(li.sellingPricePerUnitExVat) || 0) * (Number(li.quantity) || 1);
-                  const lineVat = Number(li.vatAmount) || lineSell * ((Number(li.vatRatePercentage) || 15) / 100);
-                  const lineIncVat = Number(li.totalIncVat) || lineSell + lineVat;
+                  const liCostRestricted = isRestrictedVal(li.costPricePerUnitExVat);
+                  const liSellRestricted = isRestrictedVal(li.sellingPricePerUnitExVat);
+                  const lineCost = liCostRestricted ? 0 : (Number(li.costPricePerUnitExVat) || 0) * (Number(li.quantity) || 1);
+                  const lineSell = liSellRestricted ? 0 : (Number(li.sellingPricePerUnitExVat) || 0) * (Number(li.quantity) || 1);
+                  const lineVat = liSellRestricted ? 0 : Number(li.vatAmount) || lineSell * ((Number(li.vatRatePercentage) || 15) / 100);
+                  const lineIncVat = liSellRestricted ? 0 : Number(li.totalIncVat) || lineSell + lineVat;
                   const lineMargin =
-                    lineSell > 0 ? (((lineSell - lineCost) / lineSell) * 100).toFixed(1) : "0.0";
+                    liCostRestricted || liSellRestricted
+                      ? "Restricted"
+                      : lineSell > 0
+                      ? `${(((lineSell - lineCost) / lineSell) * 100).toFixed(1)}%`
+                      : "0.0%";
                   const lineMarkup =
-                    lineCost > 0 ? (((lineSell - lineCost) / lineCost) * 100).toFixed(1) : "0.0";
+                    liCostRestricted || liSellRestricted
+                      ? "Restricted"
+                      : lineCost > 0
+                      ? `${(((lineSell - lineCost) / lineCost) * 100).toFixed(1)}%`
+                      : "0.0%";
 
                   if (isEditingThis) {
                     return (
@@ -920,38 +951,26 @@ export default function TransactionDetail() {
                         {li.unit || "PCS"}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
-                        SAR{" "}
-                        {Number(li.costPricePerUnitExVat || 0).toLocaleString(undefined, {
-                          minimumFractionDigits: 2
-                        })}
+                        {formatTxSAR(li.costPricePerUnitExVat)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-brand-text-primary">
-                        SAR{" "}
-                        {Number(li.sellingPricePerUnitExVat || 0).toLocaleString(undefined, {
-                          minimumFractionDigits: 2
-                        })}
+                        {formatTxSAR(li.sellingPricePerUnitExVat)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="inline-flex flex-col items-center">
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {lineMargin}% GM
+                            {lineMargin === "Restricted" ? "Restricted" : `${lineMargin} GM`}
                           </span>
                           <span className="text-[9px] font-mono text-slate-400 mt-0.5">
-                            +{lineMarkup}% Markup
+                            {lineMarkup === "Restricted" ? "Restricted" : `+${lineMarkup} Markup`}
                           </span>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-brand-text-primary">
-                        SAR{" "}
-                        {Number(lineSell).toLocaleString(undefined, {
-                          minimumFractionDigits: 2
-                        })}
+                        {liSellRestricted ? "Restricted" : formatTxSAR(lineSell)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums font-black text-brand-purple">
-                        SAR{" "}
-                        {Number(lineIncVat).toLocaleString(undefined, {
-                          minimumFractionDigits: 2
-                        })}
+                        {liSellRestricted ? "Restricted" : formatTxSAR(lineIncVat)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         {isLocked ? (
@@ -989,15 +1008,17 @@ export default function TransactionDetail() {
                     Quotation BoQ Subtotals:
                   </td>
                   <td className="px-4 py-3 text-right text-slate-700">
-                    SAR {Number(totalCost).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {isCostRestricted ? "Restricted" : formatTxSAR(totalCost)}
                   </td>
                   <td className="px-4 py-3 text-right text-slate-500">—</td>
-                  <td className="px-4 py-3 text-center text-emerald-700">{grossMargin}% GM</td>
+                  <td className="px-4 py-3 text-center text-emerald-700">
+                    {grossMargin === "Restricted" ? "Restricted" : `${grossMargin} GM`}
+                  </td>
                   <td className="px-4 py-3 text-right text-brand-text-primary">
-                    SAR {Number(totalSell).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {isSellRestricted ? "Restricted" : formatTxSAR(totalSell)}
                   </td>
                   <td className="px-4 py-3 text-right text-brand-purple">
-                    SAR {Number(grandTotal).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {isSellRestricted ? "Restricted" : formatTxSAR(grandTotal)}
                   </td>
                   <td></td>
                 </tr>

@@ -79,6 +79,7 @@ export interface UblInvoiceLineInput {
   vatRate?: number; // Default 15% for S, 0% for Z/E/O
   taxExemptionReasonCode?: string | null; // e.g. VATEX-SA-32, VATEX-SA-29
   taxExemptionReason?: string | null;
+  discountAmount?: number;
   lineExtensionAmount?: number;
   taxAmount?: number;
   roundingAmount?: number;
@@ -196,10 +197,10 @@ export class ZatcaUblBuilderService {
     this.buildUblExtensions(doc, payload);
 
     doc.ele('cbc:ProfileID').txt('reporting:1.0').up()
-      .ele('cbc:ID').txt(escapeXmlText(payload.invoiceNumber)).up()
-      .ele('cbc:UUID').txt(escapeXmlText(payload.uuid)).up()
-      .ele('cbc:IssueDate').txt(escapeXmlText(payload.issueDate)).up()
-      .ele('cbc:IssueTime').txt(escapeXmlText(payload.issueTime)).up()
+      .ele('cbc:ID').txt(payload.invoiceNumber).up()
+      .ele('cbc:UUID').txt(payload.uuid).up()
+      .ele('cbc:IssueDate').txt(payload.issueDate).up()
+      .ele('cbc:IssueTime').txt(payload.issueTime).up()
       // Subtype 0100000 = Standard Tax Invoice (B2B)
       .ele('cbc:InvoiceTypeCode', { name: payload.invoiceSubtype || '0100000' }).txt(payload.invoiceTypeCode || '388').up()
       .ele('cbc:DocumentCurrencyCode').txt('SAR').up()
@@ -217,7 +218,7 @@ export class ZatcaUblBuilderService {
     if (payload.originalInvoiceNumber?.trim()) {
       doc.ele('cac:BillingReference')
         .ele('cac:InvoiceDocumentReference')
-          .ele('cbc:ID').txt(escapeXmlText(payload.originalInvoiceNumber.trim())).up()
+          .ele('cbc:ID').txt(payload.originalInvoiceNumber.trim()).up()
         .up()
       .up();
     }
@@ -246,46 +247,46 @@ export class ZatcaUblBuilderService {
     const supplierParty = doc.ele('cac:AccountingSupplierParty').ele('cac:Party');
     if (payload.supplier.crn) {
       supplierParty.ele('cac:PartyIdentification')
-        .ele('cbc:ID', { schemeID: 'CRN' }).txt(escapeXmlText(payload.supplier.crn)).up()
+        .ele('cbc:ID', { schemeID: 'CRN' }).txt(payload.supplier.crn).up()
       .up();
     }
     const sPostal = supplierParty.ele('cac:PostalAddress');
-    sPostal.ele('cbc:StreetName').txt(escapeXmlText(payload.supplier.streetName || '')).up();
-    sPostal.ele('cbc:BuildingNumber').txt(escapeXmlText(payload.supplier.buildingNumber || '')).up();
-    sPostal.ele('cbc:CitySubdivisionName').txt(escapeXmlText(payload.supplier.citySubdivisionName || '')).up();
-    sPostal.ele('cbc:CityName').txt(escapeXmlText(payload.supplier.cityName || '')).up();
-    sPostal.ele('cbc:PostalZone').txt(escapeXmlText(payload.supplier.postalZone || '')).up();
-    sPostal.ele('cac:Country').ele('cbc:IdentificationCode').txt(escapeXmlText(payload.supplier.countryCode || 'SA')).up().up();
+    sPostal.ele('cbc:StreetName').txt(payload.supplier.streetName || '').up();
+    sPostal.ele('cbc:BuildingNumber').txt(payload.supplier.buildingNumber || '').up();
+    sPostal.ele('cbc:CitySubdivisionName').txt(payload.supplier.citySubdivisionName || '').up();
+    sPostal.ele('cbc:CityName').txt(payload.supplier.cityName || '').up();
+    sPostal.ele('cbc:PostalZone').txt(payload.supplier.postalZone || '').up();
+    sPostal.ele('cac:Country').ele('cbc:IdentificationCode').txt(payload.supplier.countryCode || 'SA').up().up();
     supplierParty.ele('cac:PartyTaxScheme')
-      .ele('cbc:CompanyID').txt(escapeXmlText(payload.supplier.vatRegistrationNumber)).up()
+      .ele('cbc:CompanyID').txt(payload.supplier.vatRegistrationNumber).up()
       .ele('cac:TaxScheme').ele('cbc:ID').txt('VAT').up().up()
     .up();
     supplierParty.ele('cac:PartyLegalEntity')
-      .ele('cbc:RegistrationName').txt(escapeXmlText(payload.supplier.legalName)).up()
+      .ele('cbc:RegistrationName').txt(payload.supplier.legalName).up()
     .up();
 
     // Customer (AccountingCustomerParty)
     const customerParty = doc.ele('cac:AccountingCustomerParty').ele('cac:Party');
     if (payload.customer.crn) {
       customerParty.ele('cac:PartyIdentification')
-        .ele('cbc:ID', { schemeID: 'CRN' }).txt(escapeXmlText(payload.customer.crn)).up()
+        .ele('cbc:ID', { schemeID: 'CRN' }).txt(payload.customer.crn).up()
       .up();
     }
     const cPostal = customerParty.ele('cac:PostalAddress');
-    cPostal.ele('cbc:StreetName').txt(escapeXmlText(payload.customer.streetName || '')).up();
-    cPostal.ele('cbc:BuildingNumber').txt(escapeXmlText(payload.customer.buildingNumber || '')).up();
-    cPostal.ele('cbc:CitySubdivisionName').txt(escapeXmlText(payload.customer.citySubdivisionName || '')).up();
-    cPostal.ele('cbc:CityName').txt(escapeXmlText(payload.customer.cityName || '')).up();
-    cPostal.ele('cbc:PostalZone').txt(escapeXmlText(payload.customer.postalZone || '')).up();
-    cPostal.ele('cac:Country').ele('cbc:IdentificationCode').txt(escapeXmlText(payload.customer.countryCode || 'SA')).up().up();
+    cPostal.ele('cbc:StreetName').txt(payload.customer.streetName || '').up();
+    cPostal.ele('cbc:BuildingNumber').txt(payload.customer.buildingNumber || '').up();
+    cPostal.ele('cbc:CitySubdivisionName').txt(payload.customer.citySubdivisionName || '').up();
+    cPostal.ele('cbc:CityName').txt(payload.customer.cityName || '').up();
+    cPostal.ele('cbc:PostalZone').txt(payload.customer.postalZone || '').up();
+    cPostal.ele('cac:Country').ele('cbc:IdentificationCode').txt(payload.customer.countryCode || 'SA').up().up();
     if (payload.customer.vatRegistrationNumber) {
       customerParty.ele('cac:PartyTaxScheme')
-        .ele('cbc:CompanyID').txt(escapeXmlText(payload.customer.vatRegistrationNumber)).up()
+        .ele('cbc:CompanyID').txt(payload.customer.vatRegistrationNumber).up()
         .ele('cac:TaxScheme').ele('cbc:ID').txt('VAT').up().up()
       .up();
     }
     customerParty.ele('cac:PartyLegalEntity')
-      .ele('cbc:RegistrationName').txt(escapeXmlText(payload.customer.legalName)).up()
+      .ele('cbc:RegistrationName').txt(payload.customer.legalName).up()
     .up();
 
     // Enforce ZATCA BR-CO-21 / BR-O-01: Document-level AllowanceCharges
@@ -298,7 +299,7 @@ export class ZatcaUblBuilderService {
         computedAllowanceTotal = roundHalala(computedAllowanceTotal + acAmt);
         const acNode = doc.ele('cac:AllowanceCharge');
         acNode.ele('cbc:ChargeIndicator').txt(String(ac.chargeIndicator)).up();
-        acNode.ele('cbc:AllowanceChargeReason').txt(escapeXmlText(ac.allowanceChargeReason)).up();
+        acNode.ele('cbc:AllowanceChargeReason').txt(ac.allowanceChargeReason).up();
         acNode.ele('cbc:Amount', { currencyID: 'SAR' }).txt(acAmt.toFixed(2)).up();
         acNode.ele('cac:TaxCategory')
           .ele('cbc:ID').txt(ac.taxCategory || 'S').up()
@@ -360,7 +361,7 @@ export class ZatcaUblBuilderService {
       lineTaxTotal.ele('cbc:RoundingAmount', { currencyID: 'SAR' }).txt(lineRounding.toFixed(2)).up();
 
       const itemEle = line.ele('cac:Item');
-      itemEle.ele('cbc:Name').txt(escapeXmlText(item.name)).up();
+      itemEle.ele('cbc:Name').txt(item.name).up();
       itemEle.ele('cac:ClassifiedTaxCategory')
         .ele('cbc:ID').txt('S').up()
         .ele('cbc:Percent').txt(((item.vatRate ?? 0.15) * 100).toFixed(2)).up()
@@ -398,10 +399,10 @@ export class ZatcaUblBuilderService {
     this.buildUblExtensions(doc, payload);
 
     doc.ele('cbc:ProfileID').txt('reporting:1.0').up()
-      .ele('cbc:ID').txt(escapeXmlText(payload.invoiceNumber)).up()
-      .ele('cbc:UUID').txt(escapeXmlText(payload.uuid)).up()
-      .ele('cbc:IssueDate').txt(escapeXmlText(payload.issueDate)).up()
-      .ele('cbc:IssueTime').txt(escapeXmlText(payload.issueTime)).up()
+      .ele('cbc:ID').txt(payload.invoiceNumber).up()
+      .ele('cbc:UUID').txt(payload.uuid).up()
+      .ele('cbc:IssueDate').txt(payload.issueDate).up()
+      .ele('cbc:IssueTime').txt(payload.issueTime).up()
       // Subtype 0200000 = Simplified Tax Invoice (B2C)
       .ele('cbc:InvoiceTypeCode', { name: '0200000' }).txt(payload.invoiceTypeCode || '388').up()
       .ele('cbc:DocumentCurrencyCode').txt('SAR').up()
@@ -419,7 +420,7 @@ export class ZatcaUblBuilderService {
     if (payload.originalInvoiceNumber?.trim()) {
       doc.ele('cac:BillingReference')
         .ele('cac:InvoiceDocumentReference')
-          .ele('cbc:ID').txt(escapeXmlText(payload.originalInvoiceNumber.trim())).up()
+          .ele('cbc:ID').txt(payload.originalInvoiceNumber.trim()).up()
         .up()
       .up();
     }
@@ -448,29 +449,29 @@ export class ZatcaUblBuilderService {
     const supplierParty = doc.ele('cac:AccountingSupplierParty').ele('cac:Party');
     if (payload.supplier.crn) {
       supplierParty.ele('cac:PartyIdentification')
-        .ele('cbc:ID', { schemeID: 'CRN' }).txt(escapeXmlText(payload.supplier.crn)).up()
+        .ele('cbc:ID', { schemeID: 'CRN' }).txt(payload.supplier.crn).up()
       .up();
     }
     const sPostal = supplierParty.ele('cac:PostalAddress');
-    sPostal.ele('cbc:StreetName').txt(escapeXmlText(payload.supplier.streetName || '')).up();
-    sPostal.ele('cbc:BuildingNumber').txt(escapeXmlText(payload.supplier.buildingNumber || '')).up();
-    sPostal.ele('cbc:CitySubdivisionName').txt(escapeXmlText(payload.supplier.citySubdivisionName || '')).up();
-    sPostal.ele('cbc:CityName').txt(escapeXmlText(payload.supplier.cityName || '')).up();
-    sPostal.ele('cbc:PostalZone').txt(escapeXmlText(payload.supplier.postalZone || '')).up();
-    sPostal.ele('cac:Country').ele('cbc:IdentificationCode').txt(escapeXmlText(payload.supplier.countryCode || 'SA')).up().up();
+    sPostal.ele('cbc:StreetName').txt(payload.supplier.streetName || '').up();
+    sPostal.ele('cbc:BuildingNumber').txt(payload.supplier.buildingNumber || '').up();
+    sPostal.ele('cbc:CitySubdivisionName').txt(payload.supplier.citySubdivisionName || '').up();
+    sPostal.ele('cbc:CityName').txt(payload.supplier.cityName || '').up();
+    sPostal.ele('cbc:PostalZone').txt(payload.supplier.postalZone || '').up();
+    sPostal.ele('cac:Country').ele('cbc:IdentificationCode').txt(payload.supplier.countryCode || 'SA').up().up();
     supplierParty.ele('cac:PartyTaxScheme')
-      .ele('cbc:CompanyID').txt(escapeXmlText(payload.supplier.vatRegistrationNumber)).up()
+      .ele('cbc:CompanyID').txt(payload.supplier.vatRegistrationNumber).up()
       .ele('cac:TaxScheme').ele('cbc:ID').txt('VAT').up().up()
     .up();
     supplierParty.ele('cac:PartyLegalEntity')
-      .ele('cbc:RegistrationName').txt(escapeXmlText(payload.supplier.legalName)).up()
+      .ele('cbc:RegistrationName').txt(payload.supplier.legalName).up()
     .up();
 
     // Customer (AccountingCustomerParty) - Minimal/Consumer
     const customerParty = doc.ele('cac:AccountingCustomerParty').ele('cac:Party');
     if (payload.customer?.legalName) {
       customerParty.ele('cac:PartyLegalEntity')
-        .ele('cbc:RegistrationName').txt(escapeXmlText(payload.customer.legalName)).up()
+        .ele('cbc:RegistrationName').txt(payload.customer.legalName).up()
       .up();
     }
 
@@ -484,7 +485,7 @@ export class ZatcaUblBuilderService {
         computedAllowanceTotal = roundHalala(computedAllowanceTotal + acAmt);
         const acNode = doc.ele('cac:AllowanceCharge');
         acNode.ele('cbc:ChargeIndicator').txt(String(ac.chargeIndicator)).up();
-        acNode.ele('cbc:AllowanceChargeReason').txt(escapeXmlText(ac.allowanceChargeReason)).up();
+        acNode.ele('cbc:AllowanceChargeReason').txt(ac.allowanceChargeReason).up();
         acNode.ele('cbc:Amount', { currencyID: 'SAR' }).txt(acAmt.toFixed(2)).up();
         acNode.ele('cac:TaxCategory')
           .ele('cbc:ID').txt(ac.taxCategory || 'S').up()
@@ -546,7 +547,7 @@ export class ZatcaUblBuilderService {
       lineTaxTotal.ele('cbc:RoundingAmount', { currencyID: 'SAR' }).txt(lineRounding.toFixed(2)).up();
 
       const itemEle = line.ele('cac:Item');
-      itemEle.ele('cbc:Name').txt(escapeXmlText(item.name)).up();
+      itemEle.ele('cbc:Name').txt(item.name).up();
       itemEle.ele('cac:ClassifiedTaxCategory')
         .ele('cbc:ID').txt('S').up()
         .ele('cbc:Percent').txt(((item.vatRate ?? 0.15) * 100).toFixed(2)).up()
@@ -661,12 +662,27 @@ export class ZatcaUblBuilderService {
         ];
 
     const computedNetFromLines = roundHalala(
-      lines.reduce((sum, l) => roundHalala(sum + roundHalala(l.quantity * l.unitPrice)), 0)
+      lines.reduce((sum, l) => {
+        const lineExt =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(Number(l.lineExtensionAmount))
+            : roundHalala(Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount || 0));
+        return roundHalala(sum + lineExt);
+      }, 0)
     );
     const computedVatFromLines = roundHalala(
       lines.reduce((sum, l) => {
-        const lineExt = roundHalala(l.quantity * l.unitPrice);
-        return roundHalala(sum + roundHalala(lineExt * (l.vatRate ?? 0.15)));
+        const lineExt =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(Number(l.lineExtensionAmount))
+            : roundHalala(Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount || 0));
+        const rate =
+          l.taxCategoryCode && l.taxCategoryCode !== "S"
+            ? 0
+            : l.vatRate !== undefined
+              ? Number(l.vatRate)
+              : 0.15;
+        return roundHalala(sum + roundHalala(lineExt * rate));
       }, 0)
     );
 
@@ -775,7 +791,10 @@ export class ZatcaUblBuilderService {
         const validCat = ["S", "Z", "E", "O"].includes(cat) ? cat : "S";
         const rate = validCat === "S" ? (line.vatRate ?? 0.15) : 0;
         const unitCode = escapeXmlText(line.unitCode || "PCE");
-        const lineExt = line.lineExtensionAmount !== undefined ? roundHalala(line.lineExtensionAmount) : roundHalala(line.quantity * line.unitPrice);
+        const lineExt =
+          line.lineExtensionAmount !== undefined && line.lineExtensionAmount !== null
+            ? roundHalala(Number(line.lineExtensionAmount))
+            : roundHalala(Number(line.quantity) * Number(line.unitPrice) - Number(line.discountAmount || 0));
         const lineTax = line.taxAmount !== undefined ? roundHalala(line.taxAmount) : roundHalala(lineExt * rate);
         const lineRounding = roundHalala(lineExt + lineTax);
 
@@ -861,6 +880,16 @@ export class ZatcaUblBuilderService {
     </cac:PaymentMeans>`
         : "";
 
+    const qrReferenceXml = qr
+      ? `
+    <cac:AdditionalDocumentReference>
+        <cbc:ID>QR</cbc:ID>
+        <cac:Attachment>
+            <cac:EmbeddedDocumentBinaryObject mimeCode="text/plain">${escapeXmlText(qr)}</cac:EmbeddedDocumentBinaryObject>
+        </cac:Attachment>
+    </cac:AdditionalDocumentReference>`
+      : "";
+
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
          xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -883,13 +912,7 @@ export class ZatcaUblBuilderService {
         <cac:Attachment>
             <cac:EmbeddedDocumentBinaryObject mimeCode="text/plain">${escapeXmlText(pih)}</cac:EmbeddedDocumentBinaryObject>
         </cac:Attachment>
-    </cac:AdditionalDocumentReference>
-    <cac:AdditionalDocumentReference>
-        <cbc:ID>QR</cbc:ID>
-        <cac:Attachment>
-            <cac:EmbeddedDocumentBinaryObject mimeCode="text/plain">${escapeXmlText(qr)}</cac:EmbeddedDocumentBinaryObject>
-        </cac:Attachment>
-    </cac:AdditionalDocumentReference>
+    </cac:AdditionalDocumentReference>${qrReferenceXml}
     <cac:AccountingSupplierParty>
         <cac:Party>
             <cac:PartyIdentification>

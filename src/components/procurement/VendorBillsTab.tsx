@@ -6,12 +6,30 @@ import {
   ChevronDown, ChevronUp
 } from "lucide-react";
 import { formatSafe } from "../../lib/dateUtils";
+import { hasPermission } from "../../lib/erp-engines";
 import { ActionButton, StatusBadge, EmptyState } from "../SharedComponents";
 
 interface VendorBillsTabProps {
   pos: any[];
   currentRole: string;
 }
+
+const isRestrictedVal = (val: unknown): boolean =>
+  typeof val === "string" && val.toLowerCase().includes("restrict");
+
+const formatBillSAR = (val: unknown): string => {
+  if (isRestrictedVal(val)) return "Restricted";
+  const num = Number(val ?? 0);
+  if (!Number.isFinite(num)) return "Restricted";
+  return `SAR ${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const formatFixedSAR = (val: unknown): string => {
+  if (isRestrictedVal(val)) return "Restricted";
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "Restricted";
+  return `SAR ${num.toFixed(2)}`;
+};
 
 export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps) {
   const [bills, setBills] = useState<any[]>([]);
@@ -43,7 +61,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
         reference: `WIRE-${bill.vendorBillNo || bill.code}`,
       });
       setSuccess(
-        `Vendor Bill ${bill.code} (${bill.supplierName}) settled for SAR ${Number(bill.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}. GL Entry: ${res.data?.journalEntry?.code || "Posted"} (Dr 2010 AP / Cr 1010 Cash).`
+        `Vendor Bill ${bill.code} (${bill.supplierName}) settled for ${formatBillSAR(bill.totalAmount)}. GL Entry: ${res.data?.journalEntry?.code || "Posted"} (Dr 2010 AP / Cr 1010 Cash).`
       );
       await fetchBills();
     } catch (err: any) {
@@ -80,14 +98,18 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
     const selectedPo = pos.find(p => p.id === poId);
     if (selectedPo && selectedPo.items) {
       setBillItems(
-        selectedPo.items.map((it: any) => ({
-          poItemId: it.id,
-          description: it.description,
-          quantityBilled: it.receivedQuantity > 0 ? it.receivedQuantity : it.quantity,
-          unitPrice: it.unitPrice,
-          authorizedPrice: it.unitPrice,
-          receivedQty: it.receivedQuantity || 0
-        }))
+        selectedPo.items.map((it: any) => {
+          const parsedUnitPrice = isRestrictedVal(it.unitPrice) ? 0 : Number(it.unitPrice ?? 0);
+          const safeUnitPrice = Number.isFinite(parsedUnitPrice) ? parsedUnitPrice : 0;
+          return {
+            poItemId: it.id,
+            description: it.description,
+            quantityBilled: it.receivedQuantity > 0 ? it.receivedQuantity : it.quantity,
+            unitPrice: safeUnitPrice,
+            authorizedPrice: isRestrictedVal(it.unitPrice) ? NaN : safeUnitPrice,
+            receivedQty: it.receivedQuantity || 0
+          };
+        })
       );
     } else {
       setBillItems([]);
@@ -192,16 +214,18 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
           </button>
-          <ActionButton
-            variant="primary"
-            icon={Plus}
-            onClick={() => {
-              setShowModal(true);
-              setLastMatchResult(null);
-            }}
-          >
-            Submit Supplier Bill (3-Way Match)
-          </ActionButton>
+          {(hasPermission(currentRole, "procurement", "edit") || hasPermission(currentRole, "finance", "edit")) && (
+            <ActionButton
+              variant="primary"
+              icon={Plus}
+              onClick={() => {
+                setShowModal(true);
+                setLastMatchResult(null);
+              }}
+            >
+              Submit Supplier Bill (3-Way Match)
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -235,7 +259,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                   <option value="">-- Select PO to Match Against --</option>
                   {pos.map(p => (
                     <option key={p.id} value={p.id}>
-                      {p.code} • {p.supplierName || p.supplier} (SAR {Number(p.totalAmount || 0).toLocaleString()})
+                      {p.code} • {p.supplierName || p.supplier} ({formatBillSAR(p.totalAmount)})
                     </option>
                   ))}
                 </select>
@@ -264,7 +288,9 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                 </h4>
                 <div className="space-y-2.5">
                   {billItems.map((item, idx) => {
-                    const priceMismatch = item.unitPrice > item.authorizedPrice + 0.001;
+                    const hasValidAuthPrice = Number.isFinite(Number(item.authorizedPrice)) && !isRestrictedVal(item.authorizedPrice);
+                    const hasValidUnitPrice = Number.isFinite(Number(item.unitPrice)) && !isRestrictedVal(item.unitPrice);
+                    const priceMismatch = hasValidAuthPrice && hasValidUnitPrice && Number(item.unitPrice) > Number(item.authorizedPrice) + 0.001;
                     const qtyMismatch = item.quantityBilled > (item.receivedQty || 0);
 
                     return (
@@ -274,7 +300,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                         <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                           <span>{item.description}</span>
                           <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500">
-                            <span>PO Authorized: <strong>SAR {item.authorizedPrice.toFixed(2)}</strong></span>
+                            <span>PO Authorized: <strong>{formatFixedSAR(item.authorizedPrice)}</strong></span>
                             <span>•</span>
                             <span>GRN Delivered: <strong>{item.receivedQty} units</strong></span>
                           </div>
@@ -314,7 +340,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                           <div>
                             <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Line Total Ex-VAT</label>
                             <div className="px-2.5 py-1.5 bg-slate-100 rounded-lg text-xs font-mono font-bold text-slate-800">
-                              SAR {(item.quantityBilled * item.unitPrice).toFixed(2)}
+                              {hasValidUnitPrice ? formatFixedSAR(Number(item.quantityBilled || 0) * Number(item.unitPrice || 0)) : "Restricted"}
                             </div>
                           </div>
 
@@ -364,10 +390,10 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                       </div>
                       <div className="text-[11px] font-mono text-slate-600 grid grid-cols-2 gap-2">
                         {d.expectedPrice !== undefined && (
-                          <div>Authorized PO: <strong>SAR {d.expectedPrice.toFixed(2)}</strong></div>
+                          <div>Authorized PO: <strong>{formatFixedSAR(d.expectedPrice)}</strong></div>
                         )}
                         {d.actualPrice !== undefined && (
-                          <div className="text-rose-700 font-bold">Invoiced Price: <strong>SAR {d.actualPrice.toFixed(2)}</strong></div>
+                          <div className="text-rose-700 font-bold">Invoiced Price: <strong>{formatFixedSAR(d.actualPrice)}</strong></div>
                         )}
                         {d.expectedQty !== undefined && (
                           <div>Delivered GRN: <strong>{d.expectedQty} units</strong></div>
@@ -454,13 +480,13 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                           {b.po?.code || "PO Reference"}
                         </td>
                         <td className="p-3.5 font-mono text-right text-slate-800">
-                          SAR {Number(b.subtotal || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {formatBillSAR(b.subtotal)}
                         </td>
                         <td className="p-3.5 font-mono text-right text-slate-500">
-                          SAR {Number(b.vatAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {formatBillSAR(b.vatAmount)}
                         </td>
                         <td className="p-3.5 font-mono font-bold text-right text-slate-900">
-                          SAR {Number(b.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {formatBillSAR(b.totalAmount)}
                         </td>
                         <td className="p-3.5">
                           {b.matchingStatus === "MATCHED" ? (
@@ -561,12 +587,14 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                                     <tbody className="divide-y divide-slate-100 font-mono">
                                       {b.billItems.map((bi: any, idx: number) => {
                                         const poItem = b.po?.items?.find((pi: any) => pi.id === bi.poItemId);
-                                        const authorizedPrice = poItem ? Number(poItem.unitPrice) : null;
+                                        const authRestricted = poItem ? isRestrictedVal(poItem.unitPrice) : false;
+                                        const invRestricted = isRestrictedVal(bi.unitPrice);
+                                        const authorizedPrice = poItem && !authRestricted && Number.isFinite(Number(poItem.unitPrice)) ? Number(poItem.unitPrice) : null;
                                         const receivedQty = poItem ? Number(poItem.receivedQuantity || 0) : null;
-                                        const invoicedPrice = Number(bi.unitPrice);
-                                        const invoicedQty = Number(bi.quantityBilled);
+                                        const invoicedPrice = !invRestricted && Number.isFinite(Number(bi.unitPrice)) ? Number(bi.unitPrice) : null;
+                                        const invoicedQty = Number(bi.quantityBilled || 0);
 
-                                        const isPriceViolated = authorizedPrice !== null && (invoicedPrice > authorizedPrice + 0.001);
+                                        const isPriceViolated = authorizedPrice !== null && invoicedPrice !== null && (invoicedPrice > authorizedPrice + 0.001);
                                         const isQtyViolated = receivedQty !== null && (invoicedQty > receivedQty + 0.0001);
 
                                         return (
@@ -575,13 +603,15 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                                               {poItem?.description || `PO Item ${bi.poItemId}`}
                                             </td>
                                             <td className="p-2 text-right text-slate-600">
-                                              {authorizedPrice !== null ? `SAR ${authorizedPrice.toFixed(2)}` : "—"}
+                                              {authRestricted ? "Restricted" : authorizedPrice !== null ? `SAR ${authorizedPrice.toFixed(2)}` : "—"}
                                             </td>
                                             <td className={`p-2 text-right font-bold ${isPriceViolated ? "text-rose-700" : "text-slate-800"}`}>
-                                              SAR {invoicedPrice.toFixed(2)}
+                                              {invRestricted || invoicedPrice === null ? "Restricted" : `SAR ${invoicedPrice.toFixed(2)}`}
                                             </td>
                                             <td className="p-2 text-right">
-                                              {authorizedPrice !== null ? (
+                                              {authRestricted || invRestricted ? (
+                                                "Restricted"
+                                              ) : authorizedPrice !== null && invoicedPrice !== null ? (
                                                 isPriceViolated ? (
                                                   <span className="text-rose-700 font-bold">
                                                     +SAR {(invoicedPrice - authorizedPrice).toFixed(2)}

@@ -498,8 +498,22 @@ async function runBackup() {
     console.log(`Executing pg_dump with --clean --if-exists --no-owner --no-privileges --format=plain...`);
 
     try {
+      // Isolate PostgreSQL password in PGPASSWORD env var so it never appears in process CLI args
+      let safeConnUri = databaseUrl;
+      const pgEnv: NodeJS.ProcessEnv = { ...process.env };
+      try {
+        const parsed = new URL(databaseUrl);
+        if (parsed.password) {
+          pgEnv.PGPASSWORD = decodeURIComponent(parsed.password);
+          parsed.password = '';
+          safeConnUri = parsed.toString();
+        }
+      } catch {
+        // Fallback to raw URI if non-standard format
+      }
+
       execFileSync('pg_dump', [
-        databaseUrl,
+        safeConnUri,
         '--clean',
         '--if-exists',
         '--no-owner',
@@ -509,9 +523,7 @@ async function runBackup() {
         rawDumpPath
       ], {
         stdio: 'inherit',
-        env: {
-          ...process.env,
-        }
+        env: pgEnv,
       });
 
       console.log(`Applying high-ratio Gzip compression (.sql.gz)...`);

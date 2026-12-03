@@ -1,5 +1,6 @@
 import express from "express";
 import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml } from "../utils";
+import { sanitizeAuditLogsForRole } from "./audit";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 
 function maskProject(obj: any, mask: boolean) {
@@ -137,8 +138,8 @@ router.get("/", async (req, res) => {
   }
 
   try {
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = parseInt(req.query.pageSize as string) || 25;
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const pageSize = Math.min(500, Math.max(1, parseInt(req.query.pageSize as string) || 25));
     const search = (req.query.search as string || "").trim();
     const status = (req.query.status as string || "ALL").trim();
 
@@ -179,7 +180,7 @@ router.get("/", async (req, res) => {
     ]);
 
     const maskFinancials = shouldMask(role, "projects");
-    const maskedItems = items.map(p => maskProject(p, maskFinancials));
+    const maskedItems = items.map(p => maskEntity(maskProject(p, maskFinancials), role));
 
     res.json({ items: maskedItems, total, page, pageSize });
   } catch (error) {
@@ -233,6 +234,12 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ error: `Invalid initial project status '${req.body.status}'.` });
     }
 
+    const parsedContractValue = contractValue !== undefined && contractValue !== "" && contractValue !== null ? parseFloat(contractValue) : 0;
+    const parsedEstimatedCost = estimatedCost !== undefined && estimatedCost !== "" && estimatedCost !== null ? parseFloat(estimatedCost) : 0;
+    if (isNaN(parsedContractValue) || parsedContractValue < 0 || isNaN(parsedEstimatedCost) || parsedEstimatedCost < 0) {
+      return res.status(400).json({ error: "Project contractValue and estimatedCost cannot be negative." });
+    }
+
     const code = req.body.code || await generateCode("PRJ", "Project");
     const project = await prisma.project.create({
       data: {
@@ -249,8 +256,8 @@ router.post("/", async (req, res) => {
         priority: priority || "NORMAL",
         site,
         location,
-        contractValue: parseFloat(contractValue) || 0,
-        estimatedCost: parseFloat(estimatedCost) || 0,
+        contractValue: parsedContractValue,
+        estimatedCost: parsedEstimatedCost,
       }
     });
 
@@ -454,9 +461,18 @@ router.get("/:id", async (req, res) => {
         : Promise.resolve([]),
     ]);
 
+    const sanitizedProjectAudits = sanitizeAuditLogsForRole(
+      (project.audits || []).map((a: any) => ({ ...a, entity: "Project", details: a.description })),
+      role
+    ).map((a: any) => ({
+      ...a,
+      description: a.details,
+    }));
+    const sanitizedSystemAudits = sanitizeAuditLogsForRole(systemAuditLogs, role);
+
     const mergedAudits = [
-      ...(project.audits || []),
-      ...systemAuditLogs.map((log) => {
+      ...sanitizedProjectAudits,
+      ...sanitizedSystemAudits.map((log: any) => {
         const actorMatch = String(log.details || "").match(/^\[(?:User:\s*)?([^\]]+)\]/);
         return {
           id: log.id,
@@ -563,24 +579,26 @@ router.put("/:id", async (req, res) => {
     if (!maskFinancials) {
       if (req.body.estimatedCost !== undefined && req.body.estimatedCost !== null && req.body.estimatedCost !== "" && req.body.estimatedCost !== "Restricted") {
         const parsedEst = parseFloat(req.body.estimatedCost);
-        if (!isNaN(parsedEst) && parsedEst >= 0) {
-          updateData.estimatedCost = parsedEst;
+        if (isNaN(parsedEst) || parsedEst < 0) {
+          return res.status(400).json({ error: "Project estimatedCost cannot be negative." });
         }
+        updateData.estimatedCost = parsedEst;
       }
       if (req.body.contractValue !== undefined && req.body.contractValue !== null && req.body.contractValue !== "" && req.body.contractValue !== "Restricted") {
         const parsedCv = parseFloat(req.body.contractValue);
-        if (!isNaN(parsedCv) && parsedCv >= 0) {
-          if (
-            ["ACTIVE", "IN_PROGRESS", "CLOSING", "COMPLETED"].includes(existing.status) &&
-            Math.abs(parsedCv - Number(existing.contractValue || 0)) > 0.01
-          ) {
-            return res.status(400).json({
-              error: "Cannot directly modify contractValue on an active project. Submit and approve a Project Amendment instead.",
-              code: "PROJECT_VALUE_AMENDMENT_REQUIRED"
-            });
-          }
-          updateData.contractValue = parsedCv;
+        if (isNaN(parsedCv) || parsedCv < 0) {
+          return res.status(400).json({ error: "Project contractValue cannot be negative." });
         }
+        if (
+          ["ACTIVE", "IN_PROGRESS", "CLOSING", "COMPLETED"].includes(existing.status) &&
+          Math.abs(parsedCv - Number(existing.contractValue || 0)) > 0.01
+        ) {
+          return res.status(400).json({
+            error: "Cannot directly modify contractValue on an active project. Submit and approve a Project Amendment instead.",
+            code: "PROJECT_VALUE_AMENDMENT_REQUIRED"
+          });
+        }
+        updateData.contractValue = parsedCv;
       }
     }
 
@@ -688,9 +706,14 @@ router.post("/:id/milestones", async (req, res) => {
     const { name, description, weight, estimatedValue, estimatedCost, plannedStartDate, plannedEndDate } = req.body;
     const otherMs = await prisma.milestone.findMany({ where: { projectId: req.params.id } });
     const currentTotalWeight = otherMs.reduce((sum, m) => sum + (m.weight || 0), 0);
-    const newWeight = parseFloat(weight) || 0;
-    if (currentTotalWeight + newWeight > 100) {
-      return res.status(400).json({ error: `Validation Blocked: The sum of milestone weights (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per project.` });
+    const newWeight = weight !== undefined && weight !== "" && weight !== null ? parseFloat(weight) : 0;
+    const parsedEstVal = estimatedValue !== undefined && estimatedValue !== "" && estimatedValue !== null ? parseFloat(estimatedValue) : 0;
+    const parsedEstCost = estimatedCost !== undefined && estimatedCost !== "" && estimatedCost !== null ? parseFloat(estimatedCost) : 0;
+    if (isNaN(newWeight) || newWeight < 0 || currentTotalWeight + newWeight > 100) {
+      return res.status(400).json({ error: `Validation Blocked: Milestone weight must be non-negative and total (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per project.` });
+    }
+    if (isNaN(parsedEstVal) || parsedEstVal < 0 || isNaN(parsedEstCost) || parsedEstCost < 0) {
+      return res.status(400).json({ error: "Milestone estimatedValue and estimatedCost cannot be negative." });
     }
 
     const code = await generateCode("MS", "Milestone");
@@ -701,8 +724,8 @@ router.post("/:id/milestones", async (req, res) => {
         name: name || "New Milestone",
         description,
         weight: newWeight,
-        estimatedValue: parseFloat(estimatedValue) || 0,
-        estimatedCost: parseFloat(estimatedCost) || 0,
+        estimatedValue: parsedEstVal,
+        estimatedCost: parsedEstCost,
         plannedStartDate,
         plannedEndDate
       }
@@ -769,7 +792,10 @@ router.put("/:id/milestones/:msId", async (req, res) => {
       if (allowedMsFields.has(k) || (canApprove && approverOnlyMsFields.has(k))) {
         if (["weight", "progress", "approvedProgress", "estimatedValue", "estimatedCost"].includes(k)) {
           const n = parseFloat(v as any);
-          if (!Number.isNaN(n)) updateData[k] = n;
+          if (Number.isNaN(n) || n < 0) {
+            return res.status(400).json({ error: `Milestone ${k} must be a non-negative number.` });
+          }
+          updateData[k] = n;
         } else {
           updateData[k] = v;
         }
@@ -819,9 +845,13 @@ router.post("/:id/milestones/:msId/stages", async (req, res) => {
     const { name, description, weight, estimatedValue, plannedStartDate, plannedEndDate } = req.body;
     const otherStages = await prisma.stage.findMany({ where: { milestoneId: req.params.msId } });
     const currentTotalWeight = otherStages.reduce((sum, s) => sum + (s.weight || 0), 0);
-    const newWeight = parseFloat(weight) || 0;
-    if (currentTotalWeight + newWeight > 100) {
-      return res.status(400).json({ error: `Validation Blocked: The sum of stage weights (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per milestone.` });
+    const newWeight = weight !== undefined && weight !== "" && weight !== null ? parseFloat(weight) : 0;
+    const parsedEstVal = estimatedValue !== undefined && estimatedValue !== "" && estimatedValue !== null ? parseFloat(estimatedValue) : 0;
+    if (isNaN(newWeight) || newWeight < 0 || currentTotalWeight + newWeight > 100) {
+      return res.status(400).json({ error: `Validation Blocked: Stage weight must be non-negative and total (${(currentTotalWeight + newWeight).toFixed(1)}%) cannot exceed 100% per milestone.` });
+    }
+    if (isNaN(parsedEstVal) || parsedEstVal < 0) {
+      return res.status(400).json({ error: "Stage estimatedValue cannot be negative." });
     }
 
     const code = await generateCode("STG", "Stage");
@@ -832,7 +862,7 @@ router.post("/:id/milestones/:msId/stages", async (req, res) => {
         name: name || "New Stage",
         description,
         weight: newWeight,
-        estimatedValue: parseFloat(estimatedValue) || 0,
+        estimatedValue: parsedEstVal,
         plannedStartDate,
         plannedEndDate
       }
@@ -924,7 +954,10 @@ router.put("/:id/milestones/:msId/stages/:stgId", async (req, res) => {
       if (allowedStageFields.has(k) || (canApprove && approverOnlyStageFields.has(k))) {
         if (numericStageFields.has(k)) {
           const n = parseFloat(v as any);
-          if (!Number.isNaN(n)) updateData[k] = n;
+          if (Number.isNaN(n) || n < 0) {
+            return res.status(400).json({ error: `Stage ${k} must be a non-negative number.` });
+          }
+          updateData[k] = n;
         } else {
           updateData[k] = v;
         }
@@ -992,13 +1025,19 @@ router.post("/:id/costs", async (req, res) => {
     }
 
     const code = await generateCode("PCOST", "ProjectCost");
-    const qty = parseFloat(quantity) || 1;
-    const uCost = parseFloat(unitCost) || 0;
+    const qty = quantity !== undefined && quantity !== "" && quantity !== null ? parseFloat(quantity) : 1;
+    const uCost = unitCost !== undefined && unitCost !== "" && unitCost !== null ? parseFloat(unitCost) : 0;
+    if (isNaN(qty) || qty < 0 || isNaN(uCost) || uCost < 0) {
+      return res.status(400).json({ error: "Cost quantity and unitCost cannot be negative." });
+    }
     const estCost = qty * uCost;
 
     const isActual = Boolean(req.body.isActual) || (parseFloat(req.body.actualCost) > 0 && parseFloat(req.body.estimatedCost) === 0);
     const finalEstimatedCost = req.body.estimatedCost !== undefined ? parseFloat(req.body.estimatedCost) : (isActual ? 0 : estCost);
     const finalActualCost = req.body.actualCost !== undefined ? parseFloat(req.body.actualCost) : (isActual ? estCost : 0);
+    if (isNaN(finalEstimatedCost) || finalEstimatedCost < 0 || isNaN(finalActualCost) || finalActualCost < 0) {
+      return res.status(400).json({ error: "ProjectCost estimatedCost and actualCost cannot be negative." });
+    }
     
     const cost = await prisma.projectCost.create({
       data: {
@@ -1062,12 +1101,6 @@ router.post("/:id/billing", async (req, res) => {
   }
 
   try {
-    const project = await prisma.project.findUnique({
-      where: { id: req.params.id },
-      include: { milestones: true }
-    });
-    if (!project) return res.status(404).json({ error: "Project not found" });
-
     const {
       amount,
       description,
@@ -1084,7 +1117,7 @@ router.post("/:id/billing", async (req, res) => {
       advanceDeducted,
       netPayable
     } = req.body;
-    const parsedAmount = parseFloat(amount);
+    const parsedAmount = roundHalala(parseFloat(amount));
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({ error: "Amount must be a valid positive number" });
     }
@@ -1094,46 +1127,97 @@ router.post("/:id/billing", async (req, res) => {
       return res.status(400).json({ error: "Progress percent must be between 0 and 100" });
     }
 
-    if (milestoneId) {
-      const ms = await prisma.milestone.findFirst({ where: { id: milestoneId, projectId: req.params.id } });
-      if (!ms) return res.status(400).json({ error: "Milestone does not belong to the specified project" });
-    }
-
-    if (stageId) {
-      const stage = await prisma.stage.findFirst({
-        where: { id: stageId, milestone: { projectId: req.params.id } }
+    const reqRecord = await withSerializableTransaction(async (tx: any) => {
+      const project = await tx.project.findUnique({
+        where: { id: req.params.id },
+        include: { milestones: true }
       });
-      if (!stage) return res.status(400).json({ error: "Stage does not belong to the specified project" });
-    }
-
-    const code = req.body.code || (await generateCode("BREQ", "BillingRequest"));
-    
-    const reqRecord = await prisma.invoiceRequest.create({
-      data: {
-        code,
-        projectId: req.params.id,
-        amount: parsedAmount,
-        description: description || "Project Billing Request",
-        milestoneId: milestoneId || null,
-        stageId: stageId || null,
-        progressPercent: parsedProgress,
-        requestType: requestType || "PROGRESS",
-        ...(quantity !== undefined ? { quantity: parseFloat(quantity) } : {}),
-        ...(cumulativeWorkVal !== undefined ? { cumulativeWorkVal: parseFloat(cumulativeWorkVal) } : {}),
-        ...(previousWorkVal !== undefined ? { previousWorkVal: parseFloat(previousWorkVal) } : {}),
-        ...(currentWorkVal !== undefined ? { currentWorkVal: parseFloat(currentWorkVal) } : {}),
-        ...(retentionRate !== undefined ? { retentionRate: parseFloat(retentionRate) } : {}),
-        ...(retentionDeducted !== undefined ? { retentionDeducted: parseFloat(retentionDeducted) } : {}),
-        ...(advanceDeducted !== undefined ? { advanceDeducted: parseFloat(advanceDeducted) } : {}),
-        ...(netPayable !== undefined ? { netPayable: parseFloat(netPayable) } : {}),
-        status: "PENDING"
+      if (!project) {
+        const err: any = new Error("Project not found");
+        err.httpStatus = 404;
+        throw err;
       }
+
+      // Serialize concurrent billing claims on this project
+      await tx.project.update({
+        where: { id: req.params.id },
+        data: { updatedAt: new Date() }
+      });
+
+      if (milestoneId) {
+        const ms = await tx.milestone.findFirst({ where: { id: milestoneId, projectId: req.params.id } });
+        if (!ms) {
+          const err: any = new Error("Milestone does not belong to the specified project");
+          err.httpStatus = 400;
+          throw err;
+        }
+      }
+
+      if (stageId) {
+        const stage = await tx.stage.findFirst({
+          where: { id: stageId, milestone: { projectId: req.params.id } }
+        });
+        if (!stage) {
+          const err: any = new Error("Stage does not belong to the specified project");
+          err.httpStatus = 400;
+          throw err;
+        }
+      }
+
+      const activeRequests = await tx.invoiceRequest.findMany({
+        where: {
+          projectId: req.params.id,
+          status: { notIn: ["REJECTED", "CANCELLED"] }
+        },
+        select: { amount: true }
+      });
+      const existingTotal = roundHalala(
+        activeRequests.reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0)
+      );
+      const contractCeiling = roundHalala(Number(project.contractValue || 0));
+      if (contractCeiling > 0 && roundHalala(existingTotal + parsedAmount) > contractCeiling + 0.01) {
+        const err: any = new Error(
+          `Billing request (SAR ${parsedAmount.toLocaleString()}) would push total billed/pending (SAR ${roundHalala(existingTotal + parsedAmount).toLocaleString()}) above active Contract Value (SAR ${contractCeiling.toLocaleString()}).`
+        );
+        err.httpStatus = 400;
+        err.code = "IPC_EXCEEDS_CONTRACT_VALUE";
+        throw err;
+      }
+
+      const code = req.body.code || (await generateCode("BREQ", "BillingRequest", undefined, tx));
+
+      const created = await tx.invoiceRequest.create({
+        data: {
+          code,
+          projectId: req.params.id,
+          amount: parsedAmount,
+          description: description || "Project Billing Request",
+          milestoneId: milestoneId || null,
+          stageId: stageId || null,
+          progressPercent: parsedProgress,
+          requestType: requestType || "PROGRESS",
+          ...(quantity !== undefined ? { quantity: parseFloat(quantity) } : {}),
+          ...(cumulativeWorkVal !== undefined ? { cumulativeWorkVal: parseFloat(cumulativeWorkVal) } : {}),
+          ...(previousWorkVal !== undefined ? { previousWorkVal: parseFloat(previousWorkVal) } : {}),
+          ...(currentWorkVal !== undefined ? { currentWorkVal: parseFloat(currentWorkVal) } : {}),
+          ...(retentionRate !== undefined ? { retentionRate: parseFloat(retentionRate) } : {}),
+          ...(retentionDeducted !== undefined ? { retentionDeducted: parseFloat(retentionDeducted) } : {}),
+          ...(advanceDeducted !== undefined ? { advanceDeducted: parseFloat(advanceDeducted) } : {}),
+          ...(netPayable !== undefined ? { netPayable: parseFloat(netPayable) } : {}),
+          status: "PENDING"
+        }
+      });
+
+      await logAudit("create", "InvoiceRequest", created.id, `Billing request ${code} created for ${parsedAmount}`, user || role, tx);
+      await logAudit("CREATE", "Project", req.params.id, `Billing request ${code} created for ${parsedAmount}`, user || role, tx);
+      return created;
     });
-    
-    await logAudit("create", "InvoiceRequest", reqRecord.id, `Billing request ${code} created for ${parsedAmount}`, user || role);
-    await logAudit("CREATE", "Project", req.params.id, `Billing request ${code} created for ${parsedAmount}`, user || role);
+
     res.status(201).json(maskEntity(reqRecord, role));
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.httpStatus) {
+      return res.status(error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
     console.error("Failed to request billing:", error);
     res.status(500).json({ error: "Failed to request billing" });
   }
@@ -1311,17 +1395,6 @@ router.post("/:id/ipc", async (req, res) => {
     return res.status(403).json({ error: "Access denied. Insufficient permissions to submit an IPC progress claim." });
   }
   try {
-    const project = await prisma.project.findUnique({
-      where: { id: req.params.id },
-      include: {
-        invoiceRequests: {
-          where: { status: { not: "REJECTED" } },
-          orderBy: { createdAt: "desc" }
-        }
-      }
-    });
-    if (!project) return res.status(404).json({ error: "Project not found" });
-
     const {
       cumulativeWorkVal,
       retentionRate = 10,
@@ -1339,75 +1412,137 @@ router.post("/:id/ipc", async (req, res) => {
     const retRate = Math.min(100, Math.max(0, parseFloat(String(retentionRate)) || 0));
     const advDed = Math.max(0, roundHalala(parseFloat(String(advanceDeducted)) || 0));
 
-    // Calculate authoritative previous cumulative certified/claimed work (non-rejected IPCs)
-    const priorIpcs = (project.invoiceRequests || []).filter(
-      (r) => Number(r.cumulativeWorkVal || 0) > 0
-    );
-    const previousWorkVal = priorIpcs.length > 0
-      ? roundHalala(Math.max(...priorIpcs.map((r) => Number(r.cumulativeWorkVal || 0))))
-      : 0;
-
-    if (cumVal <= previousWorkVal) {
-      return res.status(400).json({
-        error: `Cumulative work value (SAR ${cumVal.toLocaleString()}) must exceed previous cumulative value (SAR ${previousWorkVal.toLocaleString()}).`,
-        code: "IPC_CUMULATIVE_BELOW_PREVIOUS"
+    const reqRecord = await withSerializableTransaction(async (tx: any) => {
+      const project = await tx.project.findUnique({
+        where: { id: req.params.id },
+        include: {
+          invoiceRequests: {
+            where: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+            orderBy: { createdAt: "desc" }
+          }
+        }
       });
-    }
-
-    const contractCeiling = Number(project.contractValue || 0);
-    if (contractCeiling > 0 && cumVal > contractCeiling + 0.01) {
-      return res.status(400).json({
-        error: `Cumulative work value (SAR ${cumVal.toLocaleString()}) exceeds active Contract Value (SAR ${contractCeiling.toLocaleString()}). Submit and approve a Variation Order first.`,
-        code: "IPC_EXCEEDS_CONTRACT_VALUE"
-      });
-    }
-
-    if (milestoneId) {
-      const ms = await prisma.milestone.findFirst({ where: { id: milestoneId, projectId: req.params.id } });
-      if (!ms) return res.status(400).json({ error: "Milestone does not belong to this project." });
-    }
-    if (stageId) {
-      const stg = await prisma.stage.findFirst({ where: { id: stageId, milestone: { projectId: req.params.id } } });
-      if (!stg) return res.status(400).json({ error: "Stage does not belong to this project." });
-    }
-
-    const currentWorkVal = roundHalala(cumVal - previousWorkVal);
-    const retentionDeducted = roundHalala((currentWorkVal * retRate) / 100);
-    const netPayable = roundHalala(Math.max(0, currentWorkVal - retentionDeducted - advDed));
-    if (netPayable <= 0) {
-      return res.status(400).json({ error: "Net payable IPC amount must be greater than zero after retention and advance recovery deductions." });
-    }
-
-    const computedProgress = progressPercent !== undefined && progressPercent !== ""
-      ? Math.min(100, Math.max(0, parseFloat(String(progressPercent)) || 0))
-      : (contractCeiling > 0 ? Math.min(100, roundHalala((cumVal / contractCeiling) * 100)) : Number(project.progress || 0));
-
-    const code = await generateCode("IPC", "BillingRequest");
-    const reqRecord = await prisma.invoiceRequest.create({
-      data: {
-        code,
-        projectId: req.params.id,
-        amount: netPayable,
-        description: description || `IPC #${priorIpcs.length + 1} — Cumulative Progress Valuation`,
-        milestoneId: milestoneId || null,
-        stageId: stageId || null,
-        progressPercent: computedProgress,
-        requestType: "PROGRESS_BILLING",
-        cumulativeWorkVal: cumVal,
-        previousWorkVal,
-        currentWorkVal,
-        retentionRate: retRate,
-        retentionDeducted,
-        advanceDeducted: advDed,
-        netPayable,
-        status: "PENDING",
+      if (!project) {
+        const err: any = new Error("Project not found");
+        err.httpStatus = 404;
+        throw err;
       }
+
+      // Serialize concurrent IPC claims on this project
+      await tx.project.update({
+        where: { id: req.params.id },
+        data: { updatedAt: new Date() }
+      });
+
+      const activeRequests = await tx.invoiceRequest.findMany({
+        where: {
+          projectId: req.params.id,
+          status: { notIn: ["REJECTED", "CANCELLED"] }
+        },
+        orderBy: { createdAt: "desc" }
+      });
+
+      // Calculate authoritative previous cumulative certified/claimed work (non-rejected/non-cancelled IPCs)
+      const priorIpcs = activeRequests.filter(
+        (r: any) => Number(r.cumulativeWorkVal || 0) > 0
+      );
+      const previousWorkVal = priorIpcs.length > 0
+        ? roundHalala(Math.max(...priorIpcs.map((r: any) => Number(r.cumulativeWorkVal || 0))))
+        : 0;
+
+      if (cumVal <= previousWorkVal) {
+        const err: any = new Error(
+          `Cumulative work value (SAR ${cumVal.toLocaleString()}) must exceed previous cumulative value (SAR ${previousWorkVal.toLocaleString()}).`
+        );
+        err.httpStatus = 400;
+        err.code = "IPC_CUMULATIVE_BELOW_PREVIOUS";
+        throw err;
+      }
+
+      const contractCeiling = roundHalala(Number(project.contractValue || 0));
+      if (contractCeiling > 0 && cumVal > contractCeiling + 0.01) {
+        const err: any = new Error(
+          `Cumulative work value (SAR ${cumVal.toLocaleString()}) exceeds active Contract Value (SAR ${contractCeiling.toLocaleString()}). Submit and approve a Variation Order first.`
+        );
+        err.httpStatus = 400;
+        err.code = "IPC_EXCEEDS_CONTRACT_VALUE";
+        throw err;
+      }
+
+      if (milestoneId) {
+        const ms = await tx.milestone.findFirst({ where: { id: milestoneId, projectId: req.params.id } });
+        if (!ms) {
+          const err: any = new Error("Milestone does not belong to this project.");
+          err.httpStatus = 400;
+          throw err;
+        }
+      }
+      if (stageId) {
+        const stg = await tx.stage.findFirst({ where: { id: stageId, milestone: { projectId: req.params.id } } });
+        if (!stg) {
+          const err: any = new Error("Stage does not belong to this project.");
+          err.httpStatus = 400;
+          throw err;
+        }
+      }
+
+      const currentWorkVal = roundHalala(cumVal - previousWorkVal);
+      const retentionDeducted = roundHalala((currentWorkVal * retRate) / 100);
+      const netPayable = roundHalala(Math.max(0, currentWorkVal - retentionDeducted - advDed));
+      if (netPayable <= 0) {
+        const err: any = new Error("Net payable IPC amount must be greater than zero after retention and advance recovery deductions.");
+        err.httpStatus = 400;
+        throw err;
+      }
+
+      const existingTotal = roundHalala(
+        activeRequests.reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0)
+      );
+      if (contractCeiling > 0 && roundHalala(existingTotal + netPayable) > contractCeiling + 0.01) {
+        const err: any = new Error(
+          `IPC net payable (SAR ${netPayable.toLocaleString()}) would push total billed/pending (SAR ${roundHalala(existingTotal + netPayable).toLocaleString()}) above active Contract Value (SAR ${contractCeiling.toLocaleString()}).`
+        );
+        err.httpStatus = 400;
+        err.code = "IPC_EXCEEDS_CONTRACT_VALUE";
+        throw err;
+      }
+
+      const computedProgress = progressPercent !== undefined && progressPercent !== ""
+        ? Math.min(100, Math.max(0, parseFloat(String(progressPercent)) || 0))
+        : (contractCeiling > 0 ? Math.min(100, roundHalala((cumVal / contractCeiling) * 100)) : Number(project.progress || 0));
+
+      const code = await generateCode("IPC", "BillingRequest", undefined, tx);
+      const created = await tx.invoiceRequest.create({
+        data: {
+          code,
+          projectId: req.params.id,
+          amount: netPayable,
+          description: description || `IPC #${priorIpcs.length + 1} — Cumulative Progress Valuation`,
+          milestoneId: milestoneId || null,
+          stageId: stageId || null,
+          progressPercent: computedProgress,
+          requestType: "PROGRESS_BILLING",
+          cumulativeWorkVal: cumVal,
+          previousWorkVal,
+          currentWorkVal,
+          retentionRate: retRate,
+          retentionDeducted,
+          advanceDeducted: advDed,
+          netPayable,
+          status: "PENDING",
+        }
+      });
+
+      await logAudit("create", "InvoiceRequest", created.id, `Submitted FIDIC IPC ${code}: Cumulative SAR ${cumVal}, Current SAR ${currentWorkVal}, Retention -SAR ${retentionDeducted}, Net Payable SAR ${netPayable}`, user || role, tx);
+      await logAudit("CREATE", "Project", req.params.id, `Submitted FIDIC IPC ${code} (Net Payable SAR ${netPayable})`, user || role, tx);
+      return created;
     });
 
-    await logAudit("create", "InvoiceRequest", reqRecord.id, `Submitted FIDIC IPC ${code}: Cumulative SAR ${cumVal}, Current SAR ${currentWorkVal}, Retention -SAR ${retentionDeducted}, Net Payable SAR ${netPayable}`, user || role);
-    await logAudit("CREATE", "Project", req.params.id, `Submitted FIDIC IPC ${code} (Net Payable SAR ${netPayable})`, user || role);
     res.status(201).json(maskEntity(reqRecord, role));
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.httpStatus) {
+      return res.status(error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
     console.error("Failed to create IPC:", error);
     res.status(500).json({ error: "Failed to submit IPC progress claim" });
   }

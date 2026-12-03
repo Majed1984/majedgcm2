@@ -5,6 +5,7 @@ import {
   prisma,
   generateCode,
   hasPermission,
+  shouldMask,
   maskEntity,
   logAudit,
   roundHalala,
@@ -271,8 +272,6 @@ router.post("/sales", async (req, res) => {
     const settings = await getSystemSettings();
     const saleCode = await generateCode("PosSale", "pos");
     const invCode = `POS-INV-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
-    const saleJvCode = await AccountingAutomationService.generateJvCode("JV-POS");
-    const cogsJvCode = await AccountingAutomationService.generateJvCode("JV-POS-COGS");
 
     const allowedMethods = ["CASH", "CARD", "MADA", "BANK_TRANSFER", "APPLE_PAY"];
     const cleanPayments = payments.map((p: any) => {
@@ -299,6 +298,8 @@ router.post("/sales", async (req, res) => {
     // Step 1: Atomic DB Checkout (Inventory Deduction + Simplified Invoice + Sales GL + COGS GL + Session Counters)
     const txResult = await withSerializableTransaction(async (tx) => {
       await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+      const saleJvCode = await AccountingAutomationService.generateJvCode("JV-POS", tx);
+      const cogsJvCode = await AccountingAutomationService.generateJvCode("JV-POS-COGS", tx);
 
       const session = await tx.posSession.findUnique({
         where: { id: sessionId },
@@ -439,6 +440,17 @@ router.post("/sales", async (req, res) => {
       if (totalPaid < grossTotal - 0.01) {
         const err: any = new Error(`Insufficient payment tendered. Total Due: SAR ${grossTotal.toFixed(2)}, Paid: SAR ${totalPaid.toFixed(2)}.`);
         err.httpStatus = 400;
+        throw err;
+      }
+      const nonCashTendered = roundHalala(
+        cleanPayments.filter((p) => p.paymentMethod !== "CASH").reduce((s, p) => s + p.amount, 0)
+      );
+      if (nonCashTendered > grossTotal + 0.01) {
+        const err: any = new Error(
+          `Non-cash tender total (SAR ${nonCashTendered.toFixed(2)}) cannot exceed sale gross total (SAR ${grossTotal.toFixed(2)}). Change due is only valid for CASH tenders.`
+        );
+        err.httpStatus = 400;
+        err.code = "NON_CASH_OVERPAYMENT_REJECTED";
         throw err;
       }
       const changeDue = roundHalala(Math.max(0, totalPaid - grossTotal));
@@ -702,11 +714,11 @@ router.post("/sales/:id/refund", async (req, res) => {
 
     const settings = await getSystemSettings();
     const cnCode = `POS-CN-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
-    const revJvCode = await AccountingAutomationService.generateJvCode("JV-POS-REF");
-    const cogsRevCode = await AccountingAutomationService.generateJvCode("JV-POS-RSTK");
 
     const txOut = await withSerializableTransaction(async (tx) => {
       await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+      const revJvCode = await AccountingAutomationService.generateJvCode("JV-POS-REF", tx);
+      const cogsRevCode = await AccountingAutomationService.generateJvCode("JV-POS-RSTK", tx);
 
       const sale = await tx.posSale.findUnique({
         where: { id: req.params.id },
@@ -998,8 +1010,8 @@ router.post("/sales/:id/refund", async (req, res) => {
 router.get("/sales/:id/receipt", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "finance", "view") && !hasPermission(role, "rfqs", "view")) {
-      return res.status(403).json({ error: "Access denied" });
+    if ((!hasPermission(role, "finance", "view") && !hasPermission(role, "rfqs", "view")) || shouldMask(role, "finance_totals")) {
+      return res.status(403).json({ error: "Access denied. Financial clearance required to view POS receipt." });
     }
     const sale = await prisma.posSale.findUnique({
       where: { id: req.params.id },
@@ -1087,15 +1099,20 @@ router.get("/b2c-queue", async (req, res) => {
       }),
     ]);
 
-    res.json({
-      summary: {
-        pendingOrRetryCount: pending.length,
-        reportedCount: reported,
-        rejectedCount: rejected.length,
-      },
-      pending,
-      rejected,
-    });
+    res.json(
+      maskEntity(
+        {
+          summary: {
+            pendingOrRetryCount: pending.length,
+            reportedCount: reported,
+            rejectedCount: rejected.length,
+          },
+          pending,
+          rejected,
+        },
+        role
+      )
+    );
   } catch (e: any) {
     res.status(500).json({ error: "Failed to load B2C reporting queue", message: e.message });
   }
@@ -1193,7 +1210,88 @@ router.post("/b2c-queue/sync", async (req, res) => {
       }
     }
 
-    res.json({ processed: queuedSales.length, reportedCount, failedCount });
+    // Also retry failed/pending B2C refund Credit Notes (381)
+    const queuedCreditNotes = await prisma.financeInvoice.findMany({
+      where: {
+        invoiceTypeCode: "381",
+        invoiceSubtype: "0200000",
+        zatcaClearanceStatus: { in: ["PENDING", "REJECTED"] },
+      },
+      include: {
+        lines: true,
+        originalInvoice: { select: { code: true } },
+        client: { select: { name: true } },
+      },
+      take: 25,
+    });
+
+    for (const cn of queuedCreditNotes) {
+      try {
+        const prevInv = await prisma.financeInvoice.findFirst({
+          where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: cn.id } },
+          orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+          select: { zatcaInvoiceHash: true },
+        });
+        const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
+
+        const resZ = await zatcaProvider.submitInvoiceForReporting({
+          id: cn.id,
+          code: cn.code,
+          uuid: cn.zatcaUuid || crypto.randomUUID(),
+          icv: cn.icv || 1,
+          previousInvoiceHash: prevHash,
+          invoiceTypeCode: "381",
+          invoiceSubtype: "0200000",
+          billingReferenceId: cn.originalInvoice?.code || undefined,
+          adjustmentReason: cn.adjustmentReason || "POS Refund",
+          clientId: cn.clientId,
+          amount: cn.amount,
+          vatAmount: cn.vatAmount || 0,
+          issueDate: cn.createdAt,
+          sellerName: settings.companyName,
+          vatRegistrationNumber: settings.vatRegistrationNumber || settings.vatNumber,
+          sellerCrNumber: settings.crNumber,
+          sellerStreet: settings.street || settings.address,
+          sellerCity: settings.city,
+          clientName: cn.client?.name || "Walk-In Retail Customer (B2C)",
+          lines: cn.lines.map((l) => ({
+            id: String(l.lineNumber),
+            name: l.name,
+            quantity: l.quantity,
+            unitCode: l.unitCode,
+            unitPrice: l.unitPrice,
+            taxCategoryCode: l.taxCategoryCode,
+            vatRate: l.vatRate,
+            lineExtensionAmount: l.lineExtensionAmount,
+          })),
+          strictValidation: false,
+        });
+        const ok = resZ.status === "REPORTED" || resZ.status === "CLEARED";
+        await prisma.financeInvoice.update({
+          where: { id: cn.id },
+          data: {
+            zatcaInvoiceHash: resZ.invoiceHash,
+            zatcaPreviousInvoiceHash: resZ.previousInvoiceHash || prevHash,
+            zatcaQrCode: resZ.qrCode,
+            zatcaSignedXml: resZ.clearedInvoiceXml || null,
+            zatcaClearanceStatus: ok ? "REPORTED" : "REJECTED",
+            zatcaSubmittedAt: new Date(),
+          },
+        });
+        if (ok) reportedCount++;
+        else failedCount++;
+      } catch {
+        failedCount++;
+      }
+    }
+
+    res.json({
+      processed: queuedSales.length + queuedCreditNotes.length,
+      salesProcessed: queuedSales.length,
+      creditNotesProcessed: queuedCreditNotes.length,
+      reportedCount,
+      failedCount,
+    });
   } catch (e: any) {
     res.status(500).json({ error: "Failed to sync ZATCA B2C queue", message: e.message });
   }

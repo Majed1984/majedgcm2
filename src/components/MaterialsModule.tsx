@@ -22,7 +22,8 @@ import {
   WorkflowStep
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 
 // Helper for SAR currency formatting (handles masked "Restricted" safely)
 const formatSAR = (amount: number | string | null | undefined) => {
@@ -38,7 +39,7 @@ const formatSAR = (amount: number | string | null | undefined) => {
 export default function MaterialsModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const currentRole = getAuthenticatedRole();
 
   const [materials, setMaterials] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,17 +117,42 @@ export default function MaterialsModule() {
     });
   }, [materials, statusFilter]);
 
+  const renderRestrictedView = (requiredLabel: string) => (
+    <div className="max-w-xl mx-auto my-12 bg-white border border-rose-200 rounded-xl p-6 text-center shadow-xs space-y-3">
+      <div className="text-rose-600 font-bold text-base">Access Restricted</div>
+      <p className="text-sm text-slate-600">
+        Your role (<strong>{currentRole}</strong>) does not have permission to {requiredLabel}.
+      </p>
+      <button
+        type="button"
+        onClick={() => navigate("/materials")}
+        className="px-4 py-2 text-xs font-bold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+      >
+        Back to Materials
+      </button>
+    </div>
+  );
+
   const path = location.pathname;
 
   // Route sub-views
   if (path === "/materials/new") {
+    if (!hasPermission(currentRole, "materials", "create")) {
+      return renderRestrictedView("create material SKUs");
+    }
     return <NewMaterialForm onDone={() => { navigate("/materials"); fetchData(); }} />;
   }
   if (path.startsWith("/materials/") && path.endsWith("/receive")) {
+    if (!hasPermission(currentRole, "materials", "edit")) {
+      return renderRestrictedView("receive material stock");
+    }
     const materialId = path.split("/")[2];
     return <StockIntakeForm id={materialId} onDone={() => { navigate("/materials"); fetchData(); }} />;
   }
   if (path.startsWith("/materials/") && path.endsWith("/issue")) {
+    if (!hasPermission(currentRole, "materials", "edit")) {
+      return renderRestrictedView("issue material stock");
+    }
     const materialId = path.split("/")[2];
     return <StockOuttakeForm id={materialId} onDone={() => { navigate("/materials"); fetchData(); }} />;
   }

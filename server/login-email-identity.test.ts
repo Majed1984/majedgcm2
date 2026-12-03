@@ -113,7 +113,8 @@ function spawnLoginWorker(
     }
     cleanEnv.WORKER_INSTANCE_ID = instanceName;
 
-    const proc = spawn("npx", ["tsx", workerScript], {
+    const localTsxBin = path.join(process.cwd(), "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+    const proc = spawn(fs.existsSync(localTsxBin) ? localTsxBin : "npx", fs.existsSync(localTsxBin) ? [workerScript] : ["tsx", workerScript], {
       cwd: process.cwd(),
       env: cleanEnv,
       stdio: ["ignore", "pipe", "pipe"],

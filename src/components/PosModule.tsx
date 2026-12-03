@@ -15,6 +15,8 @@ import {
   FormSuccess,
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
+import { hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 
 const formatSAR = (n: number | string | null | undefined) => {
   if (typeof n === "string" && n.toLowerCase().includes("restricted")) return "SAR [RESTRICTED]";
@@ -42,6 +44,8 @@ interface PaymentTender {
 }
 
 export default function PosModule() {
+  const currentRole = getAuthenticatedRole();
+  const canEditPos = hasPermission(currentRole, "finance", "edit") || hasPermission(currentRole, "rfqs", "edit");
   const [activeTab, setActiveTab] = useState<"register" | "sessions" | "history" | "reports">("register");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,13 +76,14 @@ export default function PosModule() {
 
   const loadAll = async () => {
     setLoading(true);
+    setError(null);
     try {
       const [actRes, sessRes, whRes, catRes, saleRes, qRes, repRes] = await Promise.all([
         axios.get("/api/pos/sessions/active").catch(() => ({ data: null })),
-        axios.get("/api/pos/sessions").catch(() => ({ data: [] })),
+        axios.get("/api/pos/sessions"),
         axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
         axios.get("/api/sales/catalogue").catch(() => ({ data: [] })),
-        axios.get("/api/pos/sales").catch(() => ({ data: [] })),
+        axios.get("/api/pos/sales"),
         axios.get("/api/pos/b2c-queue").catch(() => ({ data: { summary: {}, pending: [], rejected: [] } })),
         axios.get("/api/pos/reports/daily").catch(() => ({ data: { summary: {}, daily: [], paymentSummary: [], cashierSummary: [] } })),
       ]);
@@ -92,6 +97,8 @@ export default function PosModule() {
       if (actRes.data) {
         setCountedCash(Number(actRes.data.expectedCash || 0));
       }
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to load Point of Sale data.");
     } finally {
       setLoading(false);
     }
@@ -130,9 +137,9 @@ export default function PosModule() {
   // Keep single-tender amount synced with grossTotal automatically
   useEffect(() => {
     if (tenders.length === 1) {
-      setTenders([{ ...tenders[0], amount: cartTotals.grossTotal }]);
+      setTenders((prev) => (prev.length === 1 ? [{ ...prev[0], amount: cartTotals.grossTotal }] : prev));
     }
-  }, [cartTotals.grossTotal]);
+  }, [cartTotals.grossTotal, tenders.length]);
 
   const totalTendered = useMemo(
     () => Number(tenders.reduce((s, t) => s + (Number(t.amount) || 0), 0).toFixed(2)),
@@ -251,6 +258,7 @@ export default function PosModule() {
       const res = await axios.get(`/api/pos/sales/${saleId}/receipt`, { responseType: "text" });
       const win = window.open("", "_blank", "width=380,height=680");
       if (win) {
+        win.opener = null;
         win.document.open();
         win.document.write(res.data);
         win.document.close();
@@ -310,13 +318,19 @@ export default function PosModule() {
 
         <div className="flex items-center gap-2">
           {activeSession ? (
-            <button
-              type="button"
-              onClick={() => setShowCloseModal(true)}
-              className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
-            >
-              <Lock size={14} /> Close Shift ({activeSession.code})
-            </button>
+            canEditPos ? (
+              <button
+                type="button"
+                onClick={() => setShowCloseModal(true)}
+                className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
+              >
+                <Lock size={14} /> Close Shift ({activeSession.code})
+              </button>
+            ) : (
+              <span className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-bold">
+                Shift Open ({activeSession.code})
+              </span>
+            )
           ) : (
             <span className="px-3 py-1.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold">
               No Open Cashier Shift
@@ -638,7 +652,15 @@ export default function PosModule() {
                       <div className="text-[10px] text-slate-500">Cashier: {s.cashierName}</div>
                     </td>
                     <td className="p-3.5 font-mono text-[11px]">
-                      {(s.payments || []).map((p: any) => `${p.paymentMethod}: ${Number(p.amount).toFixed(2)}`).join(" + ")}
+                      {(s.payments || [])
+                        .map((p: any) => {
+                          if (typeof p.amount === "string" && p.amount.toLowerCase().includes("restrict")) {
+                            return `${p.paymentMethod}: Restricted`;
+                          }
+                          const amt = Number(p.amount);
+                          return `${p.paymentMethod}: ${Number.isFinite(amt) ? amt.toFixed(2) : "Restricted"}`;
+                        })
+                        .join(" + ")}
                     </td>
                     <td className="p-3.5 text-right font-mono font-bold">{formatSAR(s.grossTotal)}</td>
                     <td className="p-3.5"><StatusBadge status={s.zatcaReportingState} /></td>

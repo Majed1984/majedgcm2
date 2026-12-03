@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
@@ -27,7 +28,7 @@ import {
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => getAuthenticatedRole();
 
 export default function ContractsList() {
   const navigate = useNavigate();
@@ -470,15 +471,25 @@ export default function ContractsList() {
                           <span>Project →</span>
                         </Link>
 
-                        <a
-                          href={`/api/contracts/${contract.id}/pdf`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="p-1 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-md transition-colors"
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const resourcePath = `/api/contracts/${contract.id}/pdf`;
+                              const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+                              const targetUrl =
+                                tokenRes.data?.url ||
+                                `${resourcePath}?downloadToken=${encodeURIComponent(tokenRes.data?.downloadToken)}`;
+                              window.open(targetUrl, "_blank", "noopener,noreferrer");
+                            } catch (e: any) {
+                              setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
+                            }
+                          }}
+                          className="p-1 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
                           title="Download Official PDF"
                         >
                           <Download size={13} />
-                        </a>
+                        </button>
                       </div>
                     </td>
                   </tr>

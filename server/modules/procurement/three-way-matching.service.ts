@@ -104,14 +104,20 @@ export class ThreeWayMatchingService {
       return Math.round((Number(val) + Number.EPSILON) * factor) / factor;
     };
 
-    // Aggregate accepted quantities from GRN items if provided, or default to poItem.receivedQuantity
+    // Aggregate accepted quantities from GRN items if provided, or default to poItem.receivedQuantity (never double-count)
     const acceptedQtyMap = new Map<string, number>();
-    for (const poItem of poItems) {
-      acceptedQtyMap.set(poItem.id, roundQty(Number(poItem.receivedQuantity || 0)));
-    }
-    for (const grn of grnItems) {
-      const current = acceptedQtyMap.get(grn.poItemId) || 0;
-      acceptedQtyMap.set(grn.poItemId, roundQty(current + Number(grn.receivedQuantity || 0)));
+    if (grnItems && grnItems.length > 0) {
+      for (const poItem of poItems) {
+        acceptedQtyMap.set(poItem.id, 0);
+      }
+      for (const grn of grnItems) {
+        const current = acceptedQtyMap.get(grn.poItemId) || 0;
+        acceptedQtyMap.set(grn.poItemId, roundQty(current + Number(grn.receivedQuantity || 0)));
+      }
+    } else {
+      for (const poItem of poItems) {
+        acceptedQtyMap.set(poItem.id, roundQty(Number(poItem.receivedQuantity || 0)));
+      }
     }
 
     // Aggregate historical approved billed quantities by poItemId
@@ -554,7 +560,7 @@ export class ThreeWayMatchingService {
       let journalEntry: any = null;
 
       if (evalResult.isMatched && evalResult.status === "APPROVED") {
-        if (simulateGlFailure) {
+        if (simulateGlFailure && process.env.NODE_ENV !== "production") {
           const simErr: any = new Error("SIMULATED_GL_POSTING_FAILURE: General Ledger posting failed inside transaction.");
           simErr.statusCode = 500;
           simErr.code = "GL_POSTING_FAILED";
@@ -598,12 +604,32 @@ export class ThreeWayMatchingService {
 
         const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
         const debitBaseAmt = useVatInput ? subtotal : totalAmount;
+
+        // If clearing GRN accrual (2020) and supplier billed below PO authorized price (favorable discount),
+        // clear the full PO-authorized GRNI accrual and credit Purchase Price Variance (5010) so 2020 never strands an orphan credit.
+        const poItemMapForPpv = new Map<string, any>((po.items || []).map((pi: any) => [String(pi.id), pi]));
+        const poAuthorizedNet = existingGrnAccrualJv
+          ? roundHalala(
+              normalizedInput.reduce((sum: number, item: BillItemMatchInput) => {
+                const poItem = poItemMapForPpv.get(String(item.poItemId));
+                const qty = Number(item.quantityBilled || 0);
+                const poPrice = poItem ? Number(poItem.unitPrice || 0) : Number(item.unitPrice || 0);
+                return sum + qty * poPrice;
+              }, 0)
+            )
+          : subtotal;
+        const purchasePriceVariance =
+          existingGrnAccrualJv && useVatInput && expenseAcc && expenseAcc.isActive && poAuthorizedNet > subtotal + 0.01
+            ? roundHalala(poAuthorizedNet - subtotal)
+            : 0;
+        const grniDebitAmt = roundHalala(debitBaseAmt + purchasePriceVariance);
+        const jvTotal = roundHalala(totalAmount + purchasePriceVariance);
         const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
 
         const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
           {
             accountId: debitTargetAcc.id,
-            debit: debitBaseAmt,
+            debit: grniDebitAmt,
             credit: 0,
             description: existingGrnAccrualJv
               ? `Clear GRN Accrual / Unbilled Payables (2020) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`
@@ -627,6 +653,15 @@ export class ThreeWayMatchingService {
           description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
         });
 
+        if (purchasePriceVariance > 0 && expenseAcc) {
+          jvLines.push({
+            accountId: expenseAcc.id,
+            debit: 0,
+            credit: purchasePriceVariance,
+            description: `Favorable Purchase Price Variance / Supplier Discount (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+          });
+        }
+
         journalEntry = await tx.journalEntry.create({
           data: {
             code: jvCode,
@@ -635,8 +670,8 @@ export class ThreeWayMatchingService {
             referenceType: "VENDOR_BILL",
             referenceId: createdBill.id,
             status: "POSTED",
-            totalDebit: totalAmount,
-            totalCredit: totalAmount,
+            totalDebit: jvTotal,
+            totalCredit: jvTotal,
             lines: {
               create: jvLines,
             },
@@ -649,7 +684,7 @@ export class ThreeWayMatchingService {
         await tx.account.update({
           where: { id: debitTargetAcc.id },
           data: {
-            balance: isDebitNormalTarget ? { increment: debitBaseAmt } : { decrement: debitBaseAmt },
+            balance: isDebitNormalTarget ? { increment: grniDebitAmt } : { decrement: grniDebitAmt },
           },
         });
         if (useVatInput && vatInputAcc) {
@@ -662,6 +697,12 @@ export class ThreeWayMatchingService {
           where: { id: apAcc.id },
           data: { balance: { increment: totalAmount } },
         });
+        if (purchasePriceVariance > 0 && expenseAcc) {
+          await tx.account.update({
+            where: { id: expenseAcc.id },
+            data: { balance: { decrement: purchasePriceVariance } },
+          });
+        }
 
         // Wave C1: Auto-post approved project-linked Vendor Bill into ProjectCost idempotently
         if (po.projectId && subtotal > 0) {

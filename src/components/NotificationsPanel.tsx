@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Bell, Check, Clock } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatSafe } from '../lib/dateUtils';
+import { useLanguage } from '../lib/i18n';
 
 export default function NotificationsPanel() {
+  const { isRtl } = useLanguage();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
 
@@ -46,14 +48,14 @@ export default function NotificationsPanel() {
       >
         <Bell size={18} />
         {unreadCount > 0 && (
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-brand-purple rounded-full"></span>
+          <span className={`absolute top-1.5 ${isRtl ? 'left-1.5' : 'right-1.5'} w-2 h-2 bg-brand-purple rounded-full`}></span>
         )}
       </div>
 
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)}></div>
-          <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 shadow-xl rounded-xl z-50 overflow-hidden">
+          <div className={`absolute ${isRtl ? 'left-0' : 'right-0'} end-0 mt-2 w-80 bg-white border border-slate-200 shadow-xl rounded-xl z-50 overflow-hidden`}>
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
               <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Notifications</h3>
               {unreadCount > 0 && (
@@ -86,7 +88,7 @@ export default function NotificationsPanel() {
                           </p>
                           <p className="text-[10px] font-bold text-slate-400 mt-2 flex items-center gap-1">
                             <Clock size={10} />
-                            {format(new Date(notif.createdAt), 'MMM d, h:mm a')}
+                            {formatSafe(notif.createdAt, 'MMM d, h:mm a')}
                           </p>
                         </div>
                         {!notif.isRead && (

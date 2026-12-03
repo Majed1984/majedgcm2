@@ -50,9 +50,14 @@ const router = express.Router();
 
   router.post("/", async (req, res) => {
     try {
-      const role = (req as any).user?.role as string;
+      const user = (req as any).user;
+      const role = user?.role as string;
       if (!hasPermission(role, "finance", "create")) {
         return res.status(403).json({ error: "Access denied" });
+      }
+      const parsedAmount = parseFloat(req.body.amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+        return res.status(400).json({ error: "Valid positive amount is required" });
       }
       const record = await createInvoiceReadyRecord({
         sourceModule: req.body.sourceModule,
@@ -63,9 +68,16 @@ const router = express.Router();
         milestoneId: req.body.milestoneId,
         stageId: req.body.stageId,
         description: req.body.description,
-        amount: parseFloat(req.body.amount),
-        createdBy: role
+        amount: Math.round((parsedAmount + Number.EPSILON) * 100) / 100,
+        createdBy: user?.email || user?.name || role
       });
+      await logAudit(
+        "create",
+        "InvoiceReadyRecord",
+        record.id,
+        `Created invoice-ready record ${record.code} for SAR ${parsedAmount.toFixed(2)}`,
+        user || role
+      );
       res.json(maskEntity(record, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }

@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -21,7 +22,7 @@ import {
 import { hasPermission } from "../lib/erp-engines";
 import { formatSafe } from "../lib/dateUtils";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => getAuthenticatedRole();
 
 function shouldMask(role: string): boolean {
   if (role === "Admin" || role === "System Admin" || role === "MD / Executive Director") {
@@ -84,20 +85,23 @@ export default function ClientDetail() {
   const fetchClientDetails = () => {
     if (!id) return;
     setLoading(true);
+    setFormError(null);
+    let fetchedClientCode: string | undefined;
     axios.get(`/api/clients/${id}`)
       .then((res) => {
         setClient(res.data);
-        return axios.get(`/api/documents/Client/${id}`);
+        fetchedClientCode = res.data?.code;
+        return Promise.all([
+          axios.get(`/api/documents/Client/${id}`).catch(() => ({ data: [] })),
+          axios.get("/api/audit").catch(() => ({ data: [] })),
+        ]);
       })
-      .then((res) => {
-        setDocuments(Array.isArray(res.data) ? res.data : []);
-        return axios.get("/api/audit");
-      })
-      .then((res) => {
-        const filteredAudits = (Array.isArray(res.data) ? res.data : []).filter((log: any) => 
+      .then(([docsRes, auditRes]) => {
+        setDocuments(Array.isArray(docsRes.data) ? docsRes.data : []);
+        const filteredAudits = (Array.isArray(auditRes.data) ? auditRes.data : []).filter((log: any) =>
           log.entityId === id ||
-          (log.entity === "Client" && log.entityId === id) || 
-          (log.details && client && log.details.includes(client.code))
+          (log.entity === "Client" && log.entityId === id) ||
+          (log.details && fetchedClientCode && String(log.details).includes(fetchedClientCode))
         );
         setAuditLogs(filteredAudits);
         setLoading(false);

@@ -10,4 +10,6 @@ coverage/
 certs/
 backups/
 prisma/dev.db*
+uploads/
+*.patch
 .antigravity/

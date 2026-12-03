@@ -21,7 +21,8 @@ import {
   EmptyState,
   Pagination
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 
 // Strict SAR Currency Formatter (mask-safe)
 const formatSAR = (amount: number | string | null | undefined) => {
@@ -58,7 +59,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   const [journalEntries, setJournalEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeRole, setActiveRole] = useState<string>("Admin");
+  const [activeRole, setActiveRole] = useState<string>(() => getAuthenticatedRole());
   
   // Search & Filters
   const [invoiceSearch, setInvoiceSearch] = useState("");
@@ -165,17 +166,25 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     setLoading(true);
     setError(null);
     try {
-      const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
-      setActiveRole(role);
-      
+      const role = getAuthenticatedRole();
+      if (role !== activeRole) {
+        setActiveRole(role);
+      }
+
       const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await Promise.all([
         axios.get("/api/finance/invoices"),
-        axios.get("/api/invoice-ready"),
-        axios.get("/api/procurement/pos"),
-        axios.get("/api/audit"),
+        axios.get("/api/invoice-ready").catch(() => ({ data: [] })),
+        hasPermission(role, "procurement", "view")
+          ? axios.get("/api/procurement/pos").catch(() => ({ data: [] }))
+          : Promise.resolve({ data: [] }),
+        hasPermission(role, "admin", "view")
+          ? axios.get("/api/audit").catch(() => ({ data: [] }))
+          : Promise.resolve({ data: [] }),
         axios.get("/api/finance/accounts").catch(() => ({ data: [] })),
         axios.get("/api/finance/journal-entries").catch(() => ({ data: [] })),
-        axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] })),
+        hasPermission(role, "procurement", "view")
+          ? axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] }))
+          : Promise.resolve({ data: [] }),
         axios.get("/api/treasury/banks").catch(() => ({ data: [] })),
         axios.get("/api/finance/aging").catch(() => ({ data: null })),
       ]);
@@ -438,7 +447,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     } catch (e) {
       // fallback
     }
-    window.open(url, "_blank");
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const handlePayVendorBill = async (bill: any) => {
@@ -1136,7 +1145,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                                   const resourcePath = `/api/finance/invoices/${inv.id}/pdf`;
                                   const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                                   const scopedToken = tokenRes.data.downloadToken;
-                                  window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+                                  window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
                                 } catch (e: any) {
                                   setError(e?.response?.data?.error || "Failed to generate secure invoice PDF link.");
                                 }

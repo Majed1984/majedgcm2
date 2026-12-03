@@ -549,6 +549,12 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const [activeSubTab, setActiveSubTab] = useState(initialTab || "tasks");
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (initialTab) {
+      setActiveSubTab(initialTab);
+    }
+  }, [initialTab]);
+
   const fetchDashboardData = () => {
     setLoading(true);
     setError(null);

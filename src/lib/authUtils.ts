@@ -3,7 +3,9 @@ export function isTokenExpired(token: string | null | undefined): boolean {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return true;
-    const payload = JSON.parse(atob(parts[1]));
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
     if (!payload.exp) return false;
     // Check if expired or within 10 seconds of expiration
     return (payload.exp * 1000) <= (Date.now() + 10000);

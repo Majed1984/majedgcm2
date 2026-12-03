@@ -47,7 +47,7 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>EMPLOYEE PAYSLIP - ${payslip.code || "PAYSLIP"}</title>
+      <title>EMPLOYEE PAYSLIP - ${escapeHtml(payslip.code || "PAYSLIP")}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }
@@ -267,7 +267,7 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
           <div class="header-title-box">
             <h2>MONTHLY SALARY PAYSLIP</h2>
             <h3>قسيمة صرف الرواتب الشهرية</h3>
-            <span class="status-badge">${payslip.status || "APPROVED"}</span>
+            <span class="status-badge">${escapeHtml(payslip.status || "APPROVED")}</span>
           </div>
         </div>
 
@@ -275,7 +275,7 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
         <div class="meta-bar">
           <div class="meta-item">
             <div class="meta-label">Payslip Code / كود القسيمة</div>
-            <div class="meta-val" style="font-family: 'Inter', monospace">${payslip.code || "PS-REC"}</div>
+            <div class="meta-val" style="font-family: 'Inter', monospace">${escapeHtml(payslip.code || "PS-REC")}</div>
           </div>
           <div class="meta-item">
             <div class="meta-label">Issue Date / تاريخ الإصدار</div>
@@ -298,7 +298,7 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
               <h4>بيانات الموظف / Employee Information</h4>
               <span>WORKER</span>
             </div>
-            <div class="party-row"><span class="label">Worker Code:</span><span class="value" style="font-family: 'Inter'">${worker.code || "W-REF"}</span></div>
+            <div class="party-row"><span class="label">Worker Code:</span><span class="value" style="font-family: 'Inter'">${escapeHtml(worker.code || "W-REF")}</span></div>
             <div class="party-row"><span class="label">Full Name:</span><span class="value">${workerName}</span></div>
             <div class="party-row"><span class="label">Iqama / National ID:</span><span class="value" style="font-family: 'Inter'">${iqamaNumber}</span></div>
             <div class="party-row"><span class="label">Trade / Designation:</span><span class="value">${trade}</span></div>

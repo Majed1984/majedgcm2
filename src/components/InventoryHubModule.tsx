@@ -15,6 +15,8 @@ import {
   FormSuccess,
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
+import { hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 
 const formatSAR = (n: number | string | null | undefined) => {
   if (typeof n === "string" && n.toLowerCase().includes("restricted")) return "SAR [RESTRICTED]";
@@ -24,6 +26,8 @@ const formatSAR = (n: number | string | null | undefined) => {
 };
 
 export default function InventoryHubModule() {
+  const currentRole = getAuthenticatedRole();
+  const canEditMaterials = hasPermission(currentRole, "materials", "edit") || hasPermission(currentRole, "materials", "create");
   const [activeTab, setActiveTab] = useState<"stock" | "transfers" | "adjustments" | "cycle">("stock");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,13 +60,21 @@ export default function InventoryHubModule() {
   const [whLocation, setWhLocation] = useState("");
   const [replenishingId, setReplenishingId] = useState<string | null>(null);
 
+  // New Cycle Count Form
+  const [showCcForm, setShowCcForm] = useState(false);
+  const [ccWhId, setCcWhId] = useState("");
+  const [ccMaterialId, setCcMaterialId] = useState("");
+  const [ccCountedQty, setCcCountedQty] = useState(0);
+  const [ccNotes, setCcNotes] = useState("");
+
   const loadAll = async () => {
     setLoading(true);
+    setError(null);
     try {
       const qs = selectedWhFilter ? `?warehouseId=${encodeURIComponent(selectedWhFilter)}` : "";
       const [whRes, stRes, trRes, adjRes, ccRes] = await Promise.all([
-        axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
-        axios.get(`/api/inventory/stock${qs}`).catch(() => ({ data: { items: [], summary: {} } })),
+        axios.get("/api/inventory/warehouses"),
+        axios.get(`/api/inventory/stock${qs}`),
         axios.get("/api/inventory/transfers").catch(() => ({ data: [] })),
         axios.get("/api/inventory/adjustments").catch(() => ({ data: [] })),
         axios.get("/api/inventory/cycle-counts").catch(() => ({ data: [] })),
@@ -72,6 +84,8 @@ export default function InventoryHubModule() {
       setTransfers(Array.isArray(trRes.data) ? trRes.data : []);
       setAdjustments(Array.isArray(adjRes.data) ? adjRes.data : []);
       setCycleCounts(Array.isArray(ccRes.data) ? ccRes.data : []);
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to load inventory and warehouse data.");
     } finally {
       setLoading(false);
     }
@@ -136,6 +150,31 @@ export default function InventoryHubModule() {
       await loadAll();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to post stock adjustment.");
+    }
+  };
+
+  const handleCreateCycleCount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    if (!ccWhId || !ccMaterialId) {
+      setError("Please select both a warehouse and a material SKU to record a cycle count.");
+      return;
+    }
+    try {
+      const res = await axios.post("/api/inventory/cycle-counts", {
+        warehouseId: ccWhId,
+        notes: ccNotes.trim() || undefined,
+        items: [{ materialId: ccMaterialId, countedQty: Number(ccCountedQty) }],
+      });
+      setSuccess(`Cycle Count ${res.data.code} created in DRAFT status. Review and click Reconcile & Post GL.`);
+      setShowCcForm(false);
+      setCcMaterialId("");
+      setCcCountedQty(0);
+      setCcNotes("");
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to create cycle count.");
     }
   };
 
@@ -448,40 +487,90 @@ export default function InventoryHubModule() {
 
       {/* TAB 4: CYCLE COUNTS */}
       {activeTab === "cycle" && (
-        <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
-              <tr>
-                <th className="p-3.5">Cycle Count #</th>
-                <th className="p-3.5">Warehouse</th>
-                <th className="p-3.5 text-right">Counted Items</th>
-                <th className="p-3.5">Status</th>
-                <th className="p-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {cycleCounts.map((cc) => (
-                <tr key={cc.id}>
-                  <td className="p-3.5 font-mono font-bold text-brand-purple">{cc.code}</td>
-                  <td className="p-3.5 font-bold">{cc.warehouse?.code} — {cc.warehouse?.name}</td>
-                  <td className="p-3.5 text-right font-mono">{cc.items?.length || 0}</td>
-                  <td className="p-3.5"><StatusBadge status={cc.status} /></td>
-                  <td className="p-3.5 text-right">
-                    {cc.status === "DRAFT" && (
-                      <button
-                        type="button"
-                        onClick={() => handleReconcileCycleCount(cc.id)}
-                        className="px-3 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
-                      >
-                        Reconcile &amp; Post GL
-                      </button>
-                    )}
-                  </td>
+        <div className="space-y-4">
+          {canEditMaterials && (
+            <div className="flex justify-end">
+              <ActionButton variant="primary" icon={Plus} onClick={() => setShowCcForm((v) => !v)}>
+                {showCcForm ? "Close Cycle Count Form" : "New Cycle Count"}
+              </ActionButton>
+            </div>
+          )}
+
+          {showCcForm && canEditMaterials && (
+            <form onSubmit={handleCreateCycleCount} className="bg-white rounded-2xl border border-indigo-200 p-5 space-y-4 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-bold text-slate-900">Record Physical Warehouse Cycle Count</h3>
+                <button type="button" onClick={() => setShowCcForm(false)} className="text-xs font-bold text-slate-500 hover:text-slate-800">Cancel</button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Warehouse *</label>
+                  <select required value={ccWhId} onChange={(e) => setCcWhId(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg bg-white">
+                    <option value="">-- Select Warehouse --</option>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>{w.code} — {w.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Material SKU *</label>
+                  <select required value={ccMaterialId} onChange={(e) => setCcMaterialId(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg bg-white">
+                    <option value="">-- Select SKU --</option>
+                    {(stockData.items || []).map((m: any) => (
+                      <option key={m.id} value={m.id}>{m.code} — {m.name} (On Hand: {m.onHandQty})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Physical Counted Qty *</label>
+                  <input type="number" min="0" step="0.01" required value={ccCountedQty} onChange={(e) => setCcCountedQty(Number(e.target.value))} className="w-full px-3 py-2 border border-brand-border rounded-lg font-mono bg-white" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Count Notes</label>
+                  <input type="text" placeholder="Optional audit notes" value={ccNotes} onChange={(e) => setCcNotes(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg bg-white" />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <ActionButton type="submit" variant="primary" icon={ClipboardCheck}>Create Cycle Count Sheet</ActionButton>
+              </div>
+            </form>
+          )}
+
+          <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                <tr>
+                  <th className="p-3.5">Cycle Count #</th>
+                  <th className="p-3.5">Warehouse</th>
+                  <th className="p-3.5 text-right">Counted Items</th>
+                  <th className="p-3.5">Status</th>
+                  <th className="p-3.5 text-right">Actions</th>
                 </tr>
-              ))}
-              {cycleCounts.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No warehouse cycle counts recorded yet.</td></tr>}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {cycleCounts.map((cc) => (
+                  <tr key={cc.id}>
+                    <td className="p-3.5 font-mono font-bold text-brand-purple">{cc.code}</td>
+                    <td className="p-3.5 font-bold">{cc.warehouse?.code} — {cc.warehouse?.name}</td>
+                    <td className="p-3.5 text-right font-mono">{cc.items?.length || 0}</td>
+                    <td className="p-3.5"><StatusBadge status={cc.status} /></td>
+                    <td className="p-3.5 text-right">
+                      {cc.status === "DRAFT" && canEditMaterials && (
+                        <button
+                          type="button"
+                          onClick={() => handleReconcileCycleCount(cc.id)}
+                          className="px-3 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Reconcile &amp; Post GL
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {cycleCounts.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No warehouse cycle counts recorded yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

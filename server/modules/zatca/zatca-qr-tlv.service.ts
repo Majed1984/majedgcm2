@@ -54,19 +54,12 @@ export function encodeTlvTag(tagNumber: number, value: string | Buffer): Buffer 
     ? value
     : Buffer.from(value, "utf-8");
   const len = valueBuffer.length;
-
-  let lengthBuffer: Buffer;
-  if (len < 128) {
-    lengthBuffer = Buffer.from([len]);
-  } else if (len <= 255) {
-    // Standard BER 1-byte length representation (0x81 followed by length)
-    lengthBuffer = Buffer.from([0x81, len]);
-  } else {
-    // Standard BER 2-byte length representation (0x82 followed by 2 bytes)
-    lengthBuffer = Buffer.from([0x82, (len >> 8) & 0xff, len & 0xff]);
+  if (len > 255) {
+    throw new RangeError(`ZATCA TLV tag ${tagNumber} length (${len}) exceeds single-byte unsigned maximum (255).`);
   }
 
   const tagBuffer = Buffer.from([tagNumber]);
+  const lengthBuffer = Buffer.from([len]);
   return Buffer.concat([tagBuffer, lengthBuffer, valueBuffer]);
 }
 
@@ -152,7 +145,7 @@ export function generateEphemeralCryptoStamp(payloadToSign: Buffer): {
   certSignature: Buffer;
 } {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", {
-    namedCurve: "prime256v1",
+    namedCurve: "secp256k1",
   });
 
   const signer = crypto.createSign("SHA256");
@@ -174,18 +167,10 @@ export function decodeZatcaPhase2Tlv(base64Tlv: string): Record<number, Buffer> 
   const tags: Record<number, Buffer> = {};
   let i = 0;
 
-  while (i < buf.length) {
+  while (i + 1 < buf.length) {
     const tag = buf[i];
-    let len = buf[i + 1];
-    let offset = 2;
-
-    if (len === 0x81) {
-      len = buf[i + 2];
-      offset = 3;
-    } else if (len === 0x82) {
-      len = (buf[i + 2] << 8) | buf[i + 3];
-      offset = 4;
-    }
+    const len = buf[i + 1];
+    const offset = 2;
 
     const val = buf.subarray(i + offset, i + offset + len);
     tags[tag] = val;

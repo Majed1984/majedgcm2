@@ -1,5 +1,5 @@
 import express from "express";
-import { prisma, hasPermission, shouldMask, maskEntity, logAudit, canAccessExecutiveDashboard } from "../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit, canAccessExecutiveDashboard, sanitizeCsvCell } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateReportHtml, ReportPdfTemplateData } from "../lib/templates/reportPdfTemplate";
 import { sanitizeAuditLogsForRole } from "./audit";
@@ -464,8 +464,8 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
     }
 
     if (reportType === "commercial" || reportType === "contracts") {
-      if (maskFinance) {
-        return res.status(403).json({ error: "Access denied: Insufficient financial clearance to export commercial contract report." });
+      if (maskFinance || !hasPermission(role, "contracts", "view")) {
+        return res.status(403).json({ error: "Access denied: Insufficient commercial/contracts clearance to export commercial contract report." });
       }
     }
 
@@ -590,6 +590,14 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
             rows: billingRows,
           };
         } else if (subType === "audit") {
+          const sanitizedProjectAudits = sanitizeAuditLogsForRole(
+            (raw.audits || []).map((a: any) => ({
+              ...a,
+              entity: "Project",
+              details: a.description,
+            })),
+            role
+          );
           templateData = {
             title: customTitle || `Project Governance & Audit Trail — ${p.title} (${p.code})`,
             reportType: "Project Audit",
@@ -601,10 +609,10 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
               { header: "Performed By", key: "performedBy" },
               { header: "Timestamp", key: "createdAt" },
             ],
-            rows: raw.audits.map((a: any) => ({
+            rows: sanitizedProjectAudits.map((a: any) => ({
               code: a.code,
               action: a.action,
-              description: a.description,
+              description: a.details,
               performedBy: a.performedBy,
               createdAt: new Date(a.createdAt).toLocaleString(),
             })),
@@ -898,18 +906,15 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
       };
     }
 
+    const safeReportType = String(reportType).replace(/[^a-zA-Z0-9_-]/g, "_");
     const requestedFormat = String(req.body?.format || req.query.format || "pdf").toLowerCase();
     if (requestedFormat === "csv" || requestedFormat === "xlsx") {
-      const csvEscape = (v: any) => {
-        const s = String(v ?? "");
-        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-      };
-      const headers = (templateData.columns || []).map((c: any) => csvEscape(c.header)).join(",");
+      const headers = (templateData.columns || []).map((c: any) => sanitizeCsvCell(c.header)).join(",");
       const dataLines = (templateData.rows || []).map((row: any) =>
-        (templateData.columns || []).map((c: any) => csvEscape(row[c.key])).join(",")
+        (templateData.columns || []).map((c: any) => sanitizeCsvCell(row[c.key])).join(",")
       );
       const csvContent = "\uFEFF" + [headers, ...dataLines].join("\r\n");
-      const filename = `${reportType}_report_${Date.now()}.csv`;
+      const filename = `${safeReportType}_report_${Date.now()}.csv`;
 
       await logAudit(
         "export_report",
@@ -953,7 +958,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader(
         "Content-Disposition",
-        `attachment; filename="${reportType}_report_${Date.now()}.pdf"`
+        `attachment; filename="${safeReportType}_report_${Date.now()}.pdf"`
       );
       return res.send(pdfBuffer);
     }
@@ -967,7 +972,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
       message: "PDF export generated successfully.",
       downloadUrl: downloadDataUrl,
       pdfBase64: pdfBase64,
-      filename: `${reportType}_report_${Date.now()}.pdf`,
+      filename: `${safeReportType}_report_${Date.now()}.pdf`,
     });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

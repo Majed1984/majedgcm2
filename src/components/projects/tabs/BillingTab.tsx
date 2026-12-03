@@ -8,6 +8,22 @@ import { apiFetch } from "../../../lib/api";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
+const isRestrictedVal = (val: unknown): boolean =>
+  typeof val === "string" && val.toLowerCase().includes("restrict");
+
+const formatSafeSAR = (val: unknown): string => {
+  if (isRestrictedVal(val)) return "Restricted";
+  const num = Number(val ?? 0);
+  if (!Number.isFinite(num)) return "Restricted";
+  return `SAR ${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const safeNum = (val: unknown): number => {
+  if (isRestrictedVal(val)) return 0;
+  const num = Number(val ?? 0);
+  return Number.isFinite(num) ? num : 0;
+};
+
 export default function BillingTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
@@ -47,16 +63,22 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
 
   const handlePrintIpcPdf = async (reqId: string) => {
     setError(null);
-    const path = `/api/projects/${project.id}/ipc/${reqId}/print-pdf`;
+    const resourcePath = `/api/projects/${project.id}/ipc/${reqId}/print-pdf`;
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({ resourcePath }),
       });
-      if (!tokenRes.ok) throw new Error("Failed to authorize IPC PDF export.");
-      const { token } = await tokenRes.json();
-      window.open(`${path}?token=${encodeURIComponent(token)}`, "_blank");
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.json().catch(() => ({}));
+        throw new Error(errBody.error || "Failed to authorize IPC PDF export.");
+      }
+      const data = await tokenRes.json();
+      const targetUrl =
+        data.url ||
+        `${resourcePath}?downloadToken=${encodeURIComponent(data.downloadToken)}`;
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
     } catch (err: any) {
       setError(err.message || "Failed to open IPC Certificate PDF.");
     }
@@ -174,13 +196,18 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
   };
 
   const invoiceRequests = project.invoiceRequests || [];
-  const totalBilled = invoiceRequests.reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
+  const hasRestrictedBilling =
+    isFinancialMasked ||
+    isRestrictedVal(project.contractValue) ||
+    isRestrictedVal(project.budget) ||
+    invoiceRequests.some((r: any) => isRestrictedVal(r.amount));
+  const totalBilled = invoiceRequests.reduce((sum: number, r: any) => sum + safeNum(r.amount), 0);
   const approvedBilled = invoiceRequests
     .filter((r: any) => r.status === "APPROVED" || r.status === "INVOICED")
-    .reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
+    .reduce((sum: number, r: any) => sum + safeNum(r.amount), 0);
   const pendingBilled = invoiceRequests
     .filter((r: any) => r.status === "PENDING")
-    .reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
+    .reduce((sum: number, r: any) => sum + safeNum(r.amount), 0);
 
   return (
     <div className="space-y-6 w-full animate-fade-in">
@@ -193,7 +220,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           <div>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Requested</p>
             <h4 className="text-lg font-black font-mono text-slate-900 mt-0.5">
-              {isFinancialMasked ? "***" : `SAR ${totalBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+              {hasRestrictedBilling ? "Restricted" : formatSafeSAR(totalBilled)}
             </h4>
           </div>
         </div>
@@ -205,7 +232,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           <div>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pending Review</p>
             <h4 className="text-lg font-black font-mono text-amber-700 mt-0.5">
-              {isFinancialMasked ? "***" : `SAR ${pendingBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+              {hasRestrictedBilling ? "Restricted" : formatSafeSAR(pendingBilled)}
             </h4>
           </div>
         </div>
@@ -217,7 +244,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           <div>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Approved for Invoicing</p>
             <h4 className="text-lg font-black font-mono text-emerald-700 mt-0.5">
-              {isFinancialMasked ? "***" : `SAR ${approvedBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+              {hasRestrictedBilling ? "Restricted" : formatSafeSAR(approvedBilled)}
             </h4>
           </div>
         </div>
@@ -229,7 +256,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           <div>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Contract Commitment</p>
             <h4 className="text-lg font-black font-mono text-brand-purple mt-0.5">
-              {isFinancialMasked ? "***" : `SAR ${(project.contractValue || project.budget || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+              {isFinancialMasked ? "Restricted" : formatSafeSAR(project.contractValue ?? project.budget ?? 0)}
             </h4>
           </div>
         </div>
@@ -500,9 +527,10 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
             <div className="flex flex-col items-center justify-center p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
               {zatcaModalData.qrSvg ? (
-                <div
-                  className="w-48 h-48 bg-white p-2 border border-slate-300 rounded-xl shadow-xs flex items-center justify-center"
-                  dangerouslySetInnerHTML={{ __html: zatcaModalData.qrSvg }}
+                <img
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(zatcaModalData.qrSvg)}`}
+                  alt="ZATCA Phase 2 QR Code"
+                  className="w-48 h-48 bg-white p-2 border border-slate-300 rounded-xl shadow-xs object-contain"
                 />
               ) : zatcaModalData.qrDataUrl ? (
                 <img
@@ -620,29 +648,29 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                                 </div>
                                 <div className="flex justify-between text-slate-700">
                                   <span>Gross Cumulative Work:</span>
-                                  <strong className="text-slate-900">SAR {Number(r.cumulativeWorkVal).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                                  <strong className="text-slate-900">{isFinancialMasked ? "Restricted" : formatSafeSAR(r.cumulativeWorkVal)}</strong>
                                 </div>
                                 <div className="flex justify-between text-slate-600">
                                   <span>- Previous Approved Work:</span>
-                                  <span>- SAR {Number(r.previousWorkVal || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  <span>- {isFinancialMasked ? "Restricted" : formatSafeSAR(r.previousWorkVal || 0)}</span>
                                 </div>
                                 <div className="flex justify-between text-indigo-900 font-bold border-t border-slate-200/60 pt-1">
                                   <span>= Current Period Work:</span>
-                                  <span>SAR {Number(r.currentWorkVal || r.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  <span>{isFinancialMasked ? "Restricted" : formatSafeSAR(r.currentWorkVal ?? r.amount)}</span>
                                 </div>
                                 <div className="flex justify-between text-amber-700">
-                                  <span>Less: Retention ({Number(r.retentionRate || 10)}%):</span>
-                                  <span>- SAR {Number(r.retentionDeducted || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  <span>Less: Retention ({isRestrictedVal(r.retentionRate) ? "Restricted" : `${safeNum(r.retentionRate || 10)}%`}):</span>
+                                  <span>- {isFinancialMasked ? "Restricted" : formatSafeSAR(r.retentionDeducted || 0)}</span>
                                 </div>
-                                {Number(r.advanceDeducted || 0) > 0 && (
+                                {!isRestrictedVal(r.advanceDeducted) && safeNum(r.advanceDeducted) > 0 && (
                                   <div className="flex justify-between text-purple-700">
                                     <span>Less: Advance Payment Recovery:</span>
-                                    <span>- SAR {Number(r.advanceDeducted).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                    <span>- {isFinancialMasked ? "Restricted" : formatSafeSAR(r.advanceDeducted)}</span>
                                   </div>
                                 )}
                                 <div className="flex justify-between text-emerald-700 font-extrabold border-t border-indigo-200 pt-1 text-xs bg-emerald-50/50 p-1.5 rounded">
                                   <span>= Net Billed Amount (SAR):</span>
-                                  <span>SAR {Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  <span>{isFinancialMasked ? "Restricted" : formatSafeSAR(r.amount)}</span>
                                 </div>
                               </div>
                             )}
@@ -656,7 +684,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                       </td>
                       <td className="px-5 py-3.5 text-slate-500">{formatSafe(r.createdAt, "MMM d, yyyy")}</td>
                       <td className="px-5 py-3.5 text-slate-900 font-bold font-mono text-right">
-                        {isFinancialMasked ? "***" : `SAR ${Number(r.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+                        {isFinancialMasked ? "Restricted" : formatSafeSAR(r.amount)}
                       </td>
                       <td className="px-5 py-3.5">
                         <StatusBadge

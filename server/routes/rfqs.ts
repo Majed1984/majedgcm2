@@ -11,8 +11,8 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = parseInt(req.query.pageSize as string) || 25;
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const pageSize = Math.min(200, Math.max(1, parseInt(req.query.pageSize as string) || 25));
     const search = (req.query.search as string || "").trim();
     
     const where: any = search ? {
@@ -366,15 +366,15 @@ const router = express.Router();
       const canApprove = hasPermission(role, "rfqs", "approve");
       const allowedRfqFields = [
         "type", "title", "description", "requestedScope", "priority", "submissionDeadline",
-        "status", "declineReason", "declinedBy", "declinedAt", "assignedTeamId", "assignedUserIds",
-        "assignmentNotes", "assignedBy", "assignedAt", "sourcingDeadline", "aiAnalysis",
+        "status", "declineReason", "assignedTeamId", "assignedUserIds",
+        "assignmentNotes", "sourcingDeadline", "aiAnalysis",
         "revisionCount", "followUpFrequencyDays", "notes", "clientId",
         ...(canApprove ? ["adminApproved", "teamLeadApproved"] : [])
       ];
       const updateData: any = {};
       for (const key of allowedRfqFields) {
         if (key in (validation.data as any) && (validation.data as any)[key] !== undefined) {
-          if ((key === "submissionDeadline" || key === "sourcingDeadline" || key === "declinedAt") && (validation.data as any)[key]) {
+          if ((key === "submissionDeadline" || key === "sourcingDeadline") && (validation.data as any)[key]) {
             updateData[key] = new Date((validation.data as any)[key]);
           } else {
             updateData[key] = (validation.data as any)[key];
@@ -573,7 +573,7 @@ Generate your response in standard JSON format matching this schema:
       if (e?.status === 429) { res.status(429).json({ error: "AI Quota Exceeded. Please try again later or check your API key." }); } else if (e?.status === 503 || String(e).includes("Timeout") || String(e).includes("fetch failed") || e?.code === "UND_ERR_HEADERS_TIMEOUT") {
         res.status(503).json({ error: "AI model is currently experiencing high demand. Please try again later." });
       } else {
-        res.status(500).json({ error: "Failed to analyze RFQ with AI", details: String(e), stack: e?.stack });
+        res.status(500).json({ error: "Failed to analyze RFQ with AI" });
       }
     }
   });

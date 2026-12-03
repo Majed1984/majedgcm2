@@ -231,14 +231,34 @@ router.put("/reconciliations/:id/match-line", async (req, res) => {
     const { lineId, isMatched, journalEntryId } = req.body;
     if (!lineId) return res.status(400).json({ error: "lineId is required." });
 
-    const updated = await prisma.bankReconciliationLine.update({
+    const recon = await prisma.bankReconciliation.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!recon) {
+      return res.status(404).json({ error: "Bank reconciliation not found." });
+    }
+    if (recon.status === "RECONCILED") {
+      return res.status(409).json({
+        error: `Bank reconciliation ${recon.code} is already RECONCILED and cannot be modified.`,
+        code: "RECONCILIATION_LOCKED",
+      });
+    }
+
+    const line = await prisma.bankReconciliationLine.findUnique({
       where: { id: String(lineId) },
+    });
+    if (!line || line.reconciliationId !== req.params.id) {
+      return res.status(404).json({ error: "Reconciliation line not found for this bank reconciliation." });
+    }
+
+    const updated = await prisma.bankReconciliationLine.update({
+      where: { id: line.id },
       data: {
         isMatched: isMatched !== undefined ? Boolean(isMatched) : true,
         ...(journalEntryId !== undefined ? { journalEntryId: journalEntryId || null } : {}),
       },
     });
-    res.json(updated);
+    res.json(maskEntity(updated, role));
   } catch (e: any) {
     res.status(500).json({ error: "Failed to match reconciliation line", message: e.message });
   }
@@ -269,7 +289,15 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
         throw err;
       }
 
-      const diff = roundHalala(recon.statementBalance - recon.bookBalance);
+      const liveBank = await tx.bankAccount.findUnique({ where: { id: recon.bankAccountId } });
+      if (!liveBank) {
+        const err: any = new Error("Linked bank account not found.");
+        err.httpStatus = 404;
+        throw err;
+      }
+
+      const liveBookBalance = roundHalala(Number(liveBank.currentBalance || 0));
+      const diff = roundHalala(recon.statementBalance - liveBookBalance);
       let adjustmentJv: any = null;
       if (postAdjustmentGl && Math.abs(diff) >= 0.01) {
         const absDiff = Math.abs(diff);
@@ -279,7 +307,7 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
           tx,
           jvPrefix: "JV-BR",
           entryDate: recon.statementDate,
-          description: `Bank Reconciliation Adjustment (${recon.code}) for ${recon.bankAccount.bankName}`,
+          description: `Bank Reconciliation Adjustment (${recon.code}) for ${liveBank.bankName}`,
           referenceType: "BANK_RECON",
           referenceId: recon.id,
           lines:
@@ -297,7 +325,7 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
 
         await tx.bankAccount.update({
           where: { id: recon.bankAccountId },
-          data: { currentBalance: recon.statementBalance },
+          data: { currentBalance: { increment: diff } },
         });
       }
 
@@ -309,7 +337,7 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
       const finalized = await tx.bankReconciliation.update({
         where: { id: recon.id },
         data: {
-          bookBalance: postAdjustmentGl ? recon.statementBalance : recon.bookBalance,
+          bookBalance: postAdjustmentGl ? recon.statementBalance : liveBookBalance,
           difference: postAdjustmentGl ? 0 : diff,
           status: "RECONCILED",
           reconciledBy: actor?.name || actor?.email || role,
@@ -642,6 +670,27 @@ router.put("/cod/:id/settle", async (req, res) => {
         const err: any = new Error("Courier fee cannot exceed collected COD amount.");
         err.httpStatus = 400;
         throw err;
+      }
+
+      if (cod.invoiceId) {
+        const linkedInv = await tx.financeInvoice.findUnique({ where: { id: cod.invoiceId } });
+        if (linkedInv) {
+          if (linkedInv.status === "PAID") {
+            const err: any = new Error(`Linked invoice ${linkedInv.code} is already PAID.`);
+            err.httpStatus = 409;
+            err.code = "INVOICE_ALREADY_PAID";
+            throw err;
+          }
+          const invGross = roundHalala(
+            Number(linkedInv.grossAmount || (Number(linkedInv.amount || 0) + Number(linkedInv.vatAmount || 0)))
+          );
+          if (collected >= invGross - 0.01) {
+            await tx.financeInvoice.update({
+              where: { id: linkedInv.id },
+              data: { status: "PAID" },
+            });
+          }
+        }
       }
 
       const glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [
@@ -1354,14 +1403,51 @@ router.post("/contract-billing", async (req, res) => {
       return res.status(400).json({ error: "contractId, entryType (ADVANCE_PAYMENT/IPC_PROGRESS/RETENTION_RELEASE), and positive amount are required." });
     }
 
-    const rate = vatRate !== undefined ? Number(vatRate) : type === "RETENTION_RELEASE" ? 0 : 0.15;
+    const rate = vatRate !== undefined && vatRate !== null && vatRate !== ""
+      ? Number(vatRate)
+      : type === "RETENTION_RELEASE" ? 0 : 0.15;
+    if (!Number.isFinite(rate) || rate < 0 || rate > 1) {
+      return res.status(400).json({ error: "vatRate must be a valid decimal between 0 and 1 (e.g., 0.15 for 15%)." });
+    }
     const vatAmt = roundHalala(baseAmt * rate);
     const grossAmt = roundHalala(baseAmt + vatAmt);
-    const retPct = type === "IPC_PROGRESS" ? Math.max(0, Math.min(50, Number(retentionPct || 10))) : 0;
+    const rawRetPct = retentionPct !== undefined && retentionPct !== null && retentionPct !== ""
+      ? Number(retentionPct)
+      : 10;
+    if (!Number.isFinite(rawRetPct) || rawRetPct < 0 || rawRetPct > 50) {
+      return res.status(400).json({ error: "retentionPct must be a number between 0 and 50." });
+    }
+    const retPct = type === "IPC_PROGRESS" ? rawRetPct : 0;
     const retentionHeld = type === "IPC_PROGRESS" ? roundHalala(baseAmt * (retPct / 100)) : 0;
 
     const code = await generateCode(type === "ADVANCE_PAYMENT" ? "ADV" : type === "IPC_PROGRESS" ? "IPC" : "RET", "treasury");
     const result = await withSerializableTransaction(async (tx) => {
+      if (type === "RETENTION_RELEASE") {
+        const priorEntries = await tx.contractBillingLedger.findMany({
+          where: { contractId: String(contractId) },
+          select: { entryType: true, retentionHeld: true, amount: true },
+        });
+        const totalHeld = roundHalala(
+          priorEntries
+            .filter((e) => e.entryType === "IPC_PROGRESS")
+            .reduce((s, e) => s + Number(e.retentionHeld || 0), 0)
+        );
+        const totalReleased = roundHalala(
+          priorEntries
+            .filter((e) => e.entryType === "RETENTION_RELEASE")
+            .reduce((s, e) => s + Number(e.amount || 0), 0)
+        );
+        const availableRetention = roundHalala(Math.max(0, totalHeld - totalReleased));
+        if (baseAmt > availableRetention + 0.01) {
+          const err: any = new Error(
+            `Retention release (SAR ${baseAmt.toFixed(2)}) exceeds available held retention (SAR ${availableRetention.toFixed(2)}) for this contract.`
+          );
+          err.httpStatus = 400;
+          err.code = "RETENTION_RELEASE_EXCEEDS_HELD";
+          throw err;
+        }
+      }
+
       const rec = await tx.contractBillingLedger.create({
         data: {
           code,

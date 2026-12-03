@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { 
@@ -79,7 +80,7 @@ export default function MobilizationList() {
   const [formStatus, setFormStatus] = useState("PENDING");
   const [formNotes, setFormNotes] = useState("");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const fetchRecords = async () => {
     setLoading(true);

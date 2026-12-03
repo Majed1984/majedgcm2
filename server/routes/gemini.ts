@@ -1,9 +1,21 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
 
 const router = express.Router();
+
+const aiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req: any) => String(req.user?.id || req.ip || "anon"),
+  validate: { xForwardedForHeader: false, trustProxy: false },
+  message: { error: "AI request limit exceeded. Please wait a minute before retrying.", code: "AI_RATE_LIMITED" },
+});
+router.use(aiLimiter);
 
   router.post("/generate-milestones", async (req, res) => {
     const role = (req as any).user?.role as string;
@@ -114,16 +126,16 @@ export async function buildSanitizedAdvisorContext(role: string): Promise<string
 
   const clientsCount = canViewCrm ? await prisma.client.count() : null;
   const rfqs = canViewRfqs
-    ? await prisma.rfq.findMany({ select: { title: true, status: true } })
+    ? await prisma.rfq.findMany({ select: { title: true, status: true }, orderBy: { createdAt: "desc" }, take: 50 })
     : [];
   const proposals = canViewProposals
-    ? await prisma.proposal.findMany({ select: { title: true, value: true, status: true } })
+    ? await prisma.proposal.findMany({ select: { title: true, value: true, status: true }, orderBy: { createdAt: "desc" }, take: 50 })
     : [];
   const contracts = canViewContracts
-    ? await prisma.contract.findMany({ select: { title: true, value: true, status: true } })
+    ? await prisma.contract.findMany({ select: { title: true, value: true, status: true }, orderBy: { createdAt: "desc" }, take: 50 })
     : [];
   const projects = canViewProjects
-    ? await prisma.project.findMany({ select: { title: true, status: true } })
+    ? await prisma.project.findMany({ select: { title: true, status: true }, orderBy: { createdAt: "desc" }, take: 50 })
     : [];
 
   const totalContractValue =
@@ -194,13 +206,14 @@ CRITICAL SECURITY DIRECTIVES:
 
       const systemInstruction = await buildSanitizedAdvisorContext(role);
 
-      const safeHistory = Array.isArray(history) ? history : [];
+      const safeMessage = String(message || "").slice(0, 4000);
+      const safeHistory = Array.isArray(history) ? history.slice(-20) : [];
       const formattedContents = [
         ...(safeHistory.map((h: any) => ({
           role: h?.role === "user" ? "user" : "model",
-          parts: [{ text: String(h?.text || "") }]
+          parts: [{ text: String(h?.text || "").slice(0, 4000) }]
         }))),
-        { role: "user", parts: [{ text: String(message || "") }] }
+        { role: "user", parts: [{ text: safeMessage }] }
       ];
 
       const response = await ai.models.generateContent({

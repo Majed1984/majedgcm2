@@ -257,12 +257,14 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
     if (totalUsers === 0) {
       userDetails.push("User table is empty. Production requires at least one administrative user account.");
     } else {
-      // Find any accounts ending in @gcm.com or having seed demo emails
+      // Find any accounts ending in @gcm.com, @gcm-demo.com, or @example.com
       const demoUsers = await prisma.user.findMany({
         where: {
-          email: {
-            contains: "@gcm.com"
-          }
+          OR: [
+            { email: { contains: "@gcm.com" } },
+            { email: { contains: "@gcm-demo.com" } },
+            { email: { contains: "@example.com" } },
+          ]
         },
         select: {
           id: true,

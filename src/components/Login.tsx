@@ -14,8 +14,8 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
-  const [email, setEmail] = useState("admin@gcm.com");
-  const [password, setPassword] = useState("Password123!");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [setupToken, setSetupToken] = useState("");
   const [setupName, setSetupName] = useState("System Administrator");
   const [setupEmail, setSetupEmail] = useState("");
@@ -24,6 +24,8 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
   const [needsInitialAdmin, setNeedsInitialAdmin] = useState(false);
   const [browserBootstrapEnabled, setBrowserBootstrapEnabled] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
+  const isDevBuild = Boolean((import.meta as any).env?.DEV);
+  const [demoMode, setDemoMode] = useState<boolean>(isDevBuild);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { language, toggleLanguage, isRtl } = useLanguage();
@@ -35,21 +37,31 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
       .then((res) => {
         if (!active) return;
         const data = res.data || {};
-        setNeedsInitialAdmin(data.needsInitialAdmin === true);
+        const needsAdmin = data.needsInitialAdmin === true;
+        const isPreview = data.previewMode === true;
+        setNeedsInitialAdmin(needsAdmin);
         setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
-        setPreviewMode(data.previewMode === true);
-        if (data.previewMode === true || data.needsInitialAdmin === true) {
+        setPreviewMode(isPreview);
+        const resolvedDemoMode =
+          typeof data.demoMode === "boolean"
+            ? data.demoMode
+            : isDevBuild && !isPreview && !needsAdmin;
+        setDemoMode(resolvedDemoMode);
+        if (!resolvedDemoMode || isPreview || needsAdmin) {
           setEmail("");
           setPassword("");
         }
       })
       .catch(() => {
-        // Default to standard login form if setup check is unavailable
+        // Default to non-demo standard login form in production if setup check is unavailable
+        if (active) {
+          setDemoMode(isDevBuild);
+        }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [isDevBuild]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -219,7 +231,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
 
   const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
-  const showDemoQuickPicker = !previewMode && !needsInitialAdmin;
+  const showDemoQuickPicker = demoMode && !previewMode && !needsInitialAdmin;
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" dir={isRtl ? "rtl" : "ltr"}>

@@ -3,11 +3,12 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
-import { exec } from "child_process";
+import { exec, execFile } from "child_process";
 import { promisify } from "util";
 import { PGlite } from "@electric-sql/pglite";
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * Rewrites non-empty statement names in PostgreSQL v3 Extended Query Protocol packets
@@ -410,6 +411,23 @@ export async function runPrismaMigrateDeploy(
     ? `${databaseUrl}&schema=${encodeURIComponent(options.schemaName)}`
     : databaseUrl;
 
+  const localPrismaBin = path.join(
+    process.cwd(),
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "prisma.cmd" : "prisma"
+  );
+  const runPrismaMigrateDeploy = async (schemaPath: string) => {
+    if (fs.existsSync(localPrismaBin)) {
+      return await execFileAsync(localPrismaBin, ["migrate", "deploy", "--schema", schemaPath], {
+        env: { ...process.env, DATABASE_URL: targetUrl },
+      });
+    }
+    return await execAsync(`npx prisma migrate deploy --schema="${schemaPath}"`, {
+      env: { ...process.env, DATABASE_URL: targetUrl },
+    });
+  };
+
   if (!options?.migrationSubset) {
     const tempSchemaPath = path.join(
       process.cwd(),
@@ -418,9 +436,7 @@ export async function runPrismaMigrateDeploy(
     );
     fs.writeFileSync(tempSchemaPath, baseSchema);
     try {
-      return await execAsync(`npx prisma migrate deploy --schema="${tempSchemaPath}"`, {
-        env: { ...process.env, DATABASE_URL: targetUrl },
-      });
+      return await runPrismaMigrateDeploy(tempSchemaPath);
     } finally {
       if (fs.existsSync(tempSchemaPath)) fs.unlinkSync(tempSchemaPath);
     }
@@ -443,9 +459,7 @@ export async function runPrismaMigrateDeploy(
   }
 
   try {
-    return await execAsync(`npx prisma migrate deploy --schema="${tempSchemaPath}"`, {
-      env: { ...process.env, DATABASE_URL: targetUrl },
-    });
+    return await runPrismaMigrateDeploy(tempSchemaPath);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

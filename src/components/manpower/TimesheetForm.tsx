@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { 
@@ -38,7 +39,7 @@ export default function TimesheetForm() {
   const [previewData, setPreviewData] = useState<any[]>([]);
   const [calculating, setCalculating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   useEffect(() => {
     apiFetch("/api/manpower/deployment-groups?pageSize=500", {

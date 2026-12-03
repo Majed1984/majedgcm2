@@ -75,7 +75,10 @@ export default function ProposalsList() {
     return p.status === statusFilter;
   });
 
-  const totalValue = proposals.reduce((acc, p) => acc + (parseFloat(p.value) || 0), 0);
+  const isRestrictedVal = (v: unknown) =>
+    typeof v === "string" && (v.toLowerCase().includes("restrict") || (v.trim() !== "" && Number.isNaN(Number(v))));
+  const hasRestrictedValues = proposals.some((p) => isRestrictedVal(p.value));
+  const totalValue = proposals.reduce((acc, p) => acc + (isRestrictedVal(p.value) ? 0 : (parseFloat(p.value) || 0)), 0);
   const draftCount = proposals.filter((p) => ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status)).length;
   const pendingCount = proposals.filter((p) => ["INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED", "UNDER_REVIEW"].includes(p.status)).length;
   const wonCount = proposals.filter((p) => ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"].includes(p.status)).length;
@@ -140,7 +143,7 @@ export default function ProposalsList() {
       <SummaryCardGrid>
         <SummaryCard
           title="Total Pipeline Value"
-          value={`SAR ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`}
+          value={hasRestrictedValues ? "Restricted" : `SAR ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`}
           icon={DollarSign}
           color="purple"
           trend={{ value: `${totalItems || proposals.length} Total Proposals`, isPositive: true }}
@@ -292,11 +295,13 @@ export default function ProposalsList() {
                     </td>
                     <td className="px-5 py-3.5 text-center">
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700">
-                        {prop.targetMargin ? `${prop.targetMargin}%` : "—"}
+                        {isRestrictedVal(prop.targetMargin) ? "Restricted" : prop.targetMargin ? `${prop.targetMargin}%` : "—"}
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-primary tabular-nums whitespace-nowrap">
-                      SAR {(prop.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {isRestrictedVal(prop.value)
+                        ? "Restricted"
+                        : `SAR ${Number(prop.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <StatusBadge 

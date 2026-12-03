@@ -17,8 +17,8 @@ import { formatSafe } from "./lib/dateUtils";
 import NotificationsPanel from "./components/NotificationsPanel";
 import { LanguageProvider, useLanguage, formatCurrency, translateTerm } from "./lib/i18n";
 import { hasPermission, canAccessExecutiveDashboard, normalizeRole, shouldMask } from "./lib/erp-engines";
-import UserDashboardPage from "./components/UserDashboardPage";
-import ExecutiveDashboard from "./components/ExecutiveDashboard";
+const UserDashboardPage = React.lazy(() => import("./components/UserDashboardPage"));
+const ExecutiveDashboard = React.lazy(() => import("./components/ExecutiveDashboard"));
 
 const ClientsList = React.lazy(() => import("./components/ClientsList"));
 const ClientDetail = React.lazy(() => import("./components/ClientDetail"));
@@ -77,23 +77,6 @@ const ProposalVersionHistory = React.lazy(() => import("./components/ProposalVer
 const ContractApproval = React.lazy(() => import("./components/ContractApproval"));
 const ContractActivate = React.lazy(() => import("./components/ContractActivate"));
 const ContractScopeRouting = React.lazy(() => import("./components/ContractScopeRouting"));
-
-const ENTERPRISE_ROLES = [
-  "Admin",
-  "MD / Executive Director",
-  "Finance Manager",
-  "HR / Payroll",
-  "Procurement Manager",
-  "Fleet Manager",
-  "Manpower Manager",
-  "Sales Manager",
-  "Salesperson",
-  "Team Lead",
-  "Project Manager",
-  "Supervisor",
-  "Document Controller",
-  "Viewer"
-];
 
 const ERP_QUICK_MODULES: Array<{
   name: string;
@@ -188,7 +171,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.hr_portal", "HR & Employee Portal"), path: "/hr-portal", icon: UserCheck, module: "dashboard" },
         { name: t("nav.finance_invoices", "Finance & Invoices"), path: "/finance", icon: DollarSign, module: "finance" },
         { name: t("nav.treasury", "Treasury & Fiscal"), path: "/treasury", icon: Banknote, module: "finance" },
-        { name: "Billing Requests", path: "/invoice-requests", icon: Receipt, module: "finance" },
+        { name: t("nav.billing_requests", "Billing Requests"), path: "/invoice-requests", icon: Receipt, module: "finance" },
         { name: t("nav.zatca", "ZATCA EGS Compliance"), path: "/admin/zatca", icon: ShieldCheck, module: "admin" },
       ]
     },
@@ -198,7 +181,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
         { name: t("nav.documents", "Scope Documents"), path: "/documents", icon: FolderOpen, module: "documents" },
         { name: t("nav.reports", "System Reports"), path: "/reports", icon: History, module: "reports" },
         { name: t("nav.admin", "Master Admin Console"), path: "/admin", icon: Settings, module: "admin" },
-        { name: "SOCPA Audit Trail", path: "/audit", icon: History, module: "admin" },
+        { name: t("nav.audit_trail", "SOCPA Audit Trail"), path: "/audit", icon: History, module: "admin" },
         { name: t("nav.ai_copilot", "ERP AI Copilot"), path: "/ai-copilot", icon: Bot, module: "ai" },
       ]
     }
@@ -868,6 +851,31 @@ export default function App() {
             <Route path="finance/invoices/:id/payment" element={<ProtectedRoute module="finance" action="edit" role={role}><InvoiceDetail /></ProtectedRoute>} />
             <Route path="finance/supplier-invoices/:id" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard defaultTab="supplier_invoices" /></ProtectedRoute>} />
             <Route path="finance/reports" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard defaultTab="reports" /></ProtectedRoute>} />
+
+            {/* 404 Not Found Catch-All */}
+            <Route
+              path="*"
+              element={
+                <div
+                  data-testid="not-found-panel"
+                  className="p-8 max-w-lg mx-auto my-12 bg-white rounded-2xl border border-brand-border shadow-sm text-center space-y-3"
+                >
+                  <div className="w-12 h-12 bg-indigo-50 text-brand-purple rounded-xl flex items-center justify-center mx-auto font-mono font-extrabold text-sm">
+                    404
+                  </div>
+                  <h3 className="text-base font-bold text-slate-900">Page Not Found / الصفحة غير موجودة</h3>
+                  <p className="text-xs text-slate-500">
+                    The requested ERP route does not exist or has been moved.
+                  </p>
+                  <Link
+                    to="/"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-purple text-white rounded-xl text-xs font-bold hover:bg-brand-purple/90 transition-colors"
+                  >
+                    Return to Dashboard
+                  </Link>
+                </div>
+              }
+            />
           </Routes>
           </Suspense>
         </Layout>

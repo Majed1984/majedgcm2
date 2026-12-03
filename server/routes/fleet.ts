@@ -11,6 +11,7 @@ import {
   getSystemSettings,
   roundHalala,
   escapeHtml,
+  withSerializableTransaction,
 } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 
@@ -745,6 +746,10 @@ router.post("/fuel-logs", async (req, res) => {
               notes: fuelLog.notes || null,
             },
           });
+          await tx.project.update({
+            where: { id: resolvedProjectId },
+            data: { actualCost: { increment: roundHalala(totalCost) } },
+          });
         }
       }
 
@@ -780,10 +785,36 @@ router.delete("/fuel-logs/:id", async (req, res) => {
     const existing = await prisma.equipmentFuelLog.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: "Fuel log not found." });
 
-    await prisma.$transaction([
-      prisma.projectCost.deleteMany({ where: { sourceKey: `FLEET-FUEL-${existing.id}` } }),
-      prisma.equipmentFuelLog.delete({ where: { id: existing.id } }),
-    ]);
+    await withSerializableTransaction(async (tx) => {
+      const linkedCosts = await tx.projectCost.findMany({
+        where: { sourceKey: `FLEET-FUEL-${existing.id}` },
+        select: { id: true, projectId: true, actualCost: true },
+      });
+      if (linkedCosts.length > 0) {
+        await tx.projectCost.deleteMany({
+          where: { sourceKey: `FLEET-FUEL-${existing.id}` },
+        });
+        const decrementByProject = new Map<string, number>();
+        for (const c of linkedCosts) {
+          if (c.projectId && Number(c.actualCost || 0) > 0) {
+            decrementByProject.set(
+              c.projectId,
+              roundHalala((decrementByProject.get(c.projectId) || 0) + Number(c.actualCost || 0))
+            );
+          }
+        }
+        for (const [projId, amt] of decrementByProject.entries()) {
+          const proj = await tx.project.findUnique({ where: { id: projId }, select: { actualCost: true } });
+          if (proj) {
+            await tx.project.update({
+              where: { id: projId },
+              data: { actualCost: roundHalala(Math.max(0, Number(proj.actualCost || 0) - amt)) },
+            });
+          }
+        }
+      }
+      await tx.equipmentFuelLog.delete({ where: { id: existing.id } });
+    });
 
     await logAudit("DELETE", "EquipmentFuelLog", existing.id, `Deleted fleet fuel log ${existing.code}`, user || role);
     res.json({ message: "Fuel log deleted successfully" });
@@ -988,11 +1019,9 @@ router.post("/usage", async (req, res) => {
     const cost = roundHalala(hours * hourlyRate);
 
     const requestedStatus = String(req.body.status || "SUBMITTED").trim().toUpperCase();
-    const canApprove =
-      hasPermission(role, "fleet", "approve") || hasPermission(role, "finance", "approve");
-    if (!["DRAFT", "SUBMITTED"].includes(requestedStatus) && !canApprove) {
-      return res.status(403).json({
-        error: "New equipment usage logs must start in DRAFT or SUBMITTED status.",
+    if (!["DRAFT", "SUBMITTED"].includes(requestedStatus)) {
+      return res.status(400).json({
+        error: "New equipment usage logs must start in DRAFT or SUBMITTED status and be approved via PUT /api/fleet/usage/:id.",
       });
     }
 
@@ -1062,6 +1091,15 @@ router.put("/usage/:id", async (req, res) => {
     ) {
       return res.status(400).json({
         error: `Cannot revert equipment usage ${usageBefore.code} from '${usageBefore.status}' to '${nextStatus}'.`,
+      });
+    }
+
+    if (
+      ["INVOICE_READY", "INVOICED"].includes(usageBefore.status) &&
+      (req.body.hoursUsed !== undefined || req.body.cost !== undefined || req.body.fuelCost !== undefined)
+    ) {
+      return res.status(400).json({
+        error: `Equipment usage ${usageBefore.code} is already ${usageBefore.status}; hoursUsed, cost, and fuelCost cannot be modified.`,
       });
     }
 
@@ -1135,24 +1173,26 @@ router.put("/usage/:id", async (req, res) => {
       // A. Internal Project Cost Posting + Project Contract Billing
       if (usageBefore.projectId) {
         try {
-          const existingCost = await prisma.projectCost.findFirst({
-            where: { sourceKey: deterministicSourceKey },
-          });
-          if (!existingCost) {
-            const pcCode = await generateUniqueFleetCode("PC", "projectCost");
+          projectCostPosted = await withSerializableTransaction(async (tx) => {
+            const existingCost = await tx.projectCost.findFirst({
+              where: { sourceKey: deterministicSourceKey },
+            });
+            if (existingCost) return false;
+            const pcCode = await generateCode("PC", "projects", undefined, tx);
             const unitCost =
               usage.hoursUsed > 0 ? roundHalala(usage.cost / usage.hoursUsed) : usage.cost;
-            await prisma.projectCost.create({
+            const postedCost = roundHalala(usage.cost);
+            await tx.projectCost.create({
               data: {
                 code: pcCode,
-                projectId: usageBefore.projectId,
+                projectId: usageBefore.projectId!,
                 category: "Equipment",
                 description: `Fleet Plant Usage: ${usageBefore.equipment.name} (${usageBefore.equipment.code}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
                 quantity: usage.hoursUsed,
                 unit: "hr",
                 unitCost,
                 estimatedCost: 0,
-                actualCost: roundHalala(usage.cost),
+                actualCost: postedCost,
                 supplier: "Internal Fleet Division",
                 reference: usage.code,
                 sourceModule: "FLEET",
@@ -1160,8 +1200,14 @@ router.put("/usage/:id", async (req, res) => {
                 notes: usage.operatorName ? `Operator: ${usage.operatorName}` : null,
               },
             });
-            projectCostPosted = true;
-          }
+            if (postedCost > 0) {
+              await tx.project.update({
+                where: { id: usageBefore.projectId! },
+                data: { actualCost: { increment: postedCost } },
+              });
+            }
+            return true;
+          });
         } catch (pcErr) {
           console.error("Failed to auto-post ProjectCost for Fleet Usage:", pcErr);
         }
@@ -1219,7 +1265,19 @@ router.put("/usage/:id", async (req, res) => {
             where: { source_key: deterministicSourceKey },
           });
           if (!existingIrr) {
+            const usageDate = usageBefore.date || new Date();
             const rentalAssignment =
+              (await prisma.equipmentAssignment.findFirst({
+                where: {
+                  equipmentId: usageBefore.equipmentId,
+                  assignmentType: "RENTAL",
+                  clientId: { not: null },
+                  startDate: { lte: usageDate },
+                  OR: [{ endDate: null }, { endDate: { gte: usageDate } }],
+                },
+                orderBy: { startDate: "desc" },
+                include: { client: true },
+              })) ||
               (await prisma.equipmentAssignment.findFirst({
                 where: {
                   equipmentId: usageBefore.equipmentId,
@@ -1405,7 +1463,7 @@ router.post("/assignments", async (req, res) => {
 
     const code = await generateUniqueFleetCode("EQA", "equipmentAssignment");
 
-    const item = await prisma.$transaction(async (tx) => {
+    const item = await withSerializableTransaction(async (tx) => {
       const eq = await tx.equipment.findUnique({ where: { id: equipmentId } });
       if (!eq) {
         throw Object.assign(new Error("Equipment not found."), { statusCode: 404 });
@@ -1430,6 +1488,19 @@ router.post("/assignments", async (req, res) => {
       const effectiveRate = !Number.isNaN(parsedRate) ? roundHalala(parsedRate) : eq.dailyRate;
       const normalizedStatus = String(status || "ACTIVE").trim().toUpperCase();
 
+      if (normalizedStatus === "ACTIVE") {
+        const claimed = await tx.equipment.updateMany({
+          where: { id: equipmentId, status: { notIn: ["ASSIGNED", "MAINTENANCE", "OUT_OF_SERVICE"] } },
+          data: { status: "ASSIGNED" },
+        });
+        if (claimed.count === 0) {
+          throw Object.assign(
+            new Error(`Equipment ${eq.code} (${eq.name}) was concurrently booked and is no longer available.`),
+            { statusCode: 409, code: "EQUIPMENT_UNAVAILABLE" }
+          );
+        }
+      }
+
       const created = await tx.equipmentAssignment.create({
         data: {
           code,
@@ -1444,13 +1515,6 @@ router.post("/assignments", async (req, res) => {
         },
         include: { equipment: true, project: true, client: true },
       });
-
-      if (normalizedStatus === "ACTIVE") {
-        await tx.equipment.update({
-          where: { id: equipmentId },
-          data: { status: "ASSIGNED" },
-        });
-      }
 
       return created;
     });
@@ -2041,8 +2105,13 @@ router.post("/maintenance", async (req, res) => {
       : await generateUniqueFleetCode("MWO", "equipmentMaintenance");
 
     const isMasked = shouldMask(role, "fleet_rates");
-    const pCost = isMasked ? 0 : roundHalala(parseFloat(partsCost) || 0);
-    const lCost = isMasked ? 0 : roundHalala(parseFloat(laborCost) || 0);
+    const rawPCost = isMasked ? 0 : parseFloat(partsCost ?? 0);
+    const rawLCost = isMasked ? 0 : parseFloat(laborCost ?? 0);
+    if (!isMasked && ((Number.isFinite(rawPCost) && rawPCost < 0) || (Number.isFinite(rawLCost) && rawLCost < 0))) {
+      return res.status(400).json({ error: "Maintenance partsCost and laborCost cannot be negative." });
+    }
+    const pCost = isMasked ? 0 : roundHalala(Number.isFinite(rawPCost) ? rawPCost : 0);
+    const lCost = isMasked ? 0 : roundHalala(Number.isFinite(rawLCost) ? rawLCost : 0);
     const totalCost = roundHalala(pCost + lCost);
 
     const record = await prisma.equipmentMaintenance.create({
@@ -2150,6 +2219,9 @@ router.put("/maintenance/:id", async (req, res) => {
         req.body.laborCost !== undefined && req.body.laborCost !== "Restricted"
           ? parseFloat(req.body.laborCost)
           : existing.laborCost;
+      if ((!Number.isNaN(pCost) && pCost < 0) || (!Number.isNaN(lCost) && lCost < 0)) {
+        return res.status(400).json({ error: "Maintenance partsCost and laborCost cannot be negative." });
+      }
       if (!Number.isNaN(pCost)) dataToUpdate.partsCost = roundHalala(pCost);
       if (!Number.isNaN(lCost)) dataToUpdate.laborCost = roundHalala(lCost);
 
@@ -2159,6 +2231,9 @@ router.put("/maintenance/:id", async (req, res) => {
           : req.body.cost !== undefined && req.body.cost !== "Restricted"
             ? parseFloat(req.body.cost)
             : NaN;
+      if (!Number.isNaN(explicitTotal) && explicitTotal < 0) {
+        return res.status(400).json({ error: "Maintenance totalCost cannot be negative." });
+      }
       dataToUpdate.totalCost = !Number.isNaN(explicitTotal)
         ? roundHalala(explicitTotal)
         : roundHalala((dataToUpdate.partsCost ?? existing.partsCost) + (dataToUpdate.laborCost ?? existing.laborCost));
@@ -2181,23 +2256,31 @@ router.put("/maintenance/:id", async (req, res) => {
       });
 
       if (otherActive === 0) {
-        const activeAssignment = await prisma.equipmentAssignment.findFirst({
-          where: {
-            equipmentId: existing.equipmentId,
-            status: "ACTIVE",
-          },
-        });
-
-        await prisma.equipment.update({
+        const currentEq = await prisma.equipment.findUnique({
           where: { id: existing.equipmentId },
-          data: { status: activeAssignment ? "ASSIGNED" : "AVAILABLE" },
+          select: { status: true },
         });
+        if (currentEq && currentEq.status !== "OUT_OF_SERVICE") {
+          const activeAssignment = await prisma.equipmentAssignment.findFirst({
+            where: {
+              equipmentId: existing.equipmentId,
+              status: "ACTIVE",
+            },
+          });
+
+          await prisma.equipment.update({
+            where: { id: existing.equipmentId },
+            data: { status: activeAssignment ? "ASSIGNED" : "AVAILABLE" },
+          });
+        }
       }
     } else if (req.body.status === "IN_PROGRESS" || req.body.status === "WAITING_PARTS") {
-      await prisma.equipment.update({
-        where: { id: existing.equipmentId },
-        data: { status: "MAINTENANCE" },
-      });
+      if (existing.equipment?.status !== "OUT_OF_SERVICE") {
+        await prisma.equipment.update({
+          where: { id: existing.equipmentId },
+          data: { status: "MAINTENANCE" },
+        });
+      }
     }
 
     await logAudit(
@@ -2243,16 +2326,22 @@ router.delete("/maintenance/:id", async (req, res) => {
       },
     });
     if (otherActiveMaint === 0) {
-      const activeAssign = await prisma.equipmentAssignment.findFirst({
-        where: {
-          equipmentId: record.equipmentId,
-          status: { in: ["ACTIVE", "Active"] },
-        },
-      });
-      await prisma.equipment.update({
+      const currentEq = await prisma.equipment.findUnique({
         where: { id: record.equipmentId },
-        data: { status: activeAssign ? "ASSIGNED" : "AVAILABLE" },
+        select: { status: true },
       });
+      if (currentEq && currentEq.status !== "OUT_OF_SERVICE") {
+        const activeAssign = await prisma.equipmentAssignment.findFirst({
+          where: {
+            equipmentId: record.equipmentId,
+            status: { in: ["ACTIVE", "Active"] },
+          },
+        });
+        await prisma.equipment.update({
+          where: { id: record.equipmentId },
+          data: { status: activeAssign ? "ASSIGNED" : "AVAILABLE" },
+        });
+      }
     }
 
     await logAudit(

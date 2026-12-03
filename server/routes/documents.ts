@@ -13,6 +13,36 @@ if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "text/plain",
+  "text/csv",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/octet-stream",
+]);
+
+function resolveSafeUploadPath(rawPath: string | undefined | null, fallbackCode: string): string {
+  const baseDir = path.resolve(UPLOAD_DIR);
+  const candidate = rawPath ? path.resolve(rawPath) : path.resolve(baseDir, `${path.basename(fallbackCode)}.dat`);
+  if (candidate.startsWith(baseDir + path.sep)) {
+    return candidate;
+  }
+  return path.resolve(baseDir, `${path.basename(fallbackCode)}.dat`);
+}
+
+function sanitizeDownloadFilename(name: string): string {
+  return String(name || "document")
+    .replace(/[\r\n"\\;/]/g, "_")
+    .replace(/[^\x20-\x7E\u0600-\u06FF._-]/g, "_")
+    .slice(0, 180) || "document";
+}
+
 function checkDocumentAccess(
   role: string,
   doc: { entityType?: string | null; name?: string | null }
@@ -21,13 +51,24 @@ function checkDocumentAccess(
   const lowerType = entityType.toLowerCase();
   const lowerName = (doc.name || "").toLowerCase();
 
-  const isPayrollDoc =
+  const isPayrollOrHrDoc =
     lowerType === "payroll" ||
     lowerType === "payslip" ||
+    lowerType === "payrollbatch" ||
+    lowerType === "worker" ||
+    lowerType === "workerloan" ||
+    lowerType === "employeecontract" ||
+    lowerType === "hr" ||
+    lowerType === "leaverequest" ||
     lowerName.includes("salary") ||
     lowerName.includes("payslip") ||
-    lowerName.includes("payroll");
-  if (isPayrollDoc) {
+    lowerName.includes("payroll") ||
+    lowerName.includes("iban") ||
+    lowerName.includes("iqama") ||
+    lowerName.includes("compensation") ||
+    lowerName.includes("gosi") ||
+    lowerName.includes("eosb");
+  if (isPayrollOrHrDoc) {
     if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) {
       return {
         allowed: false,
@@ -40,8 +81,11 @@ function checkDocumentAccess(
     lowerType === "finance" ||
     lowerType === "financeinvoice" ||
     lowerType === "invoice" ||
+    lowerType === "treasury" ||
+    lowerType === "journalentry" ||
     lowerName.includes("invoice") ||
-    lowerName.includes("financial");
+    lowerName.includes("financial") ||
+    lowerName.includes("ledger");
   if (isFinanceDoc) {
     if (!hasPermission(role, "finance", "view") || shouldMask(role, "finance_totals")) {
       return {
@@ -90,12 +134,13 @@ function checkDocumentAccess(
 
 function sanitizeDocumentRecord(doc: any) {
   if (!doc) return doc;
+  const { uploadMetadata: _omitMeta, ...safeDoc } = doc;
   const cleanSignedUrl =
-    typeof doc.signedUrl === "string"
-      ? doc.signedUrl.replace(/\?token=[^&]+(&|$)/, "").replace(/\?$/, "")
-      : `/api/documents/${doc.id}/download`;
+    typeof safeDoc.signedUrl === "string"
+      ? safeDoc.signedUrl.replace(/\?token=[^&]+(&|$)/, "").replace(/\?$/, "")
+      : `/api/documents/${safeDoc.id}/download`;
   return {
-    ...doc,
+    ...safeDoc,
     signedUrl: cleanSignedUrl,
   };
 }
@@ -139,20 +184,20 @@ function sanitizeDocumentRecord(doc: any) {
         role
       );
 
-      // Parse storage metadata to get sha256 and storagePath
+      // Parse storage metadata to get sha256 and storagePath (strictly contained in UPLOAD_DIR)
       let sha256 = "";
-      let storagePath = "";
+      let rawStoragePath = "";
       if (doc.uploadMetadata) {
         try {
           const meta = JSON.parse(doc.uploadMetadata);
           sha256 = meta.sha256 || "";
-          storagePath = meta.storagePath || "";
+          rawStoragePath = meta.storagePath || "";
         } catch {}
       }
 
-      // If storagePath does not exist, check fallback under UPLOAD_DIR
-      if (!storagePath || !fs.existsSync(storagePath)) {
-        const fallbackPath = path.join(UPLOAD_DIR, `${doc.code}.dat`);
+      let storagePath = resolveSafeUploadPath(rawStoragePath, doc.code);
+      if (!fs.existsSync(storagePath)) {
+        const fallbackPath = resolveSafeUploadPath(null, doc.code);
         if (fs.existsSync(fallbackPath)) {
           storagePath = fallbackPath;
         }
@@ -160,8 +205,14 @@ function sanitizeDocumentRecord(doc: any) {
 
       if (storagePath && fs.existsSync(storagePath)) {
         if (req.query.raw === "true" || req.query.download === "true" || req.headers.accept?.includes("application/octet-stream")) {
-          res.setHeader("Content-Disposition", `attachment; filename="${doc.name || doc.code}"`);
-          res.setHeader("Content-Type", doc.fileType || "application/octet-stream");
+          const safeFileName = sanitizeDownloadFilename(doc.name || doc.code);
+          const safeContentType = ALLOWED_UPLOAD_MIMES.has(String(doc.fileType || "").toLowerCase())
+            ? String(doc.fileType)
+            : "application/octet-stream";
+          res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
+          res.setHeader("Content-Type", safeContentType);
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
           if (sha256) res.setHeader("x-checksum-sha256", sha256);
           res.setHeader("Content-Length", String(fs.statSync(storagePath).size));
           return res.sendFile(storagePath);
@@ -236,13 +287,21 @@ function sanitizeDocumentRecord(doc: any) {
       const entityType = req.body.entityType;
       const entityId = req.body.entityId;
 
+      const requestedMime = String(req.body.fileType || "application/pdf").trim().toLowerCase();
+      if (!ALLOWED_UPLOAD_MIMES.has(requestedMime)) {
+        return res.status(400).json({
+          error: `Unsupported fileType '${requestedMime}'. Allowed types: PDF, PNG, JPEG, WEBP, TXT, CSV, DOC/DOCX, XLS/XLSX.`,
+          code: "UNSUPPORTED_FILE_TYPE"
+        });
+      }
+
       let doc: any;
       try {
         doc = await prisma.document.create({
           data: {
             code,
             name,
-            fileType: req.body.fileType || "application/pdf",
+            fileType: requestedMime,
             fileSize: buffer.length,
             url: fileUrl,
             entityType,
@@ -388,13 +447,20 @@ function sanitizeDocumentRecord(doc: any) {
       }
 
       const { name, expiry, entityType, entityId } = req.body;
+      const targetCheck = checkDocumentAccess(role, {
+        entityType: entityType !== undefined ? entityType : existing.entityType,
+        name: name !== undefined ? name : existing.name,
+      });
+      if (!targetCheck.allowed) {
+        return res.status(403).json({ error: targetCheck.reason || "Access denied" });
+      }
       const doc = await prisma.document.update({
         where: { id: existing.id },
         data: {
-          name,
-          expiry: expiry ? new Date(expiry) : null,
-          entityType,
-          entityId
+          ...(name !== undefined ? { name } : {}),
+          ...(expiry !== undefined ? { expiry: expiry ? new Date(expiry) : existing.expiry } : {}),
+          ...(entityType !== undefined ? { entityType } : {}),
+          ...(entityId !== undefined ? { entityId } : {}),
         }
       });
       await logAudit(
@@ -432,17 +498,15 @@ function sanitizeDocumentRecord(doc: any) {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
 
-      // Cleanup stored file on disk
-      let storagePath = "";
+      // Cleanup stored file on disk (strictly contained inside UPLOAD_DIR)
+      let rawStoragePath = "";
       if (existing.uploadMetadata) {
         try {
           const meta = JSON.parse(existing.uploadMetadata);
-          storagePath = meta.storagePath || "";
+          rawStoragePath = meta.storagePath || "";
         } catch {}
       }
-      if (!storagePath) {
-        storagePath = path.join(UPLOAD_DIR, `${existing.code}.dat`);
-      }
+      const storagePath = resolveSafeUploadPath(rawStoragePath, existing.code);
       if (fs.existsSync(storagePath)) {
         try { fs.unlinkSync(storagePath); } catch {}
       }

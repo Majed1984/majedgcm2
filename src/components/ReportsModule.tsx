@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { 
   BarChart2, FileSpreadsheet, FileText, Download, RefreshCw, 
@@ -46,7 +47,7 @@ export default function ReportsModule() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 8;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = getAuthenticatedRole();
   const isFinanceMasked = shouldMask(activeRole, "finance_totals");
   const isPayrollMasked = shouldMask(activeRole, "payroll_salaries");
   const isProcurementMasked = shouldMask(activeRole, "procurement_costs");

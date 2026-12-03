@@ -1358,8 +1358,9 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     const jwt = (await import("jsonwebtoken")).default;
 
     // Ensure dist/server.cjs is freshly bundled with the fixed server/db.ts and server.ts
+    const localEsbuild = path.join(process.cwd(), "node_modules", ".bin", process.platform === "win32" ? "esbuild.cmd" : "esbuild");
     execSync(
-      "npx esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+      `"${fs.existsSync(localEsbuild) ? localEsbuild : "npx esbuild"}" server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs`,
       { cwd: process.cwd(), stdio: "pipe" }
     );
     const distServerPath = path.join(process.cwd(), "dist", "server.cjs");
@@ -1652,8 +1653,9 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
     const pgServer = await createDisposablePostgresServer();
 
+    const localEsbuild12 = path.join(process.cwd(), "node_modules", ".bin", process.platform === "win32" ? "esbuild.cmd" : "esbuild");
     execSync(
-      "npx esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+      `"${fs.existsSync(localEsbuild12) ? localEsbuild12 : "npx esbuild"}" server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs`,
       { cwd: process.cwd(), stdio: "pipe" }
     );
 

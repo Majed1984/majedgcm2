@@ -21,14 +21,25 @@ import {
   Pagination,
   WorkflowStep
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 import SiteRequisitionsTab from "./procurement/SiteRequisitionsTab";
 import VendorBillsTab from "./procurement/VendorBillsTab";
+
+const isRestrictedAmount = (val: unknown): boolean =>
+  typeof val === "string" && val.toLowerCase().includes("restrict");
+
+const formatPoSAR = (val: unknown, masked = false): string => {
+  if (masked || isRestrictedAmount(val)) return "Restricted";
+  const num = Number(val ?? 0);
+  if (!Number.isFinite(num)) return "Restricted";
+  return `SAR ${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
 
 export default function ProcurementModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const currentRole = getAuthenticatedRole();
 
   const [pos, setPos] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
@@ -84,8 +95,27 @@ export default function ProcurementModule() {
     }
   };
 
+  const renderRestrictedView = (requiredLabel: string) => (
+    <div className="max-w-xl mx-auto my-12 bg-white border border-rose-200 rounded-xl p-6 text-center shadow-xs space-y-3">
+      <div className="text-rose-600 font-bold text-base">Access Restricted</div>
+      <p className="text-sm text-slate-600">
+        Your role (<strong>{currentRole}</strong>) does not have permission to {requiredLabel}.
+      </p>
+      <button
+        type="button"
+        onClick={() => navigate("/procurement")}
+        className="px-4 py-2 text-xs font-bold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+      >
+        Back to Procurement
+      </button>
+    </div>
+  );
+
   const path = location.pathname;
   if (path === "/procurement/pos/new") {
+    if (!hasPermission(currentRole, "procurement", "create")) {
+      return renderRestrictedView("create purchase orders");
+    }
     return (
       <NewPoForm 
         projects={projects}
@@ -95,6 +125,9 @@ export default function ProcurementModule() {
     );
   }
   if (path.startsWith("/procurement/pos/") && path.endsWith("/grn")) {
+    if (!hasPermission(currentRole, "procurement", "edit")) {
+      return renderRestrictedView("record Goods Receipt Notes (GRN)");
+    }
     const poId = path.split("/")[3];
     return (
       <LogGrnView 
@@ -104,6 +137,9 @@ export default function ProcurementModule() {
     );
   }
   if (path.startsWith("/procurement/pos/") && path.endsWith("/approval")) {
+    if (!hasPermission(currentRole, "procurement", "approve")) {
+      return renderRestrictedView("approve purchase orders");
+    }
     const poId = path.split("/")[3];
     return (
       <PoApprovalView 
@@ -126,9 +162,14 @@ export default function ProcurementModule() {
   }
 
   // Dashboard Stats
+  const hasRestrictedPoAmount = isCostMasked || pos.some(p => isRestrictedAmount(p.totalAmount));
   const totalPOAmount = pos
     .filter(p => p.status !== "REJECTED")
-    .reduce((sum, p) => sum + (p.totalAmount || 0), 0);
+    .reduce((sum, p) => {
+      if (isRestrictedAmount(p.totalAmount)) return sum;
+      const num = Number(p.totalAmount || 0);
+      return sum + (Number.isFinite(num) ? num : 0);
+    }, 0);
 
   const pendingPOs = pos.filter(p => p.status === "PENDING_APPROVAL").length;
   const inFulfillmentCount = pos.filter(p => p.status === "ORDERED" || p.status === "GRN_PENDING" || p.status === "PARTIALLY_RECEIVED").length;
@@ -474,7 +515,7 @@ export default function ProcurementModule() {
       <SummaryCardGrid>
         <SummaryCard
           title="Committed PO Portfolio"
-          value={isCostMasked ? "SAR [RESTRICTED]" : `SAR ${Number(totalPOAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          value={hasRestrictedPoAmount ? "Restricted" : formatPoSAR(totalPOAmount)}
           icon={DollarSign}
           color="purple"
         />
@@ -636,10 +677,10 @@ export default function ProcurementModule() {
                         </td>
 
                         <td className="px-5 py-3.5 text-right font-mono font-bold text-brand-text-primary tabular-nums">
-                          {isCostMasked ? (
-                            <span className="text-brand-purple">SAR [RESTRICTED]</span>
+                          {isCostMasked || isRestrictedAmount(p.totalAmount) ? (
+                            <span className="text-brand-purple">Restricted</span>
                           ) : (
-                            `SAR ${Number(p.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                            formatPoSAR(p.totalAmount)
                           )}
                         </td>
 
@@ -842,7 +883,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
       />
 
       {/* 3-Section Unified Form Layout */}
-      <form onSubmit={handleSubmit} className="w-full bg-slate-50/50 rounded-2xl border border-brand-border p-6 shadow-xs space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="w-full bg-slate-50/50 rounded-2xl border border-brand-border p-6 shadow-xs space-y-6">
         {/* SECTION 1: Supplier & Project Allocation */}
         <div className="border-b border-slate-200/60 pb-5">
           <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
@@ -1276,10 +1317,10 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
                     <td className="px-4 py-2.5 font-semibold text-slate-800">{item.description}</td>
                     <td className="px-4 py-2.5 text-center font-mono font-bold text-slate-700">{item.quantity}</td>
                     <td className="px-4 py-2.5 text-center font-mono font-bold text-slate-700 tabular-nums">
-                      SAR {Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {formatPoSAR(item.unitPrice)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono font-bold text-brand-text-primary tabular-nums">
-                      SAR {Number(item.quantity * item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {isRestrictedAmount(item.unitPrice) ? "Restricted" : formatPoSAR(Number(item.quantity || 0) * Number(item.unitPrice || 0))}
                     </td>
                   </tr>
                 ))}
@@ -1299,7 +1340,7 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
               <div>
                 <span className="text-xs text-slate-500 font-medium">Total Financial Commitment:</span>
                 <div className="text-2xl font-bold font-mono text-brand-purple tabular-nums mt-0.5">
-                  SAR {Number(po.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatPoSAR(po.totalAmount)}
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
                   Budget allocation reviewed under company Delegation of Authority manual.
@@ -1874,15 +1915,25 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             Back to Directory
           </ActionButton>
 
-          <a
-            href={`/api/procurement/pos/${po.id}/pdf`}
-            download={`GCM_PO_${po.code}.pdf`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs"
+          <button
+            type="button"
+            onClick={async () => {
+              setFormError(null);
+              try {
+                const resourcePath = `/api/procurement/pos/${po.id}/pdf`;
+                const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+                const targetUrl =
+                  tokenRes.data?.url ||
+                  `${resourcePath}?downloadToken=${encodeURIComponent(tokenRes.data?.downloadToken)}`;
+                window.open(targetUrl, "_blank", "noopener,noreferrer");
+              } catch (e: any) {
+                setFormError(e?.response?.data?.error || "Failed to generate secure Purchase Order PDF link.");
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs cursor-pointer"
           >
             <Download size={14} className="text-brand-purple" /> Download Official PDF
-          </a>
+          </button>
 
           <Link
             to={`/procurement/pos/${po.id}/approval`}
@@ -1948,10 +1999,10 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
         <div className="bg-brand-card rounded-2xl border border-brand-border p-4 shadow-xs">
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Committed Total</span>
           <div className="font-mono font-bold text-brand-purple text-lg mt-0.5 tabular-nums">
-            {isCostMasked ? (
-              <span>SAR [RESTRICTED]</span>
+            {isCostMasked || isRestrictedAmount(po.totalAmount) ? (
+              <span>Restricted</span>
             ) : (
-              `SAR ${Number(po.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              formatPoSAR(po.totalAmount)
             )}
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">Official contract value</p>
@@ -1989,10 +2040,10 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                     {item.receivedQuantity || 0}
                   </td>
                   <td className="px-5 py-3 text-center font-mono text-slate-700 tabular-nums">
-                    {isCostMasked ? "SAR •.••" : `SAR ${Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    {isCostMasked || isRestrictedAmount(item.unitPrice) ? "Restricted" : formatPoSAR(item.unitPrice)}
                   </td>
                   <td className="px-5 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">
-                    {isCostMasked ? "SAR •.••" : `SAR ${Number(item.quantity * item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    {isCostMasked || isRestrictedAmount(item.unitPrice) ? "Restricted" : formatPoSAR(Number(item.quantity || 0) * Number(item.unitPrice || 0))}
                   </td>
                 </tr>
               ))}
@@ -2050,9 +2101,11 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {po.items?.map((item: any) => {
-                const override = lineOverrides[item.id] || { quantity: item.receivedQuantity || item.quantity, unitPrice: item.unitPrice };
-                const priceDiff = Math.abs(Number(override.unitPrice) - Number(item.unitPrice));
-                const priceVariance = item.unitPrice > 0 ? (priceDiff / item.unitPrice) : 0;
+                const rawItemPrice = isRestrictedAmount(item.unitPrice) ? 0 : Number(item.unitPrice || 0);
+                const override = lineOverrides[item.id] || { quantity: item.receivedQuantity || item.quantity, unitPrice: rawItemPrice };
+                const overridePrice = isRestrictedAmount(override.unitPrice) ? 0 : Number(override.unitPrice || 0);
+                const priceDiff = Math.abs(overridePrice - rawItemPrice);
+                const priceVariance = rawItemPrice > 0 ? (priceDiff / rawItemPrice) : 0;
 
                 const grnQty = Number(item.receivedQuantity || 0);
                 const invQty = Number(override.quantity);
@@ -2082,7 +2135,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                       />
                     </td>
                     <td className="p-3 text-center font-mono text-slate-600 tabular-nums">
-                      {isCostMasked ? "SAR •.••" : `SAR ${Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      {isCostMasked || isRestrictedAmount(item.unitPrice) ? "Restricted" : formatPoSAR(item.unitPrice)}
                     </td>
                     <td className="p-3 text-center">
                       <input
@@ -2117,7 +2170,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                       )}
                     </td>
                     <td className="p-3 text-right font-mono font-bold text-slate-800 tabular-nums">
-                      {isCostMasked ? "SAR •.••" : `SAR ${(override.quantity * override.unitPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      {isCostMasked || isRestrictedAmount(item.unitPrice) ? "Restricted" : formatPoSAR(Number(override.quantity || 0) * overridePrice)}
                     </td>
                   </tr>
                 );

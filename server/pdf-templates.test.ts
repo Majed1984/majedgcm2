@@ -215,7 +215,7 @@ describe("Enterprise PDF HTML Template Generators", () => {
       const html = generateReportHtml(mockReportData);
 
       expect(html).toContain("<!DOCTYPE html>");
-      expect(html).toContain("Executive Procurement & Resource Logistics Report");
+      expect(html).toContain("Executive Procurement &amp; Resource Logistics Report");
       expect(html).toContain("Enterprise Controller");
       expect(html).toContain("Aggregate Purchase Orders");
       expect(html).toContain("Al-Rashed Cement Co.");

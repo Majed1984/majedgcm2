@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { 
   FolderOpen, Folder, ShieldCheck, HardHat, FileCode, Upload, 
@@ -60,7 +61,7 @@ export default function DocumentsModule() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const loadDocuments = async () => {
     setLoading(true);

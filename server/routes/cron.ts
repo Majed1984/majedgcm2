@@ -1,6 +1,7 @@
 import express, { Request, Response, NextFunction } from "express";
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import { execFile } from "child_process";
 import { promisify } from "util";
 const execFileAsync = promisify(execFile);
@@ -39,7 +40,9 @@ export function verifyCronAuth(req: Request, res: Response, next: NextFunction) 
   const tokenFromHeader = (req.headers["x-cron-secret"] as string) || "";
   const token = tokenFromBearer || tokenFromHeader;
 
-  if (!token || token !== expectedSecret) {
+  const tokenHash = crypto.createHash("sha256").update(token || "").digest();
+  const expectedHash = crypto.createHash("sha256").update(expectedSecret).digest();
+  if (!token || !crypto.timingSafeEqual(tokenHash, expectedHash)) {
     return res.status(401).json({
       error: "Unauthorized cron trigger. Missing or invalid secret token.",
       code: "CRON_AUTH_REQUIRED",
@@ -83,17 +86,34 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
       const rawDumpPath = path.join(backupsDir, `gcm-erp-backup-${timestamp}.sql`);
       finalArchive = path.join(backupsDir, `gcm-erp-backup-${timestamp}.sql.gz`);
 
-      // R18: Non-blocking asynchronous child process execution
-      await execFileAsync("pg_dump", [
-        databaseUrl,
-        "--clean",
-        "--if-exists",
-        "--no-owner",
-        "--no-privileges",
-        "--format=plain",
-        "-f",
-        rawDumpPath,
-      ]);
+      // R18: Non-blocking asynchronous child process execution with PGPASSWORD isolated in env (never in CLI argv)
+      let safeConnUri = databaseUrl;
+      const pgEnv: NodeJS.ProcessEnv = { ...process.env };
+      try {
+        const parsed = new URL(databaseUrl);
+        if (parsed.password) {
+          pgEnv.PGPASSWORD = decodeURIComponent(parsed.password);
+          parsed.password = "";
+          safeConnUri = parsed.toString();
+        }
+      } catch {
+        // Fallback to raw URI if non-standard connection string format
+      }
+
+      await execFileAsync(
+        "pg_dump",
+        [
+          safeConnUri,
+          "--clean",
+          "--if-exists",
+          "--no-owner",
+          "--no-privileges",
+          "--format=plain",
+          "-f",
+          rawDumpPath,
+        ],
+        { env: pgEnv }
+      );
 
       await gzipFile(rawDumpPath, finalArchive, true);
     } else {

@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { 
@@ -106,7 +107,7 @@ export default function RequirementForm() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const requirementWorkflowSteps: WorkflowStep[] = [
     { id: "intake", stepNumber: 1, label: "Requisition Intake", title: "Requisition Intake", subtitle: "Formulation & Scope", href: "#", state: "current" },

@@ -33,6 +33,9 @@ patch*.cjs
 *.tmp
 *.log
 *.zip
+*.patch
+uploads/
+firebase-applet-config.json
 .DS_Store
 .aistudio
 skills

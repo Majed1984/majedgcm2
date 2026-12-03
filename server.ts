@@ -545,9 +545,22 @@ async function startServer() {
   const HOST = listenConfig.host;
 
   const app = express();
+  app.disable("x-powered-by");
   app.set("trust proxy", 1);
 
-  app.use(express.json());
+  // Security headers middleware (CSP, clickjacking, MIME sniffing, HSTS in production)
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (process.env.NODE_ENV === "production") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "10mb" }));
   
   // High-capacity general API rate limiter (300 requests / minute)
   const apiLimiter = rateLimit({
@@ -682,10 +695,10 @@ async function startServer() {
     } else {
       console.error("Global Error Handler caught:", err.message);
     }
-    res.status(500).json({
+    const isProd = process.env.NODE_ENV === "production";
+    res.status(err.status || err.httpStatus || 500).json({
       error: "Internal Server Error",
-      message: err.message,
-      errorCode: err.code
+      ...(isProd ? {} : { message: err.message, errorCode: err.code })
     });
   });
 

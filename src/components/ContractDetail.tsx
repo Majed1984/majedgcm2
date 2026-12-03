@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -35,7 +36,7 @@ import {
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => getAuthenticatedRole();
 
 function getOperationalDispatchAction(scope: any, contractId: string) {
   const cat = (scope.category || "").toLowerCase();
@@ -285,7 +286,7 @@ export default function ContractDetail() {
                 const resourcePath = `/api/contracts/${contract.id}/pdf`;
                 const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
                 const scopedToken = tokenRes.data.downloadToken;
-                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
+                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
               } catch (e: any) {
                 setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
               }
@@ -751,15 +752,24 @@ export default function ContractDetail() {
               </p>
             </div>
 
-            <a
-              href={`/api/contracts/${contract.id}/pdf`}
-              download={`GCM_CONTRACT_${contract.code}.pdf`}
-              target="_blank"
-              rel="noreferrer"
-              className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs flex items-center gap-1.5 shrink-0"
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const resourcePath = `/api/contracts/${contract.id}/pdf`;
+                  const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+                  const targetUrl =
+                    tokenRes.data?.url ||
+                    `${resourcePath}?downloadToken=${encodeURIComponent(tokenRes.data?.downloadToken)}`;
+                  window.open(targetUrl, "_blank", "noopener,noreferrer");
+                } catch (e: any) {
+                  setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
+                }
+              }}
+              className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <Download size={14} /> Download Official PDF
-            </a>
+            </button>
           </div>
         </div>
       )}

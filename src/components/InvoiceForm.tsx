@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { 
@@ -86,7 +87,7 @@ export default function InvoiceForm() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = getAuthenticatedRole();
   const isMountedRef = useRef(true);
   const selectedClientIdRef = useRef(selectedClientId);
   selectedClientIdRef.current = selectedClientId;

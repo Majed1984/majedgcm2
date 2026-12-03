@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect } from 'react';
 import {
   Truck,
@@ -31,7 +32,7 @@ interface DashboardTabProps {
 }
 
 export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = getAuthenticatedRole();
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');
   const canApprove =

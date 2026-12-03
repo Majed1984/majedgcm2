@@ -38,7 +38,7 @@ export function generateContractHtml(data: ContractTemplateData): string {
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>OFFICIAL EXECUTION CONTRACT - ${contract.code}</title>
+      <title>OFFICIAL EXECUTION CONTRACT - ${escapeHtml(contract.code)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }
@@ -242,7 +242,7 @@ export function generateContractHtml(data: ContractTemplateData): string {
           <div class="header-title-box">
             <h2>MASTER EXECUTION CONTRACT</h2>
             <h3>عقد تنفيذ وأعمال مقاولات رسمي</h3>
-            <span class="status-badge">${contract.status || "ACTIVE"}</span>
+            <span class="status-badge">${escapeHtml(contract.status || "ACTIVE")}</span>
           </div>
         </div>
 

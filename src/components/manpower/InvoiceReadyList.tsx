@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../../lib/authUtils";
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, FileCheck, CheckSquare, Square, CheckCircle2, Clock, AlertTriangle, Building2 } from 'lucide-react';
 import { apiFetch } from "../../lib/apiFetch";
@@ -22,7 +23,7 @@ export default function InvoiceReadyList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const pageSize = 15;
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const fetchRecords = () => {
     setLoading(true);

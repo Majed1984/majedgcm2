@@ -1,3 +1,4 @@
+import { getAuthenticatedRole } from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import { formatSafe } from "../lib/dateUtils";
@@ -30,7 +31,7 @@ export default function AuditLogs() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 12;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = getAuthenticatedRole();
 
   const fetchLogs = async () => {
     setLoading(true);

@@ -179,7 +179,13 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
       <SummaryCardGrid>
         <SummaryCard
           title="Total Proposal Value"
-          value={`SAR ${(proposal.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+          value={
+            typeof proposal.value === "string" && proposal.value.toLowerCase().includes("restrict")
+              ? "Restricted"
+              : Number.isFinite(Number(proposal.value ?? 0))
+              ? `SAR ${Number(proposal.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+              : "Restricted"
+          }
           icon={DollarSign}
           color="purple"
           trend={{ value: "Total Bid Price", isPositive: true }}
@@ -216,15 +222,25 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
               Confirm transmission channels and contact recipients to record the formal audit submission
             </p>
           </div>
-          <a
-            href={`/api/proposals/${proposal.id}/pdf`}
-            download={`GCM_PROPOSAL_${proposal.code}.pdf`}
-            target="_blank"
-            rel="noreferrer"
-            className="px-3 py-1.5 bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg font-bold flex items-center gap-1.5 transition-colors text-xs"
+          <button
+            type="button"
+            onClick={async () => {
+              setError(null);
+              try {
+                const resourcePath = `/api/proposals/${proposal.id}/pdf`;
+                const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+                const targetUrl =
+                  tokenRes.data?.url ||
+                  `${resourcePath}?downloadToken=${encodeURIComponent(tokenRes.data?.downloadToken)}`;
+                window.open(targetUrl, "_blank", "noopener,noreferrer");
+              } catch (e: any) {
+                setError(e?.response?.data?.error || "Failed to generate secure proposal PDF link.");
+              }
+            }}
+            className="px-3 py-1.5 bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg font-bold flex items-center gap-1.5 transition-colors text-xs cursor-pointer"
           >
             <Download size={14} /> Review Official PDF Package
-          </a>
+          </button>
         </div>
 
         <form onSubmit={handleDispatch} className="space-y-4">
