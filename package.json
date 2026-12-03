@@ -17,7 +17,7 @@
     "seed": "./node_modules/.bin/tsx prisma/seed.ts",
     "reseed": "./node_modules/.bin/tsx prisma/seed.ts",
     "re-seed": "./node_modules/.bin/tsx prisma/seed.ts",
-    "test": "./node_modules/.bin/tsx scripts/generate-postgres-client.ts --if-needed --quiet && JWT_SECRET=test-suite-ephemeral-jwt-secret-for-vitest-only ./node_modules/.bin/vitest run --no-file-parallelism",
+    "test": "tsx scripts/run-tests.ts",
     "test:contracts": "./node_modules/.bin/vitest run server/contracts-scope-routing.test.ts",
     "verify-db": "./node_modules/.bin/tsx scripts/verify-db-sync.ts",
     "backup-db": "./node_modules/.bin/tsx scripts/backup-db.ts",

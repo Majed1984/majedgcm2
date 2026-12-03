@@ -4,7 +4,7 @@ generator client {
 
 datasource db {
   provider = "sqlite"
-  url      = "file:./dev.db"
+  url = env("DATABASE_URL")
 }
 
 model User {
@@ -2298,4 +2298,3 @@ model ContractBillingLedger {
   createdBy      String   @default("SYSTEM")
   createdAt      DateTime @default(now())
 }
-

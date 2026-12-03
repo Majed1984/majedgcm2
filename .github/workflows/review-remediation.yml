@@ -1,0 +1,42 @@
+name: Remediation branch comparison (verification overlay)
+on:
+  push:
+    branches: ['codex/remediation-comparison-2026-12-03']
+permissions:
+  contents: read
+jobs:
+  original-runtime-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx puppeteer browsers install chrome
+      - run: mkdir -p verification-artifacts
+      - name: Check migration integrity
+        run: npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
+      - name: TypeScript check
+        run: npm run lint
+      - name: Build original runtime
+        id: build
+        run: npm run build
+      - name: Production dependency advisory check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --json | tee verification-artifacts/audit.json
+      - name: Original suites plus approval negative probes against disposable fixtures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee verification-artifacts/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remediation-comparison-${{ github.run_id }}
+          path: verification-artifacts/
+          retention-days: 14
