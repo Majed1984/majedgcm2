@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const fixture = await vi.hoisted(async () => {
   process.env.JWT_SECRET = "company-monthly-payroll-tests-secret-2026";
@@ -15,7 +16,7 @@ import { AccountingAutomationService } from "./services/accounting-automation.se
 let server: Server, url: string;
 const users: Record<string, any> = {};
 let seq = 0;
-async function employee(data: any = {}) { return prisma.worker.create({ data: { code: `MONTHLY-${++seq}`, first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", employmentType: "EMPLOYEE", base_salary: 6000, housing_allowance: 1000, transportation_allowance: 300, hireDate: new Date("2020-01-01"), ...data } }); }
+async function employee(data: any = {}) { return prisma.worker.create({ data: { ...gosiFixture(data.isSaudiNational ? "LEGACY" : "EXPAT"), code: `MONTHLY-${++seq}`, first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", employmentType: "EMPLOYEE", base_salary: 6000, housing_allowance: 1000, transportation_allowance: 300, hireDate: new Date("2020-01-01"), ...data } }); }
 async function request(role: string, path: string, body?: any, method = "POST") {
   const user = users[role];
   return fetch(url + path, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt.sign({ id: user.id, email: user.email, name: user.name, role }, JWT_SECRET)}` }, body: body ? JSON.stringify(body) : undefined });
@@ -26,6 +27,7 @@ async function reviewed(workerId: string, role = "HR / Payroll") {
 }
 const submission = (p: any) => ({ period: p.period, employeeIds: p.employeeIds, previewToken: p.previewToken, acknowledgeReview: true, reviewNote: "HR verified contractual monthly salary, leave and adjustments" });
 beforeAll(async () => {
+  await seedPayrollPolicyFixtures(prisma);
   await AccountingAutomationService.ensureChartOfAccounts();
   for (const role of ["HR / Payroll", "Finance Manager", "Manpower Manager", "Viewer", "Admin"]) users[role] = await prisma.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthly.invalid`, name: role, passwordHash: "not-a-password", isActive: true } });
   const app = express(); app.use(express.json()); app.use(authenticateToken); app.use(payrollRouter); app.use("/hr", hrRouter); app.use("/dashboard", dashboardRouter);

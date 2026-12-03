@@ -1,3 +1,6 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
+import bcrypt from "bcryptjs";
+import { totp } from "./services/mfa";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
@@ -23,6 +26,7 @@ beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres"));
   db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
+  await seedPayrollPolicyFixtures(db);
   for (const role of ["HR / Payroll", "Finance Manager", "Procurement Manager", "Admin", "Team Lead"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
@@ -31,7 +35,8 @@ beforeAll(async () => {
     const {default:router}=await import('./server/routes/payroll.ts');
     const {default:apiRouter}=await import('./server/routes/api/index.ts');
     const {default:proposals}=await import('./server/routes/proposals.ts');
-    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(router); app.use(apiRouter); app.use("/proposals",proposals);
+    const {default:auth}=await import('./server/routes/auth.ts');
+    const app=express(); app.use(express.json()); app.use("/auth",auth); app.use(authenticateToken); app.use(router); app.use(apiRouter); app.use("/proposals",proposals);
     const server=app.listen(0,'127.0.0.1',()=>console.log('MONTHLY_URL=http://127.0.0.1:'+server.address().port));
     process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   let logs = "";
@@ -75,8 +80,21 @@ describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and pr
     expect(await db.proposalApproval.count({ where: { proposalId: proposal.id, approvalStatus: 'Approved' } })).toBe(1);
     expect((await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).not.toBe('READY_FOR_SUBMISSION');
   }, 60000);
+  it('consumes an MFA challenge once across concurrent native database transactions',async()=>{
+    const user=users['Finance Manager'],password='NativeMfaPassword#2026';
+    await db.user.update({where:{id:user.id},data:{passwordHash:await bcrypt.hash(password,10)}});
+    const headers={Authorization:`Bearer ${jwt.sign({id:user.id,email:user.email,role:user.role},secret)}`,'Content-Type':'application/json'};
+    const setup:any=await(await fetch(url+'/auth/mfa/enroll',{method:'POST',headers,body:JSON.stringify({password})})).json();
+    const counter=BigInt(Math.floor(Date.now()/30000));
+    const enabled=await fetch(url+'/auth/mfa/confirm',{method:'POST',headers,body:JSON.stringify({code:totp(setup.secret,counter-1n)})});expect(enabled.status).toBe(200);
+    const step:any=await(await fetch(url+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:user.email,password})})).json();
+    const attempts=await Promise.all([1,2].map(()=>fetch(url+'/auth/mfa/verify',{method:'POST',headers:{Authorization:`Bearer ${step.mfaToken}`,'Content-Type':'application/json'},body:JSON.stringify({code:totp(setup.secret,counter)})})));
+    expect(attempts.map(r=>r.status).sort()).toEqual([200,401]);
+    // Later salary tests use a different user fixture, not this MFA-enrolled session.
+    const next=await db.user.create({data:{role:'Finance Manager',email:'finance-payroll@native.invalid',name:'Payroll Finance',passwordHash:'fixture',isActive:true}});users['Finance Manager']=next;
+  },60000);
   it("serializes duplicate monthly claims, rejects and recompiles with durable provenance", async () => {
-    const worker = await db.worker.create({ data: { code: "PG-MONTHLY-1", first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", base_salary: 6000, hireDate: new Date("2020-01-01") } });
+    const worker = await db.worker.create({ data: { ...gosiFixture(), code: "PG-MONTHLY-1", first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", base_salary: 6000, hireDate: new Date("2020-01-01") } });
     const input = { period: "2026-12", employeeIds: [worker.id] };
     const p: any = await (await request("HR / Payroll", "/company-monthly/preview", input)).json();
     const body = { ...input, previewToken: p.previewToken, acknowledgeReview: true, reviewNote: "HR reviewed full monthly salary and adjustments" };

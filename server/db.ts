@@ -1,3 +1,4 @@
+import { installProjectAccess } from "./services/project-access";
 import { getPreviewDbRecoveryState } from "./init-env";
 import path from "path";
 import fs from "fs";
@@ -98,6 +99,7 @@ function createPrismaInstance(): PrismaClient {
 }
 
 export const prisma = globalThis.__prismaClient ?? createPrismaInstance();
+installProjectAccess(prisma);
 
 if (process.env.NODE_ENV !== "production") {
   globalThis.__prismaClient = prisma;

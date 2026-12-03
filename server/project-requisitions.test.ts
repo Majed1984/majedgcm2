@@ -26,6 +26,7 @@ async function project() {
   const client = await prisma.client.create({ data: { code: `REQ-CLIENT-${n}`, name: "Project client" } });
   const contract = await prisma.contract.create({ data: { code: `REQ-CONTRACT-${n}`, title: "Resource contract", clientId: client.id, value: 100000, status: "ACTIVE" } });
   const project = await prisma.project.create({ data: { code: `REQ-PROJECT-${n}`, title: "Project resource request", contractId: contract.id, clientId: client.id, status: "ACTIVE", estimatedCost: 10000 } });
+  for (const role of ['Project Manager','Supervisor']) if (users[role]) await prisma.projectMembership.create({data:{userId:users[role].id,projectId:project.id,assignedBy:'EXPLICIT_TEST_FIXTURE'}});
   const milestone = await prisma.milestone.create({ data: { code: `REQ-MILESTONE-${n}`, projectId: project.id, name: "Civil works" } });
   const stage = await prisma.stage.create({ data: { code: `REQ-STAGE-${n}`, milestoneId: milestone.id, name: "Foundations", estMaterials: 10000 } });
   return { ...project, stage, client, contract };
@@ -71,7 +72,7 @@ describe("Project-originated resource requisitions", () => {
     expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(200);
     const tracked: any[] = await (await request("Project Manager", `/projects/${p.id}/requisitions`)).json();
     expect(tracked.find(r => r.id === manpower.id).status).toBe("APPROVED"); expect(tracked.find(r => r.id === material.id).status).toBe("PO_CREATED"); expect(tracked.find(r => r.id === material.id).material.purchaseOrders).toHaveLength(1);
-    expect(tracked.find(r => r.id === material.id).workflow).toMatchObject({ phase: "FULFILLED", owner: "Procurement", overdue: false });
+    expect(tracked.find(r => r.id === material.id).workflow).toMatchObject({ phase: "AWAITING_SITE_ACCEPTANCE", fulfilmentPhase: "FULFILLED", owner: "Project site receiver", overdue: true });
     expect(tracked.find(r => r.id === material.id).workflow.lines[0]).toMatchObject({ requested: 1, fulfilled: 1, remaining: 0 });
     expect(tracked.find(r => r.id === equipment.id).workflow.owner).toBe("Fleet");
   });

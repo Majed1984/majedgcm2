@@ -17,6 +17,7 @@ beforeAll(async () => {
   const user = await prisma.user.create({ data: { email: 'cost-control@fixture.invalid', name: 'Project Manager', role: 'Project Manager', isActive: true, passwordHash: 'fixture' } });
   token = `Bearer ${jwt.sign({ id: user.id, email: user.email, name: user.name, role: user.role }, JWT_SECRET)}`;
   project = await prisma.project.create({ data: { code: 'COST-CONTROL', title: 'Baseline protection', status: 'ACTIVE', estimatedCost: 50000 } });
+  await prisma.projectMembership.create({data:{userId:user.id,projectId:project.id,assignedBy:"EXPLICIT_TEST_FIXTURE"}});
   const milestone = await prisma.milestone.create({ data: { code: 'COST-MILESTONE', name: 'Civil', projectId: project.id } });
   stage = await prisma.stage.create({ data: { code: 'COST-STAGE', name: 'Foundations', milestoneId: milestone.id, estMaterials: 20000, estEquipment: 10000 } });
   await prisma.projectCost.create({ data: { code: 'DISPATCH-COMMITMENT', projectId: project.id, stageId: stage.id, category: 'Equipment', description: 'Dispatch estimate', estimatedCost: 3000, actualCost: 0, sourceModule: 'FLEET_COMMITMENT' } });

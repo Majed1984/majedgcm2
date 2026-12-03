@@ -1,3 +1,5 @@
+> This report preserves the earlier tested baseline. Continued engineering and current rollout requirements are tracked in [ERP completion record](ERP-COMPLETION-2026-12-03.md).
+
 # End-to-end ERP review — 3 December 2026
 
 ## Scope and release decision

@@ -1,3 +1,4 @@
+import AuthenticatorFlow from "./AuthenticatorFlow";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { ShieldCheck, Loader2, KeyRound, UserCheck, Globe, AlertTriangle, Lock, Terminal } from "lucide-react";
@@ -14,6 +15,7 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
+  const [mfaStep,setMfaStep] = useState<any>(null);
   const [email, setEmail] = useState("admin@gcm.com");
   const [password, setPassword] = useState("Password123!");
   const [setupToken, setSetupToken] = useState("");
@@ -69,7 +71,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
         email: email.trim(),
         password,
       });
-      onLogin(res.data.token, res.data.user);
+      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user);
     } catch (err: any) {
       const serverMsg = typeof err.response?.data?.error === "string" ? err.response.data.error : "";
       const serverCode = err.response?.data?.code;
@@ -220,6 +222,8 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
   const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
   const showDemoQuickPicker = !previewMode && !needsInitialAdmin;
+
+  if (mfaStep) return <div className="min-h-screen bg-slate-50 p-6"><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" dir={isRtl ? "rtl" : "ltr"}>

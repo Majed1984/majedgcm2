@@ -1,3 +1,5 @@
+import { mfaRouter } from "./mfa";
+import { loginStep, validateMfaSession } from "../services/mfa";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
@@ -22,6 +24,7 @@ import {
 } from "../lib/email-identity";
 
 const router = express.Router();
+router.use("/mfa", mfaRouter);
 
 const DEFAULT_SEED_USERS = [
   { email: "director@gcm.com", name: "Tariq Al-Mansoor", role: "MD / Executive Director", password: "Password123!" },
@@ -355,16 +358,7 @@ router.post("/login", loginLimiter, async (req, res) => {
         return res.status(401).json({ error: "Invalid credentials" });
       }
 
-      const token = jwt.sign(
-        { id: user.id, email: user.email, role: user.role, name: user.name },
-        JWT_SECRET,
-        { expiresIn: "7d" }
-      );
-
-      res.json({
-        token,
-        user: { id: user.id, email: user.email, role: user.role, name: user.name }
-      });
+      res.json(await loginStep(user));
     } catch (e: any) {
       console.error(e);
       res.status(500).json({ error: "Login failed" });
@@ -377,12 +371,12 @@ router.get("/me", async (req, res) => {
     const token = authHeader && authHeader.split(' ')[1];
     if (!token) return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
 
-    jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
-      if (err) {
+    jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
+      if (err || !decoded || decoded.purpose) {
         return res.status(401).json({
           error: "Unauthorized",
-          message: err.name === "TokenExpiredError" ? "Session expired. Please log in again." : "Invalid token",
-          code: err.name === "TokenExpiredError" ? "TOKEN_EXPIRED" : "INVALID_TOKEN"
+          message: err?.name === "TokenExpiredError" ? "Session expired. Please log in again." : "Invalid token",
+          code: err?.name === "TokenExpiredError" ? "TOKEN_EXPIRED" : "INVALID_TOKEN"
         });
       }
 
@@ -394,6 +388,7 @@ router.get("/me", async (req, res) => {
         if (!user || !user.isActive) {
           return res.status(401).json({ error: "User inactive or not found", code: "USER_INACTIVE" });
         }
+        try { await validateMfaSession(user,decoded); } catch (e: any) { return res.status(e.httpStatus || 503).json({ error: "MFA verification required", code: "MFA_REQUIRED" }); }
         res.json({ user });
       } catch (dbErr: any) {
         console.error("Database query error in /me:", dbErr);
@@ -418,7 +413,7 @@ router.post("/download-token", async (req, res) => {
       return res.status(400).json({ error: "Valid resourcePath starting with '/' is required" });
     }
 
-    jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
+    jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
       if (err || !decoded || decoded.purpose === "download") {
         return res.status(401).json({ error: "Unauthorized", code: "INVALID_TOKEN" });
       }
@@ -438,8 +433,9 @@ router.post("/download-token", async (req, res) => {
           code: "INVALID_USER_ROLE"
         });
       }
+      try { await validateMfaSession(user,decoded); } catch (e: any) { return res.status(e.httpStatus || 503).json({ error: "MFA verification required", code: "MFA_REQUIRED" }); }
       const downloadToken = createScopedDownloadToken(
-        { id: user.id, email: user.email, name: user.name, role: normalizedRole },
+        { id: user.id, email: user.email, name: user.name, role: normalizedRole, mfaVersion: decoded.mfaVersion, amr: decoded.amr },
         resourcePath,
         60
       );

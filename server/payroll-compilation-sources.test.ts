@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "fs";
@@ -204,6 +205,7 @@ interface SeedTimesheetOptions {
 }
 
 async function seedBaseEntities(client: any, tag: string) {
+  await seedPayrollPolicyFixtures(client);
   const hr = await client.user.create({
     data: {
       email: `hr.${tag}@gcm.sa`,
@@ -244,7 +246,7 @@ async function seedBaseEntities(client: any, tag: string) {
   // Deliberately include legacy fallback worker codes WRK-YNB-101 and WRK-YNB-102 to prove fallback is dead
   const workerA = await client.worker.create({
     data: {
-      code: "WRK-YNB-101",
+      ...gosiFixture(), code: "WRK-YNB-101",
       first_name: "Saeed",
       last_name: "Al-Ghamdi",
       full_name: "Saeed Al-Ghamdi",
@@ -258,7 +260,7 @@ async function seedBaseEntities(client: any, tag: string) {
   });
   const workerB = await client.worker.create({
     data: {
-      code: "WRK-YNB-102",
+      ...gosiFixture(), code: "WRK-YNB-102",
       first_name: "Rashed",
       last_name: "Al-Mutairi",
       full_name: "Rashed Al-Mutairi",

@@ -1,4 +1,6 @@
 # GCM Smart ERP3 — Enterprise Platform Master Documentation
+
+Current engineering work and rollout: [ERP completion record, 3 December 2026](docs/ERP-COMPLETION-2026-12-03.md). Release acceptance remains NO-GO pending final-runtime verification and external gates.
 **Organization**: Gulf Contracting & Manpower Co. (AMOAGC)  
 **Location**: Yanbu Industrial City, Al Madinah Province, Kingdom of Saudi Arabia  
 **Version**: 3.0.0 (enterprise readiness under review; release held at NO-GO)

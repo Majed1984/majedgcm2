@@ -7,7 +7,7 @@ describe('project request operational progress', () => {
     const partial = projectRequestProgress({ ...base, dispatches: [{ itemIndex: 0 }] }, now);
     expect(partial.phase).toBe('PARTIALLY_FULFILLED'); expect(partial.overdue).toBe(true); expect(partial.lines[0].remaining).toBe(1);
     const full = projectRequestProgress({ ...base, dispatches: [{ itemIndex: 0 }, { itemIndex: 0 }] }, now);
-    expect(full.phase).toBe('FULFILLED'); expect(full.overdue).toBe(false); expect(full.nextAction).toContain('approve usage');
+    expect(full.phase).toBe('AWAITING_SITE_ACCEPTANCE'); expect(full.fulfilmentPhase).toBe('FULFILLED'); expect(full.overdue).toBe(true); expect(full.nextAction).toContain('site acceptance');
   });
   it('does not call a PO delivered and ignores cancelled PO receipts', () => {
     const material = { ...base, kind: 'MATERIAL', material: { status: 'PO_CREATED', items: [{ id: 'a', description: 'Steel', unit: 'kg', quantity: 10 }], purchaseOrders: [{ status: 'APPROVED', items: [{ requisitionItemId: 'a', receivedQuantity: 3 }] }, { status: 'CANCELLED', items: [{ requisitionItemId: 'a', receivedQuantity: 7 }] }] } };
@@ -20,7 +20,7 @@ describe('project request operational progress', () => {
   });
   it('treats decimal receipt totals as complete without floating point shortages', () => {
     const result = projectRequestProgress({ ...base, kind: 'MATERIAL', material: { status: 'PO_CREATED', items: [{ id: 'a', quantity: 0.3 }], purchaseOrders: [{ status: 'APPROVED', items: [{ requisitionItemId: 'a', receivedQuantity: 0.1 }, { requisitionItemId: 'a', receivedQuantity: 0.2 }] }] } }, now);
-    expect(result.phase).toBe('FULFILLED'); expect(result.lines[0].fulfilled).toBe(0.3);
+    expect(result.phase).toBe('AWAITING_SITE_ACCEPTANCE'); expect(result.lines[0].fulfilled).toBe(0.3);
   });
   it('does not mark rejected requests overdue or future requests late', () => {
     expect(projectRequestProgress({ ...base, status: 'REJECTED' }, now)).toMatchObject({ phase: 'REJECTED', overdue: false });

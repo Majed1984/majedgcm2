@@ -70,7 +70,7 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
     expect(afterAccount?.balance).toBe(123.0);
   });
 
-  it("2. Proves safe deduplication detects economic discrepancy, preserves both records, logs audit, and leaves balance unchanged", async () => {
+  it("2. Proves safe deduplication detects economic discrepancy, preserves both records, logs audit, and aligns balances with POSTED lines", async () => {
     const acc1 = await prisma.account.create({
       data: {
         code: "TEST-ACC-101",
@@ -171,11 +171,11 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
     expect(auditLogs.length).toBeGreaterThanOrEqual(1);
     expect(auditLogs[0].details).toContain("Conflicting journal entries detected");
 
-    // Verify account balances remain UNCHANGED at 500.00 until manually resolved
+    // Verify POSTED-only balances reconcile to 1000.00 while evidence is retained
     const checkedAcc1 = await prisma.account.findUnique({ where: { id: acc1.id } });
     const checkedAcc2 = await prisma.account.findUnique({ where: { id: acc2.id } });
-    expect(checkedAcc1?.balance).toBe(500.0);
-    expect(checkedAcc2?.balance).toBe(500.0);
+    expect(checkedAcc1?.balance).toBe(1000.0);
+    expect(checkedAcc2?.balance).toBe(1000.0);
 
     // A second reconciliation must retain exactly the same journal evidence,
     // quarantine state, audit count, and unresolved account balances.
@@ -193,8 +193,8 @@ describe("Release Blocker 2 & R12: Read-Only Dry-Run and Safe Accounting Reconci
     expect(await prisma.auditLog.count({
       where: { entity: "JournalEntry", entityId: jv2.id, action: "DISCREPANCY_FLAGGED" },
     })).toBe(discrepancyAuditCount);
-    expect((await prisma.account.findUnique({ where: { id: acc1.id } }))?.balance).toBe(500.0);
-    expect((await prisma.account.findUnique({ where: { id: acc2.id } }))?.balance).toBe(500.0);
+    expect((await prisma.account.findUnique({ where: { id: acc1.id } }))?.balance).toBe(1000.0);
+    expect((await prisma.account.findUnique({ where: { id: acc2.id } }))?.balance).toBe(1000.0);
   });
 
   it("3. Proves economically equivalent duplicate is archived with audit log when executed", async () => {

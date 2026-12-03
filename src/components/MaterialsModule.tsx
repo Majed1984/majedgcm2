@@ -1,3 +1,4 @@
+import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { 
@@ -1329,7 +1330,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
     setLoading(true);
     Promise.all([
       axios.get(`/api/materials/${id}`),
-      axios.get("/api/projects?pageSize=200").catch(() => ({ data: [] }))
+      loadProjectOptions().catch(() => ({ data: [] }))
     ]).then(([matRes, prjRes]) => {
       setMaterial(matRes.data);
       const prjData = prjRes.data;

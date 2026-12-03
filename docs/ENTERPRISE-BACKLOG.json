@@ -46,8 +46,8 @@
     {
       "id": "E06",
       "priority": "P1",
-      "status": "open external gate",
-      "finding": "`ACCOUNTING_POLICY_DECISION_RECORD.md` remains OPEN: SQL and reconciliation paths retain different stored balances for conflicting historical journals.",
+      "status": "Option B implemented; Controller acceptance open",
+      "finding": "M24 and reconciler use POSTED-only balances, preserve quarantine evidence and audit balance changes. Requester authorized engineering choice; Controller identity/reference unavailable.",
       "acceptance_and_owner": "Financial Controller selects/signs policy; approved implementation and both-path accounting-equivalence tests. Never infer sign-off. Finance",
       "milestone": 2
     },
@@ -70,8 +70,8 @@
     {
       "id": "E09",
       "priority": "P1",
-      "status": "policy review open",
-      "finding": "`server/services/saudi-payroll-engine.ts` uses fixed statutory constants; existing monthly payroll docs identify legacy leave/final-settlement decisions.",
+      "status": "effective-policy controls implemented; HR/Finance acceptance open",
+      "finding": "Explicit cohort review, distinct approval, frozen policy snapshots and monthly claim caps replace constants in actual employee payroll. Real policy approval remains required.",
       "acceptance_and_owner": "Qualified HR/Finance review, effective-dated configuration with approval and tests; final settlement and bank/WPS/ZATCA acceptance evidence. This report does not certify legal compliance. HR / Finance",
       "milestone": 2
     },
@@ -94,24 +94,24 @@
     {
       "id": "E12",
       "priority": "P2",
-      "status": "open",
-      "finding": "`server/routes/project-requisitions.ts`, `hr-portal.ts`, `reports.ts` and multiple list routes query unbounded sets; `ProjectDetail` includes nested data. No representative load results supplied.",
+      "status": "bounded personnel/requisition/report workspaces implemented; production capacity open",
+      "finding": "Cursor search/paging, supporting indexes and explicit interactive report limits prevent silent truncation; production load/SLO and other high-volume exports require further profiling.",
       "acceptance_and_owner": "Server pagination/bounded includes, query plans/indexes, report jobs and target-volume performance tests; define SLOs before scoring latency. Engineering / operations",
       "milestone": 3
     },
     {
       "id": "E13",
       "priority": "P2",
-      "status": "open",
-      "finding": "Project access in `server/routes/projects.ts` and project-requisitions checks module permissions, not a user-to-project membership relation. Schema inspection did not identify a tenant/legal-entity boundary.",
+      "status": "assigned-project authorization implemented",
+      "finding": "Explicit memberships, scoped reads/nested counts/writes and parent validation; audited Admin grants/revocations. Existing live memberships require operator review.",
       "acceptance_and_owner": "Agree company-wide versus assigned-project access; enforce chosen row scope server-side, including files/exports. Multi-company operation needs explicit legal-entity design and isolation tests. Product / security",
       "milestone": 2
     },
     {
       "id": "E14",
       "priority": "P2",
-      "status": "open",
-      "finding": "Request progress derives dispatch/mobilization/receipts; site acceptance, controlled request amendments/cancellation and financial request closure are not unified.",
+      "status": "resource lifecycle controls implemented",
+      "finding": "Named site acceptance, short/reject issues, owner-reviewed changes/cancel and Finance closure preserve source evidence and reconcile commitments/costs.",
       "acceptance_and_owner": "Named receiver, short/rejected delivery, approved change record, reconciliation of final usage/returns/bills and released commitments. Operations / PMO",
       "milestone": 2
     },
@@ -126,37 +126,37 @@
     {
       "id": "E16",
       "priority": "P2",
-      "status": "open",
-      "finding": "Canonical roles/live user/session checks exist in auth/utils; no MFA/SSO implementation was identified in reviewed auth handlers/schema.",
+      "status": "built-in MFA implemented; rollout acceptance open; SSO deferred",
+      "finding": "TOTP encryption, recovery, persistent attempts, replay/CAS protection, versioned session revocation and privileged audited reset. Requester chose built-in MFA first.",
       "acceptance_and_owner": "Set enterprise authentication requirements; integrate approved identity provider/MFA, privileged recovery and periodic access review. Security / IT",
       "milestone": 3
     },
     {
       "id": "E17",
       "priority": "P2",
-      "status": "open",
-      "finding": "Main HTTP setup has rate limiting/readiness; a complete security-header/request-ID/metrics/tracing standard is not evident from reviewed entrypoint.",
+      "status": "HTTP operations baseline implemented; deployment acceptance open",
+      "finding": "Request IDs, production headers/CSP, redacted logs, guarded metrics and provisional alerts. Live routing/SLO/queue traces remain operations work.",
       "acceptance_and_owner": "Production security-header policy compatible with PDFs/RTL, correlation IDs, redacted structured logs, latency/error/queue metrics and tested alerts. Platform / security",
       "milestone": 3
     },
     {
       "id": "E18",
       "priority": "P2",
-      "status": "open",
-      "finding": "Large route files, scattered rollup logic and historical reports with contradictory release claims increase maintenance and review cost.",
+      "status": "incremental domain extraction and current work index implemented",
+      "finding": "Project access, resource governance, MFA and payroll policy extracted into services. Historical reports explicitly marked; comprehensive route decomposition remains incremental maintenance.",
       "acceptance_and_owner": "Extract tested domain services incrementally, standardize errors/validation/status vocabulary, and use this plan as the current work index. Engineering",
       "milestone": 3
     },
     {
       "id": "E19",
       "priority": "P2",
-      "status": "open development-tool dependency advisories",
-      "finding": "Full dependency audit reports two moderate package entries in Vitest / @vitest/mocker; production-only audit reports zero. See GHSA-82fw-gwwq-j7x9 and GHSA-qxg6-89mg-rqv8. Audit offers no automatic fix.",
+      "status": "patched dependency selected; full verification pending",
+      "finding": "Vitest 4.1.12 selected; final full-tree advisory audit and Linux suite results recorded in current completion document.",
       "acceptance_and_owner": "Adopt a compatible patched release, rerun the full suite and keep test tooling isolated from application serving. QA / security",
       "milestone": 3
     }
   ],
   "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01",
-  "runtimeCommit": "0cb777cbe1f109a3c8f081b9fe213c33eaa25ac5",
-  "currentReview": "docs/END-TO-END-REVIEW-2026-12-03.md"
+  "runtimeCommit": "pending final verification",
+  "currentReview": "docs/ERP-COMPLETION-2026-12-03.md"
 }

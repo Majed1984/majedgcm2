@@ -1,3 +1,4 @@
+import { loadProjectOptions } from "../../lib/projectOptions";
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import {
@@ -162,7 +163,7 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
         FleetAPI.getPMSchedules(),
         FleetAPI.getAnalytics().catch(() => null),
         FleetAPI.getFuelLogs().catch(() => []),
-        axios.get('/api/projects?pageSize=200').catch(() => ({ data: [] })),
+        loadProjectOptions().catch(() => ({ data: [] })),
       ]);
       setEquipmentList(eq);
       setRecords(recs);

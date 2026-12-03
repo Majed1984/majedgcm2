@@ -38,6 +38,8 @@ async function login(page: Page, email: string) {
 beforeAll(async () => {
   for (const [email, role] of [['pm@browser.invalid', 'Project Manager'], ['admin@browser.invalid', 'Admin']]) await prisma.user.create({ data: { email, role, name: `Browser ${role}`, passwordHash: await bcrypt.hash(password, 10), isActive: true } });
   project = await prisma.project.create({ data: { code: 'BROWSER-WORKSPACE', title: 'Project workflow browser acceptance', status: 'ACTIVE' } });
+  const pm=await prisma.user.findUniqueOrThrow({where:{email:"pm@browser.invalid"}});
+  await prisma.projectMembership.create({data:{userId:pm.id,projectId:project.id,assignedBy:"EXPLICIT_TEST_FIXTURE"}});
   worker = await prisma.worker.create({ data: { code: 'BROWSER-ENGINEER', first_name: 'Browser', last_name: 'Engineer', full_name: 'Browser Engineer', personnelDomain: 'COMPANY_EMPLOYEE', status: 'ACTIVE', base_salary: 5000 } });
   await prisma.workerAssignment.create({ data: { code: 'BROWSER-ASSIGNMENT', worker_id: worker.id, projectId: project.id, project_id: project.id, start_date: new Date('2026-01-01'), status: 'ACTIVE' } });
   const app = express(); app.use(express.json());

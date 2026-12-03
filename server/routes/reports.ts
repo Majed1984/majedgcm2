@@ -52,20 +52,25 @@ async function getProjectsReportData(role: string, filters: any = {}) {
     whereClause.id = filters.projectId;
   }
 
+  const projectCount = await prisma.project.count({where:whereClause});
+  if(projectCount>1000)throw Object.assign(new Error('Narrow the project report by client, status or project. The interactive reporting limit is 1,000 projects; no partial totals were returned.'),{httpStatus:413});
+  const [invoiceCount,readyCount]=await Promise.all([prisma.financeInvoice.count({where:{request:{project:whereClause}}}),prisma.invoiceReadyRecord.count({where:{Project:whereClause}})]);
+  if(invoiceCount+readyCount>10000)throw Object.assign(new Error('Narrow the project report. The interactive billing limit is 10,000 records; no partial totals were returned.'),{httpStatus:413});
+  const detail=filters.includeDetails===true && Boolean(filters.projectId);
+  if(detail){
+    const [costs,audits,milestones]=await Promise.all([prisma.projectCost.count({where:{projectId:filters.projectId}}),prisma.projectAudit.count({where:{projectId:filters.projectId}}),prisma.milestone.count({where:{projectId:filters.projectId}})]);
+    if(Math.max(costs,audits,milestones)>5000)throw Object.assign(new Error('This project exceeds the 5,000-row interactive detail export limit. Use an approved paged archive export.'),{httpStatus:413});
+  }
   const projects = await prisma.project.findMany({
     where: whereClause,
     include: {
       client: true,
-      contract: true,
-      milestones: true,
-      costs: true,
-      scopes: true,
-      amendments: true,
-      documents: true,
-      audits: true,
+      milestones: detail ? true : {select:{status:true}},
+      costs: detail,
+      audits: detail,
       invoiceRequests: {
         include: {
-          invoices: true,
+          invoices: {select:{amount:true,status:true,code:true,createdAt:true}},
         },
       },
       InvoiceReadyRecord: true,
@@ -208,7 +213,7 @@ router.get("/projects", async (req, res) => {
     });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(500).json({ error: "Failed to generate projects report" });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to generate projects report" });
   }
 });
 
@@ -422,7 +427,7 @@ router.get("/:reportType", async (req, res) => {
     res.json({ reportType, generatedAt: new Date(), data: reportData });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(500).json({ error: "Failed to generate report" });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to generate report" });
   }
 });
 
@@ -482,7 +487,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
       if (subType === "billing" && maskFinance) {
         return res.status(403).json({ error: "Access denied: Insufficient financial clearance to export project billing report." });
       }
-      const projectDataResult = await getProjectsReportData(role, filters);
+      const projectDataResult = await getProjectsReportData(role, {...filters,includeDetails:true});
 
       // Single project specific report
       if (filters.projectId && projectDataResult.projects.length > 0) {
@@ -972,7 +977,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
     });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(500).json({ error: "Failed to export report" });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to export report" });
   }
 });
 

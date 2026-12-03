@@ -1,3 +1,4 @@
+import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -69,7 +70,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
         full_name: `Salman Al-Qahtani ${suffix}`,
         trade: "Site Engineer",
         nationality: "Saudi Arabia",
-        isSaudiNational: true,
+        ...gosiFixture("LEGACY"), isSaudiNational: true,
         employmentType: "EMPLOYEE",
         allowanceEligible: true,
         hireDate: sixYearsAgo,
@@ -98,7 +99,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
         full_name: `Imran Khan ${suffix}`,
         trade: "Heavy Equipment Operator",
         nationality: "Pakistan",
-        isSaudiNational: false,
+        ...gosiFixture(), isSaudiNational: false,
         employmentType: "EMPLOYEE",
         allowanceEligible: true,
         hireDate: threeYearsAgo,
@@ -127,7 +128,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
         full_name: `Tariq Consultant ${suffix}`,
         trade: "QA/QC Inspector",
         nationality: "Jordan",
-        isSaudiNational: false,
+        ...gosiFixture(), isSaudiNational: false,
         employmentType: "FREELANCER",
         allowanceEligible: false,
         hireDate: new Date(),
@@ -200,22 +201,22 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
   });
 
   it("1. Pure statutory engine calculates Saudi GOSI (9.75%/11.75%, 45k cap), Expat 2% hazard, Freelancer exemption, and EOSB Art. 84/85 accurately", () => {
-    const saudiGosi = calculateSaudiGosi({ employmentType: "EMPLOYEE", isSaudiNational: true, basicSalary: 8000, housingAllowance: 2000 });
+    const saudiGosi = calculateSaudiGosi({ employmentType: "EMPLOYEE", ...gosiFixture("LEGACY"), isSaudiNational: true, basicSalary: 8000, housingAllowance: 2000 });
     expect(saudiGosi.scheme).toBe("SAUDI_FULL_GOSI");
     expect(saudiGosi.gosiBase).toBe(10000);
     expect(saudiGosi.gosiEmployee).toBe(975);
     expect(saudiGosi.gosiEmployer).toBe(1175);
 
-    const cappedSaudiGosi = calculateSaudiGosi({ employmentType: "EMPLOYEE", isSaudiNational: true, basicSalary: 50000, housingAllowance: 10000 });
+    const cappedSaudiGosi = calculateSaudiGosi({ employmentType: "EMPLOYEE", ...gosiFixture("LEGACY"), isSaudiNational: true, basicSalary: 50000, housingAllowance: 10000 });
     expect(cappedSaudiGosi.gosiBase).toBe(45000);
     expect(cappedSaudiGosi.gosiEmployee).toBe(4387.5);
 
-    const expatGosi = calculateSaudiGosi({ employmentType: "EMPLOYEE", isSaudiNational: false, nationality: "India", basicSalary: 4000, housingAllowance: 1000 });
+    const expatGosi = calculateSaudiGosi({ employmentType: "EMPLOYEE", ...gosiFixture(), isSaudiNational: false, nationality: "India", basicSalary: 4000, housingAllowance: 1000 });
     expect(expatGosi.scheme).toBe("EXPAT_HAZARD_2PCT");
     expect(expatGosi.gosiEmployee).toBe(0);
     expect(expatGosi.gosiEmployer).toBe(100);
 
-    const flGosi = calculateSaudiGosi({ employmentType: "FREELANCER", isSaudiNational: true, basicSalary: 15000, housingAllowance: 2000 });
+    const flGosi = calculateSaudiGosi({ employmentType: "FREELANCER", ...gosiFixture("LEGACY"), isSaudiNational: true, basicSalary: 15000, housingAllowance: 2000 });
     expect(flGosi.scheme).toBe("EXEMPT_FREELANCER");
     expect(flGosi.totalGosi).toBe(0);
 

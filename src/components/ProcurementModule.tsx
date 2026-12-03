@@ -1,3 +1,4 @@
+import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { 
@@ -68,7 +69,7 @@ export default function ProcurementModule() {
     try {
       const [posRes, projectsRes, suppliersRes] = await Promise.all([
         axios.get("/api/procurement/pos"),
-        axios.get("/api/projects?pageSize=500").catch(() => ({ data: [] })),
+        loadProjectOptions().catch(() => ({ data: [] })),
         axios.get("/api/procurement/suppliers").catch(() => ({ data: [] }))
       ]);
       setPos(posRes.data || []);

@@ -42,6 +42,7 @@ describe("Project requisitions on embedded PostgreSQL TCP (not native production
     const client = await db.client.create({ data: { code: "PG-REQ-CLIENT", name: "Client" } });
     const contract = await db.contract.create({ data: { code: "PG-REQ-CON", title: "Project contract", clientId: client.id, status: "ACTIVE", value: 10000 } });
     const project = await db.project.create({ data: { code: "PG-REQ-PROJECT", title: "Project", contractId: contract.id, clientId: client.id, status: "ACTIVE" } });
+    await db.projectMembership.create({data:{userId:users["Project Manager"].id,projectId:project.id,assignedBy:"EXPLICIT_TEST_FIXTURE"}});
     const records: any[] = [];
     for (const kind of ["MANPOWER", "MATERIAL", "EQUIPMENT", "EQUIPMENT"]) {
       const response = await request("Project Manager", `/projects/${project.id}/requisitions`, { kind, title: `Project ${kind} request`, startDate: "2026-12-01", endDate: "2026-12-03", items: [{ description: kind === "MANPOWER" ? "Welder" : kind === "MATERIAL" ? "Rebar" : "Crane", quantity: 1 }] }, "POST", crypto.randomUUID());

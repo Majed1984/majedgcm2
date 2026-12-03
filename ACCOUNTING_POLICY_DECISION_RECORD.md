@@ -1,3 +1,5 @@
+> **Current engineering update — 3 December 2026:** The requester authorized engineering to choose and implement the best option. Option B is implemented: POSTED-only balances in SQL and TypeScript; M24 records balance adjustments and preserves every quarantined journal/line. Formal Financial Controller acceptance remains open because no approver/reference was supplied. The comparison below describes the historical baseline, not current reconciler behavior. See [current completion record](docs/ERP-COMPLETION-2026-12-03.md).
+
 # Financial Controller Decision Record — Conflicting `POSTED` Journal Balance Policy (`R12` / `N06`)
 
 **Organization:** Gulf Contracting & Manpower Co. (AMOAGC)  
@@ -12,11 +14,11 @@
 
 When legacy data contains **two conflicting `POSTED` journal entries** sharing the same business reference `(referenceType, referenceId)` with different monetary amounts (the canonical **SAR 100.00 vs SAR 250.00** fixture), both the PostgreSQL SQL migrations (`M7`/`M8`) and the TypeScript reconciliation tool (`scripts/auto-heal-and-reconcile.ts`) preserve **all journal headers and all 4 line rows** and quarantine the later entry under `status = 'DISCREPANCY_REVIEW'` with an immutable `AuditLog` record (`action = 'DISCREPANCY_FLAGGED'`).
 
-However, the two paths currently diverge on **stored `Account.balance`**:
+Historically, the two paths diverged on **stored `Account.balance`**:
 - **SQL migrations (`M7` / `M8`)** rebuild stored `Account.balance` strictly from surviving `status = 'POSTED'` lines (**`100.00 SAR`**), and maintain `100.00 SAR` on rerun.
 - **TypeScript reconciler (`scripts/auto-heal-and-reconcile.ts`)** freezes stored `Account.balance` at the pre-reconciliation total (**`350.00 SAR`**) via the `accountsWithDiscrepancies` guard, and maintains `350.00 SAR` on rerun.
 
-Engineering cannot unilaterally alter financial ledger policy. The Financial Controller must select **Option A (`SAR 350.00`)** or **Option B (`SAR 100.00`)** and provide written sign-off before the `R12` gate can be closed.
+The original review required the Financial Controller to select **Option A (`SAR 350.00`)** or **Option B (`SAR 100.00`)** and provide written sign-off before the `R12` gate can be closed.
 
 ---
 
