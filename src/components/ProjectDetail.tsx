@@ -1,3 +1,4 @@
+import ProjectControlsWorkspace from './projects/ProjectControlsWorkspace';
 import ProjectAccess from "./projects/ProjectAccess";
 import ProjectPersonnelTimesheets from "./projects/ProjectPersonnelTimesheets";
 import ProjectResourceRequests from "./projects/ProjectResourceRequests";
@@ -57,6 +58,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const isFinancialMasked = shouldMask(role, "projects");
 
   const [project, setProject] = useState<any>(null);
+  const [historyPage,setHistoryPage]=useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +72,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       ? "billing"
       : rawTab === "documents" || rawTab === "report"
       ? "documents"
-      : ["overview", "costs", "timeline", "requisitions", "personnel"].includes(rawTab)
+      : ["overview", "costs", "timeline", "requisitions", "personnel", "controls"].includes(rawTab)
       ? rawTab
       : "overview";
 
@@ -83,7 +85,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const fetchProject = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`/api/projects/${id}`);
+      const res = await axios.get(`/api/projects/${id}`,{params:{workspace:rawTab,page:historyPage}});
       setProject(res.data);
       setError(null);
     } catch (err: any) {
@@ -95,7 +97,8 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   useEffect(() => {
     if (id) fetchProject();
-  }, [id]);
+  }, [id,rawTab,historyPage]);
+  useEffect(()=>setHistoryPage(1),[id,rawTab]);
 
   if (loading) {
     return (
@@ -132,83 +135,20 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const pendingStageCount = (project.milestones || []).reduce((acc: number, m: any) => {
     return acc + (m.stages || []).filter((s: any) => Number(s.progress || 0) > Number(s.approvedProgress || 0)).length;
   }, 0);
-  const pendingBillingCount = (project.invoiceRequests || []).filter((r: any) => r.status === "PENDING").length;
-  const pendingVoCount = (project.amendments || []).filter((a: any) => a.status === "PENDING").length;
+  const pendingBillingCount = project.pendingBillingCount??(project.invoiceRequests || []).filter((r: any) => r.status === "PENDING").length;
+  const pendingVoCount = project.pendingVariationCount??(project.amendments || []).filter((a: any) => a.status === "PENDING").length;
   const totalPendingApprovals = pendingStageCount + pendingBillingCount + pendingVoCount;
 
   const workspaces = [
-    { id: "overview", label: "1. Charter & Resources", icon: <HardHat size={15} /> },
+    {id:"controls",label:"Actions & Governance",icon:<Clock size={15}/>},
+    { id: "overview", label: "Overview & Resources", icon: <HardHat size={15} /> },
     { id: "personnel", label: "Personnel & Timesheets", icon: <Clock size={15} /> },
     { id: "requisitions", label: "Resource Requisitions", icon: <Truck size={15} /> },
-    { id: "wbs", label: "2. WBS, BOQ & Schedule", icon: <List size={15} /> },
-    { id: "costs", label: "3. Costs, EVM & Variations", icon: <DollarSign size={15} /> },
-    { id: "billing", label: "4. IPC Billing & Approvals", icon: <FileText size={15} />, badge: totalPendingApprovals },
-    { id: "documents", label: "5. Documents & Dossier", icon: <FolderOpen size={15} /> },
-    { id: "timeline", label: "6. Audit Trail & Closeout", icon: <Clock size={15} /> },
-  ];
-
-  // 6-step project execution stepper synchronized with the 6 workspaces
-  const projectExecutionSteps: WorkflowStep[] = [
-    {
-      id: "overview",
-      stepNumber: 1,
-      label: "Charter & Resources",
-      title: "Charter & Resources",
-      subtitle: "Contract, PM & Site Teams",
-      description: "Contract, PM & Site Teams",
-      onClick: () => setActiveTab("overview"),
-      state: ["overview", "requisitions", "personnel"].includes(activeWorkspace) ? "current" : "completed",
-    },
-    {
-      id: "wbs",
-      stepNumber: 2,
-      label: "WBS, BOQ & Schedule",
-      title: "WBS, BOQ & Schedule",
-      subtitle: "Scope & Weighted Milestones",
-      description: "Scope & Weighted Milestones",
-      onClick: () => setActiveTab("wbs"),
-      state: activeWorkspace === "wbs" ? "current" : ((project.milestones?.length > 0 || project.scopes?.length > 0) ? "completed" : "upcoming"),
-    },
-    {
-      id: "costs",
-      stepNumber: 3,
-      label: "Costs, EVM & Variations",
-      title: "Costs, EVM & Variations",
-      subtitle: "Budgets, CPI/SPI & VOs",
-      description: "Budgets, CPI/SPI & VOs",
-      onClick: () => setActiveTab("costs"),
-      state: activeWorkspace === "costs" ? "current" : (project.costs?.length > 0 ? "completed" : "upcoming"),
-    },
-    {
-      id: "billing",
-      stepNumber: 4,
-      label: "IPC Billing & Approvals",
-      title: "IPC Billing & Approvals",
-      subtitle: "FIDIC IPC & Gate Sign-Off",
-      description: "FIDIC IPC & Gate Sign-Off",
-      onClick: () => setActiveTab("billing"),
-      state: activeWorkspace === "billing" ? "current" : (project.invoiceRequests?.length > 0 ? "completed" : "upcoming"),
-    },
-    {
-      id: "documents",
-      stepNumber: 5,
-      label: "Documents & PDF Dossier",
-      title: "Documents & PDF Dossier",
-      subtitle: "Drawings & Official Reports",
-      description: "Drawings & Official Reports",
-      onClick: () => setActiveTab("documents"),
-      state: activeWorkspace === "documents" ? "current" : (project.documents?.length > 0 ? "completed" : "upcoming"),
-    },
-    {
-      id: "timeline",
-      stepNumber: 6,
-      label: "Audit & PAC/FAC Closeout",
-      title: "Audit & PAC/FAC Closeout",
-      subtitle: "Governance & Handover",
-      description: "Governance & Handover",
-      onClick: () => setActiveTab("timeline"),
-      state: activeWorkspace === "timeline" ? "current" : (project.status === "COMPLETED" ? "completed" : "upcoming"),
-    },
+    { id: "wbs", label: "Plan & WBS", icon: <List size={15} /> },
+    { id: "costs", label: "Cost & Forecast", icon: <DollarSign size={15} /> },
+    { id: "billing", label: "Claims & Changes", icon: <FileText size={15} />, badge: totalPendingApprovals },
+    { id: "documents", label: "Documents & Dossier", icon: <FolderOpen size={15} /> },
+    { id: "timeline", label: "Audit History", icon: <Clock size={15} /> },
   ];
 
   const mapProjectStatusVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
@@ -301,7 +241,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             Active Workspace: <span className="text-brand-purple uppercase font-bold">{activeWorkspace}</span>
           </span>
         </div>
-        <WorkflowStepper steps={projectExecutionSteps} />
+        <p className="text-sm text-slate-600">Project workspaces · Review Actions &amp; Governance for evidence-based readiness and blockers.</p>
       </div>
 
       {/* Project Meta Summary Header Card */}
@@ -439,7 +379,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "milestones" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Milestones & Stage Gates ({project.milestones?.length || 0})
+              Milestones & Stage Gates ({project._count?.milestones??project.milestones?.length??0})
             </button>
             <button
               type="button"
@@ -448,7 +388,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "scope" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Commercial BOQ & Scope ({project.scopes?.length || 0})
+              Commercial BOQ & Scope ({project._count?.scopes??project.scopes?.length??0})
             </button>
           </div>
         )}
@@ -464,7 +404,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 billingSubTab === "billing" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              FIDIC IPC & Claims ({project.invoiceRequests?.length || 0})
+              FIDIC IPC & Claims ({project._count?.invoiceRequests??project.invoiceRequests?.length??0})
             </button>
             <button
               type="button"
@@ -505,6 +445,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Active Workspace Pane */}
         <div className="p-6 bg-slate-50/40 min-h-[500px]">
+          {activeWorkspace === "controls" && <ProjectControlsWorkspace project={project} role={role} onUpdate={fetchProject} />}
           {activeWorkspace === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
           {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
           {activeWorkspace === "overview" && <><OverviewTab project={project} />{["Admin","System Admin","MD / Executive Director"].includes(role) && <ProjectAccess projectId={project.id} />}</>}
@@ -516,6 +457,8 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
           {activeWorkspace === "documents" && docsSubTab === "documents" && <DocumentsTab project={project} onUpdate={fetchProject} />}
           {activeWorkspace === "documents" && docsSubTab === "report" && <ReportTab project={project} />}
           {activeWorkspace === "timeline" && <TimelineTab project={project} />}
+          {project._pagination?.total>50&&<nav aria-label="Project history pages" className="flex gap-3 items-center mt-5"><ActionButton disabled={historyPage===1} onClick={()=>setHistoryPage(p=>p-1)}>Previous records</ActionButton><span>{historyPage} / {Math.ceil(project._pagination.total/50)}</span><ActionButton disabled={historyPage*50>=project._pagination.total} onClick={()=>setHistoryPage(p=>p+1)}>Next records</ActionButton></nav>}
+
         </div>
       </div>
     </div>

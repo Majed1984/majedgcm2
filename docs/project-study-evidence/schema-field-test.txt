@@ -1,0 +1,14 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/project-study-probe.test.ts -t absent from its schema
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 <repository>
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed | 6 skipped (7)
+   Start at  22:56:13
+   Duration  1.24s (transform 262ms, setup 16ms, import 1.07s, tests 65ms, environment 0ms)
+

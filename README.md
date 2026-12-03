@@ -116,6 +116,10 @@ See [Commercial enquiry types](docs/COMMERCIAL-ENQUIRY-TYPES.md) for manpower, e
 
 See [User-agent workflow review](docs/USER-AGENT-WORKFLOW-REVIEW.md) for reviewer feedback, implemented safeguards and remaining acceptance gaps.
 
+See [Project workflow implementation — 4 December 2026](docs/PROJECT-WORKFLOW-IMPLEMENTATION-2026-12-04.md) for baseline approvals, financial controls, lifecycle gates, workspace organization and M27 deployment requirements.
+
+See [Project module study and development plan — 3 December 2026](docs/PROJECT-MODULE-STUDY-2026-12-03.md) for verified workflow gaps, lifecycle and ownership diagrams, and the ordered development backlog.
+
 See [Project personnel, timesheets and requisition workflows](docs/PROJECT-PERSONNEL-AND-REQUEST-WORKFLOW.md) for the project roster, native manpower time submission and independent project fulfilment options.
 
 See [All-role review and seed coverage](docs/ALL-ROLE-REVIEW-AND-SEED-COVERAGE.md) for the disposable reseed command, module coverage, agent feedback and remaining verification gates.

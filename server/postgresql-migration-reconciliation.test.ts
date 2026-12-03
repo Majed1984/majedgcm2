@@ -32,10 +32,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261207000000_posted_only_discrepancy_balances",
     "20261208000000_project_access_and_mfa",
     "20261209000000_effective_payroll_policies",
+    "20261210000000_project_workflow_controls",
 
   ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 26 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 27 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -945,6 +946,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
     // 1. Verify exact immutable SHA-256 checksums of repository migrations M1–M22
     const expectedChecksums: Record<string, string> = {
+      "20261210000000_project_workflow_controls": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e",
       "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",
       "20261207000000_posted_only_discrepancy_balances": "13fcb7f18b10d685e041ceb7e7ec20216eab64a508aedca3748b6416dff8f3b5",
       "20261208000000_project_access_and_mfa": "4d4736652370776a43ea27930bcfa9c7be1175ea11ef9db3ea4b681702e69249",
@@ -1008,7 +1010,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     try {
       await seedPrismaMigrationsHistory(upgM3Server.pg, migrationDirs.slice(0, 3));
       const deployM3 = await runPrismaMigrateDeploy(upgM3Server.databaseUrl);
-      expect(deployM3.stdout).toContain("26 migrations found in prisma/migrations");
+      expect(deployM3.stdout).toContain("27 migrations found in prisma/migrations");
       expect(deployM3.stdout).toContain("Applying migration `20261101010000_automated_data_repair_and_reconciliation`");
       expect(deployM3.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployM3.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
@@ -1044,7 +1046,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       expect(Number(preTableCheck.rows[0].c)).toBe(0);
 
       const deployFromM8 = await runPrismaMigrateDeploy(upgAbsentTokenServer.databaseUrl);
-      expect(deployFromM8.stdout).toContain("26 migrations found in prisma/migrations");
+      expect(deployFromM8.stdout).toContain("27 migrations found in prisma/migrations");
       expect(deployFromM8.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261114000000_payroll_batch_source_provenance`");

@@ -124,7 +124,7 @@ export default function OverviewTab({ project }: { project: any }) {
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">WBS Milestone Packages</p>
               <p className="font-mono font-bold text-brand-purple mt-0.5">
-                {project.milestones?.length || 0} Stage Gates Defined
+                {project._count?.milestones??project.milestones?.length??0} Stage Gates Defined
               </p>
             </div>
           </div>

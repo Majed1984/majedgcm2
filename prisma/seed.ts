@@ -188,6 +188,7 @@ async function main() {
     prisma.stage.deleteMany(),
     prisma.milestone.deleteMany(),
     prisma.contractScopeRoute.deleteMany(),
+    prisma.projectControlRecord.deleteMany(),
     prisma.project.deleteMany(),
     prisma.transactionVersion.deleteMany(),
     prisma.transactionClientResponsibility.deleteMany(),
@@ -2373,6 +2374,9 @@ async function main() {
 
   console.log("\n================================================================");
   await seedRoleWorkflows(prisma, companyEmployee, users);
+  const controlProject=await prisma.project.findFirst();
+  const controlOwner=await prisma.user.findFirst({where:{role:'Project Manager'}});
+  if(controlProject&&controlOwner)await prisma.projectControlRecord.create({data:{projectId:controlProject.id,kind:'RISK',title:'Demo site readiness review',description:'Synthetic fixture: review site readiness before mobilization.',createdById:controlOwner.id,ownerId:controlOwner.id}});
   console.log("📊 MODEL RECORD SUMMARY COUNTS (ALL PRISMA MODELS)");
   console.log("================================================================");
   const models = Prisma.dmmf.datamodel.models.map(m => m.name);

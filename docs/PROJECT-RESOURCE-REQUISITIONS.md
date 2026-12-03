@@ -1,5 +1,7 @@
 # Project resource requisitions
 
+> Historical implementation notes: later work added named-project membership controls and resource site-acceptance/financial-closure governance. For the current source assessment, known gaps and proposed lifecycle, read [Project module study — 3 December 2026](PROJECT-MODULE-STUDY-2026-12-03.md). Verification counts and environment limitations below describe their original checkpoint.
+
 ## Business workflow
 
 A project manager submits and tracks resource requests inside the project. They do not need to open, sign into, or obtain approval rights in the receiving module. The responsible department reviews and fulfils the request using its own permissions.

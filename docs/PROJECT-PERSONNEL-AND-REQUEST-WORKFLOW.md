@@ -1,5 +1,7 @@
 # Project personnel, time and resource workflow
 
+> Historical implementation notes: later work added named-project membership controls and resource site-acceptance/financial-closure governance. For the current source assessment, known gaps and proposed lifecycle, read [Project module study — 3 December 2026](PROJECT-MODULE-STUDY-2026-12-03.md). Verification counts and environment limitations below describe their original checkpoint.
+
 This development follows the user's decision: independent project requisitions are approved and fulfilled by project managers. Department-linked requests retain their departmental controls.
 
 ## Project workspace

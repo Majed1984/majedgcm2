@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
   HardHat, 
@@ -39,6 +39,9 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
   const role = propRole || getRole();
   const isFinancialMasked = shouldMask(role, "projects");
 
+  const [actions,setActions]=useState<any[]>([]),[actionsUnavailable,setActionsUnavailable]=useState(false);
+  const requestGeneration=useRef(0);
+  const [totalProjects,setTotalProjects]=useState(0);
   const [projects, setProjects] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -53,30 +56,37 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
   const pageSize = 12;
 
   const fetchDashboardData = async () => {
+    const generation=++requestGeneration.current;
     setLoading(true);
     setError(null);
     try {
-      const [statsRes, projectsRes] = await Promise.all([
+      const [statsRes, projectsRes,actionsRes] = await Promise.all([
         axios.get("/api/projects/dashboard/stats").catch(() => ({ data: null })),
-        axios.get("/api/projects?pageSize=100")
+        axios.get("/api/projects", {params:{page:currentPage,pageSize,search:searchTerm.trim(),status:activeStatusFilter}}),
+        axios.get("/api/projects/actions").catch(()=>({data:{items:[],unavailable:true}}))
       ]);
 
+      if(generation!==requestGeneration.current)return;
+      setTotalProjects(projectsRes.data.total||0);setActions(actionsRes.data.items||[]);setActionsUnavailable(Boolean(actionsRes.data.unavailable));
       if (statsRes.data) {
         setStats(statsRes.data);
       }
       const pData = projectsRes.data?.items ? projectsRes.data.items : (Array.isArray(projectsRes.data) ? projectsRes.data : []);
       setProjects(pData);
     } catch (err: any) {
+      if(generation!==requestGeneration.current)return;
       console.error("Error loading project dashboard:", err);
       setError("Failed to load projects portfolio. Please refresh or check connection.");
     } finally {
-      setLoading(false);
+      if(generation===requestGeneration.current)setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchDashboardData();
-  }, []);
+    const timer=setTimeout(()=>fetchDashboardData(),200);
+    return ()=>{clearTimeout(timer);requestGeneration.current++;};
+  }, [currentPage,searchTerm,activeStatusFilter]);
+  useEffect(()=>{setCurrentPage(1);},[searchTerm,activeStatusFilter]);
 
   const handleStatusFilterChange = (status: string) => {
     const newParams = new URLSearchParams(searchParams);
@@ -89,27 +99,8 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
     setCurrentPage(1);
   };
 
-  // Filtering
-  const filteredProjects = useMemo(() => {
-    return projects.filter(p => {
-      const term = searchTerm.toLowerCase().trim();
-      const matchesSearch = !term ||
-        (p.code && p.code.toLowerCase().includes(term)) ||
-        (p.title && p.title.toLowerCase().includes(term)) ||
-        (p.client?.name && p.client.name.toLowerCase().includes(term)) ||
-        (p.contract?.code && p.contract.code.toLowerCase().includes(term)) ||
-        (p.projectManager && p.projectManager.toLowerCase().includes(term)) ||
-        (p.location && p.location.toLowerCase().includes(term));
-
-      const matchesStatus =
-        activeStatusFilter === "ALL" ||
-        (activeStatusFilter === "ACTIVE" && ["ACTIVE", "IN_PROGRESS"].includes(p.status)) ||
-        (activeStatusFilter === "PLANNED" && ["PLANNED", "DRAFT", "NOT_STARTED"].includes(p.status)) ||
-        p.status === activeStatusFilter;
-      return matchesSearch && matchesStatus;
-    });
-  }, [projects, searchTerm, activeStatusFilter]);
-
+  // Search and grouped status filtering are server-side across the complete scoped portfolio.
+  const filteredProjects=projects;
   // Derived KPI calculations
   const totalActive = useMemo(() => {
     if (stats?.activeProjects !== undefined) return stats.activeProjects;
@@ -135,22 +126,8 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
     return projects.filter(p => p.status === "ON_HOLD" || (Number(p.estimatedCost || 0) > 0 && Number(p.actualCost || 0) > Number(p.estimatedCost || 0))).length;
   }, [stats, projects]);
 
-  // Paginated items
-  const paginatedProjects = useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
-    return filteredProjects.slice(startIndex, startIndex + pageSize);
-  }, [filteredProjects, currentPage, pageSize]);
-
-  const statusTabCounts = useMemo(() => {
-    return {
-      ALL: projects.length,
-      PLANNED: projects.filter(p => ["PLANNED", "DRAFT", "NOT_STARTED"].includes(p.status)).length,
-      ACTIVE: projects.filter(p => ["ACTIVE", "IN_PROGRESS"].includes(p.status)).length,
-      ON_HOLD: projects.filter(p => p.status === "ON_HOLD").length,
-      CLOSING: projects.filter(p => p.status === "CLOSING").length,
-      COMPLETED: projects.filter(p => p.status === "COMPLETED").length,
-    };
-  }, [projects]);
+  const paginatedProjects=projects;
+  const statusTabCounts={ALL:stats?.totalProjects||0,PLANNED:stats?.projectsNotStarted||0,ACTIVE:stats?.activeProjects||0,ON_HOLD:stats?.projectsOnHold||0,CLOSING:stats?.projectsClosing||0,COMPLETED:stats?.completedProjects||0};
 
   const mapProjectStatusVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
     switch (status) {
@@ -173,6 +150,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
+      {(actions.length>0||actionsUnavailable)&&<section className="bg-white border rounded-xl p-5 space-y-3"><h2 className="font-bold text-slate-900">My Project Actions</h2>{actionsUnavailable?<p role="status">Project actions could not be loaded. Refresh to retry.</p>:<div className="grid md:grid-cols-2 gap-3">{actions.map(action=><a key={action.id} href={`/projects/${action.project.id}?tab=controls`} className="block border rounded-lg p-3 focus-visible:outline-indigo-600"><strong>{action.project.code} · {action.title}</strong><p className="text-sm text-slate-600">{action.owner} · {action.status.replaceAll('_',' ')}</p><p className="text-sm">{action.nextAction}</p>{action.targetDate&&<p className="text-xs text-slate-500">Required: {action.targetDate}</p>}</a>)}</div>}</section>}
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>
@@ -475,12 +453,12 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
         )}
 
         {/* Pagination Footer */}
-        {filteredProjects.length > pageSize && (
+        {totalProjects > pageSize && (
           <div className="p-4 border-t border-slate-100">
             <Pagination
               currentPage={currentPage}
-              totalPages={Math.ceil(filteredProjects.length / pageSize)}
-              totalItems={filteredProjects.length}
+              totalPages={Math.ceil(totalProjects / pageSize)}
+              totalItems={totalProjects}
               pageSize={pageSize}
               onPageChange={setCurrentPage}
             />

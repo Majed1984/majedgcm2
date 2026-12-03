@@ -36,7 +36,7 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
     site: "",
     location: "Riyadh Industrial City",
     priority: "NORMAL",
-    status: "ACTIVE",
+    status: "DRAFT",
     startDate: "",
     targetEndDate: "",
     contractValue: "" as string | number,
@@ -149,8 +149,8 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
         location: formData.location.trim() || null,
         priority: formData.priority,
         status: formData.status,
-        startDate: formData.startDate ? new Date(formData.startDate).toISOString() : null,
-        targetEndDate: formData.targetEndDate ? new Date(formData.targetEndDate).toISOString() : null,
+        startDate: formData.startDate ? formData.startDate : null,
+        targetEndDate: formData.targetEndDate ? formData.targetEndDate : null,
         description: formData.description.trim() || null,
       };
       if (formData.contractValue !== "" && formData.contractValue !== "Restricted") {

@@ -9,6 +9,8 @@ export default function ProjectPersonnelTimesheets({ project, role }: { project:
   const [search, setSearch] = useState(''), [workerId, setWorkerId] = useState(''), [workDate, setWorkDate] = useState(formatSafe(new Date(), 'yyyy-MM-dd'));
   const [assignmentStart, setAssignmentStart] = useState(formatSafe(new Date(), 'yyyy-MM-dd')), [assignmentEnd, setAssignmentEnd] = useState('');
   const [hours, setHours] = useState<Record<string, { selected: boolean; regular: string; overtime: string; notes: string }>>({});
+  const [nextTimeCursor,setNextTimeCursor]=useState('');
+  const [endAssignment,setEndAssignment]=useState(''),[endDate,setEndDate]=useState(formatSafe(new Date(),'yyyy-MM-dd')),[endNote,setEndNote]=useState('');
   const [error, setError] = useState<string | null>(null), [success, setSuccess] = useState<string | null>(null), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const canEdit = hasPermission(role, 'projects', 'edit');
@@ -16,10 +18,10 @@ export default function ProjectPersonnelTimesheets({ project, role }: { project:
   const canReview = role === 'Project Manager' || hasPermission(role, 'projects', 'approve');
   const load = async () => {
     const [people, time] = await Promise.all([axios.get(`/api/projects/${project.id}/personnel`), axios.get(`/api/projects/${project.id}/timesheets`)]);
-    setRoster(people.data); setHistory(time.data);
+    setRoster(people.data); setHistory(time.data);setNextTimeCursor(time.headers?.["x-next-cursor"]||"");
   };
   useEffect(() => { let active = true; setLoading(true); setError(null);
-    Promise.all([axios.get(`/api/projects/${project.id}/personnel`), axios.get(`/api/projects/${project.id}/timesheets`)]).then(([people, time]) => { if (active) { setRoster(people.data); setHistory(time.data); } }).catch(e => { if (active) setError(e.response?.data?.error || 'Unable to load project personnel and time.'); }).finally(() => { if (active) setLoading(false); });
+    Promise.all([axios.get(`/api/projects/${project.id}/personnel`), axios.get(`/api/projects/${project.id}/timesheets`)]).then(([people, time]) => { if (active) { setRoster(people.data); setHistory(time.data);setNextTimeCursor(time.headers?.["x-next-cursor"]||""); } }).catch(e => { if (active) setError(e.response?.data?.error || 'Unable to load project personnel and time.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [project.id]);
   useEffect(() => {
@@ -60,5 +62,11 @@ export default function ProjectPersonnelTimesheets({ project, role }: { project:
         {canReview && !entry.nativeTimesheet && entry.status === 'SUBMITTED' && <div className="flex gap-2 flex-wrap"><input aria-label={`Review note ${entry.code}`} placeholder="Review note (different approver required)" value={reviewNotes[entry.id] || ''} onChange={e => setReviewNotes(previous => ({ ...previous, [entry.id]: e.target.value }))} className="border rounded p-2 grow" />{['APPROVED', 'REJECTED'].map(status => <ActionButton key={status} disabled={busy || !reviewNotes[entry.id]?.trim()} onClick={() => run(() => axios.post(`/api/projects/${project.id}/timesheets/${entry.id}/review`, { status, note: reviewNotes[entry.id] }), 'Project time reviewed.')}>{status === 'APPROVED' ? 'Approve time' : 'Reject time'}</ActionButton>)}</div>}
       </article>)}
     </div>
-  </section>;
+  {nextTimeCursor&&<ActionButton disabled={busy} onClick={async()=>{setBusy(true);try{const r=await axios.get(`/api/projects/${project.id}/timesheets`,{params:{cursor:nextTimeCursor}});setHistory(previous=>[...previous,...r.data]);setNextTimeCursor(r.headers?.['x-next-cursor']||'');}catch{setError('Unable to load older time entries.');}finally{setBusy(false);}}}>Load older time entries</ActionButton>}
+    {canEdit&&<form className="bg-white border rounded-xl p-5 space-y-3" onSubmit={event=>{event.preventDefault();run(async()=>{await axios.post(`/api/projects/${project.id}/personnel/${endAssignment}/end`,{endDate,note:endNote});setEndAssignment('');setEndNote('');},'Project assignment ended; historical records retained.');}}>
+      <h3 className="font-bold">End direct project assignment</h3><p className="text-sm text-slate-600">For a transfer, end the current assignment, then assign the person to the destination project from its Personnel workspace. Department-linked workers must be demobilized by Manpower.</p>
+      <label className="block">Assignment<select required value={endAssignment} onChange={e=>setEndAssignment(e.target.value)} className="block border p-2 rounded w-full"><option value="">Select active direct assignment</option>{roster.filter(a=>!a.manpower_requirement_id&&PROJECT_ACTIVE_ASSIGNMENT_STATUSES.includes(a.status)).map(a=><option key={a.id} value={a.id}>{a.code} — {a.worker?.full_name}</option>)}</select></label>
+      <label className="block">Effective end date<input required type="date" value={endDate} onChange={e=>setEndDate(e.target.value)} className="block border p-2 rounded"/></label><label className="block">Reason<textarea required value={endNote} onChange={e=>setEndNote(e.target.value)} className="block border p-2 rounded w-full"/></label><ActionButton type="submit" disabled={busy||!endAssignment}>End assignment</ActionButton>
+    </form>}
+    </section>;
 }

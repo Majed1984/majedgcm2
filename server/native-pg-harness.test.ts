@@ -22,7 +22,7 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M26 inventory and preserves an M10 legacy record on upgrade", async () => {
+  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M27 inventory and preserves an M10 legacy record on upgrade", async () => {
     const migrations = loadMigrationManifest().migrations;
     for (const legacySeed of [false, true]) {
       const pg = new PGlite();
@@ -47,12 +47,12 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     }
   }, 60000);
 
-  it("1. Verifies all M1-M26 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("1. Verifies all M1-M27 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(26);
-    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 26 }, (_, i) => `M${i + 1}`));
+    expect(result.checkedCount).toBe(27);
+    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 27 }, (_, i) => `M${i + 1}`));
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );
@@ -743,5 +743,5 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
 
 it("verifies migration checksums without initializing or touching a configured database",()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gcm-readonly-manifest-")),dbFile=path.join(dir,"must-not-be-created.db");
- try{const output=childProcess.execFileSync(path.resolve("node_modules/.bin/tsx"),["scripts/verify-native-postgres-helpers.ts","verify-manifest"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"development",DATABASE_URL:"file:"+dbFile,AUTO_SEED:"false"},encoding:"utf8",timeout:30000});expect(output).toContain("Verified all 26 migration SQL files");expect(fs.existsSync(dbFile)).toBe(false);expect(output).not.toContain("database is now in sync");}finally{fs.rmSync(dir,{recursive:true,force:true});}
+ try{const output=childProcess.execFileSync(path.resolve("node_modules/.bin/tsx"),["scripts/verify-native-postgres-helpers.ts","verify-manifest"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"development",DATABASE_URL:"file:"+dbFile,AUTO_SEED:"false"},encoding:"utf8",timeout:30000});expect(output).toContain("Verified all 27 migration SQL files");expect(fs.existsSync(dbFile)).toBe(false);expect(output).not.toContain("database is now in sync");}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

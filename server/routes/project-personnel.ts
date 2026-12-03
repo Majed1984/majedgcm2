@@ -1,3 +1,4 @@
+import {lockProject, projectFault} from '../services/project-controls';
 import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import { PROJECT_ACTIVE_ASSIGNMENT_STATUSES } from "../../src/lib/projectPersonnel";
 import express from 'express';
@@ -76,7 +77,11 @@ projectPersonnelRouter.get('/:projectId/timesheets', async (req, res) => {
   try {
     await project(prisma, req.params.projectId);
     const date = req.query.workDate ? day(req.query.workDate) : undefined;
-    res.json(await prisma.projectTimeEntry.findMany({ where: { projectId: req.params.projectId, ...(date ? { workDate: date } : {}) }, include: entryInclude, orderBy: [{ workDate: 'desc' }, { code: 'asc' }], take: 200 }));
+    const cursor=String(req.query.cursor||'');
+    if(cursor&&!await prisma.projectTimeEntry.findFirst({where:{id:cursor,projectId:req.params.projectId,...(date?{workDate:date}:{})}}))throw fault('Invalid time history cursor.');
+    const records=await prisma.projectTimeEntry.findMany({where:{projectId:req.params.projectId,...(date?{workDate:date}:{})},include:entryInclude,orderBy:[{workDate:'desc'},{id:'asc'}],take:101,...(cursor?{cursor:{id:cursor},skip:1}:{})});
+    if(records.length>100)res.setHeader('X-Next-Cursor',records[99].id);
+    res.json(records.slice(0,100));
   } catch (error) { fail(res, error); }
 });
 projectPersonnelRouter.post('/:projectId/timesheets', async (req, res) => {
@@ -167,4 +172,24 @@ projectPersonnelRouter.post('/:projectId/timesheets/:id/review', async (req, res
       return tx.projectTimeEntry.findUniqueOrThrow({ where: { id: entry.id }, include: entryInclude });
     }); res.json(result);
   } catch (error) { fail(res, error); }
+});
+
+projectPersonnelRouter.post('/:projectId/personnel/:assignmentId/end',async(req,res)=>{
+ const actor=(req as any).user;
+ try{
+  const end=day(req.body.endDate),note=String(req.body.note||'').trim().slice(0,2000);
+  if(!note||end>new Date())throw fault('An effective end date no later than today and a reason are required.');
+  const result=await withSerializableTransaction(async db=>{
+   await lockProject(db,req.params.projectId);
+   const assignment=await db.workerAssignment.findFirst({where:{id:req.params.assignmentId,...projectScope(req.params.projectId)}});
+   if(!assignment)throw fault('Assignment not found.',404);
+   if(assignment.manpower_requirement_id)throw fault('End department mobilization through the Manpower workflow.',409);
+   if(end<new Date(assignment.start_date.toISOString().slice(0,10)))throw fault('End date precedes assignment start.');
+   if(await db.projectTimeEntry.findFirst({where:{assignmentId:assignment.id,workDate:{gt:end}}}))throw fault('Recorded time exists after this end date. Reconcile it first.',409);
+   if(assignment.status==='ENDED'&&assignment.end_date?.getTime()===end.getTime())return assignment;
+   if(!PROJECT_ACTIVE_ASSIGNMENT_STATUSES.includes(assignment.status))throw fault('Assignment is no longer active.',409);
+   const row=await db.workerAssignment.update({where:{id:assignment.id},data:{status:'ENDED',end_date:end}});
+   await logAudit('END_ASSIGNMENT','WorkerAssignment',row.id,`Ended direct project assignment: ${note}. Historical time and HR eligibility preserved.`,actor,db);return row;
+  });res.json(result);
+ }catch(error){fail(res,error);}
 });

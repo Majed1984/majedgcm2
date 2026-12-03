@@ -171,6 +171,8 @@ model Project {
   priority       String   @default("NORMAL")
   startDate      String?
   targetEndDate  String?
+  actualEndDate String?
+  notes String?
   status         String   @default("DRAFT")
   progress       Float    @default(0)
   estimatedCost  Float    @default(0)
@@ -179,6 +181,7 @@ model Project {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  controls ProjectControlRecord[]
   memberships ProjectMembership[]
   notifications Notification[]
   materialMovements MaterialMovement[]
@@ -293,6 +296,9 @@ model StageCostLineItem {
 }
 
 model InvoiceRequest {
+  requestFingerprint String?
+  requestedById String?
+  approvedById String?
   id              String  @id @default(uuid())
   code            String  @unique
   projectId       String
@@ -2515,4 +2521,28 @@ model StatutoryPayrollClaim {
   policy PayrollPolicy @relation(fields:[policyId],references:[id])
   @@unique([workerId,payrollBatchId,period])
   @@index([workerId,period,active])
+}
+
+// Audited project planning, operational and closeout records. Original payloads are retained on approval.
+model ProjectControlRecord {
+  id String @id @default(uuid())
+  projectId String
+  kind String
+  title String
+  description String @default("")
+  status String @default("OPEN")
+  amount Float?
+  targetDate String?
+  reference String?
+  ownerId String?
+  stageId String?
+  payload String @default("{}")
+  createdById String
+  reviewedById String?
+  version Int @default(0)
+  idempotencyKey String? @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  @@index([projectId, kind, status])
 }

@@ -1,0 +1,144 @@
+{
+  "studyDate": "2026-12-03",
+  "timezone": "Asia/Riyadh",
+  "sourceBranch": "main",
+  "sourceCommit": "11e990ebce2fa84d83d3dd0cf6a2d8062456d775",
+  "applicationRuntimeChanged": false,
+  "existingDatabasesReset": false,
+  "newIndependentAgentsExecuted": false,
+  "verification": {
+    "focusedRun": {
+      "files": 8,
+      "tests": 40,
+      "passed": 39,
+      "failed": 1,
+      "diagnosticScenariosIncluded": 6,
+      "existingTestsPassed": 33,
+      "existingTestsFailed": 1,
+      "failure": "IPC PDF browser process could not launch locally"
+    },
+    "diagnosticRepeat": {
+      "scenarios": 6,
+      "passed": 6
+    },
+    "additionalSchemaProbe": {
+      "executed": 1,
+      "passed": 1,
+      "otherTestsFilteredOut": 6
+    },
+    "githubMainCI": {
+      "runId": 47186764991,
+      "status": "completed",
+      "conclusion": "success",
+      "headSha": "11e990ebce2fa84d83d3dd0cf6a2d8062456d775"
+    }
+  },
+  "observations": [
+    {
+      "id": "P01",
+      "completed": 200,
+      "outstandingBilling": 1,
+      "addScopeAfterCompletion": 201
+    },
+    {
+      "id": "P02",
+      "projectBudgetBefore": 50000,
+      "projectBudgetAfter": 100,
+      "stageBudgetBefore": 20000,
+      "stageBudgetAfter": 100
+    },
+    {
+      "id": "P03",
+      "stageActual": 999,
+      "projectActual": 0,
+      "ledgerEntries": 0
+    },
+    {
+      "id": "P04",
+      "direct": 400,
+      "nested": 200,
+      "storedApprovedProgress": 150
+    },
+    {
+      "id": "P05",
+      "directProjectProgress": 60,
+      "nestedProjectProgress": 0,
+      "sameStageProgress": 60
+    },
+    {
+      "id": "P06",
+      "status": 201,
+      "projectCeiling": 1000,
+      "storedCumulative": 10000,
+      "amount": 300,
+      "netPayable": 1
+    },
+    {
+      "id": "P07",
+      "notesUpdate": 500,
+      "actualEndDateUpdate": 500
+    }
+  ],
+  "findings": [
+    {
+      "id": "P01",
+      "severity": "HIGH",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Completion without closeout and inconsistent terminal-state guards"
+    },
+    {
+      "id": "P02",
+      "severity": "HIGH",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Stage line-item recomputation replaces existing budgets"
+    },
+    {
+      "id": "P03",
+      "severity": "HIGH",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Direct actual cost edit bypasses source ledger"
+    },
+    {
+      "id": "P04",
+      "severity": "HIGH",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Nested approved progress accepts 150 percent"
+    },
+    {
+      "id": "P05",
+      "severity": "MEDIUM",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Progress rollups differ across endpoint aliases"
+    },
+    {
+      "id": "P06",
+      "severity": "HIGH",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Generic billing accepts contradictory IPC amounts"
+    },
+    {
+      "id": "P07",
+      "severity": "MEDIUM",
+      "evidenceType": "HTTP_DIAGNOSTIC",
+      "title": "Unsupported Project fields produce 500"
+    },
+    {
+      "id": "P08",
+      "severity": "MEDIUM",
+      "evidenceType": "STATIC_CODE_PATH",
+      "title": "Portfolio filters only first 100 projects"
+    },
+    {
+      "id": "P09",
+      "severity": "MEDIUM",
+      "evidenceType": "DESIGN_AND_STATIC_CODE",
+      "title": "Navigation indicators imply unsupported lifecycle completion"
+    },
+    {
+      "id": "P10",
+      "severity": "MEDIUM",
+      "evidenceType": "STATIC_CODE_AND_PROPOSAL",
+      "title": "Large payloads, limited history and unclear forecast interpretation"
+    }
+  ]
+}

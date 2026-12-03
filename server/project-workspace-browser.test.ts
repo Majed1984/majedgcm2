@@ -14,7 +14,7 @@ import { prisma, authenticateToken, notificationsRouter } from './utils';
 import auth from './routes/auth';
 import projects from './routes/projects';
 import dashboard from './routes/dashboard';
-let server: Server, base: string, project: any, worker: any;
+let server: Server, base: string, project: any, worker: any, plannedProject:any;
 const password = 'ProjectBrowserPassword#2026';
 async function clickButton(page: Page, label: string) {
   await page.waitForFunction(expected => Array.from(document.querySelectorAll('button')).some(element => element.textContent?.trim() === expected && !element.matches(':disabled') && element.getClientRects().length > 0), {}, label);
@@ -40,6 +40,11 @@ beforeAll(async () => {
   project = await prisma.project.create({ data: { code: 'BROWSER-WORKSPACE', title: 'Project workflow browser acceptance', status: 'ACTIVE' } });
   const pm=await prisma.user.findUniqueOrThrow({where:{email:"pm@browser.invalid"}});
   await prisma.projectMembership.create({data:{userId:pm.id,projectId:project.id,assignedBy:"EXPLICIT_TEST_FIXTURE"}});
+  plannedProject=await prisma.project.create({data:{code:'BROWSER-BASELINE',title:'Browser baseline lifecycle project',status:'PLANNED',estimatedCost:50000,contractValue:100000,createdAt:new Date('2020-01-01')}});
+  await prisma.projectMembership.create({data:{userId:pm.id,projectId:plannedProject.id,assignedBy:'BROWSER_FIXTURE'}});
+  const milestone=await prisma.milestone.create({data:{code:'BROWSER-BASELINE-M',name:'Civil plan',projectId:plannedProject.id,weight:100}});
+  await prisma.stage.create({data:{code:'BROWSER-BASELINE-S',name:'Foundations',milestoneId:milestone.id,weight:100,estMaterials:20000}});
+  await prisma.project.createMany({data:Array.from({length:105},(_,i)=>({code:'BROWSER-PORTFOLIO-'+i,title:'Portfolio fixture '+i,status:'DRAFT'}))});
   worker = await prisma.worker.create({ data: { code: 'BROWSER-ENGINEER', first_name: 'Browser', last_name: 'Engineer', full_name: 'Browser Engineer', personnelDomain: 'COMPANY_EMPLOYEE', status: 'ACTIVE', base_salary: 5000 } });
   await prisma.workerAssignment.create({ data: { code: 'BROWSER-ASSIGNMENT', worker_id: worker.id, projectId: project.id, project_id: project.id, start_date: new Date('2026-01-01'), status: 'ACTIVE' } });
   const app = express(); app.use(express.json());
@@ -85,4 +90,27 @@ describe('Project workspace browser acceptance', () => {
       expect(errors).toEqual([]);
     } finally { await browser.close(); }
   }, 120000);
+  it('proposes and independently approves a baseline, activates it, finds an older portfolio record and displays Arabic mobile controls',async()=>{
+    const browser=await puppeteer.launch({headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
+    try{
+      const page=await browser.newPage();page.setDefaultTimeout(15000);const errors:string[]=[];page.on('pageerror',e=>errors.push(String(e)));
+      await page.goto(`${base}/projects/${plannedProject.id}?tab=personnel`);await login(page,'pm@browser.invalid');
+      await page.goto(`${base}/projects/${plannedProject.id}?tab=controls`);await page.waitForSelector('[data-testid="project-controls-workspace"]');
+      await page.select('[data-testid="project-control-kind"]','BASELINE');
+      await page.type('[data-testid="project-control-title"]','Browser baseline plan');await page.type('[data-testid="project-control-description"]','Reviewed scope, schedule and budget proposal.');await replaceInput(page,'[data-testid="project-control-amount"]','60000');
+      await clickButton(page,'Save for the responsible review');
+      await expect.poll(async()=>prisma.projectControlRecord.findFirst({where:{projectId:plannedProject.id,kind:'BASELINE'}}),{timeout:15000}).not.toBeNull();
+      const record=await prisma.projectControlRecord.findFirstOrThrow({where:{projectId:plannedProject.id,kind:'BASELINE'}});expect(record.status).toBe('SUBMITTED');
+      await clickButton(page,'Sign Out');await page.goto(`${base}/projects/${plannedProject.id}?tab=personnel`);await login(page,'admin@browser.invalid');await page.goto(`${base}/projects/${plannedProject.id}?tab=controls`);
+      await page.waitForSelector(`[data-control-id="${record.id}"]`);await clickButton(page,'Review / resolve');await page.type(`[data-control-id="${record.id}"] textarea`,'Budget and plan independently checked');await clickButton(page,'Approve');
+      await expect.poll(async()=>(await prisma.projectControlRecord.findUniqueOrThrow({where:{id:record.id}})).status,{timeout:15000}).toBe('APPROVED');
+      await clickButton(page,'Activate approved plan');await expect.poll(async()=>(await prisma.project.findUniqueOrThrow({where:{id:plannedProject.id}})).status,{timeout:15000}).toBe('ACTIVE');
+      await page.goto(`${base}/projects`);await page.waitForSelector('input[placeholder="Search by code, title, client, PM, or location..."]');await replaceInput(page,'input[placeholder="Search by code, title, client, PM, or location..."]','Browser baseline lifecycle project');await waitText(page,'Browser baseline lifecycle project');
+      await page.setViewport({width:390,height:844});await page.evaluate(()=>localStorage.setItem('gcm_erp_language','ar'));await page.goto(`${base}/projects/${plannedProject.id}?tab=controls`);await waitText(page,'مهام المشروع والحوكمة');
+      const controls=await page.$('[data-testid="project-controls-workspace"]');expect(await controls!.evaluate(e=>e.getAttribute('dir'))).toBe('rtl');expect(await controls!.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+      expect(await controls!.evaluate(e=>Array.from(e.querySelectorAll('input,select,textarea')).every(i=>!!i.closest('label')||i.hasAttribute('aria-label')))).toBe(true);
+      await page.keyboard.press('Tab');expect(await page.evaluate(()=>document.activeElement!==document.body)).toBe(true);expect(errors).toEqual([]);
+    }finally{await browser.close();}
+  },120000);
+
 });

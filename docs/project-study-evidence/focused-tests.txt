@@ -1,0 +1,54 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/project-study-probe.test.ts server/project-cost-controls.test.ts server/project-personnel-workspace.test.ts server/project-requisitions.test.ts server/project-access-security.test.ts server/project-request-progress.test.ts server/resource-governance.test.ts server/projects-workflow-p1-p2.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 <repository>
+
+stderr | server/projects-workflow-p1-p2.test.ts > Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Orders, EVM, Audit & PDF > P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF
+Failed to generate IPC PDF: Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+    at ChildProcess.onClose (file://<repository>/node_modules/@puppeteer/browsers/lib/launch.js:346:24)
+    at ChildProcess.emit (node:events:520:35)
+    at Process.ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+stderr | server/projects-workflow-p1-p2.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/projects-workflow-p1-p2.test.ts (4 tests | 1 failed) 1094ms
+     × P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF 944ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/projects-workflow-p1-p2.test.ts > Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Orders, EVM, Audit & PDF > P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/projects-workflow-p1-p2.test.ts:312:27
+    310|       headers: { Authorization: financeMgrAuth },
+    311|     });
+    312|     expect(pdfRes.status).toBe(200);
+       |                           ^
+    313|     expect(pdfRes.headers.get("content-type")).toContain("application/…
+    314|     const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 7 passed (8)
+      Tests  1 failed | 39 passed (40)
+   Start at  22:54:02
+   Duration  10.89s (transform 667ms, setup 33ms, import 7.52s, tests 2.61s, environment 0ms)
+

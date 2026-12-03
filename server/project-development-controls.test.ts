@@ -1,0 +1,171 @@
+// Regression coverage for project financial and workflow invariants.
+import { beforeAll, afterAll, it, expect, vi } from 'vitest';
+const fixture = await vi.hoisted(async () => {
+  process.env.JWT_SECRET = 'project-study-isolated-fixture-secret-2026';
+  const { createIsolatedTestDatabase } = await import('./lib/test-isolated-database');
+  return createIsolatedTestDatabase('project-study');
+});
+import express from 'express';
+
+import jwt from 'jsonwebtoken';
+import { prisma, authenticateToken, JWT_SECRET } from './utils';
+import projectsRouter from './routes/projects';
+import stagesRouter from './routes/stages';
+import invoicesRouter from './routes/invoice_requests';
+let server: any, url: string, token: string, sequence = 0;
+const actors: Record<string, any> = {};
+const tokens: Record<string, string> = {};
+beforeAll(async () => {
+  const user = await prisma.user.create({ data: { email: 'study@fixture.invalid', name: 'Study Admin', role: 'Admin', isActive: true, passwordHash: 'fixture' } });
+  token = `Bearer ${jwt.sign({ id: user.id, email: user.email, role: user.role, name: user.name }, JWT_SECRET)}`;
+  for (const role of ['Admin', 'Project Manager', 'Supervisor', 'Finance Manager']) { const u = await prisma.user.create({ data: { email: role.replace(/\W/g, '') + '@control.invalid', name: role, role, passwordHash: 'fixture', isActive: true } }); actors[role] = u; tokens[role] = `Bearer ${jwt.sign({ id: u.id, email: u.email, role: u.role, name: u.name }, JWT_SECRET)}`; }
+  const app = express(); app.use(express.json()); app.use(authenticateToken);
+  app.use('/projects', projectsRouter); app.use('/stages', stagesRouter); app.use('/invoice-requests', invoicesRouter);
+  server = await new Promise<any>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  url = `http://127.0.0.1:${server.address().port}`;
+});
+afterAll(async () => { if (server) await new Promise<void>(r => server.close(() => r())); await prisma.$disconnect(); fixture.cleanup(); });
+async function call(path: string, body: any, method = 'PUT') {
+  const r = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json', Authorization: token }, body: JSON.stringify(body) });
+  return { status: r.status, data: await r.json() as any };
+}
+async function setup() {
+  const n = ++sequence;
+  const p = await prisma.project.create({ data: { code: `STUDY-P-${n}`, title: 'Study only', status: 'ACTIVE', estimatedCost: 50000, contractValue: 1000 } });
+  const m = await prisma.milestone.create({ data: { code: `STUDY-M-${n}`, name: 'Work', projectId: p.id, weight: 100 } });
+  const s = await prisma.stage.create({ data: { code: `STUDY-S-${n}`, name: 'Stage', milestoneId: m.id, estMaterials: 20000 } });
+  for (const role of ['Project Manager', 'Supervisor']) await prisma.projectMembership.create({ data: { projectId: p.id, userId: actors[role].id, assignedBy: 'TEST' } });
+  return { p, m, s };
+}
+it('prevents completion without commercial closeout and mutation after completion', async () => {
+  const { p } = await setup();
+  await prisma.invoiceRequest.create({ data: { code: 'STUDY-OPEN-BILL', projectId: p.id, amount: 100, status: 'PENDING' } });
+  const completed = await call(`/projects/${p.id}`, { status: 'COMPLETED' });
+  const scope = await call(`/projects/${p.id}/scopes`, { title: 'Added after completion', quantity: 1, contractValue: 50 }, 'POST');
+  expect(completed.status).toBe(409);
+  await prisma.project.update({ where: { id: p.id }, data: { status: 'COMPLETED' } });
+  expect((await call(`/projects/${p.id}/scopes`, { title: 'Closed mutation', quantity: 1 }, 'POST')).status).toBe(409);
+  expect(scope.status).toBe(201);
+});
+it('prevents approved budget replacement through stage line items', async () => {
+  const { p, s } = await setup();
+  const added = await call(`/stages/${s.id}/line-items`, { itemName: 'Estimate', quantity: 1, unitPrice: 100, category: 'MATERIALS', isActual: false }, 'POST');
+  const after = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  const stage = await prisma.stage.findUniqueOrThrow({ where: { id: s.id } });
+  expect(added.status).toBe(201); expect(after.estimatedCost).toBe(50000); expect(stage.estMaterials).toBe(20000);
+});
+it('prevents direct actual cost mutation outside the cost ledger', async () => {
+  const { p, s } = await setup();
+  const edited = await call(`/stages/${s.id}`, { actMaterials: 999 });
+  const parent = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  expect(edited.status).toBe(400); expect(parent.actualCost).toBe(0);
+});
+it('prevents approval validation drift between stage routes', async () => {
+  const { p, m, s } = await setup();
+  const direct = await call(`/stages/${s.id}`, { approvedProgress: 150 });
+  const nested = await call(`/projects/${p.id}/milestones/${m.id}/stages/${s.id}`, { approvedProgress: 150 });
+  expect(direct.status).toBe(400); expect(nested.status).toBe(400); expect((await prisma.stage.findUniqueOrThrow({ where: { id: s.id } })).approvedProgress).toBe(0);
+});
+it('prevents progress rollup drift for stages without weights', async () => {
+  const { p, m, s } = await setup();
+  await call(`/stages/${s.id}`, { progress: 60 });
+  const direct = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  await call(`/projects/${p.id}/milestones/${m.id}/stages/${s.id}`, { progress: 60 });
+  const nested = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  expect(direct.progress).toBe(60); expect(nested.progress).toBe(60);
+});
+it('prevents generic billing accepting contradictory IPC financial fields', async () => {
+  const { p } = await setup();
+  const r = await call(`/projects/${p.id}/billing`, { amount: 300, requestType: 'PROGRESS_BILLING', cumulativeWorkVal: 10000, previousWorkVal: 0, currentWorkVal: 10000, retentionRate: 10, retentionDeducted: 0, netPayable: 1 }, 'POST');
+  expect(r.status).toBe(400); expect(await prisma.invoiceRequest.count({ where: { projectId: p.id } })).toBe(0);
+});
+it('prevents project update accepting fields absent from its schema', async () => {
+  const { p } = await setup();
+  const notes = await call(`/projects/${p.id}`, { notes: 'Handover note' });
+  const end = await call(`/projects/${p.id}`, { actualEndDate: '2026-12-01' });
+  expect(notes.status).toBe(200); expect(end.status).toBe(200);
+  expect((await call(`/projects/${p.id}`, { actualEndDate: "2026-02-30" })).status).toBe(400);
+});
+
+async function asRole(role: string, path: string, body?: any, method = 'POST', key?: string) {
+  const r = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json', Authorization: tokens[role], ...(key ? { 'Idempotency-Key': key } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, data: await r.json() as any };
+}
+it('versions budget approvals, denies self review and protects allocations', async () => {
+  const { p, s } = await setup(); await prisma.stage.update({ where: { id: s.id }, data: { weight: 100 } });
+  const proposed = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Original plan', description: 'Approved project budget proposal', amount: 60000 }, 'POST', 'baseline-test-0001');
+  expect(proposed.status).toBe(201);
+  const restricted=await asRole('Supervisor',`/projects/${p.id}/controls?kind=BASELINE`,undefined,'GET');
+  expect(restricted.status).toBe(200);expect(restricted.data.items[0].payload).toBe('{}');expect(restricted.data.items[0].amount).toBeNull();expect(restricted.data.items[0].canReview).toBe(false);
+
+  expect((await asRole('Project Manager', `/projects/${p.id}/controls/${proposed.data.id}/review`, { decision: 'APPROVED', note: 'Own budget', version: 0 })).status).toBe(403);
+  const approved = await asRole('Admin', `/projects/${p.id}/controls/${proposed.data.id}/review`, { decision: 'APPROVED', note: 'Checked plan', version: 0 }); expect(approved.status).toBe(200);
+  expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).estimatedCost).toBe(60000);
+  await prisma.project.update({where:{id:p.id},data:{status:'PLANNED'}});
+  expect((await asRole('Project Manager',`/projects/${p.id}`,{status:'ACTIVE'},'PUT')).status).toBe(200);
+  expect((await call(`/projects/${p.id}`, { estimatedCost: 1 })).status).toBe(409);
+  expect((await call(`/stages/${s.id}`, { estMaterials: 1 })).status).toBe(409);
+  const replay = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Original plan', description: 'Approved project budget proposal', amount: 60000 }, 'POST', 'baseline-test-0001'); expect(replay.data.id).toBe(proposed.data.id);
+  const stale = await asRole('Admin', `/projects/${p.id}/controls/${proposed.data.id}/review`, { decision: 'APPROVED', note: 'Again', version: 0 }); expect(stale.status).toBe(409);
+});
+it('serializes cumulative claims, preserves replay and enforces all creation aliases', async () => {
+  const { p } = await setup();
+  const first = await asRole('Project Manager', `/projects/${p.id}/ipc`, { cumulativeWorkVal: 400, retentionRate: 10 }, 'POST', 'claim-test-0001'); expect(first.status).toBe(201); expect((await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: first.data.id } })).amount).toBe(360);
+  const replay = await asRole('Project Manager', `/projects/${p.id}/ipc`, { retentionRate: 10, cumulativeWorkVal: 400 }, 'POST', 'claim-test-0001'); expect(replay.data.id).toBe(first.data.id);
+  expect((await asRole('Project Manager', `/projects/${p.id}/ipc`, { cumulativeWorkVal: 600 })).status).toBe(409);
+  expect((await asRole('Project Manager', '/invoice-requests', { projectId: p.id, amount: 100, requestType: 'PROGRESS_BILLING', netPayable: 1 })).status).toBe(400);
+  const approval = await asRole('Finance Manager', `/invoice-requests/${first.data.id}/approve`, {}); expect(approval.status).toBe(200);
+  const next = await asRole('Project Manager', `/projects/${p.id}/ipc`, { cumulativeWorkVal: 600, retentionRate: 10 }); expect(next.status).toBe(201); expect((await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: next.data.id } })).previousWorkVal).toBe(400); expect((await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: next.data.id } })).amount).toBe(180);
+  expect((await asRole('Project Manager', `/projects/${p.id}/ipc`, { cumulativeWorkVal: 800, advanceDeducted: 999 })).status).toBe(409);
+});
+it('keeps control records scoped, rejects injection and detects schedule cycles', async () => {
+  const { p, m, s } = await setup(); const b = await prisma.stage.create({ data: { code: 'DEPENDENT-STAGE', name: 'Next stage', milestoneId: m.id } });
+  const dependency = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'DEPENDENCY', title: 'After foundations', description: 'Site sequence', stageId: b.id, predecessorId: s.id }, 'POST', 'dependency-test-01'); expect(dependency.status).toBe(201);
+  expect((await call(`/stages/${b.id}`,{progress:1})).status).toBe(409);
+  expect((await call(`/stages/${s.id}`,{progress:100})).status).toBe(200);
+  expect((await call(`/stages/${b.id}`,{progress:1})).status).toBe(200);
+  expect((await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'DEPENDENCY', title: 'Cycle', description: 'Invalid cycle', stageId: s.id, predecessorId: b.id }, 'POST', 'dependency-test-02')).status).toBe(400);
+  await prisma.stage.update({ where: { id: s.id }, data: { weight: 100 } });
+  expect((await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Injection', description: 'Invalid field', amount: 10, allocations: [{ stageId: s.id, actMaterials: 1000 }] }, 'POST', 'baseline-injection')).status).toBe(400);
+  const other = await prisma.project.create({ data: { code: 'OTHER-CONTROLS', title: 'Unassigned' } });
+  expect((await asRole('Project Manager', `/projects/${other.id}/controls`, undefined, 'GET')).status).toBe(404);
+  expect((await asRole('Supervisor', `/projects/${p.id}/controls`, { kind: 'RISK', title: 'Not permitted', description: 'Read only' }, 'POST', 'supervisor-no-edit')).status).toBe(403);
+});
+it('requires reviewed handover and financial close before archive', async () => {
+  const { p, m, s } = await setup();
+  await prisma.stage.update({ where: { id: s.id }, data: { progress: 100, approvedProgress: 100, weight: 100 } }); await prisma.milestone.update({ where: { id: m.id }, data: { progress: 100, approvedProgress: 100 } }); await prisma.project.update({ where: { id: p.id }, data: { progress: 100 } });
+  const handover = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'HANDOVER', title: 'Site acceptance', description: 'Work and documents accepted', reference: 'PAC-TEST' }, 'POST', 'handover-test-01'); expect(handover.status).toBe(201);
+  expect((await asRole('Admin', `/projects/${p.id}/controls/${handover.data.id}/review`, { decision: 'APPROVED', note: 'Evidence reviewed', version: 0 })).status).toBe(200);
+  expect((await asRole('Admin', `/projects/${p.id}`, { status: 'COMPLETED' }, 'PUT')).status).toBe(200);
+  expect((await asRole('Finance Manager', `/projects/${p.id}`, { status: 'ARCHIVED' }, 'PUT')).status).toBe(409);
+  const close = await asRole('Finance Manager', `/projects/${p.id}/controls`, { kind: 'FINANCIAL_CLOSE', title: 'Final reconciliation', description: 'All obligations reconciled', reference: 'CLOSE-TEST' }, 'POST', 'close-test-01'); expect(close.status).toBe(201);
+  expect((await asRole('Admin', `/projects/${p.id}/controls/${close.data.id}/review`, { decision: 'APPROVED', note: 'Reconciliation checked', version: 0 })).status).toBe(200);
+  expect((await asRole('Finance Manager', `/projects/${p.id}`, { status: 'ARCHIVED' }, 'PUT')).status).toBe(200);
+});
+
+it('finds older projects across server pages and groups active and planning statuses', async () => {
+  const older = await prisma.project.create({ data: { code: 'PAGING-OLDER', title: 'Older searchable project', status: 'IN_PROGRESS', createdAt: new Date('2020-01-01') } });
+  await prisma.projectMembership.create({ data: { projectId: older.id, userId: actors['Project Manager'].id, assignedBy: 'FIXTURE' } });
+  const rows = await prisma.project.createMany({ data: Array.from({ length: 105 }, (_, i) => ({ code: 'PAGING-' + i, title: 'Portfolio ' + i, status: i % 2 ? 'ACTIVE' : 'DRAFT' })) }); expect(rows.count).toBe(105);
+  const response = await fetch(url + '/projects?pageSize=12&page=1&search=Older%20searchable&status=ACTIVE', { headers: { Authorization: token } }); const data: any = await response.json(); expect(data.total).toBe(1); expect(data.items[0].id).toBe(older.id);
+  const page = await fetch(url + '/projects?page=9&pageSize=12', { headers: { Authorization: token } }); const pageData: any = await page.json(); expect(pageData.total).toBeGreaterThan(100); expect(pageData.items.length).toBeGreaterThan(0);
+});
+it('loads bounded histories with authoritative totals and keeps summary payloads small', async () => {
+  const { p } = await setup(); await prisma.projectCost.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ code: 'HISTORY-COST-' + i, projectId: p.id, description: 'Cost ' + i, category: 'MATERIALS', actualCost: 1 })) });
+  const first = await asRole('Admin', `/projects/${p.id}?workspace=costs&page=1`, undefined, 'GET'); expect(first.status).toBe(200); expect(first.data.costs).toHaveLength(50); expect(first.data._pagination.total).toBe(60);
+  const second = await asRole('Admin', `/projects/${p.id}?workspace=costs&page=2`, undefined, 'GET'); expect(second.data.costs).toHaveLength(10); expect(new Set([...first.data.costs, ...second.data.costs].map((c: any) => c.id)).size).toBe(60);
+  const summary = await asRole('Admin', `/projects/${p.id}?workspace=overview`, undefined, 'GET'); expect(summary.status).toBe(200); expect(summary.data.costs).toBeUndefined(); expect(summary.data._count.costs).toBe(60);
+});
+it('applies approved scope and stage allocation revisions atomically', async () => {
+  const { p, s } = await setup(); await prisma.stage.update({ where: { id: s.id }, data: { weight: 100 } });
+  const proposed = await asRole('Project Manager', `/projects/${p.id}/controls`, { kind: 'BASELINE', title: 'Revised allocation', description: 'Proposed scope and cost allocation', amount: 60000, allocations: [{ stageId: s.id, estMaterials: 30000 }], scopePlan: [{ title: 'Concrete work', quantity: 10, unit: 'm3', contractValue: 900 }] }, 'POST', 'scope-budget-revision'); expect(proposed.status).toBe(201);
+  expect((await prisma.stage.findUniqueOrThrow({ where: { id: s.id } })).estMaterials).toBe(20000);
+  const approved = await asRole('Admin', `/projects/${p.id}/controls/${proposed.data.id}/review`, { decision: 'APPROVED', version: 0, note: 'Commercial scope and cost allocation checked' }); expect(approved.status).toBe(200);
+  expect((await prisma.stage.findUniqueOrThrow({ where: { id: s.id } })).estMaterials).toBe(30000); expect(await prisma.projectScope.count({ where: { projectId: p.id } })).toBe(1);
+  expect((await call(`/projects/${p.id}/scopes`, { title: 'Unauthorized live scope', quantity: 1 }, 'POST')).status).toBe(409);
+});
+it('ends direct assignments without erasing history or changing salary eligibility', async () => {
+  const { p } = await setup(); const worker = await prisma.worker.create({ data: { code: 'END-DIRECT-WORKER', first_name: 'Direct', last_name: 'Engineer', full_name: 'Direct Engineer', personnelDomain: 'COMPANY_EMPLOYEE', status: 'ACTIVE' } });
+  const a = await prisma.workerAssignment.create({ data: { code: 'END-DIRECT-ASSIGNMENT', worker_id: worker.id, projectId: p.id, project_id: p.id, start_date: new Date('2026-01-01'), status: 'ACTIVE' } });
+  const ended = await asRole('Project Manager', `/projects/${p.id}/personnel/${a.id}/end`, { endDate: '2026-11-01', note: 'Transfer to another project' }); expect(ended.status).toBe(200); expect(ended.data.status).toBe('ENDED'); expect(await prisma.workerAssignment.count({ where: { id: a.id } })).toBe(1);
+  const after = await prisma.worker.findUniqueOrThrow({ where: { id: worker.id } }); expect(after.personnelDomain).toBe('COMPANY_EMPLOYEE');
+});

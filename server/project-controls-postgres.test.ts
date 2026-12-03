@@ -1,0 +1,64 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createRequire } from "node:module";
+import path from "node:path";
+import crypto from "node:crypto";
+import jwt from "jsonwebtoken";
+import { createDisposablePostgresServer, runPrismaMigrateDeploy } from "./lib/pglite-tcp-server";
+let pg: any, db: any, proc: ChildProcess, url: string;
+const secret = "project-controls-postgres-integration-secret-2026";
+const users: Record<string, any> = {};
+async function request(role: string, endpoint: string, body?: any, method = "POST", key?: string) {
+  const u = users[role];
+  return fetch(url + endpoint, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt.sign({ id: u.id, email: u.email, name: u.name, role }, secret)}`, ...(key ? { "Idempotency-Key": key } : {}) }, body: body ? JSON.stringify(body) : undefined });
+}
+beforeAll(async () => {
+  const nativeUrl = process.env.NATIVE_TEST_POSTGRES_URL;
+  if (nativeUrl) { const t = new URL(nativeUrl); if (t.protocol !== 'postgresql:' || !['127.0.0.1', 'localhost'].includes(t.hostname) || !t.pathname.startsWith('/gcm_native_concurrency_')) throw new Error('Explicit disposable native loopback database required.'); pg = { databaseUrl: nativeUrl, close: async () => { } }; } else pg = await createDisposablePostgresServer();
+  expect((await runPrismaMigrateDeploy(pg.databaseUrl)).stdout).toMatch(/All migrations have been successfully applied|No pending migrations/);
+  const require = createRequire(import.meta.url); const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres")); db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
+  for (const role of ["Project Manager", "Admin", "Finance Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@controlpg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  const script = `import express from 'express';
+    const {authenticateToken}=await import('./server/utils.ts');
+    const {default:projects}=await import('./server/routes/projects.ts');
+    const {default:stages}=await import('./server/routes/stages.ts');
+    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use('/projects',projects); app.use('/stages',stages);
+    const server=app.listen(0,'127.0.0.1',()=>console.log('REQUEST_URL=http://127.0.0.1:'+server.address().port));
+    process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
+  let logs = "";
+  proc = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: pg.databaseUrl, JWT_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Resource API startup timeout: " + logs)), 20000);
+    proc.stdout!.on("data", chunk => { logs += chunk.toString(); const match = logs.match(/REQUEST_URL=(http:\/\/127\.0\.0\.1:\d+)/); if (match) { url = match[1]; clearTimeout(timeout); resolve(); } });
+    proc.stderr!.on("data", chunk => { logs += chunk.toString(); });
+    proc.once("exit", code => { clearTimeout(timeout); if (!url) reject(new Error("Resource API exited " + code + ": " + logs)); });
+  });
+}, 60000);
+afterAll(async () => {
+  if (proc && proc.exitCode === null) { const closed = new Promise<void>(r => proc.once("exit", () => r())); proc.kill("SIGTERM"); await Promise.race([closed, new Promise<void>(r => setTimeout(() => { proc.kill("SIGKILL"); r(); }, 3000))]); }
+  if (db) await db.$disconnect(); if (pg) await pg.close();
+});
+
+describe(process.env.NATIVE_TEST_POSTGRES_URL ? 'Native PostgreSQL project control invariants' : 'Embedded PostgreSQL project control invariants (not native verification)', () => {
+  it('serializes competing claims and validates nested progress consistently', async () => {
+    const p = await db.project.create({ data: { code: 'CONTROL-PG', title: 'Native project controls', status: 'ACTIVE', contractValue: 1000, estimatedCost: 50000 } });
+    await db.projectMembership.create({ data: { projectId: p.id, userId: users['Project Manager'].id, assignedBy: 'FIXTURE' } });
+    const m = await db.milestone.create({ data: { code: 'CONTROL-PG-M', name: 'Work', projectId: p.id, weight: 100 } });
+    const s = await db.stage.create({ data: { code: 'CONTROL-PG-S', name: 'Stage', milestoneId: m.id, weight: 100, estMaterials: 20000 } });
+    const claims = await Promise.all(['control-pg-key-01', 'control-pg-key-02'].map(key => request('Project Manager', `/projects/${p.id}/ipc`, { cumulativeWorkVal: 500, retentionRate: 10 }, 'POST', key)));
+    expect(claims.map(r => r.status).sort()).toEqual([201, 409]);
+    expect(await db.invoiceRequest.count({ where: { projectId: p.id } })).toBe(1);
+    expect((await request('Admin', `/projects/${p.id}/milestones/${m.id}/stages/${s.id}`, { approvedProgress: 150 }, 'PUT')).status).toBe(400);
+    expect((await request('Admin', `/stages/${s.id}`, { actMaterials: 999 }, 'PUT')).status).toBe(400);
+    const line = await request('Admin', `/stages/${s.id}/line-items`, { itemName: 'Estimate', quantity: 1, unitPrice: 100, isActual: false }); expect(line.status).toBe(201);
+    expect((await db.project.findUnique({ where: { id: p.id } })).estimatedCost).toBe(50000); expect((await db.stage.findUnique({ where: { id: s.id } })).estMaterials).toBe(20000);
+  });
+  it('rolls back the line and every total when stage projection fails', async () => {
+    const p = await db.project.create({ data: { code: 'CONTROL-PG-ROLLBACK', title: 'Rollback', status: 'ACTIVE' } });
+    const m = await db.milestone.create({ data: { code: 'CONTROL-PG-RM', name: 'Work', projectId: p.id } });
+    const s = await db.stage.create({ data: { code: 'CONTROL-PG-RS', name: 'Stage', milestoneId: m.id } });
+    await db.$executeRawUnsafe(`CREATE FUNCTION control_projection_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced projection failure'; END $$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER control_projection_failure BEFORE UPDATE ON "Stage" FOR EACH ROW EXECUTE FUNCTION control_projection_failure()`);
+    try { expect((await request('Admin', `/stages/${s.id}/line-items`, { itemName: 'Actual', quantity: 1, unitPrice: 100, isActual: true })).status).toBe(500); expect(await db.stageCostLineItem.count({ where: { stageId: s.id } })).toBe(0); expect((await db.project.findUnique({ where: { id: p.id } })).actualCost).toBe(0); } finally { await db.$executeRawUnsafe('DROP TRIGGER control_projection_failure ON "Stage"'); await db.$executeRawUnsafe('DROP FUNCTION control_projection_failure()'); }
+  });
+});

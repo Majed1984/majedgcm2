@@ -6,7 +6,7 @@ export function withProjectAccess<T>(user: { id: string; role: string }, next: (
 }
 const denied = () => Object.assign(new Error('Assigned project access required.'), { httpStatus: 403 });
 const paths: Record<string, string[]> = {
-  Project: [], Milestone: ['project'], Stage: ['milestone','project'], StageCostLineItem: ['stage','milestone','project'],
+  Project: [], ProjectControlRecord: ['project'], Milestone: ['project'], Stage: ['milestone','project'], StageCostLineItem: ['stage','milestone','project'],
   InvoiceRequest: ['project'], ProjectScope: ['project'], ProjectCost: ['project'], ProjectAmendment: ['project'], ProjectDocument: ['project'], ProjectAudit: ['project'],
   ProjectRequisition: ['project'], ProjectTimeEntry: ['project'], ProjectEquipmentDispatch: ['requisition','project'],
   ManpowerRequirement: ['project'], ManpowerRequirementLine: ['manpower_requirement','project'], WorkerAssignment: ['Project'], DeploymentGroup: ['manpower_requirement','project'], DeploymentGroupWorker: ['manpower_requirement','project'], MobilizationRecord: ['manpower_requirement','project'], Attendance: ['manpower_requirement','project'], GroupTimesheet: ['manpower_requirement','project'], GroupTimesheetWorker: ['group_timesheet','manpower_requirement','project'],

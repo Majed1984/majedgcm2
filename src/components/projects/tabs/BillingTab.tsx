@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatSafe } from "../../../lib/dateUtils";
 import { Receipt, Plus, X, CheckCircle2, AlertCircle, DollarSign, QrCode, ShieldCheck, ChevronDown, ChevronUp, Printer, ArrowRight } from "lucide-react";
@@ -10,7 +10,8 @@ const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function BillingTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();
-  const isFinancialMasked = shouldMask(role, "projects");
+  const submissionKey=useRef(crypto.randomUUID());
+  const isFinancialMasked = shouldMask(role, "finance_totals");
 
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -29,7 +30,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     try {
       const res = await apiFetch(`/api/finance/invoices/${invoiceId}/zatca-sign`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -51,7 +52,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
         body: JSON.stringify({ path }),
       });
       if (!tokenRes.ok) throw new Error("Failed to authorize IPC PDF export.");
@@ -72,9 +73,9 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       (r.requestType === "PROGRESS" || r.requestType === "PROGRESS_BILLING") &&
       Number(r.cumulativeWorkVal || 0) > 0
   );
-  const previousCumulativeVal = previousIpcRequests.length > 0
+  const previousCumulativeVal = project.claimSummary?.certifiedCumulative ?? (previousIpcRequests.length > 0
     ? Math.max(...previousIpcRequests.map((r: any) => Number(r.cumulativeWorkVal || 0)))
-    : 0;
+    : 0);
 
   const [formData, setFormData] = useState({
     milestoneId: "",
@@ -117,7 +118,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
         // Submit via IPC calculation engine endpoint
         const res = await apiFetch(`/api/projects/${project.id}/ipc`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
           body: JSON.stringify({
             cumulativeWorkVal: cumValNum,
             retentionRate: retRateNum,
@@ -135,7 +136,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       } else {
         const res = await apiFetch("/api/invoice-requests", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
           body: JSON.stringify({
             projectId: project.id,
             milestoneId: formData.milestoneId || undefined,
@@ -154,6 +155,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       }
 
       setShowForm(false);
+      submissionKey.current=crypto.randomUUID();
       setFormData({
         milestoneId: "",
         stageId: "",
@@ -174,11 +176,11 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
   };
 
   const invoiceRequests = project.invoiceRequests || [];
-  const totalBilled = invoiceRequests.reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
-  const approvedBilled = invoiceRequests
+  const totalBilled = project.claimSummary?.total ?? invoiceRequests.reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
+  const approvedBilled = project.claimSummary?.approved ?? invoiceRequests
     .filter((r: any) => r.status === "APPROVED" || r.status === "INVOICED")
     .reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
-  const pendingBilled = invoiceRequests
+  const pendingBilled = project.claimSummary?.pending ?? invoiceRequests
     .filter((r: any) => r.status === "PENDING")
     .reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
 
@@ -338,7 +340,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                   />
                   <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    Previous certified cumulative: <strong className="text-slate-700">SAR {previousCumulativeVal.toLocaleString()}</strong>
+                    Previous certified cumulative: <strong className="text-slate-700">{isFinancialMasked?"Finance calculates this value":`SAR ${previousCumulativeVal.toLocaleString()}`}</strong>
                   </span>
                 </div>
 
@@ -354,7 +356,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                     onChange={(e) => setFormData({ ...formData, retentionRate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                   />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">Default 10% standard statutory retention</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5 block">Contract-specific retention; confirm with Finance</span>
                 </div>
 
                 <div>
@@ -413,8 +415,9 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
             </div>
           </div>
 
-          {/* Real-time IPC Calculation Summary Box */}
-          {formData.requestType === "PROGRESS_BILLING" && cumValNum > 0 && (
+          {project.hasPendingIpc&&<p role="status" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm">Review the pending cumulative claim before submitting its successor.</p>}
+      {/* Real-time IPC Calculation Summary Box */}
+          {!isFinancialMasked && formData.requestType === "PROGRESS_BILLING" && cumValNum > 0 && (
             <div className="p-4 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-3">
               <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
                 <h5 className="text-xs font-bold text-brand-purple uppercase tracking-wider flex items-center gap-1.5">
@@ -602,7 +605,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                           )}
                         </div>
 
-                        {r.cumulativeWorkVal > 0 ? (
+                        {!isFinancialMasked && r.cumulativeWorkVal > 0 ? (
                           <div className="mt-1">
                             <button
                               type="button"

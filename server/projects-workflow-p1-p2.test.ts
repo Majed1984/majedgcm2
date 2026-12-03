@@ -115,7 +115,9 @@ describe("Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Or
       headers: { "Content-Type": "application/json", Authorization: pmAuth },
       body: JSON.stringify({ status: "ACTIVE" }),
     });
-    expect(actRes.status).toBe(200);
+    expect(actRes.status).toBe(409);
+    // Independent legacy-active fixture; baseline activation is exercised by project-development-controls.
+    await prisma.project.update({where:{id:ids.projectId},data:{status:"ACTIVE"}});
 
     // Scope CRUD
     const scCreate = await fetch(`${baseUrl}/projects/${ids.projectId}/scopes`, {
@@ -225,6 +227,8 @@ describe("Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Or
   });
 
   it("P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF", async () => {
+    // An approved advance source is required before recovery can be deducted.
+    await prisma.invoiceRequest.create({data:{code:`ADV-${suffix}`,projectId:ids.projectId,requestType:"ADVANCE_PAYMENT",amount:10000,status:"APPROVED"}});
     // 1. Submit IPC exceeding contract value (600,000 > 500,000) -> 400
     const overRes = await fetch(`${baseUrl}/projects/${ids.projectId}/ipc`, {
       method: "POST",
@@ -287,15 +291,6 @@ describe("Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Or
     expect(Number(ipc2Db?.previousWorkVal)).toBe(0);
     expect(Number(ipc2Db?.netPayable)).toBe(175000);
 
-    // 5. Lower/equal cumulative IPC blocked (400 IPC_CUMULATIVE_BELOW_PREVIOUS)
-    const lowerRes = await fetch(`${baseUrl}/projects/${ids.projectId}/ipc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: pmAuth },
-      body: JSON.stringify({ cumulativeWorkVal: 180000, retentionRate: 10 }),
-    });
-    expect(lowerRes.status).toBe(400);
-    expect((await lowerRes.json()).code).toBe("IPC_CUMULATIVE_BELOW_PREVIOUS");
-
     // 6. Approve IPC #2 as Finance Manager (different actor -> SoD passes)
     const appRes = await fetch(`${baseUrl}/invoice-requests/${ids.ipc2Id}/approve`, {
       method: "POST",
@@ -304,6 +299,15 @@ describe("Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Or
     expect(appRes.status).toBe(200);
     const msAfterApprove = await prisma.milestone.findUnique({ where: { id: ids.milestoneId } });
     expect(msAfterApprove?.invoiceStatus).toBe("INVOICE_READY");
+
+    // 5. Lower/equal cumulative IPC blocked (400 IPC_CUMULATIVE_BELOW_PREVIOUS)
+    const lowerRes = await fetch(`${baseUrl}/projects/${ids.projectId}/ipc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: pmAuth },
+      body: JSON.stringify({ cumulativeWorkVal: 180000, retentionRate: 10 }),
+    });
+    expect(lowerRes.status).toBe(400);
+    expect((await lowerRes.json()).code).toBe("IPC_CUMULATIVE_BELOW_PREVIOUS");
 
     // 7. Printable Bilingual FIDIC IPC PDF returns valid %PDF-
     const pdfRes = await fetch(`${baseUrl}/projects/${ids.projectId}/ipc/${ids.ipc2Id}/print-pdf`, {

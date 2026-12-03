@@ -1,3 +1,5 @@
+import {assertProjectClaimApproval, createProjectClaim} from '../services/project-claims';
+import {lockProject, projectFault, projectError} from '../services/project-controls';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -68,6 +70,7 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     
+    if(req.body.status==='INVOICED')return res.status(400).json({error:'Invoice state is controlled by Finance issuance.'});
     const validation = InvoiceRequestUpdateSchema.safeParse(req.body);
     if (!validation.success) {
       return res.status(400).json({ error: "Invalid fields", details: validation.error.issues });
@@ -100,9 +103,18 @@ const router = express.Router();
 
       const safeUpdateData: Record<string, any> = {};
       if (validation.data.status !== undefined) safeUpdateData.status = validation.data.status;
+      if(validation.data.status === "APPROVED")safeUpdateData.approvedById=user.id;
       if (validation.data.description !== undefined) safeUpdateData.description = validation.data.description;
 
       const result = await withSerializableTransaction(async (tx) => {
+        if(current.projectId)await lockProject(tx,current.projectId,false);
+        const live=await tx.invoiceRequest.findUnique({where:{id:current.id}});
+        if(live.status!==current.status)throw projectFault('Claim changed during review.',409);
+        if(['REJECTED','PENDING'].includes(validation.data.status||'')&&current.status==='APPROVED'){
+          if(await tx.financeInvoice.findFirst({where:{requestId:current.id,status:{not:'CANCELLED'}}}))throw projectFault('Reverse the issued source invoice through Finance before changing this claim.',409);
+          if(Number(current.cumulativeWorkVal)>0&&await tx.invoiceRequest.findFirst({where:{projectId:current.projectId,status:{not:'REJECTED'},cumulativeWorkVal:{gt:current.cumulativeWorkVal}}}))throw projectFault('A successor claim depends on this valuation. Reconcile the sequence first.',409);
+        }
+        if(validation.data.status==='APPROVED')await assertProjectClaimApproval(tx,req.params.id,user);
         const ir = await tx.invoiceRequest.update({
           where: { id: req.params.id },
           data: safeUpdateData
@@ -193,86 +205,10 @@ const router = express.Router();
     }
   });
 
-  router.post("/", async (req, res) => {
-    const user = (req as any).user;
-    const role = user?.role as string;
-    if (!hasPermission(role, "projects", "edit") && !hasPermission(role, "finance", "create") && !hasPermission(role, "finance", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
-    try {
-      const {
-        projectId, milestoneId, stageId, requestType, amount, description, progressPercent, quantity,
-        cumulativeWorkVal, previousWorkVal, currentWorkVal, retentionRate, retentionDeducted, advanceDeducted, netPayable
-      } = req.body;
-      if (!projectId) {
-        return res.status(400).json({ error: "projectId is required" });
-      }
-
-      const project = await prisma.project.findUnique({ where: { id: projectId } });
-      if (!project) {
-        return res.status(404).json({ error: "Project not found" });
-      }
-
-      const rawAmount = parseFloat(amount);
-      if (isNaN(rawAmount) || rawAmount <= 0) {
-        return res.status(400).json({ error: "Valid positive amount is required" });
-      }
-      const parsedAmount = Math.round(((rawAmount) + Number.EPSILON) * 100) / 100;
-
-      if (progressPercent !== undefined && progressPercent !== null) {
-        const pp = parseFloat(progressPercent);
-        if (isNaN(pp) || pp < 0 || pp > 100) {
-          return res.status(400).json({ error: "progressPercent must be between 0 and 100" });
-        }
-      }
-
-      if (milestoneId) {
-        const ms = await prisma.milestone.findFirst({ where: { id: milestoneId, projectId } });
-        if (!ms) return res.status(400).json({ error: "Milestone does not belong to the specified project" });
-      }
-
-      if (stageId) {
-        const stg = await prisma.stage.findFirst({ where: { id: stageId, milestone: { projectId } } });
-        if (!stg) return res.status(400).json({ error: "Stage does not belong to the specified project" });
-      }
-
-      const generatedCode = await generateCode("BREQ", "BillingRequest");
-      const irCode = req.body.code || generatedCode;
-      const ir = await prisma.invoiceRequest.create({
-        data: {
-          code: irCode,
-          projectId,
-          milestoneId: milestoneId || null,
-          stageId: stageId || null,
-          requestType: requestType || "PROGRESS",
-          amount: parsedAmount,
-          description: description || "Progress Billing Request",
-          progressPercent: progressPercent !== undefined && progressPercent !== null ? parseFloat(progressPercent) : null,
-          quantity: quantity ? parseFloat(quantity) : null,
-          ...(cumulativeWorkVal !== undefined ? { cumulativeWorkVal: parseFloat(cumulativeWorkVal) || 0 } : {}),
-          ...(previousWorkVal !== undefined ? { previousWorkVal: parseFloat(previousWorkVal) || 0 } : {}),
-          ...(currentWorkVal !== undefined ? { currentWorkVal: parseFloat(currentWorkVal) || 0 } : {}),
-          ...(retentionRate !== undefined ? { retentionRate: parseFloat(retentionRate) || 0 } : {}),
-          ...(retentionDeducted !== undefined ? { retentionDeducted: parseFloat(retentionDeducted) || 0 } : {}),
-          ...(advanceDeducted !== undefined ? { advanceDeducted: parseFloat(advanceDeducted) || 0 } : {}),
-          ...(netPayable !== undefined ? { netPayable: parseFloat(netPayable) || 0 } : {}),
-          status: "PENDING"
-        }
-      });
-
-      await logAudit(
-        "create",
-        "InvoiceRequest",
-        ir.id,
-        `Created Invoice Request ${ir.code} for SAR ${ir.amount}`,
-        user || role
-      );
-
-      res.status(201).json(maskEntity(ir, role));
-    } catch (e: any) {
-      console.error("Failed to create invoice request:", e);
-      res.status(500).json({ error: "Failed to create invoice request" });
-    }
+  router.post('/',async(req,res)=>{
+    const actor=(req as any).user;
+    if(!hasPermission(actor?.role,'projects','edit')&&!hasPermission(actor?.role,'finance','create')&&!hasPermission(actor?.role,'finance','edit'))return res.status(403).json({error:'Access denied'});
+    try{res.status(201).json(maskEntity(await createProjectClaim(String(req.body.projectId||''),req.body,actor,false,req.get('Idempotency-Key')),actor.role));}catch(error){projectError(res,error);}
   });
 
   router.post("/:id/approve", async (req, res) => {
@@ -312,9 +248,10 @@ const router = express.Router();
       const vatRate = Number(settings.vatRate ?? 0.15);
 
       const { updated, readyRecord, idempotent } = await withSerializableTransaction(async (tx) => {
-        const claim = await tx.invoiceRequest.updateMany({
+        await assertProjectClaimApproval(tx,req.params.id,user);
+      const claim = await tx.invoiceRequest.updateMany({
           where: { id: req.params.id, status: "PENDING" },
-          data: { status: "APPROVED" }
+          data: { status: "APPROVED", approvedById: user.id }
         });
 
         if (claim.count === 0) {
@@ -405,6 +342,7 @@ const router = express.Router();
 
       res.json(maskEntity({ invoiceRequest: updated, invoiceReadyRecord: readyRecord, ...(idempotent ? { idempotent: true } : {}) }, role));
     } catch (e: any) {
+    if(e?.httpStatus)return projectError(res,e);
       console.error("Failed to approve billing request:", e);
       res.status(500).json({ error: "Failed to approve billing request" });
     }
@@ -424,6 +362,9 @@ const router = express.Router();
       }
       const reason = String(req.body?.reason || "Rejected during review").trim();
       const updated = await withSerializableTransaction(async (tx) => {
+        if(current.projectId)await lockProject(tx,current.projectId,false);
+        const currentState=await tx.invoiceRequest.findUnique({where:{id:current.id}});
+        if(currentState.status!=='PENDING')throw Object.assign(new Error('Claim was reviewed concurrently.'),{httpStatus:409});
         const rec = await tx.invoiceRequest.update({
           where: { id: current.id },
           data: {
@@ -442,6 +383,7 @@ const router = express.Router();
       });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
+    if(e?.httpStatus)return projectError(res,e);
       console.error("Failed to reject billing request:", e);
       res.status(500).json({ error: "Failed to reject billing request" });
     }

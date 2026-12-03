@@ -440,7 +440,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
     expect(closedShiftCheck?.expectedCash).toBe(500);
   });
 
-  it("B4. Strips milestone/stage approval fields for non-approvers, rolls up project progress, and supports PUT /api/fleet/:id", async () => {
+  it("B4. Rejects forged milestone/stage approval fields for non-approvers, rolls up project progress, and supports PUT /api/fleet/:id", async () => {
     const proj = await prisma.project.create({
       data: {
         code: `PRJ-${suffix}`,
@@ -476,8 +476,10 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
         actualCost: 999999,
       }),
     });
-    expect(msUpdateRes.status).toBe(200);
-    const updatedMs = await msUpdateRes.json();
+    expect(msUpdateRes.status).toBe(400);
+    const validProgress=await fetch(`${baseUrl}/projects/${proj.id}/milestones/${ms.id}`,{method:'PUT',headers:{'Content-Type':'application/json',Authorization:pmAuth},body:JSON.stringify({progress:80})});
+    expect(validProgress.status).toBe(200);
+    const updatedMs = await validProgress.json();
     expect(updatedMs.progress).toBe(80);
     expect(updatedMs.approvedProgress).toBe(0);
     expect(updatedMs.approvalStatus).toBe("PENDING");

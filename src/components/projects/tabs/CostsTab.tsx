@@ -179,8 +179,8 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
     }
   };
 
-  const totalEstimated = project.estimatedCost || (project.costs || []).reduce((sum: number, c: any) => sum + (Number(c.estimatedCost) || 0), 0);
-  const totalActual = project.actualCost || (project.costs || []).reduce((sum: number, c: any) => sum + (Number(c.actualCost) || 0), 0);
+  const totalEstimated = Number(project.estimatedCost)||0;
+  const totalActual = Number(project.actualCost)||0;
   const variance = totalEstimated - totalActual;
   const variancePercent = totalEstimated > 0 ? ((variance / totalEstimated) * 100) : 0;
 
@@ -192,7 +192,8 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
     const act = (project.costs || [])
       .filter((c: any) => (c.category || "").toUpperCase() === cat)
       .reduce((sum: number, c: any) => sum + (Number(c.actualCost) || 0), 0);
-    return { category: cat, estimated: est, actual: act, diff: est - act };
+    const global=analytics?.byCategory?.find((r:any)=>r.category===cat);
+    return {category:cat,estimated:global?Number(global.estimated)||0:est,actual:global?Number(global.actual)||0:act,diff:global?(Number(global.estimated)||0)-(Number(global.actual)||0):est-act};
   });
 
   return (
@@ -235,7 +236,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         <div className={`p-4 rounded-xl border shadow-xs ${variance >= 0 ? 'bg-emerald-50/50 border-emerald-200 text-emerald-900' : 'bg-rose-50/50 border-rose-200 text-rose-900'}`}>
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider">
-              {variance >= 0 ? "Under Budget Margin" : "Budget Overrun"}
+              {variance >= 0 ? "Budget Remaining" : "Budget Overrun"}
             </span>
             {variance >= 0 ? <TrendingUp size={16} className="text-emerald-600" /> : <TrendingDown size={16} className="text-rose-600" />}
           </div>
@@ -537,7 +538,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
             <div className="flex items-center gap-2">
               <Activity size={16} className="text-brand-purple" />
               <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                Earned Value Management (EVM) & Margin Forecast
+                Indicative EVM & Margin Forecast — Certified Progress
               </h4>
             </div>
             <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">

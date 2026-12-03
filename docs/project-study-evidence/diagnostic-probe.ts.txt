@@ -1,0 +1,88 @@
+// Temporary diagnostic: asserts observed behavior, not desired acceptance criteria.
+import { beforeAll, afterAll, it, expect, vi } from 'vitest';
+const fixture = await vi.hoisted(async () => {
+  process.env.JWT_SECRET = 'project-study-isolated-fixture-secret-2026';
+  const { createIsolatedTestDatabase } = await import('./lib/test-isolated-database');
+  return createIsolatedTestDatabase('project-study');
+});
+import express from 'express';
+import fs from 'node:fs';
+const evidencePath = '/private/tmp/project-study-evidence.jsonl';
+function record(value: unknown) { fs.appendFileSync(evidencePath, JSON.stringify(value) + '\n'); }
+import jwt from 'jsonwebtoken';
+import { prisma, authenticateToken, JWT_SECRET } from './utils';
+import projectsRouter from './routes/projects';
+import stagesRouter from './routes/stages';
+let server: any, url: string, token: string, sequence = 0;
+beforeAll(async () => {
+  const user = await prisma.user.create({ data: { email: 'study@fixture.invalid', name: 'Study Admin', role: 'Admin', isActive: true, passwordHash: 'fixture' } });
+  token = `Bearer ${jwt.sign({ id: user.id, email: user.email, role: user.role, name: user.name }, JWT_SECRET)}`;
+  const app = express(); app.use(express.json()); app.use(authenticateToken);
+  app.use('/projects', projectsRouter); app.use('/stages', stagesRouter);
+  server = await new Promise<any>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  url = `http://127.0.0.1:${server.address().port}`;
+});
+afterAll(async () => { if (server) await new Promise<void>(r => server.close(() => r())); await prisma.$disconnect(); fixture.cleanup(); });
+async function call(path: string, body: any, method = 'PUT') {
+  const r = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json', Authorization: token }, body: JSON.stringify(body) });
+  return { status: r.status, data: await r.json() as any };
+}
+async function setup() {
+  const n = ++sequence;
+  const p = await prisma.project.create({ data: { code: `STUDY-P-${n}`, title: 'Study only', status: 'ACTIVE', estimatedCost: 50000, contractValue: 1000 } });
+  const m = await prisma.milestone.create({ data: { code: `STUDY-M-${n}`, name: 'Work', projectId: p.id, weight: 100 } });
+  const s = await prisma.stage.create({ data: { code: `STUDY-S-${n}`, name: 'Stage', milestoneId: m.id, estMaterials: 20000 } });
+  return { p, m, s };
+}
+it('diagnoses completion without commercial closeout and mutation after completion', async () => {
+  const { p } = await setup();
+  await prisma.invoiceRequest.create({ data: { code: 'STUDY-OPEN-BILL', projectId: p.id, amount: 100, status: 'PENDING' } });
+  const completed = await call(`/projects/${p.id}`, { status: 'COMPLETED' });
+  const scope = await call(`/projects/${p.id}/scopes`, { title: 'Added after completion', quantity: 1, contractValue: 50 }, 'POST');
+  expect(completed.status).toBe(200); expect(scope.status).toBe(201);
+  record({ id: 'P01', completed: completed.status, outstandingBilling: 1, addScopeAfterCompletion: scope.status });
+});
+it('diagnoses approved budget replacement through stage line items', async () => {
+  const { p, s } = await setup();
+  const added = await call(`/stages/${s.id}/line-items`, { itemName: 'Estimate', quantity: 1, unitPrice: 100, category: 'MATERIALS', isActual: false }, 'POST');
+  const after = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  const stage = await prisma.stage.findUniqueOrThrow({ where: { id: s.id } });
+  expect(added.status).toBe(201); expect(after.estimatedCost).toBe(100); expect(stage.estMaterials).toBe(100);
+  record({ id: 'P02', projectBudgetBefore: 50000, projectBudgetAfter: after.estimatedCost, stageBudgetBefore: 20000, stageBudgetAfter: stage.estMaterials });
+});
+it('diagnoses direct actual cost mutation outside the cost ledger', async () => {
+  const { p, s } = await setup();
+  const edited = await call(`/stages/${s.id}`, { actMaterials: 999 });
+  const parent = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  expect(edited.status).toBe(200); expect(edited.data.actualCost).toBe(999); expect(parent.actualCost).toBe(0);
+  record({ id: 'P03', stageActual: edited.data.actualCost, projectActual: parent.actualCost, ledgerEntries: await prisma.projectCost.count({ where: { projectId: p.id } }) });
+});
+it('diagnoses approval validation drift between stage routes', async () => {
+  const { p, m, s } = await setup();
+  const direct = await call(`/stages/${s.id}`, { approvedProgress: 150 });
+  const nested = await call(`/projects/${p.id}/milestones/${m.id}/stages/${s.id}`, { approvedProgress: 150 });
+  expect(direct.status).toBe(400); expect(nested.status).toBe(200); expect(nested.data.approvedProgress).toBe(150);
+  record({ id: 'P04', direct: direct.status, nested: nested.status, storedApprovedProgress: nested.data.approvedProgress });
+});
+it('diagnoses progress rollup drift for stages without weights', async () => {
+  const { p, m, s } = await setup();
+  await call(`/stages/${s.id}`, { progress: 60 });
+  const direct = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  await call(`/projects/${p.id}/milestones/${m.id}/stages/${s.id}`, { progress: 60 });
+  const nested = await prisma.project.findUniqueOrThrow({ where: { id: p.id } });
+  expect(direct.progress).toBe(60); expect(nested.progress).toBe(0);
+  record({ id: 'P05', directProjectProgress: direct.progress, nestedProjectProgress: nested.progress, sameStageProgress: 60 });
+});
+it('diagnoses generic billing accepting contradictory IPC financial fields', async () => {
+  const { p } = await setup();
+  const r = await call(`/projects/${p.id}/billing`, { amount: 300, requestType: 'PROGRESS_BILLING', cumulativeWorkVal: 10000, previousWorkVal: 0, currentWorkVal: 10000, retentionRate: 10, retentionDeducted: 0, netPayable: 1 }, 'POST');
+  expect(r.status).toBe(201); expect(r.data.amount).toBe(300); expect(r.data.netPayable).toBe(1);
+  record({ id: 'P06', status: r.status, projectCeiling: 1000, storedCumulative: r.data.cumulativeWorkVal, amount: r.data.amount, netPayable: r.data.netPayable });
+});
+it('diagnoses project update accepting fields absent from its schema', async () => {
+  const { p } = await setup();
+  const notes = await call(`/projects/${p.id}`, { notes: 'Handover note' });
+  const end = await call(`/projects/${p.id}`, { actualEndDate: '2026-12-01' });
+  expect(notes.status).toBe(500); expect(end.status).toBe(500);
+  record({ id: 'P07', notesUpdate: notes.status, actualEndDateUpdate: end.status });
+});
