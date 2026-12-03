@@ -314,6 +314,9 @@ export async function validateProposalAwardForContract(
 
     const targetRole = approvalRole || (role === "Admin" || role === "System Admin" || role === "MD / Executive Director" ? "Admin" : "Team Lead");
 
+    if (!hasPermission(role, 'proposals', 'approve')) return res.status(403).json({ error: 'Access denied. Proposal approval authority required.' });
+    if (!['Admin', 'Team Lead'].includes(targetRole)) return res.status(400).json({ error: 'Unsupported proposal approval slot.' });
+
     // R01: Verify authenticated user authority to fulfill the requested approval role
     const adminRoles = ["Admin", "System Admin", "MD / Executive Director"];
     const teamLeadRoles = ["Team Lead", "Sales Manager", "Admin", "System Admin", "MD / Executive Director"];
@@ -331,6 +334,7 @@ export async function validateProposalAwardForContract(
         include: { approvals: true } 
       });
       if (!proposal) return res.status(404).json({ error: "Proposal not found" });
+      if (req.body.expectedUpdatedAt !== undefined && req.body.expectedUpdatedAt !== proposal.updatedAt.toISOString()) return res.status(409).json({ error: 'Proposal changed since this approval page was loaded. Refresh and review it before deciding.' });
 
       if (["REVISION_STAGE", "REVISION", "WON", "LOST", "SUBMITTED", "CANCELLED"].includes(proposal.status)) {
         return res.status(400).json({
@@ -367,23 +371,26 @@ export async function validateProposalAwardForContract(
         return res.status(400).json({ error: `No pending approval for role ${targetRole}` });
       }
 
-      const currentRev = await getProposalCurrentRevision(proposal.id);
+      let currentRev = await getProposalCurrentRevision(proposal.id);
       const approverIdentity = formatAuditUser(user || role);
       const approverLabel = user?.name ? `${user.name} (${approverIdentity})` : approverIdentity;
-      const boundComments = comments ? `${comments} [Rev:${currentRev}]` : `[Rev:${currentRev}]`;
+
 
       let finalOutcome: "REJECTED" | "READY_FOR_SUBMISSION" | null = null;
       // R02: Atomic update of approval and proposal status
-      await prisma.$transaction(async (tx) => {
-        await tx.proposalApproval.update({
-          where: { id: approval.id },
-          data: { 
-            approvalStatus, 
-            approvedBy: approverLabel, 
-            approvedAt: new Date(), 
-            comments: boundComments 
-          }
-        });
+      await withSerializableTransaction(async (tx) => {
+        finalOutcome = null;
+        const version = new Date(Math.max(Date.now(), proposal.updatedAt.getTime() + 1));
+        const parent = await tx.proposal.updateMany({ where: { id: proposal.id, updatedAt: proposal.updatedAt }, data: { updatedAt: version } });
+        if (parent.count !== 1) throw Object.assign(new Error('Proposal changed concurrently. Refresh and review before deciding.'), { httpStatus: 409 });
+        const slots = await tx.proposalApproval.findMany({ where: { proposalId: proposal.id } });
+        if (slots.some((slot: any) => !['Admin', 'Team Lead'].includes(slot.approvalRole))) throw Object.assign(new Error('Legacy approval slots require an authorized revision before review.'), { httpStatus: 409 });
+        const other = slots.find((slot: any) => slot.approvalRole !== targetRole && slot.approvalStatus === 'Approved');
+        if (approvalStatus === 'Approved' && other && isSameActor(other.approvedBy, user, role)) throw Object.assign(new Error('Separation of duties: Two distinct authorized approvers are required.'), { httpStatus: 403 });
+        currentRev = await getProposalCurrentRevision(proposal.id, tx);
+        const boundComments = comments ? `${comments} [Rev:${currentRev}]` : `[Rev:${currentRev}]`;
+        const decision = await tx.proposalApproval.updateMany({ where: { id: approval.id, proposalId: proposal.id, approvalRole: targetRole, approvalStatus: 'Pending' }, data: { approvalStatus, approvedBy: approverLabel, approvedAt: new Date(), comments: boundComments } });
+        if (decision.count !== 1) throw Object.assign(new Error('Approval already changed. Refresh before retrying.'), { httpStatus: 409 });
 
         const allApprovals = await tx.proposalApproval.findMany({
           where: { proposalId: proposal.id }
@@ -417,6 +424,7 @@ export async function validateProposalAwardForContract(
           });
           await logAudit("approve", "Proposal", proposal.id, `Proposal Ready for Submission (Rev ${currentRev}) - all approvals completed`, user || role, tx);
         }
+        await logAudit("approve", "ProposalApproval", approval.id, `Approval ${approvalStatus} by ${targetRole} [Rev:${currentRev}]`, user || role, tx);
       });
 
       if (finalOutcome === "REJECTED") {
@@ -425,12 +433,9 @@ export async function validateProposalAwardForContract(
         await sendNotification("Salesperson", "Proposal ready for submission", `All internal approvals completed for ${proposal.code}.`).catch(() => {});
       }
 
-      await logAudit("approve", "ProposalApproval", approval.id, `Approval ${approvalStatus} by ${targetRole} [Rev:${currentRev}]`, user || role);
       res.json({ success: true, status: approvalStatus, revision: currentRev });
     } catch(e: any) {
-      if (e?.httpStatus === 403) {
-        return res.status(403).json({ error: e.message });
-      }
+      if ([400, 403, 409].includes(e?.httpStatus)) return res.status(e.httpStatus).json({ error: e.message });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to process approval" });
     }

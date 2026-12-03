@@ -107,12 +107,14 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
     try {
       if (action === "APPROVED") {
         await axios.post(`/api/proposals/${id}/approve`, {
+          expectedUpdatedAt: proposal.updatedAt,
           approvalRole: targetSlotRole,
           status: "Approved",
           comments: `Approved by ${role} slot`
         });
       } else if (action === "REJECTED") {
         await axios.post(`/api/proposals/${id}/approve`, {
+          expectedUpdatedAt: proposal.updatedAt,
           approvalRole: targetSlotRole,
           status: "Rejected",
           comments: rejectReason

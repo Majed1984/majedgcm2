@@ -23,14 +23,15 @@ beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres"));
   db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
-  for (const role of ["HR / Payroll", "Finance Manager", "Procurement Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  for (const role of ["HR / Payroll", "Finance Manager", "Procurement Manager", "Admin", "Team Lead"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@monthlypg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
     const {AccountingAutomationService}=await import('./server/services/accounting-automation.service.ts');
     await AccountingAutomationService.ensureChartOfAccounts();
     const {default:router}=await import('./server/routes/payroll.ts');
     const {default:apiRouter}=await import('./server/routes/api/index.ts');
-    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(router); app.use(apiRouter);
+    const {default:proposals}=await import('./server/routes/proposals.ts');
+    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(router); app.use(apiRouter); app.use("/proposals",proposals);
     const server=app.listen(0,'127.0.0.1',()=>console.log('MONTHLY_URL=http://127.0.0.1:'+server.address().port));
     process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   let logs = "";
@@ -47,6 +48,33 @@ afterAll(async () => {
   if (db) await db.$disconnect(); if (pg) await pg.close();
 });
 describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and procurement concurrency" : "Company salary and procurement lifecycle on embedded PostgreSQL TCP (not native production verification)", () => {
+  async function reviewProposal(code: string) {
+    const client = await db.client.create({ data: { code: code + '-C', name: 'Concurrent approval client' } });
+    const rfq = await db.rfq.create({ data: { code: code + '-R', clientId: client.id, title: 'Concurrent enquiry', status: 'Accepted' } });
+    return db.proposal.create({ data: { code, clientId: client.id, rfqId: rfq.id, title: 'Reviewed terms', value: 1000, status: 'PENDING_APPROVAL', approvals: { create: [{ approvalRole: 'Admin' }, { approvalRole: 'Team Lead' }] } } });
+  }
+  it('serializes distinct commercial decisions and reaches readiness after reviewing conflicts', async () => {
+    const proposal = await reviewProposal('PG-APPROVAL-DISTINCT');
+    const decisions = [{ role: 'Admin', approvalRole: 'Admin' }, { role: 'Team Lead', approvalRole: 'Team Lead' }];
+    const results = await Promise.all(decisions.map(d => request(d.role, `/proposals/${proposal.id}/approve`, { status: 'Approved', approvalRole: d.approvalRole, expectedUpdatedAt: proposal.updatedAt.toISOString() })));
+    expect(results.some(r => r.status === 200)).toBe(true);
+    expect(results.every(r => [200, 409].includes(r.status))).toBe(true);
+    for (let i = 0; i < results.length; i++) if (results[i].status === 409) {
+      const fresh = await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } });
+      expect((await request(decisions[i].role, `/proposals/${proposal.id}/approve`, { status: 'Approved', approvalRole: decisions[i].approvalRole, expectedUpdatedAt: fresh.updatedAt.toISOString() })).status).toBe(200);
+    }
+    expect((await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).toBe('READY_FOR_SUBMISSION');
+    const slots = await db.proposalApproval.findMany({ where: { proposalId: proposal.id } });
+    expect(new Set(slots.map((s: any) => s.approvedBy)).size).toBe(2);
+  }, 60000);
+  it('prevents one administrator racing both commercial approval slots', async () => {
+    const proposal = await reviewProposal('PG-APPROVAL-SAME');
+    const results = await Promise.all(['Admin', 'Team Lead'].map(approvalRole => request('Admin', `/proposals/${proposal.id}/approve`, { status: 'Approved', approvalRole })));
+    expect(results.filter(r => r.status === 200)).toHaveLength(1);
+    expect(results.every(r => [200, 403, 409].includes(r.status))).toBe(true);
+    expect(await db.proposalApproval.count({ where: { proposalId: proposal.id, approvalStatus: 'Approved' } })).toBe(1);
+    expect((await db.proposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).not.toBe('READY_FOR_SUBMISSION');
+  }, 60000);
   it("serializes duplicate monthly claims, rejects and recompiles with durable provenance", async () => {
     const worker = await db.worker.create({ data: { code: "PG-MONTHLY-1", first_name: "Company", last_name: "Engineer", full_name: "Company Engineer", personnelDomain: "COMPANY_EMPLOYEE", base_salary: 6000, hireDate: new Date("2020-01-01") } });
     const input = { period: "2026-12", employeeIds: [worker.id] };
