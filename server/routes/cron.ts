@@ -1,3 +1,6 @@
+import {postgresConnection} from "../lib/postgres-connection";
+import {randomUUID} from "node:crypto";
+import {createSqliteSnapshot} from "../lib/sqlite-snapshot";
 import express, { Request, Response, NextFunction } from "express";
 import fs from "fs";
 import path from "path";
@@ -67,13 +70,13 @@ router.use(verifyCronAuth);
  */
 router.post("/daily-backup", async (req: Request, res: Response) => {
   const startTime = Date.now();
-  const timestamp = getTimestamp();
+  const timestamp = getTimestamp()+"-"+randomUUID().slice(0,8);
   const databaseUrl = process.env.DATABASE_URL || "";
 
   try {
-    const backupsDir = path.join(process.cwd(), "backups");
+    const backupsDir = path.resolve(process.env.BACKUP_DIRECTORY || path.join(process.cwd(), "backups"));
     if (!fs.existsSync(backupsDir)) {
-      fs.mkdirSync(backupsDir, { recursive: true });
+      fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
     }
 
     const isPostgres = databaseUrl.startsWith("postgresql://") || databaseUrl.startsWith("postgres://");
@@ -83,9 +86,9 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
       const rawDumpPath = path.join(backupsDir, `gcm-erp-backup-${timestamp}.sql`);
       finalArchive = path.join(backupsDir, `gcm-erp-backup-${timestamp}.sql.gz`);
 
+      fs.closeSync(fs.openSync(rawDumpPath,"wx",0o600));
       // R18: Non-blocking asynchronous child process execution
       await execFileAsync("pg_dump", [
-        databaseUrl,
         "--clean",
         "--if-exists",
         "--no-owner",
@@ -93,30 +96,21 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
         "--format=plain",
         "-f",
         rawDumpPath,
-      ]);
+      ],{env:postgresConnection(databaseUrl).env});
 
       await gzipFile(rawDumpPath, finalArchive, true);
     } else {
       // Development SQLite backup: resolve exact active SQLite file from Prisma connection
-      await prisma.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE);").catch(() => {});
       const sqlitePath = await getActiveSqliteFilePath(prisma);
-      if (!fs.existsSync(sqlitePath)) {
-        fs.mkdirSync(path.dirname(sqlitePath), { recursive: true });
-        fs.writeFileSync(sqlitePath, "");
-      }
-
       const tempCopyPath = path.join(backupsDir, `gcm-erp-backup-${timestamp}.db`);
       finalArchive = path.join(backupsDir, `gcm-erp-backup-${timestamp}.db.gz`);
 
-      fs.copyFileSync(sqlitePath, tempCopyPath);
+      await createSqliteSnapshot(sqlitePath, tempCopyPath);
       await gzipFile(tempCopyPath, finalArchive, true);
     }
 
     const stats = fs.statSync(finalArchive);
     const sizeMb = stats.size > 0 ? Math.max(0.001, Number((stats.size / (1024 * 1024)).toFixed(3))) : 0;
-
-    // Prune backups older than 30 days
-    const { pruned, retained } = pruneOldBackups(backupsDir, 30);
 
     // Off-site Cloud Storage Sync
     const cloudSyncResult = await uploadToCloudStorage(finalArchive, path.basename(finalArchive));
@@ -147,6 +141,9 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
         }
       });
     }
+
+    // Failed mandatory off-site transfer retains earlier local recovery points.
+    const { pruned, retained } = pruneOldBackups(backupsDir, 30);
 
     // Audit Log Entry
     const auditCode = `AUD-CRON-BAK-${Date.now().toString().slice(-6)}`;

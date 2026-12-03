@@ -2,14 +2,14 @@ groups:
   - name: erp-http
     rules:
       - alert: ErpServerErrors
-        expr: rate(erp_http_server_errors_total[5m]) / clamp_min(rate(erp_http_requests_total[5m]), 0.001) > 0.05
+        expr: sum by (job) (rate(erp_http_server_errors_total{job="gcm-erp"}[5m])) / clamp_min(sum by (job) (rate(erp_http_requests_total{job="gcm-erp"}[5m])), 0.001) > 0.05
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: ERP server errors exceed the provisional 5% threshold
       - alert: ErpRequestLatency
-        expr: histogram_quantile(0.95, rate(erp_http_duration_seconds_bucket[5m])) > 1
+        expr: histogram_quantile(0.95, sum by (job, le) (rate(erp_http_duration_seconds_bucket{job="gcm-erp"}[5m]))) > 1
         for: 5m
         labels:
           severity: warning
@@ -22,3 +22,10 @@ groups:
           severity: critical
         annotations:
           summary: ERP operational metrics cannot be scraped
+      - alert: ErpMetricsMissing
+        expr: absent(up{job="gcm-erp"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ERP metrics target is missing from service discovery

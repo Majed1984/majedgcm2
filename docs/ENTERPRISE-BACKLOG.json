@@ -154,10 +154,42 @@
       "finding": "Vitest 4.1.12; full-tree local audit reports zero advisories. Linux complete suite: 88 files / 565 tests passed. Production audit also passed in CI.",
       "acceptance_and_owner": "Adopt a compatible patched release, rerun the full suite and keep test tooling isolated from application serving. QA / security",
       "milestone": 3
+    },
+    {
+      "id": "E20",
+      "priority": "P1",
+      "status": "implemented; final runtime CI pending",
+      "finding": "SQLite raw copies omitted WAL safety; cron could manufacture an empty source. Consistent exclusive snapshots now preserve committed WAL rows and fail on missing sources.",
+      "acceptance_and_owner": "Verify WAL writer remains active during snapshot and source remains unchanged. Engineering / DBA",
+      "milestone": 3
+    },
+    {
+      "id": "E21",
+      "priority": "P1",
+      "status": "implemented; final runtime CI pending",
+      "finding": "Archive/restore targets could overwrite existing data and mandatory off-site failure could prune prior recovery points. Exclusive publication, isolated target validation and retention ordering implemented.",
+      "acceptance_and_owner": "Native rollback/overwrite refusal plus failed-upload retention checks on the final runtime. DBA / operations",
+      "milestone": 3
+    },
+    {
+      "id": "E22",
+      "priority": "P1",
+      "status": "implemented; final runtime CI pending",
+      "finding": "Backup verifier assumed SQLite table presence, counted live records and warned without failing for missing/corrupt documents. Actual snapshot/schema/digest/owner/byte checks and authenticated inventories implemented.",
+      "acceptance_and_owner": "Restore with copied objects, detect same-count financial changes and legacy-column changes; real GCS/encryption/retention acceptance stays open. DBA / document control",
+      "milestone": 3
+    },
+    {
+      "id": "E23",
+      "priority": "P2",
+      "status": "implemented; final runtime CI pending",
+      "finding": "Alert math lacked a multi-instance job aggregation contract and did not detect removed discovery targets. Aggregation and absent-target rules with Promtool scenarios implemented.",
+      "acceptance_and_owner": "Execute rule fixtures on the final commit; configure real routing and approved thresholds separately. Platform / operations",
+      "milestone": 3
     }
   ],
   "storageImplementationBaseCommit": "60b2ca9f68a49dd5e91ac84cadfb4463a37ead01",
   "runtimeCommit": "af3c54a5e2c7eb06224bacd99726a68c79527e5a",
-  "currentReview": "docs/ERP-COMPLETION-2026-12-03.md",
+  "currentReview": "docs/RECOVERY-AND-LOAD-VERIFICATION-2026-12-03.md",
   "completionEvidence": "docs/ERP-COMPLETION-2026-12-03.json"
 }

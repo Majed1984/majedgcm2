@@ -4,7 +4,7 @@
  * Supports:
  * - PostgreSQL (Production): Executes pg_dump with --clean --if-exists --no-owner --no-privileges --format=plain
  *   and streams output into an automated Gzip-compressed archive (.sql.gz).
- * - SQLite (Development Fallback): Copies database and compresses into an automated Gzip archive (.db.gz).
+ * - SQLite (Development Fallback): Captures a consistent SQLite snapshot and compresses into an automated Gzip archive (.db.gz).
  * - Automated 30-Day Retention Policy: Prunes backups older than 30 days to prevent disk bloat.
  * - Off-Site Cloud Storage Sync: Streams backup archives to Google Cloud Storage (GCS) or S3-compatible
  *   storage and validates remote MD5 / SHA-256 checksum parity.
@@ -15,6 +15,11 @@
  */
 
 import 'dotenv/config';
+import {stageRecoveryArchive,checkSqliteIntegrity} from '../server/lib/recovery-archive';
+import {postgresConnection} from '../server/lib/postgres-connection';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createSqliteSnapshot} from '../server/lib/sqlite-snapshot';
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
@@ -55,6 +60,7 @@ export function calculateFileSha256(filePath: string): string {
  * Prunes backup files older than retentionDays (default: 30 days)
  */
 export function pruneOldBackups(backupsDir: string, retentionDays: number = 30): { pruned: string[]; retained: string[] } {
+  if(!Number.isFinite(retentionDays)||retentionDays<=0)throw new Error("Retention must be a positive number of days.");
   const now = Date.now();
   const maxAgeMs = retentionDays * 24 * 60 * 60 * 1000;
   const pruned: string[] = [];
@@ -66,10 +72,11 @@ export function pruneOldBackups(backupsDir: string, retentionDays: number = 30):
 
   const files = fs.readdirSync(backupsDir);
   for (const file of files) {
-    if (!file.startsWith('gcm-erp-backup-')) continue;
+    if (!/^gcm-erp-backup-.*\.(db|sql)(\.gz)?$/.test(file)) continue;
     const filePath = path.join(backupsDir, file);
     try {
-      const stats = fs.statSync(filePath);
+      const stats = fs.lstatSync(filePath);
+      if(!stats.isFile()||stats.isSymbolicLink())continue;
       const ageMs = now - stats.mtimeMs;
       if (ageMs > maxAgeMs) {
         fs.unlinkSync(filePath);
@@ -89,15 +96,14 @@ export function pruneOldBackups(backupsDir: string, retentionDays: number = 30):
  * Gzips a source file to target destination and removes original if removeOriginal is true
  */
 export async function gzipFile(sourcePath: string, targetGzPath: string, removeOriginal: boolean = true): Promise<void> {
-  const sourceStream = fs.createReadStream(sourcePath);
-  const gzipStream = zlib.createGzip({ level: 9 });
-  const targetStream = fs.createWriteStream(targetGzPath);
-
-  await pipeline(sourceStream, gzipStream, targetStream);
-
-  if (removeOriginal && fs.existsSync(sourcePath)) {
-    fs.unlinkSync(sourcePath);
-  }
+  const temporary=`${targetGzPath}.partial-${crypto.randomUUID()}`;
+  try {
+    await pipeline(fs.createReadStream(sourcePath),zlib.createGzip({level:9}),fs.createWriteStream(temporary,{flags:'wx',mode:0o600}));
+    const fd=fs.openSync(temporary,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+    // Publish atomically without replacing an existing archive, including concurrent backups.
+    fs.linkSync(temporary,targetGzPath);
+    if(removeOriginal)fs.unlinkSync(sourcePath);
+  }finally{fs.rmSync(temporary,{force:true});}
 }
 
 /**
@@ -368,74 +374,35 @@ export async function restoreBackup(
     );
   }
 
-  const rawBuffer = fs.readFileSync(backupFilePath);
-  const decompressed = backupFilePath.endsWith(".gz")
-    ? zlib.gunzipSync(rawBuffer)
-    : rawBuffer;
-
-  const header = decompressed.subarray(0, 16).toString("utf-8");
-  const isSqliteArchive = header.startsWith("SQLite format 3");
-  const isSqlDump =
-    !isSqliteArchive &&
-    (backupFilePath.includes(".sql") ||
-      decompressed.subarray(0, 256).toString("utf-8").includes("PostgreSQL database dump") ||
-      decompressed.subarray(0, 256).toString("utf-8").includes("CREATE TABLE"));
-
-  if (!isSqlDump) {
-    if (!isSqliteArchive) {
-      throw new Error("Invalid backup archive: neither valid SQLite format 3 nor PostgreSQL SQL dump.");
+  const staged=await stageRecoveryArchive(backupFilePath);
+  try {
+    if(staged.format==='sqlite') {
+      if(/^[a-z]+:/i.test(targetPathOrDatabaseUrl)&&!/^file:|^sqlite:\/\//i.test(targetPathOrDatabaseUrl))throw new Error('SQLite restore requires an explicit file destination.');
+      const rawTarget=targetPathOrDatabaseUrl.replace(/^file:/,'').replace(/^sqlite:\/\//,'');
+      if(!path.isAbsolute(rawTarget))throw new Error('An absolute, unused SQLite restore destination is required.');
+      const target=path.resolve(rawTarget);
+      if(/[?\0]/.test(target)||fs.existsSync(target)||fs.existsSync(target+'-wal')||fs.existsSync(target+'-shm'))throw new Error('RESTORE_TARGET_COLLISION: Restore requires a new, unused file destination.');
+      await checkSqliteIntegrity(staged.file);
+      fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
+      const temp=target+'.restore-'+crypto.randomUUID();
+      try {
+        fs.copyFileSync(staged.file,temp,fs.constants.COPYFILE_EXCL);fs.chmodSync(temp,0o600);
+        const fd=fs.openSync(temp,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+        fs.linkSync(temp,target); // No replace: a race or symlink cannot overwrite an existing DB.
+      }finally{fs.rmSync(temp,{force:true});}
+      return{success:true,engine:'sqlite',restoredTo:target,restoredBytes:staged.bytes,sha256:staged.sha256};
     }
+    const {url:target,env}=postgresConnection(targetPathOrDatabaseUrl);
+    if(!['postgres:','postgresql:'].includes(target.protocol)||!/^\/gcm_recovery_[a-zA-Z0-9_]+$/.test(target.pathname))throw new Error('ISOLATED_RESTORE_TARGET_REQUIRED: Use an empty gcm_recovery_<name> PostgreSQL database.');
+    // Pass credentials through environment, never process arguments or error output.
 
-    const rawTarget = targetPathOrDatabaseUrl;
-    let targetSqlitePath = rawTarget.replace(/^file:/, "").replace(/^sqlite:\/\//, "");
-    if (!path.isAbsolute(targetSqlitePath)) {
-      targetSqlitePath = path.join(process.cwd(), targetSqlitePath);
-    }
-
-    fs.mkdirSync(path.dirname(targetSqlitePath), { recursive: true });
-    const tempRestorePath = `${targetSqlitePath}.restore-${Date.now()}.tmp`;
-    fs.writeFileSync(tempRestorePath, decompressed);
-    fs.renameSync(tempRestorePath, targetSqlitePath);
-
-    const restoredHash = calculateFileSha256(targetSqlitePath);
-    const expectedHash = crypto.createHash("sha256").update(decompressed).digest("hex");
-    if (restoredHash !== expectedHash) {
-      throw new Error("Restored SQLite database checksum verification failed.");
-    }
-
-    return {
-      success: true,
-      engine: "sqlite",
-      restoredTo: targetSqlitePath,
-      restoredBytes: decompressed.length,
-      sha256: restoredHash,
-    };
-  } else {
-    const targetDbUrl = targetPathOrDatabaseUrl || process.env.DATABASE_URL;
-    if (!targetDbUrl || (!targetDbUrl.startsWith("postgresql://") && !targetDbUrl.startsWith("postgres://"))) {
-      throw new Error("PostgreSQL connection string required to restore .sql/.sql.gz archive.");
-    }
-
-    const tempSqlFile = path.join(path.dirname(backupFilePath), `.restore-${Date.now()}.sql`);
-    fs.writeFileSync(tempSqlFile, decompressed);
-    try {
-      execFileSync("psql", [targetDbUrl, "-v", "ON_ERROR_STOP=1", "-f", tempSqlFile], {
-        stdio: "pipe",
-      });
-    } finally {
-      if (fs.existsSync(tempSqlFile)) {
-        fs.unlinkSync(tempSqlFile);
-      }
-    }
-
-    return {
-      success: true,
-      engine: "postgresql",
-      restoredTo: targetDbUrl.replace(/:[^:@/]+@/, ":***@"),
-      restoredBytes: decompressed.length,
-      sha256: crypto.createHash("sha256").update(decompressed).digest("hex"),
-    };
-  }
+    const run=promisify(execFile);
+    const inventory=await run('psql',['--no-psqlrc','-v','ON_ERROR_STOP=1','-At','-c',"SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','S','f')) + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%')"],{env,timeout:30000});
+    if(inventory.stdout.trim()!=='0')throw new Error('RESTORE_TARGET_COLLISION: PostgreSQL recovery target is not empty.');
+    try {await run('psql',['--no-psqlrc','--single-transaction','-v','ON_ERROR_STOP=1','-f',staged.file],{env,timeout:300000,maxBuffer:1024*1024});}
+    catch {throw new Error('PostgreSQL restore failed; the recovery transaction was rolled back.');}
+    return{success:true,engine:'postgresql',restoredTo:`postgresql://${target.hostname}:${target.port||'5432'}${target.pathname}`,restoredBytes:staged.bytes,sha256:staged.sha256};
+  }finally{staged.cleanup();}
 }
 
 async function runBackup() {
@@ -476,13 +443,13 @@ async function runBackup() {
   }
 
   // Ensure backups directory exists
-  const backupsDir = path.join(process.cwd(), 'backups');
+  const backupsDir = path.resolve(process.env.BACKUP_DIRECTORY || path.join(process.cwd(), 'backups'));
   if (!fs.existsSync(backupsDir)) {
-    fs.mkdirSync(backupsDir, { recursive: true });
+    fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
   }
 
-  const timestamp = getTimestamp();
-  const shouldSyncCloud = process.argv.includes('--cloud') || Boolean(process.env.GCS_BUCKET_NAME || process.env.S3_BUCKET_NAME || process.env.BACKUP_REMOTE_DIR);
+  const timestamp = getTimestamp()+"-"+crypto.randomUUID().slice(0,8);
+  const shouldSyncCloud = process.env.NODE_ENV==='production' || process.argv.includes('--cloud') || Boolean(process.env.GCS_BUCKET_NAME || process.env.S3_BUCKET_NAME || process.env.BACKUP_REMOTE_DIR);
 
   // Detect database type
   const isPostgres = databaseUrl.startsWith('postgresql://') || databaseUrl.startsWith('postgres://');
@@ -498,8 +465,8 @@ async function runBackup() {
     console.log(`Executing pg_dump with --clean --if-exists --no-owner --no-privileges --format=plain...`);
 
     try {
+      fs.closeSync(fs.openSync(rawDumpPath,'wx',0o600));
       execFileSync('pg_dump', [
-        databaseUrl,
         '--clean',
         '--if-exists',
         '--no-owner',
@@ -509,9 +476,7 @@ async function runBackup() {
         rawDumpPath
       ], {
         stdio: 'inherit',
-        env: {
-          ...process.env,
-        }
+        env: postgresConnection(databaseUrl).env
       });
 
       console.log(`Applying high-ratio Gzip compression (.sql.gz)...`);
@@ -527,7 +492,11 @@ async function runBackup() {
       console.log(`📊 Compressed Size: ${sizeMb} MB (${stats.size} bytes)`);
       console.log(`⏱️ Timestamp: ${timestamp}`);
 
-      // Apply 30-day retention pruning
+      if (shouldSyncCloud) {
+        const remote=await uploadToCloudStorage(finalGzPath,path.basename(finalGzPath));
+        if(!remote.success)throw new Error('Off-site backup was not verified. Local recovery points retained.');
+      }
+      // Completed transfer; apply 30-day retention pruning
       console.log("\nApplying 30-day automated retention policy...");
       const { pruned, retained } = pruneOldBackups(backupsDir, 30);
       if (pruned.length > 0) {
@@ -538,10 +507,6 @@ async function runBackup() {
       }
       console.log(`📦 Active Retained Backups: ${retained.length} archives`);
 
-      // Off-site cloud synchronization if requested
-      if (shouldSyncCloud) {
-        await uploadToCloudStorage(finalGzPath, path.basename(finalGzPath));
-      }
 
       console.log("============================================================\n");
       process.exit(0);
@@ -560,7 +525,7 @@ async function runBackup() {
   } else if (isSqlite) {
     console.warn("\n⚠️  -------------------------------------------------------------");
     console.warn("⚠️  WARNING: DATABASE_URL points to a local SQLite database.");
-    console.warn("⚠️  Backing up via SQLite file copy is a DEVELOPMENT-ONLY fallback.");
+    console.warn("⚠️  Backing up via a consistent SQLite snapshot is a DEVELOPMENT-ONLY fallback.");
     console.warn("⚠️  Production environments MUST use PostgreSQL with pg_dump.");
     console.warn("⚠️  -------------------------------------------------------------\n");
 
@@ -598,7 +563,7 @@ async function runBackup() {
     const finalGzPath = path.join(backupsDir, `gcm-erp-backup-${timestamp}.db.gz`);
 
     try {
-      fs.copyFileSync(sqlitePath, tempCopyPath);
+      await createSqliteSnapshot(sqlitePath, tempCopyPath);
       console.log(`Compressing SQLite snapshot with Gzip (.db.gz)...`);
       await gzipFile(tempCopyPath, finalGzPath, true);
 
@@ -612,7 +577,11 @@ async function runBackup() {
       console.log(`📊 Compressed Size: ${sizeMb} MB (${stats.size} bytes)`);
       console.log(`⏱️ Timestamp: ${timestamp}`);
 
-      // Apply 30-day retention pruning
+      if (shouldSyncCloud) {
+        const remote=await uploadToCloudStorage(finalGzPath,path.basename(finalGzPath));
+        if(!remote.success)throw new Error('Off-site backup was not verified. Local recovery points retained.');
+      }
+      // Completed transfer; apply 30-day retention pruning
       console.log("\nApplying 30-day automated retention policy...");
       const { pruned, retained } = pruneOldBackups(backupsDir, 30);
       if (pruned.length > 0) {
@@ -623,10 +592,6 @@ async function runBackup() {
       }
       console.log(`📦 Active Retained Backups: ${retained.length} archives`);
 
-      // Off-site cloud synchronization if requested
-      if (shouldSyncCloud) {
-        await uploadToCloudStorage(finalGzPath, path.basename(finalGzPath));
-      }
 
       console.log("============================================================\n");
       process.exit(0);
@@ -641,6 +606,6 @@ async function runBackup() {
 }
 
 // Execute if run directly
-if (process.argv[1]?.includes('backup-db')) {
+if (['backup-db.ts','backup-db.js'].includes(path.basename(process.argv[1]||''))) {
   runBackup();
 }

@@ -1,0 +1,19 @@
+# Install only after approving scrape targets, alert destinations and service thresholds.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+rule_files:
+  - /etc/prometheus/prometheus-alerts.yml
+scrape_configs:
+  - job_name: gcm-erp
+    metrics_path: /api/operations/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/erp_metrics_token
+    static_configs:
+      - targets: [app:3000]
+# Route through the organization's internal Alertmanager; no receivers or credentials are embedded.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]

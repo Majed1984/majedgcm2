@@ -1,0 +1,94 @@
+rule_files:
+  - prometheus-alerts.yml
+evaluation_interval: 1m
+tests:
+  - name: multi-instance error rates aggregate into one service alert
+    interval: 1m
+    input_series:
+      - series: 'erp_http_requests_total{job="gcm-erp",instance="a"}'
+        values: '0+100x15'
+      - series: 'erp_http_server_errors_total{job="gcm-erp",instance="a"}'
+        values: '0+20x15'
+      - series: 'erp_http_requests_total{job="gcm-erp",instance="b"}'
+        values: '0+100x15'
+      - series: 'erp_http_server_errors_total{job="gcm-erp",instance="b"}'
+        values: '0+0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ErpServerErrors
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, severity: warning}
+            exp_annotations:
+              summary: ERP server errors exceed the provisional 5% threshold
+  - name: idle and healthy traffic do not create error alerts
+    interval: 1m
+    input_series:
+      - series: 'erp_http_requests_total{job="gcm-erp",instance="a"}'
+        values: '0+0x15'
+      - series: 'erp_http_server_errors_total{job="gcm-erp",instance="a"}'
+        values: '0+0x15'
+      - series: 'up{job="gcm-erp",instance="a"}'
+        values: '1+0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ErpServerErrors
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ErpUnavailable
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ErpMetricsMissing
+        exp_alerts: []
+  - name: failed scraping fires only after the hold interval and resolves after recovery
+    interval: 1m
+    input_series:
+      - series: 'up{job="gcm-erp",instance="a"}'
+        values: '0+0x3 1+0x6'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ErpUnavailable
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ErpUnavailable
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, instance: a, severity: critical}
+            exp_annotations:
+              summary: ERP operational metrics cannot be scraped
+      - eval_time: 5m
+        alertname: ErpUnavailable
+        exp_alerts: []
+  - name: removed discovery target is not silently considered healthy
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ErpMetricsMissing
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, severity: critical}
+            exp_annotations:
+              summary: ERP metrics target is missing from service discovery
+  - name: latency buckets combine across app instances
+    interval: 1m
+    input_series:
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="a",le="0.1"}'
+        values: '0+10x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="a",le="1"}'
+        values: '0+20x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="a",le="3"}'
+        values: '0+100x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="a",le="+Inf"}'
+        values: '0+100x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="b",le="0.1"}'
+        values: '0+100x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="b",le="1"}'
+        values: '0+100x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="b",le="3"}'
+        values: '0+100x15'
+      - series: 'erp_http_duration_seconds_bucket{job="gcm-erp",instance="b",le="+Inf"}'
+        values: '0+100x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ErpRequestLatency
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, severity: warning}
+            exp_annotations:
+              summary: ERP p95 request time exceeds the provisional 1 second threshold
