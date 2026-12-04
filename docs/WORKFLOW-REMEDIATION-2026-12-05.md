@@ -23,6 +23,8 @@ Rejection without hour adjustments records its decision in the mandatory audit b
 
 The user authorized merge after the initial checkpoint. Reconciliation with main `303b28c` preserves its Fleet F3–F4, Project P3–P6 and Manpower M4–M7 mechanisms. Three content conflicts were resolved in the API, project and Manpower routers. The removed shadow IPC handler stays removed. Canonical timesheets now retain holiday attendance, stage links and typed submitter IDs; approval retains burdened costing, subcontractor payroll exclusion and lump-sum/BOQ billing suppression alongside eligibility controls and atomic projection.
 
+The newer main dependency declarations match the verified review branch, but its pruned lockfile crashes a fresh CI installation (`edgesOut` on null). The prior tested lockfile is retained; no dependency declarations or resolved package versions are upgraded.
+
 A pre-existing type error in final-settlement leave encashment was corrected by explicitly selecting annual leave when calling the existing calculation. Integration regressions check holiday pay and stage costing, vendor exclusion, lump-sum suppression, and preservation of a reviewer's explicit zero holiday adjustment after return/resubmission.
 
 Local reconciled checks: **31/31 integrity/access/personnel tests pass**. The seven-file cross-module selection has **56 passed and one sandbox-blocked PDF case**; the case reaches Chromium PDF rendering after its camp/roster/Worker 360 checks. TypeScript and production build are checked again after final integration edits. Combined-source CI must pass before the merge into main; prior branch results below are historical evidence only.
