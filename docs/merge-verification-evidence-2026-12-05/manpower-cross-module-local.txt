@@ -39,4 +39,3 @@ AssertionError: expected 500 to be 200 // Object.is equality
       Tests  1 failed | 56 passed (57)
    Start at  02:48:42
    Duration  28.30s (transform 865ms, setup 30ms, import 7.51s, tests 20.06s, environment 0ms)
-
