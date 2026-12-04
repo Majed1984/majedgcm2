@@ -23,7 +23,8 @@ beforeAll(async()=>{
 afterAll(async()=>{if(server)await new Promise<void>(r=>server.close(()=>r()));await prisma.$disconnect();fixture.cleanup();});
 async function click(page:Page,label:string){await page.waitForFunction(text=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.trim()===text&&!b.disabled&&b.getClientRects().length>0),{},label);for(const b of await page.$$('button'))if(await b.boundingBox()&&await b.evaluate((el,text)=>el.textContent?.trim()===text,label)){await b.click();return;}throw new Error('Button missing: '+label);}
 async function login(page:Page,email:string){
- await page.goto(base+'/manpower/group-timesheets/'+sheet.id);await page.waitForSelector('input[type="email"]');await page.type('input[type="email"]',email);await page.type('input[type="password"]',password);
+ await page.goto(base+'/manpower/group-timesheets/'+sheet.id);await page.waitForSelector('input[type="email"]');
+ for(const [selector,value]of [['input[type="email"]',email],['input[type="password"]',password]])await page.$eval(selector,(element,next)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(element,next);element.dispatchEvent(new Event('input',{bubbles:true}));element.dispatchEvent(new Event('change',{bubbles:true}));},value);
  const response=page.waitForResponse(r=>r.url().endsWith('/api/auth/login')&&r.request().method()==='POST');await click(page,'Sign In to ERP');expect((await response).status()).toBe(200);
  try{await page.waitForFunction(code=>document.body.innerText.includes(code),{},sheet.code);}catch(error){throw new Error('Timesheet navigation failed: '+JSON.stringify({url:page.url(),body:await page.evaluate(()=>document.body.innerText.slice(0,5000))}),{cause:error});}
 }
