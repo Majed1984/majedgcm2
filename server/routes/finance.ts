@@ -127,7 +127,7 @@ export async function executeDurableInvoiceIssuance(params: {
       throw new Error("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE: Database write failed after gateway acceptance.");
     }
 
-    const { issuedInvoice, journalEntry } = await withSerializableTransaction(async (tx) => {
+    const finalized = await withSerializableTransaction(async (tx) => {
       const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
       if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
         await tx.$executeRaw`SELECT "id" FROM "FinanceInvoice" WHERE "id" = ${inv.id} FOR UPDATE`;
@@ -137,6 +137,11 @@ export async function executeDurableInvoiceIssuance(params: {
         where: { id: inv.id },
         data: { updatedAt: new Date() },
       });
+
+      // A recovery request may have read SUBMITTED_ACCEPTED before another finalizer committed.
+      // Re-read under the write lock so only one request finalizes and audits issuance.
+      const current = await tx.financeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
+      if(current.isIssued || current.issuanceStatus === 'ISSUED') return { alreadyIssued: true as const };
 
       const arAccount = await tx.account.findUnique({ where: { code: "1200" } });
       const revAccount = await tx.account.findUnique({ where: { code: "4010" } });
@@ -259,6 +264,8 @@ export async function executeDurableInvoiceIssuance(params: {
       return { issuedInvoice: updatedInv, journalEntry: jv };
     });
 
+    if('alreadyIssued' in finalized) return { httpStatus: alreadyIssuedStatusCode, ok: false, errorBody: { error: 'Invoice has already been issued. Issued tax invoices are immutable.', code: 'INVOICE_ALREADY_ISSUED' } };
+    const { issuedInvoice, journalEntry } = finalized;
     return {
       httpStatus: 200,
       ok: true,

@@ -808,14 +808,14 @@ describe("GCM Smart ERP3 — Production Release Blocker & Security Audit Remedia
     const preservedHash = midStateInv!.zatcaInvoiceHash!;
     const preservedXml = midStateInv!.zatcaSignedXml!;
 
-    // Retry issuance -> must recover from persisted SUBMITTED_ACCEPTED artifacts without re-submitting or regenerating UUID/XML
-    const retryRes = await fetch(`${baseUrl}/finance/invoices/${recoveryInv.id}/issue`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
-    });
-    expect(retryRes.status).toBe(200);
+    // Race recovery requests against the same accepted gateway artifacts.
+    const retries = await Promise.all(Array.from({length:5},()=>fetch(`${baseUrl}/finance/invoices/${recoveryInv.id}/issue`, {
+      method: "POST", headers: { Authorization: `Bearer ${adminToken}` },
+    })));
+    expect(retries.filter(r=>r.status===200)).toHaveLength(1);
+    expect(retries.filter(r=>[400,409].includes(r.status))).toHaveLength(4);
+    const retryRes = retries.find(r=>r.status===200)!;
+    expect(await prisma.auditLog.count({where:{entity:'FinanceInvoice',entityId:recoveryInv.id,action:'RECOVER_ISSUANCE'}})).toBe(1);
     const retryData = await retryRes.json();
     expect(retryData.recoveredFromAcceptedSubmission).toBe(true);
     expect(retryData.isIssued).toBe(true);

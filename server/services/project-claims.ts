@@ -1,3 +1,4 @@
+import {hasRetentionSettlement} from './project-financial-close';
 import crypto from 'node:crypto';
 import { withSerializableTransaction, generateCode, logAudit } from '../utils';
 import { finiteNumber, lockProject, projectFault, roundMoney, terminalProject } from './project-controls';
@@ -20,7 +21,7 @@ export async function createProjectClaim(projectId: string, body: any, actor: an
       const prior = await db.invoiceRequest.findUnique({ where: { code: replayCode } });
       if (prior) { if (prior.requestFingerprint !== fingerprint) throw projectFault('Submission key already belongs to another claim.', 409); return prior; }
     }
-    if (terminalProject(project.status) && !(project.status === 'COMPLETED' && !ipc && body.requestType === 'RETENTION_RELEASE')) throw projectFault('Closed projects cannot create new claims. Use the authorized closeout/correction process.', 409);
+    if (terminalProject(project.status) && !(!ipc && body.requestType === 'RETENTION_RELEASE' && (project.status === 'COMPLETED' || project.status === 'ARCHIVED' && await hasRetentionSettlement(db,projectId)))) throw projectFault('Closed projects cannot create new claims. Use the authorized closeout/correction process.', 409);
     await claimScope(db, projectId, body);
     const records = await db.invoiceRequest.findMany({ where: { projectId, status: { not: 'REJECTED' } }, orderBy: { createdAt: 'asc' } });
     const type = ipc ? 'PROGRESS_BILLING' : String(body.requestType || 'PROGRESS');
@@ -80,7 +81,7 @@ export async function createProjectClaim(projectId: string, body: any, actor: an
 export async function assertProjectClaimApproval(db: any, id: string, actor: any) {
   const r = await db.invoiceRequest.findUnique({ where: { id } }); if (!r || !r.projectId) return;
   const p = await lockProject(db, r.projectId, false);
-  if(p.status === 'ARCHIVED') throw projectFault('Archived project records are read-only.',409);
+  if(p.status === 'ARCHIVED' && !(r.requestType==='RETENTION_RELEASE' && await hasRetentionSettlement(db,p.id))) throw projectFault('Archived project records are read-only.',409);
   if (r.requestedById && r.requestedById === actor.id) throw projectFault('Requester cannot approve their own billing request.', 403);
   if (r.status !== 'PENDING') return;
   const numeric = ['amount', 'cumulativeWorkVal', 'previousWorkVal', 'currentWorkVal', 'retentionRate', 'retentionDeducted', 'advanceDeducted', 'netPayable'];

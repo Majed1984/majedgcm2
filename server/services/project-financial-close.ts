@@ -24,11 +24,26 @@ export async function projectFinancialBlockers(db: any, projectId: string) {
   ];
 }
 export async function projectFinancialSignature(db: any, projectId: string) {
-  const [project, costs, lines, claims] = await Promise.all([
+  const [project, costs, lines, claims, settlement] = await Promise.all([
     db.project.findUnique({ where: { id: projectId }, select: { contractValue: true, estimatedCost: true, actualCost: true } }),
     db.projectCost.findMany({ where: { projectId }, orderBy: { id: 'asc' }, select: { id: true, stageId: true, category: true, actualCost: true, estimatedCost: true, quantity: true, unitCost: true, sourceModule: true, sourceKey: true } }),
     db.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId } }, isActual: true }, orderBy: { id: 'asc' }, select: { id: true, stageId: true, quantity: true, unitPrice: true, category: true } }),
     db.invoiceRequest.findMany({where:{projectId},orderBy:{id:'asc'},select:{id:true,amount:true,status:true,requestType:true,retentionDeducted:true,advanceDeducted:true,cumulativeWorkVal:true}}),
+    projectSettlementSnapshot(db,projectId),
   ]);
-  return createHash('sha256').update(JSON.stringify({ project, costs, lines, claims })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ project, costs, lines, claims, settlement })).digest('hex');
+}
+
+export const transferableProjectBalances = ['invoices', 'retention', 'advance'];
+export function blocksProjectFinancialClose(items: any[], payload: any) {
+  return items.some(i => i.count > 0 && !(payload.closeoutPolicy === 'TRANSFER_TO_SETTLEMENT' && transferableProjectBalances.includes(i.key)));
+}
+export async function projectSettlementSnapshot(db: any, projectId: string) {
+  const claims = await db.invoiceRequest.findMany({where:{projectId,status:{in:['APPROVED','INVOICED']}},orderBy:{id:'asc'},select:{id:true,code:true,requestType:true,amount:true,retentionDeducted:true,advanceDeducted:true}});
+  const invoices = await db.financeInvoice.findMany({where:{status:{notIn:['PAID','CANCELLED']},OR:[{request:{projectId}},{groupTimesheet:{project_id:projectId}},{readyRecords:{some:{OR:[{projectId},{project_id:projectId}]}}}]},select:{id:true,code:true,amount:true,grossAmount:true,status:true},orderBy:{id:'asc'}});
+  return { claims, invoices, retainedBalance:Math.max(0,claims.reduce((n:number,r:any)=>n+r.retentionDeducted-(r.requestType==='RETENTION_RELEASE'?r.amount:0),0)),advanceBalance:Math.max(0,claims.reduce((n:number,r:any)=>n+(r.requestType==='ADVANCE_PAYMENT'?r.amount:0)-r.advanceDeducted,0)) };
+}
+export async function hasRetentionSettlement(db: any, projectId: string) {
+  const rows=await db.projectControlRecord.findMany({where:{projectId,kind:'SETTLEMENT',status:'OPEN'}});
+  return rows.some((r:any)=>{try{return JSON.parse(r.payload).transferKeys?.includes('retention');}catch{return false;}});
 }
