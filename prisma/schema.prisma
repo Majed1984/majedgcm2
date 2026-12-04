@@ -59,6 +59,7 @@ model Client {
   deliveryNotes        DeliveryNote[]
   priceOverrides       ClientPriceOverride[]
   posSales             PosSale[]
+  subcontracts         Subcontract[]           @relation("SubcontractVendor")
   purchaseOrders       PurchaseOrder[]        @relation("PurchaseOrderVendor")
   rentedInEquipment    Equipment[]            @relation("EquipmentVendor")
   equipmentTimesheets  EquipmentTimesheet[]
@@ -214,6 +215,14 @@ model Project {
   equipmentTimesheets      EquipmentTimesheet[]
   boqItems                 BoqItem[]
   boqMeasurements          BoqMeasurement[]
+  subcontracts             Subcontract[]
+  subcontractIpcs          SubcontractIpc[]
+  subcontractBackcharges   SubcontractBackcharge[]
+  wipRuns                  ProjectWipRun[]
+  dailySiteReports         DailySiteReport[]
+  rfis                     ProjectRfi[]
+  snagItems                ProjectSnagItem[]
+  dlpRecord                ProjectDlpRecord?
 
   @@index([projectManagerId])
 }
@@ -290,6 +299,9 @@ model Stage {
   siteMaterialRequisitions SiteMaterialRequisition[]
   resourceRequisitions ProjectRequisition[]
   boqItems                 BoqItem[]
+  subcontracts             Subcontract[]
+  rfis                     ProjectRfi[]
+  snagItems                ProjectSnagItem[]
 }
 
 model StageCostLineItem {
@@ -1901,6 +1913,198 @@ model BoqMeasurement {
   @@index([projectId])
   @@index([boqItemId])
   @@index([invoiceRequestId])
+}
+
+model Subcontract {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  projectId          String
+  stageId            String?
+  vendorId           String
+  title              String
+  trade              String   @default("Civil")
+  contractValue      Float    @default(0)
+  retentionPct       Float    @default(10.0)
+  advanceAmount      Float    @default(0)
+  advanceRecoveryPct Float    @default(0)
+  startDate          String?
+  endDate            String?
+  status             String   @default("ACTIVE") // DRAFT, ACTIVE, COMPLETED, TERMINATED
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  project     Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage       Stage?                  @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  vendor      Client                  @relation("SubcontractVendor", fields: [vendorId], references: [id], onDelete: Restrict)
+  ipcs        SubcontractIpc[]
+  backcharges SubcontractBackcharge[]
+
+  @@index([projectId])
+  @@index([vendorId])
+  @@index([stageId])
+}
+
+model SubcontractIpc {
+  id                  String   @id @default(uuid())
+  code                String   @unique
+  subcontractId       String
+  projectId           String
+  periodLabel         String
+  cumulativeWorkVal   Float    @default(0)
+  previousWorkVal     Float    @default(0)
+  currentWorkVal      Float    @default(0)
+  retentionDeducted   Float    @default(0)
+  advanceDeducted     Float    @default(0)
+  backchargesDeducted Float    @default(0)
+  netPayable          Float    @default(0)
+  vatAmount           Float    @default(0)
+  grossPayable        Float    @default(0)
+  status              String   @default("PENDING") // PENDING, APPROVED, REJECTED, PAID
+  submittedById       String?
+  approvedBy          String?
+  journalEntryId      String?
+  projectCostId       String?
+  notes               String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([subcontractId])
+  @@index([projectId])
+}
+
+model SubcontractBackcharge {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  subcontractId   String
+  projectId       String
+  description     String
+  amount          Float
+  status          String   @default("OPEN") // OPEN, DEDUCTED, WAIVED
+  deductedInIpcId String?
+  createdBy       String
+  createdAt       DateTime @default(now())
+
+  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([subcontractId])
+  @@index([projectId])
+}
+
+model ProjectWipRun {
+  id                   String   @id @default(uuid())
+  code                 String   @unique
+  projectId            String
+  periodMonth          String // YYYY-MM
+  contractValue        Float
+  certifiedProgressPct Float
+  earnedRevenueToDate  Float
+  billedRevenueToDate  Float
+  wipPositionType      String // UNBILLED_ASSET, OVERBILLING_LIABILITY, BALANCED
+  wipAmount            Float
+  journalEntryId       String?
+  postedBy             String
+  postedAt             DateTime @default(now())
+  createdAt            DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, periodMonth])
+  @@index([periodMonth])
+}
+
+model DailySiteReport {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  projectId      String
+  reportDate     String // YYYY-MM-DD
+  weather        String   @default("Clear / Sunny")
+  tempHighC      Float?
+  manpowerCount  Int      @default(0)
+  equipmentCount Int      @default(0)
+  workSummary    String
+  safetyNotes    String?
+  delaysNotes    String?
+  preparedBy     String
+  createdAt      DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, reportDate])
+  @@index([projectId])
+}
+
+model ProjectRfi {
+  id         String    @id @default(uuid())
+  code       String    @unique
+  projectId  String
+  stageId    String?
+  subject    String
+  question   String
+  discipline String    @default("Civil")
+  priority   String    @default("NORMAL")
+  status     String    @default("OPEN") // OPEN, ANSWERED, CLOSED
+  response   String?
+  dueDate    String?
+  raisedBy   String
+  answeredBy String?
+  answeredAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   Stage?  @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model ProjectSnagItem {
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  projectId          String
+  stageId            String?
+  title              String
+  location           String?
+  discipline         String    @default("Civil")
+  severity           String    @default("MINOR") // MINOR, MAJOR, CRITICAL
+  status             String    @default("OPEN") // OPEN, IN_PROGRESS, RECTIFIED, VERIFIED_CLOSED
+  assignedTo         String?
+  dueDate            String?
+  rectificationNotes String?
+  verifiedBy         String?
+  verifiedAt         DateTime?
+  createdBy          String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   Stage?  @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model ProjectDlpRecord {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  projectId       String   @unique
+  pacDate         String?
+  dlpMonths       Int      @default(12)
+  dlpEndDate      String?
+  facDate         String?
+  pacRetentionPct Float    @default(50)
+  facRetentionPct Float    @default(50)
+  status          String   @default("PRE_PAC") // PRE_PAC, IN_DLP, FAC_ISSUED
+  pacSignedBy     String?
+  facSignedBy     String?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }
 
 model ProjectDocument {

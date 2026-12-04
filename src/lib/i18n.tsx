@@ -1047,7 +1047,21 @@ export const ARABIC_TERMS: Record<string, string> = {
   "Cost Budget Δ (SAR, +/-)": "تعديل ميزانية التكلفة (ر.س)",
   "Schedule Extension (EOT Days)": "تمديد المدة (بالأيام)",
   "Project Technical Documents & Drawings": "المستندات والمخططات الفنية للمشروع",
-  "Attach File (Max 10 MiB) *": "إرفاق ملف (بحد أقصى 10 ميجابايت) *"
+  "Attach File (Max 10 MiB) *": "إرفاق ملف (بحد أقصى 10 ميجابايت) *",
+  "4-Col Cost Ledger & VOs": "سجل التكاليف الرباعي وأوامر التغيير",
+  "Subcontracts & IFRS 15 WIP": "عقود الباطن والاعتراف بالإيرادات WIP",
+  "Roster & Timesheets": "طاقم المشروع وساعات العمل",
+  "Daily Reports, RFIs, Snags & PAC/FAC": "التقارير اليومية، الاستفسارات، الملاحظات والاستلام",
+  "Award Subcontract": "ترسية عقد باطن",
+  "Submit Sub-IPC": "تقديم مستخلص مقاول باطن",
+  "Post Monthly WIP GL": "ترحيل قيد الإيرادات الشهري WIP",
+  "Issue PAC Certificate": "إصدار شهادة الاستلام الابتدائي PAC",
+  "Issue FAC Certificate": "إصدار شهادة الاستلام النهائي FAC",
+  "Print PAC PDF": "طباعة شهادة PAC",
+  "Print FAC PDF": "طباعة شهادة FAC",
+  "Log Daily Report": "تسجيل التقرير اليومي",
+  "Raise RFI": "رفع استفسار هندسي RFI",
+  "Log Snag Item": "تسجيل ملاحظة جودة"
 };
 
 // Lowercase index for case-insensitive lookup

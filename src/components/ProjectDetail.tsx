@@ -39,6 +39,8 @@ const ApprovalTab = lazy(() => import("./projects/tabs/ApprovalTab"));
 const ReportTab = lazy(() => import("./projects/tabs/ReportTab"));
 const DocumentsTab = lazy(() => import("./projects/tabs/DocumentsTab"));
 const TimelineTab = lazy(() => import("./projects/tabs/TimelineTab"));
+const SubcontractsAndWipPanel = lazy(() => import("./projects/tabs/SubcontractsAndWipPanel"));
+const FieldOpsTab = lazy(() => import("./projects/tabs/FieldOpsTab"));
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
@@ -49,12 +51,14 @@ const VALID_WORKSPACES = new Set([
   "milestones",
   "controls",
   "costs",
+  "subcontracts",
   "billing",
   "approval",
   "documents",
   "report",
   "timeline",
   "personnel",
+  "field",
   "requisitions",
 ]);
 
@@ -103,11 +107,20 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       ? "billing"
       : safeTab === "documents" || safeTab === "report"
       ? "documents"
-      : ["overview", "costs", "timeline", "requisitions", "personnel", "controls"].includes(safeTab)
+      : safeTab === "costs" || safeTab === "subcontracts"
+      ? "costs"
+      : safeTab === "personnel" || safeTab === "field"
+      ? "personnel"
+      : ["overview", "timeline", "requisitions", "controls"].includes(safeTab)
       ? safeTab
       : "overview";
 
+  const apiWorkspace =
+    safeTab === "subcontracts" ? "costs" : safeTab === "field" ? "personnel" : safeTab;
+
   const wbsSubTab = safeTab === "scope" ? "scope" : "milestones";
+  const costsSubTab = safeTab === "subcontracts" ? "subcontracts" : "costs";
+  const personnelSubTab = safeTab === "field" ? "field" : "personnel";
   const billingSubTab = safeTab === "approval" ? "approval" : "billing";
   const docsSubTab = safeTab === "report" ? "report" : "documents";
 
@@ -124,7 +137,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
     else setLoading(true);
     try {
       const res = await axios.get(`/api/projects/${id}`, {
-        params: { workspace: safeTab, page: historyPage },
+        params: { workspace: apiWorkspace, page: historyPage },
         signal,
       });
       if (gen !== fetchGenRef.current) return;
@@ -500,6 +513,56 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
           </div>
         )}
 
+        {/* Contextual Sub-Switcher for Cost Control, Subcontracts & IFRS 15 WIP */}
+        {activeWorkspace === "costs" && (
+          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Cost View:</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab("costs")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                costsSubTab === "costs" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              4-Col Cost Ledger &amp; VOs
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("subcontracts")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                costsSubTab === "subcontracts" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Subcontracts &amp; IFRS 15 WIP
+            </button>
+          </div>
+        )}
+
+        {/* Contextual Sub-Switcher for Personnel, Daily Site Reports, RFIs, Snags & DLP */}
+        {activeWorkspace === "personnel" && (
+          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Site Ops:</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab("personnel")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                personnelSubTab === "personnel" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Roster &amp; Timesheets
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("field")}
+              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                personnelSubTab === "field" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Daily Reports, RFIs, Snags &amp; PAC/FAC
+            </button>
+          </div>
+        )}
+
         {/* Active Workspace Pane */}
         <div className="p-6 bg-slate-50/40 min-h-[500px] relative">
           {tabRefreshing && (
@@ -510,12 +573,14 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
           )}
           <Suspense fallback={<TabFallback />}>
             {activeWorkspace === "controls" && <ProjectControlsWorkspace key={project.id} project={project} role={role} onUpdate={() => fetchProject()} />}
-            {activeWorkspace === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
+            {activeWorkspace === "personnel" && personnelSubTab === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
+            {activeWorkspace === "personnel" && personnelSubTab === "field" && <FieldOpsTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
             {activeWorkspace === "overview" && <><OverviewTab project={project} />{["Admin","System Admin","MD / Executive Director"].includes(role) && <ProjectAccess projectId={project.id} />}</>}
             {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={() => fetchProject()} />}
-            {activeWorkspace === "costs" && <CostsTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "costs" && costsSubTab === "costs" && <CostsTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "costs" && costsSubTab === "subcontracts" && <SubcontractsAndWipPanel project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "billing" && billingSubTab === "billing" && <BillingTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "billing" && billingSubTab === "approval" && <ApprovalTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "documents" && docsSubTab === "documents" && <DocumentsTab project={project} onUpdate={() => fetchProject()} />}

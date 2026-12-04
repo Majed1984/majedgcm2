@@ -59,6 +59,15 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
       invoiceRequests: true,
       amendments: true,
       boqItems: true,
+      subcontracts: {
+        where: { status: "ACTIVE" },
+        include: {
+          ipcs: {
+            where: { status: { in: ["APPROVED", "PAID"] } },
+            select: { currentWorkVal: true },
+          },
+        },
+      },
     },
   });
 
@@ -172,8 +181,17 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
   // C. Active Fleet commitments net of realized fleet actuals
   const fleetOpenCommitment = roundHalala(Math.max(0, fleetGrossCommitment - fleetActualCost));
 
+  // D. Active Subcontract commitments net of approved Subcontractor IPCs (Wave P5)
+  const subcontractOpenCommitment = roundHalala(
+    (project.subcontracts || []).reduce((sum: number, sub: any) => {
+      const certified = (sub.ipcs || []).reduce((s: number, i: any) => s + Number(i.currentWorkVal || 0), 0);
+      return sum + Math.max(0, Number(sub.contractValue || 0) - certified);
+    }, 0)
+  );
+
   categoryMap.MATERIALS.committed = roundHalala(smrOpenCommitment + directPoOpenCommitment);
   categoryMap.EQUIPMENT.committed = fleetOpenCommitment;
+  categoryMap.SUBCONTRACTOR.committed = subcontractOpenCommitment;
 
   const totalCommitted = roundHalala(
     Object.values(categoryMap).reduce((s, r) => s + r.committed, 0)
@@ -350,6 +368,7 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
         smrOpenCommitment,
         directPoOpenCommitment,
         fleetOpenCommitment,
+        subcontractOpenCommitment,
       },
     },
     billingPosition: {

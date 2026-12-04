@@ -21,6 +21,25 @@ import {
   approveVariationOrder3D,
   renderVariationOrderPdfHtml,
 } from "../modules/projects/project-boq-wbs.service";
+import {
+  listProjectSubcontracts,
+  createSubcontract,
+  createSubcontractBackcharge,
+  createSubcontractIpc,
+  approveSubcontractIpc,
+  runProjectWipRecognition,
+} from "../modules/projects/project-subcontract-wip.service";
+import {
+  getProjectFieldOpsOverview,
+  createDailySiteReport,
+  createProjectRfi,
+  answerProjectRfi,
+  createProjectSnag,
+  updateProjectSnagStatus,
+  issuePacCertificate,
+  issueFacCertificate,
+  renderHandoverCertificatePdfHtml,
+} from "../modules/projects/project-field-ops.service";
 
 function maskProject(obj: any, mask: boolean) {
   if (!mask || !obj) return obj;
@@ -57,6 +76,7 @@ router.use('/:id',async(req,res,next)=>{
  if(req.path==='/'||req.path===''||req.path.startsWith('/access')||req.path.startsWith('/controls')||/^\/requisitions\/[^/]+\/close$/.test(req.path))return next();
  try{const p=await prisma.project.findUnique({where:{id:req.params.id}});if(!p)return res.status(404).json({error:'Project not found'});
  if((p.status==='COMPLETED'||p.status==='ARCHIVED' && await hasRetentionSettlement(prisma,p.id)) && (req.path==='/billing' && req.method==='POST' && req.body.requestType==='RETENTION_RELEASE' || /^\/billing\/[^/]+\/(approve|reject)$/.test(req.path)))return next();
+ if(p.status==='COMPLETED' && (req.path.startsWith('/dlp/') || req.path.startsWith('/snags/') || req.path==='/wip-runs'))return next();
  if(['COMPLETED','CANCELLED','CLOSED','ARCHIVED'].includes(p.status))return res.status(409).json({error:'Project is closed for operational changes.'});next();}catch(error){projectError(res,error);}
 });
 router.use(projectMembershipsRouter);
@@ -1340,6 +1360,7 @@ router.get("/:id/analytics", async (req, res) => {
           smrOpenCommitment: m(ledger.costControl.commitmentsBreakdown.smrOpenCommitment),
           directPoOpenCommitment: m(ledger.costControl.commitmentsBreakdown.directPoOpenCommitment),
           fleetOpenCommitment: m(ledger.costControl.commitmentsBreakdown.fleetOpenCommitment),
+          subcontractOpenCommitment: m(ledger.costControl.commitmentsBreakdown.subcontractOpenCommitment),
         },
       },
       billingPosition: {
@@ -1362,6 +1383,245 @@ router.get("/:id/analytics", async (req, res) => {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Failed to compute project analytics:", error);
     res.status(500).json({ error: "Failed to compute project analytics" });
+  }
+});
+
+// ============================================================================
+// Wave P5: Subcontractor Management (Agreements, IPCs, Backcharges) & IFRS 15 WIP
+// ============================================================================
+
+router.get("/:id/subcontracts", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "projects", "view") && !hasPermission(role, "finance", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const project = await prisma.project.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    const data = await listProjectSubcontracts(prisma, req.params.id);
+    if (shouldMask(role, "projects")) {
+      return res.json({
+        subcontracts: data.subcontracts.map((s: any) => ({
+          ...s,
+          contractValue: "Restricted",
+          certifiedToDate: "Restricted",
+          retentionHeld: "Restricted",
+          openBackcharges: "Restricted",
+          remainingCommitment: "Restricted",
+        })),
+        summary: {
+          count: data.summary.count,
+          totalContractValue: "Restricted",
+          totalCertified: "Restricted",
+          totalRemainingCommitment: "Restricted",
+          totalRetentionHeld: "Restricted",
+        },
+      });
+    }
+    res.json(data);
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/subcontracts", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.status(201).json(maskEntity(await createSubcontract(req.params.id, req.body, actor), actor.role));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/subcontracts/:subId/backcharges", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.status(201).json(maskEntity(await createSubcontractBackcharge(req.params.id, req.params.subId, req.body, actor), actor.role));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/subcontracts/:subId/ipcs", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit") && !hasPermission(actor?.role, "finance", "create")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    res.status(201).json(maskEntity(await createSubcontractIpc(req.params.id, req.params.subId, req.body, actor), actor.role));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/subcontract-ipcs/:ipcId/approve", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "finance", "approve") && !hasPermission(actor?.role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied: Approval authority required." });
+  }
+  try {
+    res.json(maskEntity(await approveSubcontractIpc(req.params.id, req.params.ipcId, actor), actor.role));
+  } catch (error: any) {
+    if (error?.statusCode || error?.httpStatus) {
+      return res.status(error.statusCode || error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
+    projectError(res, error);
+  }
+});
+
+router.get("/:id/wip-runs", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "projects", "view") && !hasPermission(role, "finance", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const runs = await prisma.projectWipRun.findMany({
+      where: { projectId: req.params.id },
+      orderBy: { periodMonth: "desc" },
+    });
+    res.json(shouldMask(role, "projects") ? runs.map((r) => ({ ...r, contractValue: "Restricted", earnedRevenueToDate: "Restricted", billedRevenueToDate: "Restricted", wipAmount: "Restricted" })) : runs);
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/wip-runs", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied: Finance approval authority required for IFRS 15 WIP GL recognition." });
+  }
+  try {
+    res.status(201).json(maskEntity(await runProjectWipRecognition(req.params.id, req.body, actor), actor.role));
+  } catch (error: any) {
+    if (error?.statusCode || error?.httpStatus) {
+      return res.status(error.statusCode || error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
+    projectError(res, error);
+  }
+});
+
+// ============================================================================
+// Wave P6: Field Execution (Daily Site Reports, RFIs, Snags) & DLP / PAC / FAC
+// ============================================================================
+
+router.get("/:id/field-ops", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "projects", "view")) return res.status(403).json({ error: "Access denied" });
+  try {
+    const project = await prisma.project.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    res.json(await getProjectFieldOpsOverview(prisma, req.params.id));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/daily-reports", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.status(201).json(await createDailySiteReport(req.params.id, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/rfis", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.status(201).json(await createProjectRfi(req.params.id, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/rfis/:rfiId/answer", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit") && !hasPermission(actor?.role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    res.json(await answerProjectRfi(req.params.id, req.params.rfiId, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/snags", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.status(201).json(await createProjectSnag(req.params.id, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.put("/:id/snags/:snagId", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "edit") && !hasPermission(actor?.role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    res.json(await updateProjectSnagStatus(req.params.id, req.params.snagId, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/dlp/pac", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied: Project approval authority required to issue PAC." });
+  }
+  try {
+    res.status(201).json(await issuePacCertificate(req.params.id, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.post("/:id/dlp/fac", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "projects", "approve")) {
+    return res.status(403).json({ error: "Access denied: Project approval authority required to issue FAC." });
+  }
+  try {
+    res.status(201).json(await issueFacCertificate(req.params.id, req.body, actor));
+  } catch (error: any) {
+    projectError(res, error);
+  }
+});
+
+router.get("/:id/dlp/print-pdf", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "projects", "view") && !hasPermission(role, "finance", "view")) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  try {
+    const certType = String(req.query.type || "PAC").trim().toUpperCase() === "FAC" ? "FAC" : "PAC";
+    const [project, dlp] = await Promise.all([
+      prisma.project.findUnique({
+        where: { id: req.params.id },
+        include: { client: true, contract: { include: { client: true } } },
+      }),
+      prisma.projectDlpRecord.findUnique({ where: { projectId: req.params.id } }),
+    ]);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    if (!dlp) return res.status(404).json({ error: "No PAC/FAC Handover Certificate has been issued for this project yet." });
+    if (certType === "FAC" && dlp.status !== "FAC_ISSUED") {
+      return res.status(409).json({ error: "Final Acceptance Certificate (FAC) has not been issued yet." });
+    }
+    const html = renderHandoverCertificatePdfHtml(project, dlp, certType, shouldMask(role, "projects"));
+    const pdfBuffer = await generatePdfFromHtml(html);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="${project.code}-${certType}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (error: any) {
+    res.status(500).json({ error: "Failed to generate Handover Certificate PDF", details: error.message });
   }
 });
 

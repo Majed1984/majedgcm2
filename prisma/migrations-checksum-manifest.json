@@ -156,6 +156,16 @@
       "id": "M31",
       "name": "20261214000000_project_wave_p4_boq_3d_vo_cost_control",
       "sha256": "eefb6195be73ca569a4d848e165e27682027105de9e197f476a936f7769163ef"
+    },
+    {
+      "id": "M32",
+      "name": "20261215000000_project_wave_p5_subcontracts_wip_gl",
+      "sha256": "a8e2693e8b5208e65b96cf03378a552c5023de3eb14c240ef3471cca5d39a2dc"
+    },
+    {
+      "id": "M33",
+      "name": "20261216000000_project_wave_p6_field_ops_snags_dlp",
+      "sha256": "60a3f6e144e04bb998a84182a5062b1ec809c749ec042a53eda834fe3370fa58"
     }
   ],
   "historicalMigrationCompatibility": {
