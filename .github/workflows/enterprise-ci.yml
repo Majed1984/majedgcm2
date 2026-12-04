@@ -39,6 +39,8 @@ jobs:
         run: npm run build
       - name: Production dependency advisory check
         run: npm audit --omit=dev
+      - name: Verify production IPC routing and independent Manpower review in Chromium
+        run: npm test -- server/production-route-integrity.test.ts server/manpower-review-browser.test.ts
       - name: Run complete suite against disposable fixtures
         run: |
           mkdir -p verification-artifacts

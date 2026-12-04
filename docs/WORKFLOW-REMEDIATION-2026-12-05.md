@@ -27,7 +27,8 @@ Rejection without hour adjustments records its decision in the mandatory audit b
 - TypeScript and production build pass locally; existing bundle-size warnings remain.
 - **27/27 migration checksums** pass; historical applied SQL is unchanged.
 - Local Chromium/PDF execution is blocked by the sandbox. Browser assertions require Linux CI on the feature commit; a local launch failure is not an application acceptance pass.
-- Full-suite, browser and native Docker/PostgreSQL results must be read from the feature commit's CI runs before merge. Earlier green CI on the base commit does not verify these changes.
+- Initial feature commit `39e55b4` passes native production-container Gate 1 and authentic historical-M7 Gate 2 in [native run 47444834265](https://github.com/Majed1984/majedgcm2/actions/runs/47444834265). Both historical starting states preserve the authentic M7 checksum and show zero duplication on repeat deploy. Its five project-control tests pass on native PostgreSQL 16.16. The salary-suite setup then fails because it assumes migrations must be newly applied; the corrected harness accepts both successful Prisma deployment states and passes 10/10 locally.
+- Full-suite, browser and final native Docker/PostgreSQL results must be read from the feature commit's CI runs before merge. Earlier green CI on the base commit does not verify these changes.
 
 Local command results are retained in [workflow-remediation-evidence-2026-12-05](workflow-remediation-evidence-2026-12-05/).
 
@@ -40,6 +41,6 @@ Local command results are retained in [workflow-remediation-evidence-2026-12-05]
 5. Aggregate worker-period overlap prevention is deliberately conservative. Approved split-shift or multi-project same-day allocation needs a separately defined work-evidence model; this change does not invent that policy.
 6. Ambiguous/repeated crew membership fails closed. Effective-dated deployment, rate snapshots, attendance correction/reversal and allocation capacity remain follow-up development.
 7. Historical sheets without reliable submitter identity are preserved. New source attribution does not retrospectively prove historical independent review.
-8. Real WPS/bank, ZATCA, backup/restore environments and the historical migration/controller accounting gates still need their separately documented evidence.
+8. Real WPS/bank and ZATCA acceptance, operational backup/restore evidence and controller accounting-policy sign-off remain separate release evidence. The successful historical migration rehearsal above does not substitute for those checks.
 
 Feature-branch delivery does not authorize production deployment or merging into `main`.

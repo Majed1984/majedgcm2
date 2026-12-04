@@ -22,7 +22,9 @@ beforeAll(async () => {
     pg = { databaseUrl: nativeUrl, close: async () => {} };
   } else pg = await createDisposablePostgresServer();
   const migration = await runPrismaMigrateDeploy(pg.databaseUrl);
-  expect(migration.stdout).toContain("All migrations have been successfully applied");
+  // Native suites share an explicitly disposable database; another suite may have
+  // already deployed the immutable migrations. Both Prisma success states are valid.
+  expect(migration.stdout).toMatch(/All migrations have been successfully applied|No pending migrations/);
   const require = createRequire(import.meta.url);
   const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres"));
   db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });

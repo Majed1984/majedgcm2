@@ -22,11 +22,15 @@ beforeAll(async()=>{
 },60000);
 afterAll(async()=>{if(server)await new Promise<void>(r=>server.close(()=>r()));await prisma.$disconnect();fixture.cleanup();});
 async function click(page:Page,label:string){await page.waitForFunction(text=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.trim()===text&&!b.disabled&&b.getClientRects().length>0),{},label);for(const b of await page.$$('button'))if(await b.boundingBox()&&await b.evaluate((el,text)=>el.textContent?.trim()===text,label)){await b.click();return;}throw new Error('Button missing: '+label);}
-async function login(page:Page,email:string){await page.goto(base+'/manpower/group-timesheets/'+sheet.id);await page.waitForSelector('input[type="email"]');await page.type('input[type="email"]',email);await page.type('input[type="password"]',password);await click(page,'Sign In to ERP');await page.waitForFunction(code=>document.body.innerText.includes(code),{},sheet.code);}
+async function login(page:Page,email:string){
+ await page.goto(base+'/manpower/group-timesheets/'+sheet.id);await page.waitForSelector('input[type="email"]');await page.type('input[type="email"]',email);await page.type('input[type="password"]',password);
+ const response=page.waitForResponse(r=>r.url().endsWith('/api/auth/login')&&r.request().method()==='POST');await click(page,'Sign In to ERP');expect((await response).status()).toBe(200);
+ try{await page.waitForFunction(code=>document.body.innerText.includes(code),{},sheet.code);}catch(error){throw new Error('Timesheet navigation failed: '+JSON.stringify({url:page.url(),body:await page.evaluate(()=>document.body.innerText.slice(0,5000))}),{cause:error});}
+}
 it('shows a submitter review blocker in English and Arabic and allows an independent reviewer to compile once',async()=>{
  const browser=await puppeteer.launch({headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
  try{
-  const page=await browser.newPage();page.setDefaultTimeout(15000);const errors:string[]=[];page.on('pageerror',e=>errors.push(String(e)));
+  const page=await browser.newPage();page.setDefaultTimeout(15000);const errors:string[]=[];page.on('pageerror',e=>{errors.push(String(e));console.error('Manpower browser page error:',String(e));});page.on('response',r=>{if(r.url().includes('/api/')&&r.status()>=400)console.error('Manpower browser HTTP error:',r.status(),new URL(r.url()).pathname);});
   await login(page,'manager@review.invalid');await page.waitForFunction(()=>document.body.innerText.includes('A different authorized reviewer'));
   expect(await page.evaluate(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.includes('Approve & Compile Logs')))).toBe(false);
   expect((await prisma.groupTimesheet.findUniqueOrThrow({where:{id:sheet.id}})).status).toBe('PENDING_VERIFICATION');expect(await prisma.payrollReadyRecord.count({where:{group_timesheet_id:sheet.id}})).toBe(0);
