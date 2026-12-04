@@ -1,0 +1,54 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/manpower-timesheet-integrity.test.ts server/manpower-output-security.test.ts server/manpower-workflow-m1-m2.test.ts server/manpower-workflow-m3.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+stderr | server/manpower-workflow-m1-m2.test.ts > Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster, Margin & PDF > M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF
+Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+    at ChildProcess.onClose (file:///Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/node_modules/@puppeteer/browsers/lib/launch.js:346:24)
+    at ChildProcess.emit (node:events:520:35)
+    at Process.ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+stderr | server/manpower-workflow-m1-m2.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/manpower-workflow-m1-m2.test.ts (4 tests | 1 failed) 1662ms
+     × M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF 1425ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/manpower-workflow-m1-m2.test.ts > Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster, Margin & PDF > M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/manpower-workflow-m1-m2.test.ts:421:27
+    419|       headers: { Authorization: adminAuth },
+    420|     });
+    421|     expect(pdfRes.status).toBe(200);
+       |                           ^
+    422|     expect(pdfRes.headers.get("content-type")).toContain("application/…
+    423|     const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 3 passed (4)
+      Tests  1 failed | 33 passed (34)
+   Start at  02:08:39
+   Duration  23.73s (transform 1.13s, setup 62ms, import 6.69s, tests 16.21s, environment 0ms)
+

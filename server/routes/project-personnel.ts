@@ -1,3 +1,4 @@
+import {assertUnclaimedManpowerWork} from '../services/manpower-timesheets';
 import {lockProject, projectFault} from '../services/project-controls';
 import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import { PROJECT_ACTIVE_ASSIGNMENT_STATUSES } from "../../src/lib/projectPersonnel";
@@ -128,8 +129,7 @@ projectPersonnelRouter.post('/:projectId/timesheets', async (req, res) => {
           const requirement = assignment.manpower_requirement;
           if (!requirement || requirement.status !== 'ACTIVE') throw fault('The manpower requirement must be active before submitting time.', 409);
           if ((currentProject.contractId && currentProject.contractId !== requirement.contract_id) || (currentProject.clientId && currentProject.clientId !== requirement.client_id)) throw fault('The manpower requirement contract/client does not match this project.', 409);
-          const duplicate = await tx.groupTimesheetWorker.findFirst({ where: { worker_id: worker.id, group_timesheet: { status: { not: 'REJECTED' }, period_start: { lte: lastDay }, period_end: { gte: workDate } } } });
-          if (duplicate) throw fault('A manpower timesheet already covers this worker and date. Review that timesheet instead.', 409);
+          await assertUnclaimedManpowerWork(tx,{id:'',workers:[{worker_id:worker.id}],period_start:workDate,period_end:lastDay});
           const member = await tx.deploymentGroupWorker.findFirst({ where: { worker_assignment_id: assignment.id, worker_id: worker.id, status: 'ACTIVE' } });
           if (!member) throw fault('Complete department mobilization before submitting this assigned worker time.', 409);
           const deployment = member ? await tx.deploymentGroup.findUnique({ where: { id: member.deployment_group_id } }) : null;

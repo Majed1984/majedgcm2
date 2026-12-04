@@ -1,0 +1,14 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts tests/procurement-zatca-flow.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+
+ Test Files  1 passed (1)
+      Tests  13 passed (13)
+   Start at  02:11:55
+   Duration  1.06s (transform 352ms, setup 15ms, import 783ms, tests 182ms, environment 0ms)
+

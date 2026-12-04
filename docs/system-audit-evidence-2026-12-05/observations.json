@@ -1,0 +1,110 @@
+[
+  {
+    "id": "A01",
+    "response": 200,
+    "rfqPersisted": true,
+    "auditCount": 0
+  },
+  {
+    "id": "A02",
+    "response": 500,
+    "status": "Draft",
+    "versionStatus": "Pending Approval",
+    "versionLocked": true
+  },
+  {
+    "id": "A03",
+    "response": 201,
+    "projectStatus": "COMPLETED",
+    "quantity": 3,
+    "materialUnitCost": 10,
+    "storedUnitEstimate": 30,
+    "downstreamQuantityTimesEstimate": 90,
+    "intendedExtendedCost": 30
+  },
+  {
+    "id": "A04",
+    "response": 200,
+    "changedForeignLine": true,
+    "journalReference": "not-an-existing-journal"
+  },
+  {
+    "id": "A05",
+    "response": 200,
+    "status": "RECONCILED",
+    "remainingDifference": 50,
+    "unmatchedLineAutomaticallyMatched": true,
+    "journalReference": null
+  },
+  {
+    "id": "A06",
+    "response": 200,
+    "lockedPeriod": true,
+    "postedJournals": 1,
+    "externalProvider": "mock accepted fixture; no external request"
+  },
+  {
+    "id": "A07",
+    "firstResponse": 500,
+    "stateAfterAcceptedPersistenceFailure": "CLAIMED",
+    "persistedUuid": null,
+    "retryResponse": 200,
+    "acceptedProviderCalls": 2,
+    "identitiesChanged": true,
+    "externalProvider": "mock accepted fixture; no external request"
+  },
+  {
+    "id": "A08",
+    "responses": [
+      200,
+      200
+    ],
+    "invoiceCounters": [
+      3,
+      3
+    ],
+    "previousHashes": [
+      "hash-1396916e-0f2d-41ea-87ee-3371b837c070",
+      "hash-1396916e-0f2d-41ea-87ee-3371b837c070"
+    ],
+    "externalProvider": "mock synchronized fixture; no external request"
+  },
+  {
+    "id": "A09",
+    "canonicalAboveCeilingResponse": 400,
+    "mountedAboveCeilingResponse": 201,
+    "contractValue": 100,
+    "createdCumulativeValue": 150,
+    "mountedCompletedProjectResponse": 201,
+    "zeroNetStoredAmount": 100,
+    "zeroNetStoredNetPayable": 0,
+    "requestType": "PROGRESS",
+    "requestedById": null
+  },
+  {
+    "id": "A10",
+    "responses": [
+      201,
+      201
+    ],
+    "activeAssignmentsForOneWorker": 2
+  },
+  {
+    "id": "A11",
+    "createdDifferentSku": true,
+    "intakeSkuQuantity": 1,
+    "intakeUnit": "BAGS",
+    "response": 201,
+    "receivedQuantity": 1,
+    "journalEntries": 0,
+    "stockQuantity": 0,
+    "journalResponse": null
+  },
+  {
+    "id": "A12",
+    "response": 401,
+    "code": "CRON_AUTH_REQUIRED",
+    "adminJwtAccepted": false,
+    "cronSecretSent": false
+  }
+]

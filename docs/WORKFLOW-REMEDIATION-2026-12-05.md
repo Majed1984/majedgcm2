@@ -1,0 +1,45 @@
+# Workflow remediation — 5 December 2026
+
+## Scope and release disposition
+
+This change addresses audit F01 and the interrupted Manpower canonical-timesheet work identified under F16. The [system audit](SYSTEM-WORKFLOW-AUDIT-2026-12-05.md) and [Manpower study](MANPOWER-MODULE-STUDY-2026-12-04.md) remain historical reports of their recorded source snapshots. Their diagnostic passes reproduce defects; they are not release acceptance tests.
+
+**Overall release remains NO-GO.** Fixing this slice does not resolve the other audited financial and operational integrity findings. No live banking or ZATCA acceptance, production database changes, deployment, historical journal reconciliation, or controller approval is represented here. This work uses disposable test databases and has no schema migration.
+
+## Implemented mechanisms
+
+| Area | Final path and behavior | Acceptance coverage |
+|---|---|---|
+| F01: production IPC bypass | `server/routes/api/index.ts` and `server/routes/projects.ts` both delegate to `server/routes/project-claim-handlers.ts` → `createProjectClaim` → serializable claim/audit writes. Preserves the production response envelope and shared calculation, ceiling, scope, terminal-project, attribution, submission fingerprint and replay checks. | `production-route-integrity.test.ts` mounts the API root before the project router, matching production. Checks both handlers, denied roles, assigned-project scope, invalid/zero-net/over-ceiling claims, concurrency and audit rollback. |
+| Canonical Manpower creation | General timesheets, requirement timesheets and deployment output generation → `createManpowerTimesheet` → project/requirement/group/worker locks → attendance/roster validation → one unapproved source and mandatory audit. No financial records before approval. | Mixed-alias races in SQLite and embedded PostgreSQL; two-process mixed-alias races in `manpower-output-security.test.ts`. |
+| Worker work-coverage invariant | Project-native time and Manpower creation/approval use `assertUnclaimedManpowerWork`. Sorted worker locks protect the global period check. `manpowerWorkConflict` performs two parameterized existence-only queries outside assigned-project filtering; it cannot return foreign project identities. Ordinary request raw SQL stays forbidden. | Assigned-project security regressions and hidden-project overlap test: reject conflicting work without revealing the foreign source. |
+| Independent approval | Real authenticated submitter recorded on new canonical sheets. Same submitter cannot approve or reject. A separate authorized reviewer promotes recorded attendance or explicitly reviews hours. Approved/consumed/invoiced sources retain their existing mutation protections. | Self-review 403, independent approval, repeat approval, explicit-zero preservation, and rejection/resubmission regressions. Browser coverage checks the blocker and reviewer action. |
+| Financial outputs and project projection | Authorized approval → payroll/billing eligibility checks → source-keyed ready records → operational ProjectCost → recalculated project actual → mandatory audit, in one transaction. Budget stays intact. A nonbillable/nonpayroll worker may still have operational project cost. | Trigger-injected audit/output/projection failures roll back the source and derived records. PostgreSQL variants cover mixed creation and projection failure. |
+| Review UI | Detail API returns `canApprove` and `reviewBlocker`. `TimesheetDetail.tsx` suppresses submitter review actions, displays an English/Arabic explanation, and surfaces backend approval errors. | Production-bundle browser test signs in as submitter and independent reviewer; checks English/Arabic blocker and one resulting financial source. |
+
+Rejection without hour adjustments records its decision in the mandatory audit but does not certify the initial zero approved hours. A previously explicit zero-hour review remains intact after rejection/resubmission. This avoids both accidental zero wages and replacement of intentional zero adjustments.
+
+## Verification
+
+- Initial focused verification: **49/49 passed across six files** (SQLite and embedded PostgreSQL). Subsequent tests add rejection/resubmission and broaden the two-process creation race.
+- Broader local API/unit selection: **552 passed, 2 failed / 79 files** before correcting two IPC fixtures that assumed unapproved advance recovery and an unreviewed predecessor. The corrected procurement/IPC suite then passes **13/13**, including denied self-review and independent approval. This is a targeted rerun, not a fresh all-green full suite.
+- Subsequent Manpower selection: **33 passed, 1 blocked PDF case / four files**. The case reaches the PDF launch after verifying pay/billing and the repaired rejection/resubmission sequence.
+- TypeScript and production build pass locally; existing bundle-size warnings remain.
+- **27/27 migration checksums** pass; historical applied SQL is unchanged.
+- Local Chromium/PDF execution is blocked by the sandbox. Browser assertions require Linux CI on the feature commit; a local launch failure is not an application acceptance pass.
+- Full-suite, browser and native Docker/PostgreSQL results must be read from the feature commit's CI runs before merge. Earlier green CI on the base commit does not verify these changes.
+
+Local command results are retained in [workflow-remediation-evidence-2026-12-05](workflow-remediation-evidence-2026-12-05/).
+
+## Remaining work and operational limits
+
+1. **F02–F04 remain open:** locked-period invoice finalization, accepted-response persistence recovery, and concurrent fiscal counter/hash allocation.
+2. **F05–F09 remain open:** atomic GRN ledger posting, SKU/unit identity, quotation revision atomicity, evidence-based bank reconciliation and material unit-cost semantics.
+3. **F10–F15 and F17–F18 remain open:** assignment duplication, reconciliation parent validation, closed-project replenishment, RFQ audit rollback, cron authorization/UI, assignment edit behavior, scheduler truth and complete record selection.
+4. F16's interrupted timesheet slice is implemented here; this does not certify every Manpower workflow or close the entire module roadmap.
+5. Aggregate worker-period overlap prevention is deliberately conservative. Approved split-shift or multi-project same-day allocation needs a separately defined work-evidence model; this change does not invent that policy.
+6. Ambiguous/repeated crew membership fails closed. Effective-dated deployment, rate snapshots, attendance correction/reversal and allocation capacity remain follow-up development.
+7. Historical sheets without reliable submitter identity are preserved. New source attribution does not retrospectively prove historical independent review.
+8. Real WPS/bank, ZATCA, backup/restore environments and the historical migration/controller accounting gates still need their separately documented evidence.
+
+Feature-branch delivery does not authorize production deployment or merging into `main`.

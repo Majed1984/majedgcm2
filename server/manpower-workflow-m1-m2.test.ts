@@ -379,7 +379,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
     // 3. Rejecting via /approve with status=REJECTED MUST NOT approve or create payroll/invoice outputs!
     const rejectViaApproveRes = await fetch(`${baseUrl}/manpower/group-timesheets/${createdIds.tsId}/approve`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: mpMgr2Auth },
       body: JSON.stringify({ status: "REJECTED", rejection_reason: "Check OT slip" }),
     });
     expect(rejectViaApproveRes.status).toBe(200);
@@ -401,7 +401,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const approveRes = await fetch(`${baseUrl}/manpower/group-timesheets/${createdIds.tsId}/approve`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: mpMgr2Auth },
       body: JSON.stringify({ status: "APPROVED" }),
     });
     expect(approveRes.status).toBe(200);

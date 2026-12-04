@@ -4,6 +4,22 @@ const scope = new AsyncLocalStorage<{ userId: string; transaction?: any }>();
 export function withProjectAccess<T>(user: { id: string; role: string }, next: () => T): T {
   return scope.run(['Project Manager', 'Supervisor'].includes(user.role) ? { userId: user.id } : undefined as any, next);
 }
+/** Trusted invariant query: returns only conflict type, never another project's data.
+ * Ordinary scoped raw SQL stays forbidden. The supplied transaction remains active.
+ */
+export async function manpowerWorkConflict(db:any,workerIds:string[],start:Date,end:Date,ignoredTimesheetId=''):Promise<'TIMESHEET'|'PROJECT_TIME'|null>{
+  const ids=[...new Set(workerIds)];
+  if(!ids.length)return null;
+  if(ids.some(id=>typeof id!=='string'||!id)||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||start>end)throw new Error('Invalid work-claim bounds.');
+  const postgres=/^postgres(?:ql)?:/.test(process.env.DATABASE_URL||'');
+  const from=postgres?start:start.getTime(),to=postgres?end:end.getTime();
+  return scope.run(undefined as any,async()=>{
+    const other=await db.$queryRaw(Prisma.sql`SELECT 1 AS present FROM "GroupTimesheetWorker" w JOIN "GroupTimesheet" t ON t."id"=w."group_timesheet_id" WHERE w."worker_id" IN (${Prisma.join(ids)}) AND t."id"<>${ignoredTimesheetId} AND t."status"<>'REJECTED' AND t."period_start"<=${to} AND t."period_end">=${from} LIMIT 1`);
+    if(other.length)return 'TIMESHEET';
+    const project=await db.$queryRaw(Prisma.sql`SELECT 1 AS present FROM "ProjectTimeEntry" p LEFT JOIN "GroupTimesheet" n ON n."id"=p."nativeTimesheetId" WHERE p."workerId" IN (${Prisma.join(ids)}) AND p."workDate">=${from} AND p."workDate"<=${to} AND p."status"<>'REJECTED' AND (p."nativeTimesheetId" IS NULL OR p."nativeTimesheetId"<>${ignoredTimesheetId}) AND (p."nativeTimesheetId" IS NULL OR n."status"<>'REJECTED') LIMIT 1`);
+    return project.length?'PROJECT_TIME':null;
+  });
+}
 const denied = () => Object.assign(new Error('Assigned project access required.'), { httpStatus: 403 });
 const paths: Record<string, string[]> = {
   Project: [], ProjectControlRecord: ['project'], Milestone: ['project'], Stage: ['milestone','project'], StageCostLineItem: ['stage','milestone','project'],

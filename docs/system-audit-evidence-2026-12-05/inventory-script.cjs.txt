@@ -1,0 +1,30 @@
+const fs=require('fs'),path=require('path'),ts=require(path.join(process.cwd(),'node_modules/typescript'));
+const root=process.cwd(),routes=[],uiRoutes=[],mounts=[],models=[];
+const walkFiles=(dir)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(x=>x.isDirectory()?walkFiles(path.join(dir,x.name)):[path.join(dir,x.name)]);
+const routeFiles=walkFiles('server/routes').filter(f=>f.endsWith('.ts')).concat(['server.ts','server/utils.ts']);
+for(const file of routeFiles.concat(walkFiles('src').filter(f=>f.endsWith('.tsx')))){
+ const code=fs.readFileSync(file,'utf8'),sf=ts.createSourceFile(file,code,ts.ScriptTarget.Latest,true,file.endsWith('.tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS);
+ const pos=n=>sf.getLineAndCharacterOfPosition(n.getStart(sf)).line+1;
+ function visit(n){
+  if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)){
+   const method=n.expression.name.text,object=n.expression.expression.getText(sf);
+   if(['get','post','put','patch','delete','use','head','options'].includes(method)&&n.arguments.length&&/router|app/i.test(object)){
+    const arg=n.arguments[0],names=ts.isArrayLiteralExpression(arg)?arg.elements.map(x=>ts.isStringLiteral(x)?x.text:x.getText(sf)):[ts.isStringLiteral(arg)?arg.text:arg.getText(sf)];
+    if(method==='use')mounts.push({file,line:pos(n),object,path:ts.isStringLiteral(arg)?arg.text:'',handlers:n.arguments.slice(ts.isStringLiteral(arg)?1:0).map(a=>a.getText(sf).slice(0,100))});
+    else for(const localPath of names)routes.push({file,line:pos(n),object,method:method.toUpperCase(),localPath,literal:localPath.startsWith('/')});
+   }
+  }
+  if((ts.isJsxOpeningElement(n)||ts.isJsxSelfClosingElement(n))&&n.tagName.getText(sf)==='Route'){
+   const attrs=n.attributes.properties;const p=attrs.find(a=>a.name&&a.name.getText(sf)==='path');if(p)uiRoutes.push({file,line:pos(n),path:p.initializer&&ts.isStringLiteral(p.initializer)?p.initializer.text:p.initializer?.getText(sf)});
+  }
+  ts.forEachChild(n,visit);
+ }
+ visit(sf);
+}
+const schema=fs.readFileSync('prisma/schema.prisma','utf8');for(const m of schema.matchAll(/^model (\w+) \{/gm))models.push({name:m[1],file:'prisma/schema.prisma',line:schema.slice(0,m.index).split('\n').length});
+const imports={};const entry=fs.readFileSync('server.ts','utf8');for(const m of entry.matchAll(/import (\w+) from "(\.\/server\/routes\/[^";]+)"/g))imports[m[1]]=m[2].slice(2)+'.ts';
+const expanded=[];for(const m of mounts.filter(x=>x.file==='server.ts'))for(const handler of m.handlers){const file=imports[handler];if(file)for(const r of routes.filter(x=>x.file===file&&x.literal))expanded.push({...r,mount:m.path,endpoint:(m.path+r.localPath).replace(/\/$/,'')||'/'});}
+const groups=new Map();for(const r of expanded){const key=r.method+' '+r.endpoint.replace(/:[^/]+/g,':param');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}
+const duplicates=[...groups].filter(([,v])=>v.length>1).map(([key,handlers])=>({key,handlers}));
+const out={sourceCommit:'f73a8e839904e6dfcdab48868bb55345015e1a36',workingTreeIncludesUncommittedManpowerChanges:true,counts:{routeFiles:routeFiles.length-2,backendRouteRegistrations:routes.length,uiRouteDeclarations:uiRoutes.length,prismaModels:models.length,directMountExpandedEndpoints:expanded.length,overlappingDirectMountPatterns:duplicates.length},limitations:['AST inventory is not runtime reachability proof. Nested router mounts are separately listed. Parameterized UI declarations retain their local nesting context. Overlaps require manual order/handler review.'],routes,mounts,uiRoutes,models,directMountOverlaps:duplicates};
+fs.writeFileSync('/private/tmp/system-audit-inventory-2026-12-05.json',JSON.stringify(out,null,2)+'\n');console.log(JSON.stringify({counts:out.counts,overlaps:duplicates.map(x=>({key:x.key,files:x.handlers.map(h=>h.file+':'+h.line)}))}));

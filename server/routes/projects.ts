@@ -1,3 +1,4 @@
+import {projectIpcHandler} from './project-claim-handlers';
 import {hasRetentionSettlement} from '../services/project-financial-close';
 import {projectOperation} from '../services/project-operation';
 import { projectControlsRouter } from './project-controls';
@@ -43,7 +44,7 @@ const router = express.Router();
 router.use(projectControlsRouter);
 router.use('/:id',async(req,res,next)=>{
  if(['GET','HEAD','OPTIONS'].includes(req.method))return next();
- if(req.path==='/'||req.path===''||req.path.startsWith('/access')||req.path.startsWith('/controls')||/^\/requisitions\/[^/]+\/close$/.test(req.path))return next();
+ if(req.path==='/'||req.path===''||req.path==='/ipc'||req.path.startsWith('/access')||req.path.startsWith('/controls')||/^\/requisitions\/[^/]+\/close$/.test(req.path))return next();
  try{const p=await prisma.project.findUnique({where:{id:req.params.id}});if(!p)return res.status(404).json({error:'Project not found'});
  if((p.status==='COMPLETED'||p.status==='ARCHIVED' && await hasRetentionSettlement(prisma,p.id)) && (req.path==='/billing' && req.method==='POST' && req.body.requestType==='RETENTION_RELEASE' || /^\/billing\/[^/]+\/(approve|reject)$/.test(req.path)))return next();
  if(['COMPLETED','CANCELLED','CLOSED','ARCHIVED'].includes(p.status))return res.status(409).json({error:'Project is closed for operational changes.'});next();}catch(error){projectError(res,error);}
@@ -781,11 +782,7 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
 });
 
 // FIDIC Red Book Cumulative Interim Payment Certificate (IPC) Engine
-router.post('/:id/ipc',async(req,res)=>{
-  const actor=(req as any).user;
-  if(!hasPermission(actor?.role,'projects','edit')&&!hasPermission(actor?.role,'finance','create'))return res.status(403).json({error:'Access denied'});
-  try{res.status(201).json(maskEntity(await createProjectClaim(req.params.id,req.body,actor,true,req.get('Idempotency-Key')),actor.role));}catch(error){projectError(res,error);}
-});
+router.post('/:id/ipc',projectIpcHandler());
 
 router.post("/:id/billing/:reqId/reject", async (req, res) => {
   const user = (req as any).user;

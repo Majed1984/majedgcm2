@@ -116,6 +116,9 @@ See [Commercial enquiry types](docs/COMMERCIAL-ENQUIRY-TYPES.md) for manpower, e
 
 See [User-agent workflow review](docs/USER-AGENT-WORKFLOW-REVIEW.md) for reviewer feedback, implemented safeguards and remaining acceptance gaps.
 
+- [Workflow remediation and remaining release blockers — 5 December 2026](docs/WORKFLOW-REMEDIATION-2026-12-05.md)
+- [System workflow and mechanism audit — 5 December 2026](docs/SYSTEM-WORKFLOW-AUDIT-2026-12-05.md)
+- [Manpower module study and development roadmap — 4 December 2026](docs/MANPOWER-MODULE-STUDY-2026-12-04.md)
 See [Project workflow implementation — 4 December 2026](docs/PROJECT-WORKFLOW-IMPLEMENTATION-2026-12-04.md) for baseline approvals, financial controls, lifecycle gates, workspace organization and M27 deployment requirements.
 
 See [Project module study and development plan — 3 December 2026](docs/PROJECT-MODULE-STUDY-2026-12-03.md) for verified workflow gaps, lifecycle and ownership diagrams, and the ordered development backlog.

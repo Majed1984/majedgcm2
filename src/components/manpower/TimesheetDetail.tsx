@@ -1,3 +1,4 @@
+import {useLanguage} from '../../lib/i18n';
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -37,6 +38,7 @@ import {
 } from "../SharedComponents";
 
 export default function TimesheetDetail() {
+  const {language}=useLanguage();
   const { id } = useParams();
   const navigate = useNavigate();
   const [ts, setTs] = useState<any>(null);
@@ -46,7 +48,7 @@ export default function TimesheetDetail() {
   const [successMessage, setSuccessMessage] = useState("");
 
   const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
-  const canApproveOrEdit = hasPermission(activeRole, "manpower", "approve");
+  const canApproveOrEdit = hasPermission(activeRole, "manpower", "approve") && ts?.canApprove !== false;
 
   const handlePrintSignOffPdf = async () => {
     try {
@@ -183,8 +185,8 @@ export default function TimesheetDetail() {
         approved_by: activeRole
       })
     })
-      .then((res) => {
-        if (!res.ok) throw new Error("Approval handshake failed");
+      .then(async (res) => {
+        if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || "Approval handshake failed"); }
         return res.json();
       })
       .then(() => {
@@ -373,6 +375,7 @@ export default function TimesheetDetail() {
             </p>
           </div>
 
+          {ts.reviewBlocker && <p role="status" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-3">{language==='ar'?'يجب أن يراجع الساعات ويعتمدها شخص مخول آخر.':ts.reviewBlocker}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/manpower/group-timesheets"
