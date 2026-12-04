@@ -15,6 +15,7 @@ import {
   Layers 
 } from "lucide-react";
 import { apiFetch } from "../../lib/apiFetch";
+import { getSafeActiveRole, isMaskedValue } from "../../lib/manpower-money";
 import { 
   PageBreadcrumb, 
   WorkflowStepper, 
@@ -31,7 +32,7 @@ export default function WorkerForm() {
   const [formData, setFormData] = useState({
     first_name: "",
     last_name: "",
-    nationality: "Indian",
+    nationality: "",
     passport_number: "",
     passport_expiry: "",
     iqama_number: "",
@@ -39,21 +40,21 @@ export default function WorkerForm() {
     date_of_birth: "",
     gender: "MALE",
     blood_group: "O+",
-    trade: "Pipefitter",
-    job_title: "Senior Pipefitter",
+    trade: "",
+    job_title: "",
     skill_level: "SKILLED",
     status: "ACTIVE",
     email: "",
     phone: "",
     emergency_contact_name: "",
     emergency_contact_phone: "",
-    base_salary: "3500",
-    hourly_rate: "40.00",
-    overtime_rate: "60.00",
-    housing_allowance: "500",
-    transportation_allowance: "300",
-    bank_name: "Al Rajhi Bank",
-    iban: "SA0380000000608010167519",
+    base_salary: "",
+    hourly_rate: "",
+    overtime_rate: "",
+    housing_allowance: "",
+    transportation_allowance: "",
+    bank_name: "",
+    iban: "",
     employmentType: "FREELANCER",
     isSaudiNational: false,
     allowanceEligible: true,
@@ -65,7 +66,7 @@ export default function WorkerForm() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getSafeActiveRole();
 
   const workerLifecycleSteps: WorkflowStep[] = [
     { id: "kyc", stepNumber: 1, label: "Registration & KYC", title: "Registration & KYC", subtitle: "Identity & passport info", href: "#", state: "current" },
@@ -142,13 +143,32 @@ export default function WorkerForm() {
     const url = isEdit ? `/api/manpower/workers/${id}` : "/api/manpower/workers";
 
     try {
+      // Omit masked ("Restricted") compensation/banking fields on edit so operational roles cannot corrupt or trigger 403
+      const payload: Record<string, any> = { ...formData };
+      if (isEdit) {
+        for (const k of [
+          "base_salary",
+          "hourly_rate",
+          "overtime_rate",
+          "housing_allowance",
+          "transportation_allowance",
+          "other_allowances",
+          "iban",
+          "bank_name",
+          "passport_number",
+        ]) {
+          if (isMaskedValue(payload[k])) {
+            delete payload[k];
+          }
+        }
+      }
       const res = await apiFetch(url, {
         method,
         headers: { 
           "Content-Type": "application/json",
           "x-user-role": activeRole
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {

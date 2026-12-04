@@ -1091,10 +1091,42 @@ router.get("/gosi-report", async (req, res) => {
     if (!hasPermission(role, "hr", "statutory")) {
       return res.status(403).json({ error: "Access denied" });
     }
+    const scopeParam = String(req.query.scope || "company").toLowerCase();
+    const gosiScopeWhere =
+      scopeParam === "all"
+        ? {
+            OR: [
+              { ...companyScope },
+              { personnelDomain: "MANPOWER_WORKER", employmentType: "EMPLOYEE", sponsorshipType: "OWN_SPONSORSHIP" },
+            ],
+          }
+        : scopeParam === "manpower"
+          ? { personnelDomain: "MANPOWER_WORKER", employmentType: "EMPLOYEE", sponsorshipType: "OWN_SPONSORSHIP" }
+          : { ...companyScope };
+
     const workers = await prisma.worker.findMany({
-      where: { ...companyScope, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
+      where: { ...gosiScopeWhere, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
       orderBy: { code: "asc" },
     });
+
+    const manpowerGosiEmployees =
+      scopeParam === "company"
+        ? await prisma.worker.findMany({
+            where: {
+              personnelDomain: "MANPOWER_WORKER",
+              employmentType: "EMPLOYEE",
+              sponsorshipType: "OWN_SPONSORSHIP",
+              status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] },
+            },
+          })
+        : [];
+    let manpowerTotalPayableToGosi = 0;
+    for (const mw of manpowerGosiEmployees) {
+      const mBasic = Number(mw.base_salary || 0) > 0 ? Number(mw.base_salary) : roundHalala(Number(mw.hourly_rate || 0) * 176);
+      const mHousing = mw.allowanceEligible ? Number(mw.housing_allowance || 0) : 0;
+      const mGosi = await statutoryForecast(prisma, mw, new Date(), mBasic, mHousing);
+      manpowerTotalPayableToGosi = roundHalala(manpowerTotalPayableToGosi + mGosi.totalGosi);
+    }
 
     let totalEmployeeGosi = 0;
     let totalEmployerGosi = 0;
@@ -1134,8 +1166,9 @@ router.get("/gosi-report", async (req, res) => {
       maskEntity(
         {
           summary: {
+            scope: scopeParam,
             policyReviewRequired: rows.some(r => r.policyReviewRequired),
-            personnelDomain: COMPANY_EMPLOYEE,
+            personnelDomain: scopeParam === "all" ? "ALL_EMPLOYEES" : scopeParam === "manpower" ? "MANPOWER_WORKER" : COMPANY_EMPLOYEE,
             unclassifiedPersonnelCount,
             classificationReviewRequired: unclassifiedPersonnelCount > 0,
             totalActiveWorkers: workers.length,
@@ -1145,6 +1178,8 @@ router.get("/gosi-report", async (req, res) => {
             totalEmployeeGosi,
             totalEmployerGosi,
             totalPayableToGosi: roundHalala(totalEmployeeGosi + totalEmployerGosi),
+            manpowerGosiEmployeeCount: manpowerGosiEmployees.length,
+            manpowerTotalPayableToGosi,
           },
           rows,
         },
@@ -1168,8 +1203,21 @@ router.get("/gosi-report/csv", async (req, res) => {
     }
     const pendingReview = await prisma.worker.count({ where: { personnelDomain: null } });
     if (pendingReview) return res.status(409).json({ error: "HR must review all unclassified personnel before exporting the company statutory report.", code: "PERSONNEL_REVIEW_REQUIRED", pendingReview });
+    const scopeParam = String(req.query.scope || "company").toLowerCase();
+    const gosiScopeWhere =
+      scopeParam === "all"
+        ? {
+            OR: [
+              { ...companyScope },
+              { personnelDomain: "MANPOWER_WORKER", employmentType: "EMPLOYEE", sponsorshipType: "OWN_SPONSORSHIP" },
+            ],
+          }
+        : scopeParam === "manpower"
+          ? { personnelDomain: "MANPOWER_WORKER", employmentType: "EMPLOYEE", sponsorshipType: "OWN_SPONSORSHIP" }
+          : { ...companyScope };
+
     const workers = await prisma.worker.findMany({
-      where: { ...companyScope, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
+      where: { ...gosiScopeWhere, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
       orderBy: { code: "asc" },
     });
 

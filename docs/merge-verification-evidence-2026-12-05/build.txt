@@ -1,0 +1,202 @@
+
+> gcm-smart-erp3@3.0.0 build
+> tsx scripts/generate-postgres-client.ts --if-needed --quiet && vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && esbuild prisma/seed.ts --bundle --platform=node --format=cjs --external:@prisma/client --external:bcryptjs --outfile=dist/seed.cjs
+
+vite v6.4.5 building for production...
+transforming...
+node_modules/zod/v4/core/util.js (400:0): A comment
+
+"// Wrapped in a `@__PURE__` IIFE: esbuild never tree-shakes a top-level initializer that contains a member access on `Number`, so the bare object literal survived into every bundle."
+
+in "node_modules/zod/v4/core/util.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.
+node_modules/zod/v4/core/regexes.js (74:0): A comment
+
+"/** Anchors a pattern source. The interpolation lives here rather than at the call site because
+ * esbuild will not drop a `@__PURE__` call whose own argument interpolates a variable, but it
+ * will drop `anchor(dateSource)`. Keeping it inline pinned `date` into every bundle. */"
+
+in "node_modules/zod/v4/core/regexes.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.
+✓ 2731 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                          0.85 kB │ gzip:   0.39 kB
+dist/assets/index-CRV4tU66.css                         104.56 kB │ gzip:  16.18 kB
+dist/assets/ProjectsList-BGLAs75c.js                     0.24 kB │ gzip:   0.20 kB
+dist/assets/chevron-left-CR5BLFyC.js                     0.30 kB │ gzip:   0.25 kB
+dist/assets/square-zX_lnO4s.js                           0.32 kB │ gzip:   0.26 kB
+dist/assets/plus-B6J2r6Ds.js                             0.33 kB │ gzip:   0.25 kB
+dist/assets/arrow-left-CtOX75gO.js                       0.34 kB │ gzip:   0.27 kB
+dist/assets/ban-C26fDEfW.js                              0.35 kB │ gzip:   0.28 kB
+dist/assets/play-DZnUhE9_.js                             0.36 kB │ gzip:   0.29 kB
+dist/assets/rotate-ccw-DbAJvnQy.js                       0.37 kB │ gzip:   0.29 kB
+dist/assets/user-B71VZmmZ.js                             0.37 kB │ gzip:   0.29 kB
+dist/assets/chart-no-axes-column-CCRJ9b2c.js             0.38 kB │ gzip:   0.28 kB
+dist/assets/circle-x-D6OiGBdg.js                         0.38 kB │ gzip:   0.28 kB
+dist/assets/mail-DISl24Vq.js                             0.38 kB │ gzip:   0.30 kB
+dist/assets/lock-open-DCK711eq.js                        0.38 kB │ gzip:   0.30 kB
+dist/assets/file-DE_jB5su.js                             0.39 kB │ gzip:   0.28 kB
+dist/assets/message-square-BdhN2Df9.js                   0.41 kB │ gzip:   0.31 kB
+dist/assets/pen-BB2NTfNy.js                              0.41 kB │ gzip:   0.31 kB
+dist/assets/copy-D2mQKZWe.js                             0.41 kB │ gzip:   0.31 kB
+dist/assets/percent-BhiXZIgv.js                          0.42 kB │ gzip:   0.30 kB
+dist/assets/arrow-left-right-BAOaN65g.js                 0.42 kB │ gzip:   0.30 kB
+dist/assets/chart-column-qB2MMxdl.js                     0.42 kB │ gzip:   0.30 kB
+dist/assets/circle-question-mark-A9RnAb69.js             0.42 kB │ gzip:   0.31 kB
+dist/assets/external-link-ByOJCUH5.js                    0.42 kB │ gzip:   0.30 kB
+dist/assets/cloud-upload-CPeuQqdB.js                     0.42 kB │ gzip:   0.31 kB
+dist/assets/funnel-_pyhA5g4.js                           0.43 kB │ gzip:   0.32 kB
+dist/assets/file-check-2-D_XP_hpc.js                     0.43 kB │ gzip:   0.31 kB
+dist/assets/map-pin-DPcMMCr4.js                          0.43 kB │ gzip:   0.33 kB
+dist/assets/award-D8fFQKuM.js                            0.45 kB │ gzip:   0.33 kB
+dist/assets/pencil-BukGxoWj.js                           0.45 kB │ gzip:   0.33 kB
+dist/assets/coins-vYEt5SNk.js                            0.45 kB │ gzip:   0.33 kB
+dist/assets/git-branch-DDzWbQ2p.js                       0.45 kB │ gzip:   0.32 kB
+dist/assets/file-diff-CJ4BwtwW.js                        0.45 kB │ gzip:   0.31 kB
+dist/assets/shopping-cart-CVu8o8RU.js                    0.47 kB │ gzip:   0.34 kB
+dist/assets/hash-DkQ5PShk.js                             0.47 kB │ gzip:   0.30 kB
+dist/assets/list-BuPLL90S.js                             0.47 kB │ gzip:   0.29 kB
+dist/assets/clipboard-check-BllExS5V.js                  0.48 kB │ gzip:   0.34 kB
+dist/assets/user-x-Cd38Lktq.js                           0.48 kB │ gzip:   0.34 kB
+dist/assets/dateUtils-Dlhgm01M.js                        0.48 kB │ gzip:   0.21 kB
+dist/assets/square-pen-CF1ENX5G.js                       0.49 kB │ gzip:   0.34 kB
+dist/assets/file-code-CQWe8Yll.js                        0.49 kB │ gzip:   0.32 kB
+dist/assets/phone-zvbMCtlT.js                            0.50 kB │ gzip:   0.34 kB
+dist/assets/save-aaVKucHl.js                             0.50 kB │ gzip:   0.33 kB
+dist/assets/trash-2-I1lnOjg5.js                          0.50 kB │ gzip:   0.32 kB
+dist/assets/git-fork-D6OfadW9.js                         0.50 kB │ gzip:   0.34 kB
+dist/assets/chevron-up-DGXEDkek.js                       0.55 kB │ gzip:   0.28 kB
+dist/assets/file-archive-DBg8lQ3i.js                     0.57 kB │ gzip:   0.36 kB
+dist/assets/landmark-DShLSFF0.js                         0.57 kB │ gzip:   0.37 kB
+dist/assets/clipboard-list-BaySQlqG.js                   0.58 kB │ gzip:   0.36 kB
+dist/assets/car-CIxRF1NV.js                              0.58 kB │ gzip:   0.40 kB
+dist/assets/projectOptions-BHmGCsh6.js                   0.62 kB │ gzip:   0.39 kB
+dist/assets/sparkles-BtI_NR3u.js                         0.67 kB │ gzip:   0.39 kB
+dist/assets/calculator-D54Vw9R-.js                       0.70 kB │ gzip:   0.39 kB
+dist/assets/dashboardLoaders-ILLCH6Xu.js                 0.72 kB │ gzip:   0.36 kB
+dist/assets/qr-code-DdO1lvnZ.js                          0.82 kB │ gzip:   0.42 kB
+dist/assets/commercialFormData-J6T-WqZf.js               0.88 kB │ gzip:   0.49 kB
+dist/assets/manpower-money-CGd9s7HN.js                   0.96 kB │ gzip:   0.56 kB
+dist/assets/apiFetch-DgWM_sBw.js                         1.00 kB │ gzip:   0.64 kB
+dist/assets/database-BFidS9b6.js                         1.18 kB │ gzip:   0.50 kB
+dist/assets/AccountSecurity-D5Nyb2UJ.js                  2.46 kB │ gzip:   1.07 kB
+dist/assets/ProjectAccess-DzTy7beP.js                    2.65 kB │ gzip:   1.13 kB
+dist/assets/ResourceReviewInbox-BjAottYX.js              3.29 kB │ gzip:   1.39 kB
+dist/assets/ApprovalTab-uVufGsIT.js                      4.44 kB │ gzip:   1.64 kB
+dist/assets/TimelineTab-Dpm5Rvc4.js                      4.50 kB │ gzip:   1.46 kB
+dist/assets/ReportTab-Ber0xjSk.js                        4.57 kB │ gzip:   1.96 kB
+dist/assets/RfqChat-CId-TM-h.js                          4.97 kB │ gzip:   1.96 kB
+dist/assets/TimelineTab-B1UMDzVE.js                      5.38 kB │ gzip:   2.05 kB
+dist/assets/RfqSourcing-B9oWjw-m.js                      6.10 kB │ gzip:   2.20 kB
+dist/assets/ProposalRevision-B_U_kc0I.js                 6.16 kB │ gzip:   2.34 kB
+dist/assets/RfqReview-DvYYhyPm.js                        6.55 kB │ gzip:   2.31 kB
+dist/assets/RfqAssignment-drO3acUq.js                    6.81 kB │ gzip:   2.27 kB
+dist/assets/ProposalConvertToContract-BQCvGgGY.js        6.90 kB │ gzip:   2.67 kB
+dist/assets/AssignmentDetail-CDy6SMlO.js                 7.03 kB │ gzip:   2.42 kB
+dist/assets/MobilizationTab-DpI4Ekd-.js                  7.17 kB │ gzip:   2.07 kB
+dist/assets/PayrollPolicyWorkspace-BewK2WUv.js           7.21 kB │ gzip:   2.55 kB
+dist/assets/ProposalVersionHistory-CVfC3smt.js           7.28 kB │ gzip:   2.35 kB
+dist/assets/RfqCreateProposal-D4P32fcK.js                7.50 kB │ gzip:   2.52 kB
+dist/assets/TimesheetList-CDIPaxtC.js                    8.14 kB │ gzip:   2.88 kB
+dist/assets/AttendanceList-D9oEKVMl.js                   8.60 kB │ gzip:   2.98 kB
+dist/assets/TimesheetsTab-COspR5-g.js                    8.71 kB │ gzip:   2.89 kB
+dist/assets/AssignmentList-DBPz0Rsk.js                   9.03 kB │ gzip:   3.08 kB
+dist/assets/WorkersTab-CmoK7y6V.js                       9.03 kB │ gzip:   2.36 kB
+dist/assets/RequirementList-cHt1Vjci.js                  9.34 kB │ gzip:   3.18 kB
+dist/assets/DocumentsTab-Cc4H3Fel.js                     9.41 kB │ gzip:   3.16 kB
+dist/assets/ProposalSubmission-BsCCUUQm.js               9.43 kB │ gzip:   3.10 kB
+dist/assets/DocumentsTab-Ye5rrndP.js                     9.45 kB │ gzip:   2.89 kB
+dist/assets/WorkerList-CVVcGLRV.js                       9.55 kB │ gzip:   3.32 kB
+dist/assets/TimesheetForm-BYx4bmFE.js                    9.68 kB │ gzip:   2.81 kB
+dist/assets/ContractApproval-DW_zxmy0.js                 9.78 kB │ gzip:   3.14 kB
+dist/assets/AuditLogs-DWK-UG7N.js                        9.92 kB │ gzip:   3.35 kB
+dist/assets/AiCopilotModule-B93wmr9l.js                 10.17 kB │ gzip:   3.67 kB
+dist/assets/CampRosterView-DVyNMy0h.js                  10.23 kB │ gzip:   2.98 kB
+dist/assets/ProposalForm-BM8a9HhV.js                    10.27 kB │ gzip:   3.15 kB
+dist/assets/RfqTransaction-JV2nvqLs.js                  10.36 kB │ gzip:   2.99 kB
+dist/assets/DeploymentGroupList-CpOKmw8h.js             10.38 kB │ gzip:   3.43 kB
+dist/assets/TransactionNew-DFvnVw8J.js                  10.42 kB │ gzip:   2.75 kB
+dist/assets/AssignmentForm-CxG4gEgL.js                  10.69 kB │ gzip:   3.29 kB
+dist/assets/AttendanceForm-CXmwcR7Z.js                  10.75 kB │ gzip:   3.32 kB
+dist/assets/ApprovalTab-CcOH8MK0.js                     10.88 kB │ gzip:   2.78 kB
+dist/assets/ProposalsList-BAciE7QR.js                   11.02 kB │ gzip:   3.41 kB
+dist/assets/DeploymentGroupForm-sdnkAR3S.js             11.03 kB │ gzip:   3.10 kB
+dist/assets/ProposalFollowUp-BAjf1qwC.js                11.09 kB │ gzip:   3.41 kB
+dist/assets/ContractActivate-CEIWXaBW.js                11.11 kB │ gzip:   3.37 kB
+dist/assets/ProjectPersonnelTimesheets-BaU5pkaJ.js      11.33 kB │ gzip:   3.68 kB
+dist/assets/TransactionsList-CiosgqTv.js                11.69 kB │ gzip:   3.44 kB
+dist/assets/MatchWorkers-D7zBY9Jk.js                    11.75 kB │ gzip:   3.54 kB
+dist/assets/ContractsList-BomUzds7.js                   11.99 kB │ gzip:   3.85 kB
+dist/assets/RfqList-C_PtKqlO.js                         12.00 kB │ gzip:   3.76 kB
+dist/assets/ProposalApproval-CAMZ8j_L.js                12.15 kB │ gzip:   3.94 kB
+dist/assets/ContractForm-DfOHZQsK.js                    12.88 kB │ gzip:   3.54 kB
+dist/assets/FieldOpsTab-Daljj0it.js                     13.23 kB │ gzip:   3.51 kB
+dist/assets/OutsourcedAndStatutoryPanel-BYhpASRc.js     13.25 kB │ gzip:   3.11 kB
+dist/assets/ManpowerModule-B4BLm6-0.js                  13.73 kB │ gzip:   3.67 kB
+dist/assets/ProjectsDashboard-g5BtzMGT.js               14.35 kB │ gzip:   4.71 kB
+dist/assets/OverviewTab-DhmrC5_k.js                     14.41 kB │ gzip:   3.10 kB
+dist/assets/RfqForm-B-8NphyY.js                         14.49 kB │ gzip:   3.99 kB
+dist/assets/InvoiceRequests-BcYptCJv.js                 14.65 kB │ gzip:   4.57 kB
+dist/assets/ClientsList-BjmROJhN.js                     14.75 kB │ gzip:   4.35 kB
+dist/assets/ReportTab-BC_-ce5n.js                       15.00 kB │ gzip:   3.28 kB
+dist/assets/Dashboard-C6Ov39eY.js                       15.47 kB │ gzip:   3.96 kB
+dist/assets/WeeklyMusterMatrix-DiogyXBo.js              15.84 kB │ gzip:   5.21 kB
+dist/assets/MilestonesTab-CRdqY9BW.js                   15.96 kB │ gzip:   4.04 kB
+dist/assets/MobilizationList-BnIHhYe9.js                15.97 kB │ gzip:   4.41 kB
+dist/assets/ProjectForm-ChShfNnU.js                     16.06 kB │ gzip:   4.05 kB
+dist/assets/WorkerForm-C_5-Kz8N.js                      16.97 kB │ gzip:   4.20 kB
+dist/assets/ClientForm-Jis7qvRi.js                      17.30 kB │ gzip:   4.51 kB
+dist/assets/SubcontractsAndWipPanel-DOPOrzgB.js         17.63 kB │ gzip:   4.18 kB
+dist/assets/RequirementForm-BnVdYmIS.js                 17.66 kB │ gzip:   4.97 kB
+dist/assets/ReportsModule-BoXdMuWN.js                   17.72 kB │ gzip:   4.90 kB
+dist/assets/MonthlyMusterMatrix-C8FNkHz9.js             18.00 kB │ gzip:   5.66 kB
+dist/assets/RequirementDetail-DAYyFMQx.js               18.70 kB │ gzip:   5.31 kB
+dist/assets/InventoryHubModule-DZ3KI4WP.js              19.02 kB │ gzip:   4.68 kB
+dist/assets/Reports-1fmb8y7d.js                         19.31 kB │ gzip:   4.36 kB
+dist/assets/TimesheetDetail-Bg5xAMAU.js                 19.63 kB │ gzip:   5.66 kB
+dist/assets/ProjectDetail-CfBq76Hd.js                   20.07 kB │ gzip:   5.50 kB
+dist/assets/InvoiceForm-ClypPV9U.js                     20.18 kB │ gzip:   6.06 kB
+dist/assets/BarChart-B9fSIIOe.js                        20.19 kB │ gzip:   6.89 kB
+dist/assets/ScopeTab-Ot2ax0cD.js                        20.96 kB │ gzip:   5.01 kB
+dist/assets/SalesOrdersModule-C0Bt4MNI.js               21.25 kB │ gzip:   5.24 kB
+dist/assets/DeploymentGroupDetail-BmRV49Tp.js           21.97 kB │ gzip:   6.05 kB
+dist/assets/ProjectResourceRequests-H-l5EJKP.js         22.03 kB │ gzip:   6.36 kB
+dist/assets/ProjectControlsWorkspace-Dk50QiOE.js        22.17 kB │ gzip:   7.12 kB
+dist/assets/ProposalDetail-KIO8pl7k.js                  22.64 kB │ gzip:   5.25 kB
+dist/assets/WorkerDetail-BrDO5pYD.js                    23.72 kB │ gzip:   5.78 kB
+dist/assets/RfqDetail-CqcCUzh5.js                       24.40 kB │ gzip:   5.91 kB
+dist/assets/ContractDetail-BE8d1D6b.js                  24.65 kB │ gzip:   5.87 kB
+dist/assets/browser-B-DFVQYS.js                         25.79 kB │ gzip:  10.14 kB
+dist/assets/DocumentsModule-g98z2CNT.js                 26.18 kB │ gzip:   6.75 kB
+dist/assets/ManpowerAnalyticsHub-CyQ_Vxnx.js            26.29 kB │ gzip:   6.35 kB
+dist/assets/PosModule-fT4-5Hpz.js                       26.55 kB │ gzip:   6.92 kB
+dist/assets/ContractScopeRouting-DQDvVDXF.js            27.33 kB │ gzip:   6.92 kB
+dist/assets/BillingTab-BnHhB2ji.js                      27.88 kB │ gzip:   6.35 kB
+dist/assets/CostsTab-DENNvQT2.js                        31.98 kB │ gzip:   7.19 kB
+dist/assets/InvoiceDetail-BoprieDw.js                   35.59 kB │ gzip:   8.55 kB
+dist/assets/TreasuryGovernanceModule-DiG52qZD.js        38.64 kB │ gzip:   8.18 kB
+dist/assets/ClientDetail-CME_ZBp1.js                    39.24 kB │ gzip:   7.65 kB
+dist/assets/TransactionDetail-BoyLULQq.js               43.99 kB │ gzip:   9.63 kB
+dist/assets/enquiryClassification-hp2UI-LH.js           53.84 kB │ gzip:  16.50 kB
+dist/assets/PayrollModule-BOOdUzgS.js                   58.82 kB │ gzip:  13.70 kB
+dist/assets/MaterialsModule-3ZZYGNef.js                 60.40 kB │ gzip:  12.75 kB
+dist/assets/HrPortalModule-CCmEngPs.js                  64.10 kB │ gzip:  15.44 kB
+dist/assets/FinanceDashboard-C0XlJoqt.js                68.64 kB │ gzip:  13.57 kB
+dist/assets/AdminModule-rXIn-DlJ.js                     73.26 kB │ gzip:  14.15 kB
+dist/assets/ProcurementModule-CGw77FxJ.js              106.51 kB │ gzip:  20.87 kB
+dist/assets/FleetModule-DMh0SK_6.js                    215.42 kB │ gzip:  41.81 kB
+dist/assets/index-RArGyt6W.js                        1,047.53 kB │ gzip: 307.98 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 4.17s
+
+  dist/server.cjs      2.1mb ⚠️
+  dist/server.cjs.map  3.7mb
+
+⚡ Done in 43ms
+
+  dist/seed.cjs  594.9kb
+
+⚡ Done in 21ms

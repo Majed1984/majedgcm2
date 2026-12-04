@@ -1,4 +1,3 @@
-import {projectIpcHandler} from '../project-claim-handlers';
 import express from "express";
 import crypto from "crypto";
 import QRCode from "qrcode";
@@ -487,10 +486,8 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
   }
 });
 
-// ============================================================================
-// 4. POST /api/projects/:id/ipc: Calculate cumulative progress billings & generate InvoiceRequest
-// ============================================================================
-apiRouter.post('/projects/:id/ipc', projectIpcHandler(true));
+// 4. POST /api/projects/:id/ipc is served by server/routes/projects.ts (createProjectClaim)
+// Legacy shadowed handler removed in Wave P3 to enforce FIDIC IPC locks, SoD, and idempotency.
 
 // ============================================================================
 // 5. POST /api/finance/invoices/:id/zatca-sign: Durable UBL XML, Phase 2 TLV QR & stamp

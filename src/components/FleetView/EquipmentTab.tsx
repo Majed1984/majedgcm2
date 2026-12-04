@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
   AlertOctagon,
+  Eye,
 } from 'lucide-react';
 import { FleetEquipment, FleetAssignment, FleetEquipmentStatus } from './types';
 import { FleetAPI, formatFleetSAR, extractApiError, normalizeEquipmentCategory } from './api';
@@ -23,9 +24,10 @@ import {
   Pagination,
 } from '../SharedComponents';
 import { shouldMask, hasPermission } from '../../lib/erp-engines';
+import AssetDetailDrawer from './AssetDetailDrawer';
 
 interface EquipmentTabProps {
-  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance') => void;
+  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance' | 'fuel_pnl' | 'requisitions') => void;
   initialAction?: 'register' | null;
   onActionConsumed?: () => void;
 }
@@ -86,9 +88,16 @@ export default function EquipmentTab({
     category: string;
     status: FleetEquipmentStatus;
     dailyRentalRate: string;
+    internalCostRate: string;
+    overtimeHourlyRate: string;
+    standbyDailyRate: string;
+    standardShiftHours: string;
     plateNumber: string;
     chassisVin: string;
     ownershipType: 'OWNED' | 'RENTED_IN';
+    vendorDailyRate: string;
+    purchaseCost: string;
+    usefulLifeMonths: string;
     meterHours: string;
     istimaraExpiry: string;
     fahasExpiry: string;
@@ -100,9 +109,16 @@ export default function EquipmentTab({
     category: 'Mobile Crane',
     status: 'Available',
     dailyRentalRate: '',
+    internalCostRate: '',
+    overtimeHourlyRate: '',
+    standbyDailyRate: '',
+    standardShiftHours: '8',
     plateNumber: '',
     chassisVin: '',
     ownershipType: 'OWNED',
+    vendorDailyRate: '',
+    purchaseCost: '',
+    usefulLifeMonths: '60',
     meterHours: '0',
     istimaraExpiry: '',
     fahasExpiry: '',
@@ -118,9 +134,16 @@ export default function EquipmentTab({
     category: string;
     status: FleetEquipmentStatus;
     dailyRentalRate: string;
+    internalCostRate: string;
+    overtimeHourlyRate: string;
+    standbyDailyRate: string;
+    standardShiftHours: string;
     plateNumber: string;
     chassisVin: string;
     ownershipType: 'OWNED' | 'RENTED_IN';
+    vendorDailyRate: string;
+    purchaseCost: string;
+    usefulLifeMonths: string;
     meterHours: string;
     istimaraExpiry: string;
     fahasExpiry: string;
@@ -129,6 +152,7 @@ export default function EquipmentTab({
   } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [drawerEquipment, setDrawerEquipment] = useState<FleetEquipment | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -172,17 +196,25 @@ export default function EquipmentTab({
 
     setIsSubmitting(true);
     try {
+      const internalVal = newEquipment.internalCostRate === '' ? 0 : Number(newEquipment.internalCostRate);
       const item: FleetEquipment = {
         id: '',
         name: newEquipment.name.trim(),
         code: newEquipment.code.trim().toUpperCase(),
         category: newEquipment.category.trim(),
         status: newEquipment.status,
-        dailyCostRate: rateVal,
+        dailyCostRate: internalVal > 0 ? internalVal : rateVal,
         dailyRentalRate: rateVal,
+        internalCostRate: internalVal,
+        overtimeHourlyRate: Number(newEquipment.overtimeHourlyRate) || 0,
+        standbyDailyRate: Number(newEquipment.standbyDailyRate) || 0,
+        standardShiftHours: Number(newEquipment.standardShiftHours) || 8,
         plateNumber: newEquipment.plateNumber.trim() || null,
         chassisVin: newEquipment.chassisVin.trim() || null,
         ownershipType: newEquipment.ownershipType,
+        vendorDailyRate: Number(newEquipment.vendorDailyRate) || 0,
+        purchaseCost: Number(newEquipment.purchaseCost) || 0,
+        usefulLifeMonths: Number(newEquipment.usefulLifeMonths) || 60,
         meterHours: Number(newEquipment.meterHours) || 0,
         istimaraExpiry: newEquipment.istimaraExpiry || null,
         fahasExpiry: newEquipment.fahasExpiry || null,
@@ -198,9 +230,16 @@ export default function EquipmentTab({
         category: 'Mobile Crane',
         status: 'Available',
         dailyRentalRate: '',
+        internalCostRate: '',
+        overtimeHourlyRate: '',
+        standbyDailyRate: '',
+        standardShiftHours: '8',
         plateNumber: '',
         chassisVin: '',
         ownershipType: 'OWNED',
+        vendorDailyRate: '',
+        purchaseCost: '',
+        usefulLifeMonths: '60',
         meterHours: '0',
         istimaraExpiry: '',
         fahasExpiry: '',
@@ -216,17 +255,24 @@ export default function EquipmentTab({
 
   const openEditModal = (eq: FleetEquipment) => {
     setEditError(null);
+    const numStr = (v: any) => (v === 'Restricted' || isRateMasked || v === undefined || v === null ? '' : String(v));
     setEditingEquipment({
       id: eq.id,
       code: eq.code,
       name: eq.name,
       category: eq.category,
       status: eq.status,
-      dailyRentalRate:
-        eq.dailyRentalRate === 'Restricted' || isRateMasked ? '' : String(eq.dailyRentalRate ?? 0),
+      dailyRentalRate: numStr(eq.dailyRentalRate ?? 0),
+      internalCostRate: numStr(eq.internalCostRate ?? 0),
+      overtimeHourlyRate: numStr(eq.overtimeHourlyRate ?? 0),
+      standbyDailyRate: numStr(eq.standbyDailyRate ?? 0),
+      standardShiftHours: String(eq.standardShiftHours ?? 8),
       plateNumber: eq.plateNumber || '',
       chassisVin: eq.chassisVin || '',
       ownershipType: eq.ownershipType === 'RENTED_IN' ? 'RENTED_IN' : 'OWNED',
+      vendorDailyRate: numStr(eq.vendorDailyRate ?? 0),
+      purchaseCost: numStr(eq.purchaseCost ?? 0),
+      usefulLifeMonths: String(eq.usefulLifeMonths ?? 60),
       meterHours: String(eq.meterHours ?? 0),
       istimaraExpiry: eq.istimaraExpiry || '',
       fahasExpiry: eq.fahasExpiry || '',
@@ -252,23 +298,32 @@ export default function EquipmentTab({
         name: editingEquipment.name.trim(),
         category: editingEquipment.category.trim(),
         status: editingEquipment.status,
+        standardShiftHours: Number(editingEquipment.standardShiftHours) || 8,
         plateNumber: editingEquipment.plateNumber.trim() || null,
         chassisVin: editingEquipment.chassisVin.trim() || null,
         ownershipType: editingEquipment.ownershipType,
+        usefulLifeMonths: Number(editingEquipment.usefulLifeMonths) || 60,
         meterHours: Number(editingEquipment.meterHours) || 0,
         istimaraExpiry: editingEquipment.istimaraExpiry || null,
         fahasExpiry: editingEquipment.fahasExpiry || null,
         tuvCertExpiry: editingEquipment.tuvCertExpiry || null,
         insuranceExpiry: editingEquipment.insuranceExpiry || null,
       };
-      if (!isRateMasked && editingEquipment.dailyRentalRate !== '') {
-        const rate = Number(editingEquipment.dailyRentalRate);
-        if (Number.isNaN(rate) || rate < 0) {
-          setEditError('Daily rate must be a non-negative number.');
-          setIsSavingEdit(false);
-          return;
+      if (!isRateMasked) {
+        if (editingEquipment.dailyRentalRate !== '') {
+          const rate = Number(editingEquipment.dailyRentalRate);
+          if (Number.isNaN(rate) || rate < 0) {
+            setEditError('Daily rate must be a non-negative number.');
+            setIsSavingEdit(false);
+            return;
+          }
+          payload.dailyRentalRate = rate;
         }
-        payload.dailyRentalRate = rate;
+        if (editingEquipment.internalCostRate !== '') payload.internalCostRate = Number(editingEquipment.internalCostRate) || 0;
+        if (editingEquipment.overtimeHourlyRate !== '') payload.overtimeHourlyRate = Number(editingEquipment.overtimeHourlyRate) || 0;
+        if (editingEquipment.standbyDailyRate !== '') payload.standbyDailyRate = Number(editingEquipment.standbyDailyRate) || 0;
+        if (editingEquipment.vendorDailyRate !== '') payload.vendorDailyRate = Number(editingEquipment.vendorDailyRate) || 0;
+        if (editingEquipment.purchaseCost !== '') payload.purchaseCost = Number(editingEquipment.purchaseCost) || 0;
       }
       await FleetAPI.updateEquipment(payload);
       await loadData();
@@ -454,9 +509,16 @@ export default function EquipmentTab({
                   const activeAssig = getActiveAssignment(eq.id);
                   const normClass = eq.normalizedCategory || normalizeEquipmentCategory(eq.category);
                   return (
-                    <tr key={eq.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr
+                      key={eq.id}
+                      onClick={() => setDrawerEquipment(eq)}
+                      className="hover:bg-slate-50/70 transition-colors cursor-pointer"
+                    >
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900">{eq.name}</div>
+                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                          <span>{eq.name}</span>
+                          <Eye size={13} className="text-brand-purple/70 shrink-0" />
+                        </div>
                         <div className="text-xs font-mono text-slate-500 mt-0.5">{eq.code}</div>
                       </td>
                       <td className="py-3.5 px-4">
@@ -512,28 +574,60 @@ export default function EquipmentTab({
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-800">
-                        {formatFleetSAR(eq.dailyRentalRate, isRateMasked)}
-                        {!isRateMasked && eq.dailyRentalRate !== 'Restricted' && (
-                          <span className="text-[10px] font-sans text-slate-400"> /day</span>
+                        <div>
+                          {formatFleetSAR(eq.dailyRentalRate, isRateMasked)}
+                          {!isRateMasked && eq.dailyRentalRate !== 'Restricted' && (
+                            <span className="text-[10px] font-sans text-slate-400"> /day</span>
+                          )}
+                        </div>
+                        {!isRateMasked && typeof eq.internalCostRate === 'number' && eq.internalCostRate > 0 && (
+                          <div className="text-[10px] font-mono text-slate-500 font-normal">
+                            Int: {formatFleetSAR(eq.internalCostRate, false)} /day
+                          </div>
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        <StatusBadge
-                          status={eq.status}
-                          variant={
-                            eq.status === 'Available'
-                              ? 'success'
-                              : eq.status === 'Assigned'
-                                ? 'info'
-                                : eq.status === 'Out of Service'
-                                  ? 'error'
-                                  : 'warning'
-                          }
-                        />
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge
+                            status={eq.status}
+                            variant={
+                              eq.status === 'Available'
+                                ? 'success'
+                                : eq.status === 'Assigned'
+                                  ? 'info'
+                                  : eq.status === 'Out of Service'
+                                    ? 'error'
+                                    : 'warning'
+                            }
+                          />
+                          {eq.complianceStatus === 'NON_COMPLIANT' && (
+                            <span
+                              title={(eq.complianceBlockingReasons || []).join(' | ')}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
+                            >
+                              KSA Blocked
+                            </span>
+                          )}
+                          {eq.complianceStatus === 'EXPIRING_SOON' && (
+                            <span
+                              title={(eq.complianceWarnings || []).join(' | ')}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
+                            >
+                              Cert Expiring
+                            </span>
+                          )}
+                        </div>
                       </td>
                       {canEdit && (
-                        <td className="py-3.5 px-4 text-right">
+                        <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={() => setDrawerEquipment(eq)}
+                              title="Open Asset 360° Profile"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-brand-purple hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Eye size={15} />
+                            </button>
                             {eq.status === 'Available' && (
                               <button
                                 onClick={() => onSelectTab?.('assignments')}
@@ -579,8 +673,8 @@ export default function EquipmentTab({
       {/* REGISTER NEW EQUIPMENT MODAL */}
       {showAddForm && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Register Heavy Equipment Asset</h3>
                 <p className="text-xs text-slate-500">Add a machine or vehicle to the fleet registry</p>
@@ -593,7 +687,7 @@ export default function EquipmentTab({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEquipment} className="p-6 space-y-4">
+            <form onSubmit={handleSaveEquipment} className="p-6 space-y-4 overflow-y-auto">
               {formError && <FormError message={formError} />}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -646,7 +740,7 @@ export default function EquipmentTab({
                 {!isRateMasked && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Standard Daily Rate (SAR)
+                      Commercial Rental Rate (SAR/Day)
                     </label>
                     <input
                       type="number"
@@ -682,6 +776,106 @@ export default function EquipmentTab({
                   </select>
                 </div>
               </div>
+
+              {!isRateMasked && (
+                <div className="pt-3 border-t border-slate-100 space-y-3">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-brand-purple">
+                    Dual-Rate Card &amp; CapEx / Hire-In Economics
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Internal Cost /Day</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="e.g. 1600"
+                        value={newEquipment.internalCostRate}
+                        onChange={(e) => setNewEquipment({ ...newEquipment, internalCostRate: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">OT Rate /Hr</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="1.5x default"
+                        value={newEquipment.overtimeHourlyRate}
+                        onChange={(e) => setNewEquipment({ ...newEquipment, overtimeHourlyRate: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Standby /Day</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="50% default"
+                        value={newEquipment.standbyDailyRate}
+                        onChange={(e) => setNewEquipment({ ...newEquipment, standbyDailyRate: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Shift Hrs</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="24"
+                        step="0.5"
+                        value={newEquipment.standardShiftHours}
+                        onChange={(e) => setNewEquipment({ ...newEquipment, standardShiftHours: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {newEquipment.ownershipType === 'OWNED' ? (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">Purchase Cost (SAR)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="100"
+                            placeholder="CapEx for depreciation"
+                            value={newEquipment.purchaseCost}
+                            onChange={(e) => setNewEquipment({ ...newEquipment, purchaseCost: e.target.value })}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">Useful Life (Months)</label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={newEquipment.usefulLifeMonths}
+                            onChange={(e) => setNewEquipment({ ...newEquipment, usefulLifeMonths: e.target.value })}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">3rd-Party Vendor Hire-In Rate (SAR/Day)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Supplier daily rental cost"
+                          value={newEquipment.vendorDailyRate}
+                          onChange={(e) => setNewEquipment({ ...newEquipment, vendorDailyRate: e.target.value })}
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* KSA Compliance & Identification */}
               <div className="pt-3 border-t border-slate-100 space-y-3">
@@ -778,13 +972,13 @@ export default function EquipmentTab({
       {/* EDIT EQUIPMENT MODAL */}
       {editingEquipment && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Edit Asset — <span className="font-mono text-brand-purple">{editingEquipment.code}</span>
                 </h3>
-                <p className="text-xs text-slate-500">Update equipment details, daily rate, or operational status</p>
+                <p className="text-xs text-slate-500">Update equipment details, dual rates, or operational status</p>
               </div>
               <button
                 onClick={() => setEditingEquipment(null)}
@@ -794,7 +988,7 @@ export default function EquipmentTab({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
+            <form onSubmit={handleSaveEdit} className="p-6 space-y-4 overflow-y-auto">
               {editError && <FormError message={editError} />}
 
               <div>
@@ -848,23 +1042,121 @@ export default function EquipmentTab({
               </div>
 
               {!isRateMasked && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Standard Daily Rate (SAR)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={editingEquipment.dailyRentalRate}
-                    onChange={(e) =>
-                      setEditingEquipment({
-                        ...editingEquipment,
-                        dailyRentalRate: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
-                  />
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Commercial /Day</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editingEquipment.dailyRentalRate}
+                        onChange={(e) =>
+                          setEditingEquipment({ ...editingEquipment, dailyRentalRate: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Internal Cost /Day</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editingEquipment.internalCostRate}
+                        onChange={(e) =>
+                          setEditingEquipment({ ...editingEquipment, internalCostRate: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">OT Rate /Hr</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editingEquipment.overtimeHourlyRate}
+                        onChange={(e) =>
+                          setEditingEquipment({ ...editingEquipment, overtimeHourlyRate: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Standby /Day</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editingEquipment.standbyDailyRate}
+                        onChange={(e) =>
+                          setEditingEquipment({ ...editingEquipment, standbyDailyRate: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Shift Hours</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="24"
+                        step="0.5"
+                        value={editingEquipment.standardShiftHours}
+                        onChange={(e) =>
+                          setEditingEquipment({ ...editingEquipment, standardShiftHours: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    {editingEquipment.ownershipType === 'OWNED' ? (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">Purchase Cost (SAR)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="100"
+                            value={editingEquipment.purchaseCost}
+                            onChange={(e) =>
+                              setEditingEquipment({ ...editingEquipment, purchaseCost: e.target.value })
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">Useful Life (Mos)</label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={editingEquipment.usefulLifeMonths}
+                            onChange={(e) =>
+                              setEditingEquipment({ ...editingEquipment, usefulLifeMonths: e.target.value })
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">Vendor Hire-In Rate (SAR/Day)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={editingEquipment.vendorDailyRate}
+                          onChange={(e) =>
+                            setEditingEquipment({ ...editingEquipment, vendorDailyRate: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -962,6 +1254,20 @@ export default function EquipmentTab({
           </div>
         </div>
       )}
+
+      <AssetDetailDrawer
+        equipment={drawerEquipment}
+        isRateMasked={isRateMasked}
+        onClose={() => setDrawerEquipment(null)}
+        onEdit={
+          canEdit
+            ? (eq) => {
+                setDrawerEquipment(null);
+                openEditModal(eq);
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

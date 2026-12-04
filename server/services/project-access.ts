@@ -26,7 +26,10 @@ const paths: Record<string, string[]> = {
   InvoiceRequest: ['project'], ProjectScope: ['project'], ProjectCost: ['project'], ProjectAmendment: ['project'], ProjectDocument: ['project'], ProjectAudit: ['project'],
   ProjectRequisition: ['project'], ProjectTimeEntry: ['project'], ProjectEquipmentDispatch: ['requisition','project'],
   ManpowerRequirement: ['project'], ManpowerRequirementLine: ['manpower_requirement','project'], WorkerAssignment: ['Project'], DeploymentGroup: ['manpower_requirement','project'], DeploymentGroupWorker: ['manpower_requirement','project'], MobilizationRecord: ['manpower_requirement','project'], Attendance: ['manpower_requirement','project'], GroupTimesheet: ['manpower_requirement','project'], GroupTimesheetWorker: ['group_timesheet','manpower_requirement','project'],
-  EquipmentAssignment: ['project'], EquipmentUsage: ['assignment','project'],
+  EquipmentAssignment: ['project'], EquipmentUsage: ['assignment','project'], EquipmentTimesheet: ['project'],
+  BoqItem: ['project'], BoqMeasurement: ['project'],
+  Subcontract: ['project'], SubcontractIpc: ['project'], SubcontractBackcharge: ['project'], ProjectWipRun: ['project'],
+  DailySiteReport: ['project'], ProjectRfi: ['project'], ProjectSnagItem: ['project'], ProjectDlpRecord: ['project'],
   PayrollReadyRecord: ['manpower_requirement','project'], InvoiceReadyRecord: ['Project'], PurchaseOrder: ['requisition','project'], PoItem: ['po','requisition','project'], Grn: ['po','requisition','project'], VendorBill: ['po','requisition','project'], VendorBillItem: ['bill','po','requisition','project'], EquipmentFuelLog: ['project'], MaterialMovement: ['project'],
   SiteMaterialRequisition: ['project'], SiteMaterialRequisitionItem: ['requisition','project'],
 };

@@ -623,6 +623,8 @@ export const ai = new GoogleGenAI({
         "monthlyWageBase", "fullTerminationAward", "resignationAward", "monthlyAccrualProvision", "paidSalary",
         "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
+        "gosiRegisteredWage", "leaveSalary", "penaltyDeduction", "statutorySnapshot",
+        "vendorHourlyCostRate", "burdenedHourlyCost", "burdened_cost_total", "holidaySalary",
         "iban", "bank_account", "passport_number"
       ];
       for (const f of payrollFields) {
@@ -672,7 +674,12 @@ export const ai = new GoogleGenAI({
     if (shouldMask(role, "fleet_rates")) {
       const fleetFields = [
         "dailyRate", "dailyCostRate", "dailyRentalRate", "cost", "repairCost", "rentalRate",
-        "partsCost", "laborCost", "totalCost", "totalMaintenanceSpend"
+        "partsCost", "laborCost", "totalCost", "totalMaintenanceSpend",
+        "internalCostRate", "overtimeHourlyRate", "standbyDailyRate", "vendorDailyRate",
+        "purchaseCost", "salvageValue", "mobFee", "demobFee",
+        "internalCostAmount", "billableAmount", "depreciationCost", "hireInCost", "trueNetContribution",
+        "internalCostTotal", "billableTotal", "mobFeeAmount", "demobFeeAmount",
+        "wacUnitCost", "estimatedPartsCost", "accumulatedAfter", "bookValueAfter", "totalPostedAmount"
       ];
       for (const f of fleetFields) {
         if (f in copy) {
@@ -953,10 +960,11 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "NOT_STARTED": ["ACTIVE", "IN_PROGRESS", "ON_HOLD", "CANCELLED", "NOT_STARTED"],
     "ACTIVE": ["IN_PROGRESS", "CLOSING", "COMPLETED", "ON_HOLD", "CANCELLED", "ACTIVE"],
     "IN_PROGRESS": ["ACTIVE", "CLOSING", "COMPLETED", "ON_HOLD", "CANCELLED", "IN_PROGRESS"],
-    "CLOSING": ["COMPLETED", "ACTIVE", "ON_HOLD", "CLOSING"],
+    "CLOSING": ["COMPLETED", "ACTIVE", "ON_HOLD", "ARCHIVED", "CLOSING"],
     "ON_HOLD": ["ACTIVE", "IN_PROGRESS", "CLOSING", "COMPLETED", "CANCELLED", "ON_HOLD"],
-    "COMPLETED": ["COMPLETED"],
-    "CANCELLED": ["CANCELLED"]
+    "COMPLETED": ["CLOSING", "ARCHIVED", "COMPLETED"],
+    "CANCELLED": ["ARCHIVED", "CANCELLED"],
+    "ARCHIVED": ["ARCHIVED"]
   },
   Rfq: {
     "Pending Review": ["Accepted", "Declined", "Assigned", "On Sourcing", "Proposal Preparation", "Pending Review"],
@@ -1040,6 +1048,28 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "WAITING_PARTS": ["IN_PROGRESS", "COMPLETED", "CANCELLED", "WAITING_PARTS"],
     "COMPLETED": ["COMPLETED"],
     "CANCELLED": ["CANCELLED"]
+  },
+  EquipmentAssignment: {
+    "PENDING": ["ACTIVE", "CANCELLED", "PENDING"],
+    "ACTIVE": ["RETURNED", "TRANSFERRED", "ACTIVE"],
+    "RETURNED": ["RETURNED"],
+    "TRANSFERRED": ["TRANSFERRED"],
+    "CANCELLED": ["CANCELLED"]
+  },
+  EquipmentUsage: {
+    "DRAFT": ["SUBMITTED", "APPROVED", "INVOICE_READY", "REJECTED", "DRAFT"],
+    "SUBMITTED": ["APPROVED", "INVOICE_READY", "REJECTED", "DRAFT", "SUBMITTED"],
+    "REJECTED": ["DRAFT", "SUBMITTED", "APPROVED", "INVOICE_READY", "REJECTED"],
+    "APPROVED": ["INVOICE_READY", "INVOICED", "APPROVED"],
+    "INVOICE_READY": ["INVOICED", "INVOICE_READY"],
+    "INVOICED": ["INVOICED"]
+  },
+  EquipmentTimesheet: {
+    "DRAFT": ["SUBMITTED", "APPROVED", "REJECTED", "DRAFT"],
+    "SUBMITTED": ["APPROVED", "REJECTED", "SUBMITTED"],
+    "APPROVED": ["INVOICED", "APPROVED"],
+    "REJECTED": ["REJECTED"],
+    "INVOICED": ["INVOICED"]
   }
 };
 

@@ -46,13 +46,28 @@ export function parseMigrationColumns(migrationsRoot: string = path.join(process
         tableColumns.set(tableName, new Set());
       }
       const cols = tableColumns.get(tableName)!;
-      const lines = body.split('\n');
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line || /^CONSTRAINT\b/i.test(line) || /^PRIMARY\s+KEY\b/i.test(line) || /^FOREIGN\s+KEY\b/i.test(line) || /^UNIQUE\b/i.test(line)) {
+      // Split CREATE TABLE body by top-level commas (handling both multi-line and single-line DDL)
+      const items: string[] = [];
+      let depth = 0;
+      let current = '';
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') depth = Math.max(0, depth - 1);
+        if (ch === ',' && depth === 0) {
+          items.push(current);
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      if (current.trim()) items.push(current);
+      for (const rawItem of items) {
+        const line = rawItem.trim();
+        if (!line || /^CONSTRAINT\b/i.test(line) || /^PRIMARY\s+KEY\b/i.test(line) || /^FOREIGN\s+KEY\b/i.test(line) || /^UNIQUE\b/i.test(line) || /^CHECK\b/i.test(line)) {
           continue;
         }
-        const colMatch = line.match(/^"([^"]+)"\s+/);
+        const colMatch = line.match(/^"?([A-Za-z_][A-Za-z0-9_]*)"?\s+/);
         if (colMatch) {
           cols.add(colMatch[1]);
         }

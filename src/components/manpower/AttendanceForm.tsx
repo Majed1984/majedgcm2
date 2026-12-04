@@ -62,16 +62,18 @@ export default function AttendanceForm() {
         .then((groupData) => {
           if (groupData.workers && Array.isArray(groupData.workers)) {
             setRows(
-              groupData.workers.map((m: any) => ({
-                worker_id: m.worker_id || m.id,
-                full_name: m.worker?.full_name || m.name || "Tradesperson",
-                code: m.worker?.code || m.worker?.worker_code || `WRK-${m.worker_id?.substring?.(0, 6)}`,
-                trade: m.trade || m.worker?.trade || "General",
-                status: "PRESENT",
-                regular_hours: 8,
-                overtime_hours: 0,
-                remarks: ""
-              }))
+              groupData.workers
+                .filter((m: any) => String(m.status || "ACTIVE").toUpperCase() !== "RELEASED")
+                .map((m: any) => ({
+                  worker_id: m.worker_id || m.id,
+                  full_name: m.worker?.full_name || m.name || "Tradesperson",
+                  code: m.worker?.code || m.worker?.worker_code || `WRK-${m.worker_id?.substring?.(0, 6)}`,
+                  trade: m.trade || m.worker?.trade || "General",
+                  status: "PRESENT",
+                  regular_hours: 8,
+                  overtime_hours: 0,
+                  remarks: ""
+                }))
             );
           } else {
             setRows([]);
@@ -88,7 +90,11 @@ export default function AttendanceForm() {
 
   const handleRowChange = (index: number, field: string, value: any) => {
     const updated = [...rows];
-    updated[index] = { ...updated[index], [field]: value };
+    if (field === "status" && ["ABSENT", "REST_DAY", "ON_LEAVE", "SICK"].includes(String(value).toUpperCase())) {
+      updated[index] = { ...updated[index], status: value, regular_hours: 0, overtime_hours: 0 };
+    } else {
+      updated[index] = { ...updated[index], [field]: value };
+    }
     setRows(updated);
   };
 

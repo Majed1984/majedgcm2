@@ -18,6 +18,7 @@ import {
 import { apiFetch } from "../../lib/apiFetch";
 import { formatSafe } from "../../lib/dateUtils";
 import { shouldMask } from "../../lib/erp-engines";
+import { formatManpowerMoney, isMaskedValue } from "../../lib/manpower-money";
 import { 
   PageBreadcrumb, 
   SummaryCardGrid, 
@@ -185,15 +186,15 @@ export default function AssignmentDetail() {
             <span className="text-slate-400 block text-[11px]">Billable Rate</span>
             <div className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
               <DollarSign className="w-3.5 h-3.5 text-slate-500" />
-              {maskRates || regularRate === "***" ? (
-                <span className="text-slate-400 italic font-sans">*** SAR/hr</span>
+              {maskRates || isMaskedValue(regularRate) ? (
+                <span className="text-slate-400 italic font-sans">Restricted</span>
               ) : (
-                <span>SAR {Number(regularRate || 0).toFixed(2)}/hr</span>
+                <span>{formatManpowerMoney(regularRate, { perHour: true })}</span>
               )}
             </div>
-            {!maskRates && overtimeRate !== "***" && (
+            {!maskRates && !isMaskedValue(overtimeRate) && (
               <span className="text-[11px] text-slate-400 font-mono">
-                OT: SAR {Number(overtimeRate || 0).toFixed(2)}/hr
+                OT: {formatManpowerMoney(overtimeRate, { perHour: true })}
               </span>
             )}
           </div>

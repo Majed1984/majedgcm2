@@ -81,6 +81,7 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
     if (!command.groupId && groups.length > 1) throw manpowerTimeFault('Select the deployment group explicitly when a requirement has multiple crews.', 'AMBIGUOUS_DEPLOYMENT_GROUP', 400);
     const group = groups[0] || null;
     if (group && (group.client_id !== requirement.client_id || group.contract_id !== requirement.contract_id || group.project_id && group.project_id !== requirement.project_id)) throw manpowerTimeFault('Crew and requirement references disagree. Reconcile the commercial source first.', 'INVALID_TIMESHEET_SCOPE');
+    if (group?.stageId && !await db.stage.findFirst({where:{id:group.stageId,milestone:{projectId:requirement.project_id || ''}}})) throw manpowerTimeFault('Crew stage does not belong to the requirement project.', 'INVALID_TIMESHEET_SCOPE');
     if (group) await db.deploymentGroup.update({ where: { id: group.id }, data: { updated_at: new Date() } });
     const endLimit = requestedEnd ? new Date(requestedEnd.getTime() + 86400000 - 1) : null;
     const attendance = await db.attendance.findMany({ where: {
@@ -104,8 +105,8 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
       const regular = override?.regular_hours === undefined ? records.reduce((n: number, a: any) => n + hours(a.regular_hours, 'regular_hours'), 0) : hours(override.regular_hours, 'regular_hours');
       const overtime = override?.overtime_hours === undefined ? records.reduce((n: number, a: any) => n + hours(a.overtime_hours, 'overtime_hours'), 0) : hours(override.overtime_hours, 'overtime_hours');
       rows.push({ worker_id: member.worker_id, deployment_group_worker_id: member.id, regular_hours: regular, overtime_hours: overtime,
-        holiday_hours: override?.holiday_hours === undefined ? 0 : hours(override.holiday_hours, 'holiday_hours'), absence_hours: override?.absence_hours === undefined ? 0 : hours(override.absence_hours, 'absence_hours'), leave_hours: override?.leave_hours === undefined ? 0 : hours(override.leave_hours, 'leave_hours'),
-        approved_regular_hours: 0, approved_overtime_hours: 0, notes: override ? 'Explicit hours submitted for independent review' : 'Aggregated from attendance; awaiting independent review' });
+        holiday_hours: override?.holiday_hours === undefined ? records.reduce((n: number, a: any) => n + hours(a.holiday_hours ?? 0, 'holiday_hours'), 0) : hours(override.holiday_hours, 'holiday_hours'), absence_hours: override?.absence_hours === undefined ? 0 : hours(override.absence_hours, 'absence_hours'), leave_hours: override?.leave_hours === undefined ? 0 : hours(override.leave_hours, 'leave_hours'),
+        approved_regular_hours: 0, approved_overtime_hours: 0, approved_holiday_hours: 0, notes: override ? 'Explicit hours submitted for independent review' : 'Aggregated from attendance; awaiting independent review' });
     }
     if (!rows.length) throw manpowerTimeFault('No workers exist on this source roster.', 'NO_ACTIVE_WORKERS', 400);
     if (attendance.some((a: any) => !seen.has(a.worker_id)) || supplied.some((a: any) => !seen.has(a.worker_id))) throw manpowerTimeFault('Attendance contains a worker outside the selected roster.', 'INVALID_TIMESHEET_SCOPE', 400);
@@ -126,7 +127,8 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
     const timesheet = await projectOperation(db, 'groupTimesheet', 'create', { data: {
       code, manpower_requirement_id: requirementId, deployment_group_id: group?.id || null,
       client_id: requirement.client_id, contract_id: requirement.contract_id, project_id: requirement.project_id,
-      period_start: start, period_end: end, status: 'PENDING_VERIFICATION', worker_count: rows.length,
+      stageId: group?.stageId || null, submittedByUserId: actor.id,
+      period_start: start, period_end: end, total_holiday_hours: hours(rows.reduce((n, r) => n + r.holiday_hours, 0),'total holiday hours'), status: 'PENDING_VERIFICATION', worker_count: rows.length,
       total_regular_hours: totalRegular, total_overtime_hours: totalOvertime, total_approved_regular_hours: 0, total_approved_overtime_hours: 0,
       submitted_by: formatAuditUser(actor), submitted_at: new Date(), send_back_comment: String(command.notes || '').slice(0, 4000), workers: { create: rows },
     }, include: sheetInclude });

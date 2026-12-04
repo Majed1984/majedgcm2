@@ -20,6 +20,7 @@ model User {
   projectMemberships ProjectMembership[]
   worker Worker?
   projectRequisitions ProjectRequisition[]
+  managedProjects Project[] @relation("ProjectManagerUser")
 }
 
 model Client {
@@ -58,7 +59,12 @@ model Client {
   deliveryNotes        DeliveryNote[]
   priceOverrides       ClientPriceOverride[]
   posSales             PosSale[]
-  purchaseOrders       PurchaseOrder[]       @relation("PurchaseOrderVendor")
+  subcontracts         Subcontract[]           @relation("SubcontractVendor")
+  purchaseOrders       PurchaseOrder[]        @relation("PurchaseOrderVendor")
+  rentedInEquipment    Equipment[]            @relation("EquipmentVendor")
+  equipmentTimesheets    EquipmentTimesheet[]
+  maintenanceVendors     EquipmentMaintenance[]  @relation("MaintenanceVendor")
+  manpowerVendorAccruals ManpowerVendorAccrual[] @relation("ManpowerAccrualVendor")
 }
 
 model Contact {
@@ -153,8 +159,9 @@ model Contract {
   projects            Project[]
   ManpowerRequirement ManpowerRequirement[]
   WorkerAssignment    WorkerAssignment[]
-  InvoiceReadyRecord  InvoiceReadyRecord[]
-  scopeRoutes         ContractScopeRoute[]
+  InvoiceReadyRecord   InvoiceReadyRecord[]
+  scopeRoutes          ContractScopeRoute[]
+  equipmentAssignments EquipmentAssignment[]
 }
 
 model Project {
@@ -164,6 +171,8 @@ model Project {
   clientId       String?
   poReference    String?
   projectManager String?
+  projectManagerId String?
+  billingModel   String   @default("TIME_AND_MATERIAL") // LUMP_SUM_IPC, UNIT_RATE_BOQ, TIME_AND_MATERIAL, COST_PLUS
   site           String?
   location       String?
   title          String
@@ -189,6 +198,7 @@ model Project {
   resourceRequisitions     ProjectRequisition[]
   contract                 Contract?                 @relation(fields: [contractId], references: [id])
   client                   Client?                   @relation(fields: [clientId], references: [id])
+  projectManagerUser       User?                     @relation("ProjectManagerUser", fields: [projectManagerId], references: [id], onDelete: SetNull)
   milestones               Milestone[]
   invoiceRequests          InvoiceRequest[]
   ManpowerRequirement      ManpowerRequirement[]
@@ -202,8 +212,20 @@ model Project {
   audits                   ProjectAudit[]
   siteMaterialRequisitions SiteMaterialRequisition[]
   equipmentFuelLogs        EquipmentFuelLog[]
-  projectTimeEntries ProjectTimeEntry[]
+  projectTimeEntries       ProjectTimeEntry[]
+  equipmentTimesheets      EquipmentTimesheet[]
+  boqItems                 BoqItem[]
+  boqMeasurements          BoqMeasurement[]
+  subcontracts             Subcontract[]
+  subcontractIpcs          SubcontractIpc[]
+  subcontractBackcharges   SubcontractBackcharge[]
+  wipRuns                  ProjectWipRun[]
+  dailySiteReports         DailySiteReport[]
+  rfis                     ProjectRfi[]
+  snagItems                ProjectSnagItem[]
+  dlpRecord                ProjectDlpRecord?
 
+  @@index([projectManagerId])
 }
 
 model Milestone {
@@ -277,6 +299,10 @@ model Stage {
   costLineItems            StageCostLineItem[]
   siteMaterialRequisitions SiteMaterialRequisition[]
   resourceRequisitions ProjectRequisition[]
+  boqItems                 BoqItem[]
+  subcontracts             Subcontract[]
+  rfis                     ProjectRfi[]
+  snagItems                ProjectSnagItem[]
 }
 
 model StageCostLineItem {
@@ -324,6 +350,7 @@ model InvoiceRequest {
 
   project  Project          @relation(fields: [projectId], references: [id])
   invoices FinanceInvoice[]
+  boqMeasurements BoqMeasurement[]
 }
 
 model FinanceInvoice {
@@ -469,57 +496,116 @@ model AuditLog {
 }
 
 model Equipment {
-  id              String    @id @default(uuid())
-  code            String    @unique
-  name            String
-  type            String
-  dailyRate       Float
-  status          String    @default("AVAILABLE")
-  plateNumber     String?
-  chassisVin      String?
-  ownershipType   String    @default("OWNED") // OWNED, RENTED_IN
-  meterHours      Float     @default(0)
-  istimaraExpiry  DateTime?
-  fahasExpiry     DateTime?
-  tuvCertExpiry   DateTime?
-  insuranceExpiry DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  name               String
+  type               String
+  dailyRate          Float
+  internalCostRate   Float     @default(0) // Internal daily plant cost for ProjectCost (falls back to dailyRate if 0)
+  overtimeHourlyRate Float     @default(0) // Hourly OT rate beyond standardShiftHours
+  standbyDailyRate   Float     @default(0) // Client-caused standby daily rate (e.g., 50%-70% of dailyRate)
+  standardShiftHours Float     @default(8) // Standard operating shift hours (8h or 10h)
+  status             String    @default("AVAILABLE")
+  plateNumber        String?
+  chassisVin         String?
+  ownershipType      String    @default("OWNED") // OWNED, RENTED_IN
+  vendorId           String?   // Hire-in supplier FK when ownershipType = RENTED_IN
+  vendorDailyRate    Float     @default(0) // Supplier daily hire-in rate for RENTED_IN margin tracking
+  acquisitionDate    DateTime?
+  purchaseCost       Float     @default(0)
+  salvageValue       Float     @default(0)
+  usefulLifeMonths   Int       @default(60)
+  currentLocation    String?
+  meterHours         Float     @default(0)
+  istimaraExpiry     DateTime?
+  fahasExpiry        DateTime?
+  tuvCertExpiry      DateTime?
+  insuranceExpiry    DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  usages       EquipmentUsage[]
-  assignments  EquipmentAssignment[]
-  maintenances EquipmentMaintenance[]
-  fuelLogs     EquipmentFuelLog[]
+  vendor           Client?                    @relation("EquipmentVendor", fields: [vendorId], references: [id], onDelete: SetNull)
+  usages           EquipmentUsage[]
+  assignments      EquipmentAssignment[]
+  maintenances     EquipmentMaintenance[]
+  fuelLogs         EquipmentFuelLog[]
+  inspections      EquipmentInspection[]
+  timesheets       EquipmentTimesheet[]
+  pmPlans          EquipmentPmPlan[]
+  depreciationRuns EquipmentDepreciationRun[]
+
+  @@index([vendorId])
 }
 
 model EquipmentFuelLog {
-  id           String   @id @default(uuid())
-  code         String   @unique
-  equipmentId  String
-  projectId    String?
-  logDate      DateTime @default(now())
-  liters       Float
-  unitPrice    Float    @default(0)
-  totalCost    Float    @default(0)
-  meterReading Float?
-  operatorName String?
-  stationRef   String?
-  notes        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id               String   @id @default(uuid())
+  code             String   @unique
+  equipmentId      String
+  assignmentId     String?
+  projectId        String?
+  operatorWorkerId String?
+  sourceType       String   @default("EXTERNAL_STATION") // EXTERNAL_STATION, YARD_STOCK
+  warehouseId      String?
+  materialId       String?
+  journalEntryId   String?
+  logDate          DateTime @default(now())
+  liters           Float
+  unitPrice        Float    @default(0)
+  totalCost        Float    @default(0)
+  meterReading     Float?
+  operatorName     String?
+  stationRef       String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
-  project   Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  equipment  Equipment            @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  project    Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  operator   Worker?              @relation("FuelLogOperator", fields: [operatorWorkerId], references: [id], onDelete: SetNull)
 
   @@index([equipmentId])
+  @@index([assignmentId])
   @@index([projectId])
   @@index([logDate])
+}
+
+model EquipmentInspection {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  equipmentId        String
+  assignmentId       String?
+  inspectionType     String   @default("PRE_DISPATCH") // PRE_DISPATCH, TRANSFER, DEMOBILIZATION
+  inspectionDate     DateTime @default(now())
+  meterHours         Float    @default(0)
+  fuelLevelPct       Float    @default(100)
+  hydraulicsOk       Boolean  @default(true)
+  safetyCertsOk      Boolean  @default(true)
+  fireExtinguisherOk Boolean  @default(true)
+  lightsAlarmOk      Boolean  @default(true)
+  passed             Boolean  @default(true)
+  damagesNoted       String?
+  inspectedBy        String?
+  clientSignedBy     String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  equipment  Equipment            @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+
+  @@index([equipmentId])
+  @@index([assignmentId])
 }
 
 model EquipmentMaintenance {
   id              String    @id @default(uuid())
   code            String    @unique
   equipmentId     String
+  vendorId        String?
+  purchaseOrderId String?
+  vendorBillId    String?
+  journalEntryId  String?
   serviceType     String    @default("PREVENTATIVE") // PREVENTATIVE, BREAKDOWN, INSPECTION_SAFETY, OIL_SERVICE, TIRE_TRACK, HYDRAULIC, GENERAL_OVERHAUL
   priority        String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
   status          String    @default("SCHEDULED") // SCHEDULED, IN_PROGRESS, WAITING_PARTS, COMPLETED, CANCELLED
@@ -527,6 +613,8 @@ model EquipmentMaintenance {
   description     String?
   scheduledDate   DateTime
   completedDate   DateTime?
+  downFrom        DateTime?
+  downUntil       DateTime?
   meterHours      Float?
   technicianName  String?
   workshopVendor  String?
@@ -539,25 +627,149 @@ model EquipmentMaintenance {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipment  Equipment              @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  vendor     Client?                @relation("MaintenanceVendor", fields: [vendorId], references: [id], onDelete: SetNull)
+  partIssues MaintenancePartIssue[]
+
+  @@index([vendorId])
 }
 
 model EquipmentUsage {
-  id           String   @id @default(uuid())
-  code         String   @unique
-  equipmentId  String
-  projectId    String?
-  date         DateTime
-  hoursUsed    Float
-  cost         Float
-  status       String   @default("DRAFT") // DRAFT, INVOICE_READY, INVOICED
-  operatorName String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  equipmentId        String
+  assignmentId       String?
+  timesheetId        String?
+  projectId          String?
+  operatorWorkerId   String?
+  date               DateTime
+  hoursUsed          Float
+  overtimeHours      Float    @default(0)
+  standbyHours       Float    @default(0)
+  breakdownHours     Float    @default(0)
+  meterStart         Float?
+  meterEnd           Float?
+  cost               Float
+  internalCostAmount Float    @default(0)
+  billableAmount     Float    @default(0)
+  status             String   @default("DRAFT") // DRAFT, SUBMITTED, INVOICE_READY, APPROVED, REJECTED, INVOICED
+  operatorName       String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  assignmentId String?
+  equipment  Equipment            @relation(fields: [equipmentId], references: [id])
   assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
-  equipment Equipment @relation(fields: [equipmentId], references: [id])
+  timesheet  EquipmentTimesheet?  @relation(fields: [timesheetId], references: [id], onDelete: SetNull)
+  operator   Worker?              @relation("UsageOperator", fields: [operatorWorkerId], references: [id], onDelete: SetNull)
+
+  @@index([assignmentId])
+  @@index([timesheetId])
+  @@index([equipmentId, date])
+}
+
+model EquipmentTimesheet {
+  id                   String    @id @default(uuid())
+  code                 String    @unique
+  assignmentId         String
+  equipmentId          String
+  projectId            String?
+  clientId             String?
+  periodStart          DateTime
+  periodEnd            DateTime
+  totalWorkingHours    Float     @default(0)
+  totalOvertimeHours   Float     @default(0)
+  totalStandbyHours    Float     @default(0)
+  totalBreakdownHours  Float     @default(0)
+  mobFeeAmount         Float     @default(0)
+  demobFeeAmount       Float     @default(0)
+  internalCostTotal    Float     @default(0)
+  billableTotal        Float     @default(0)
+  clientSignedRef      String?
+  status               String    @default("SUBMITTED") // DRAFT, SUBMITTED, APPROVED, REJECTED, INVOICED
+  createdBy            String
+  approvedBy           String?
+  approvedAt           DateTime?
+  projectCostId        String?
+  invoiceReadyRecordId String?
+  journalEntryId       String?
+  notes                String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  assignment EquipmentAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  equipment  Equipment           @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  project    Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client     Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  usages     EquipmentUsage[]
+
+  @@index([assignmentId])
+  @@index([equipmentId, periodStart, periodEnd])
+  @@index([status])
+}
+
+model EquipmentPmPlan {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  name               String
+  equipmentId        String?
+  equipmentCategory  String?
+  intervalHours      Float?
+  intervalDays       Int?
+  serviceType        String   @default("PREVENTATIVE")
+  estimatedPartsCost Float    @default(0)
+  isActive           Boolean  @default(true)
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  equipment Equipment? @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@index([equipmentId])
+  @@index([equipmentCategory])
+}
+
+model MaintenancePartIssue {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  maintenanceId      String
+  materialId         String
+  warehouseId        String
+  quantity           Float
+  wacUnitCost        Float    @default(0)
+  totalCost          Float    @default(0)
+  materialMovementId String?
+  journalEntryId     String?
+  issuedBy           String
+  issuedAt           DateTime @default(now())
+  notes              String?
+  createdAt          DateTime @default(now())
+
+  maintenance EquipmentMaintenance @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
+  material    Material             @relation(fields: [materialId], references: [id])
+  warehouse   Warehouse            @relation(fields: [warehouseId], references: [id])
+
+  @@index([maintenanceId])
+  @@index([materialId])
+  @@index([warehouseId])
+}
+
+model EquipmentDepreciationRun {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  equipmentId      String
+  periodMonth      String // YYYY-MM
+  amount           Float
+  accumulatedAfter Float    @default(0)
+  bookValueAfter   Float    @default(0)
+  journalEntryId   String?
+  postedBy         String
+  postedAt         DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([equipmentId, periodMonth])
+  @@index([periodMonth])
 }
 
 model PurchaseOrder {
@@ -567,6 +779,7 @@ model PurchaseOrder {
   requisitionId String?
   vendorId      String?
   supplierName  String
+  deliveryMode  String   @default("WAREHOUSE_STOCK") // WAREHOUSE_STOCK, DIRECT_SITE
   status        String   @default("DRAFT") // DRAFT, APPROVED, REJECTED, ORDERED, GRN_PENDING, FULLY_RECEIVED, CANCELLED
   totalAmount   Float
   createdAt     DateTime @default(now())
@@ -719,14 +932,18 @@ model PayrollBatch {
   totalEosbAccrual      Float    @default(0)
   accrualJournalEntryId String?
   paymentJournalEntryId String?
-  createdBy             String   @default("SYSTEM")
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  createdBy             String    @default("SYSTEM")
+  createdByUserId       String?
+  approvedByUserId      String?
+  approvedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   payslips            Payslip[]
   sources             PayrollBatchSource[]
   companySources      CompanyPayrollSource[]
   payrollReadyRecords PayrollReadyRecord[]
+  loanRecoveries      PayrollLoanRecovery[]
 }
 
 model PayrollBatchSource {
@@ -754,8 +971,10 @@ model Payslip {
   employmentType   String   @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
   regularHours     Float
   overtimeHours    Float
+  holidayHours     Float    @default(0)
   basicSalary      Float
   overtimeSalary   Float
+  holidaySalary    Float    @default(0)
   allowances       Float    @default(0)
   leaveSalary      Float    @default(0)
   gosiBase         Float    @default(0)
@@ -773,6 +992,29 @@ model Payslip {
 
   batch  PayrollBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
   worker Worker       @relation(fields: [workerId], references: [id])
+
+  @@index([batchId])
+  @@index([workerId])
+}
+
+model PayrollLoanRecovery {
+  id             String    @id @default(uuid())
+  payrollBatchId String
+  payslipId      String?
+  workerLoanId   String
+  workerId       String
+  amount         Float
+  status         String    @default("APPLIED") // APPLIED, REVERSED
+  createdAt      DateTime  @default(now())
+  reversedAt     DateTime?
+
+  payrollBatch PayrollBatch @relation(fields: [payrollBatchId], references: [id], onDelete: Cascade)
+  workerLoan   WorkerLoan   @relation(fields: [workerLoanId], references: [id], onDelete: Cascade)
+  worker       Worker       @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([payrollBatchId])
+  @@index([workerLoanId])
+  @@index([workerId])
 }
 
 model Material {
@@ -805,8 +1047,9 @@ model Material {
   stockAdjustments     StockAdjustment[]
   cycleCountItems      CycleCountItem[]
   priceListItems       PriceListItem[]
-  clientOverrides      ClientPriceOverride[]
-  posSaleItems         PosSaleItem[]
+  clientOverrides       ClientPriceOverride[]
+  posSaleItems          PosSaleItem[]
+  maintenancePartIssues MaintenancePartIssue[]
 }
 
 model MaterialMovement {
@@ -1037,6 +1280,13 @@ model Worker {
   /// Null means HR review required; never infer historical classification from pay type.
   personnelDomain          String?
   employmentType           String    @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
+  sponsorshipType          String    @default("OWN_SPONSORSHIP") // OWN_SPONSORSHIP, AJEER_SECONDMENT, VENDOR_SUBCONTRACTED
+  iqamaProfession          String?
+  muqeemNumber             String?
+  qiwaContractId           String?
+  ajeerPermitNumber        String?
+  vendorId                 String?
+  vendorHourlyCostRate     Float?
   isSaudiNational          Boolean   @default(false)
   gosiCohort String?
   gosiReviewReference String?
@@ -1079,12 +1329,21 @@ model Worker {
   payrollAdjustments           PayrollAdjustment[]
   hrContracts                  EmployeeContract[]
   certifications               WorkerCertification[]
+  projectTimeEntries           ProjectTimeEntry[]
+  equipmentAssignments         EquipmentAssignment[]   @relation("AssignmentOperator")
+  equipmentUsages              EquipmentUsage[]        @relation("UsageOperator")
+  equipmentFuelLogs            EquipmentFuelLog[]      @relation("FuelLogOperator")
+  loanRecoveries               PayrollLoanRecovery[]
+  finalSettlements             FinalSettlement[]
+  campBedAssignments           CampBedAssignment[]
 
   @@index([personnelDomain])
-  projectTimeEntries ProjectTimeEntry[]
-
   @@index([personnelDomain, code, id])
   @@index([personnelDomain, createdAt, id])
+  @@index([personnelDomain, status])
+  @@index([deploymentStatus])
+  @@index([iqama_expiry])
+  @@index([vendorId])
 }
 
 model WorkerCertification {
@@ -1178,6 +1437,7 @@ model ManpowerRequirementLine {
   client_regular_rate      Decimal?
   client_overtime_rate     Decimal?
   default_worker_cost_rate Decimal?
+  stageId                  String?
   start_date               DateTime
   end_date                 DateTime?
   notes                    String?
@@ -1187,6 +1447,8 @@ model ManpowerRequirementLine {
   deployment_group_workers DeploymentGroupWorker[]
   worker_assignments       WorkerAssignment[]
   payroll_records          PayrollReadyRecord[]
+
+  @@index([manpower_requirement_id])
 }
 
 model DeploymentGroup {
@@ -1199,6 +1461,7 @@ model DeploymentGroup {
   contract_id                String
   contract_scope_id          String?
   project_id                 String?
+  stageId                    String?
   site_location              String?
   supervisor_id              String?
   coordinator_id             String?
@@ -1226,6 +1489,9 @@ model DeploymentGroup {
   group_timesheets     GroupTimesheet[]
   payroll_records      PayrollReadyRecord[]
   invoice_records      InvoiceReadyRecord[]
+
+  @@index([manpower_requirement_id])
+  @@index([status])
 }
 
 model DeploymentGroupWorker {
@@ -1247,6 +1513,8 @@ model DeploymentGroupWorker {
   client_overtime_rate         Decimal?
   worker_regular_cost_rate     Decimal?
   worker_overtime_cost_rate    Decimal?
+  burdenMultiplier             Float                   @default(1.0)
+  burdenedHourlyCost           Float                   @default(0)
   start_date                   DateTime
   end_date                     DateTime?
   status                       String                  @default("ACTIVE")
@@ -1259,6 +1527,9 @@ model DeploymentGroupWorker {
   release_reason               String?
 
   group_timesheet_workers GroupTimesheetWorker[]
+
+  @@index([worker_id, status])
+  @@index([deployment_group_id, status])
 }
 
 model WorkerAssignment {
@@ -1294,6 +1565,9 @@ model WorkerAssignment {
   projectId                String?
   projectTimeEntries ProjectTimeEntry[]
 
+  @@index([worker_id, status])
+  @@index([deployment_group_id])
+  @@index([projectId])
 }
 
 model MobilizationRecord {
@@ -1317,11 +1591,19 @@ model MobilizationRecord {
   planned_mobilization_date DateTime
   actual_mobilization_date  DateTime?
   status                    String              @default("PENDING")
+  complianceGateStatus      String              @default("PENDING") // PENDING, PASSED, BLOCKED, OVERRIDDEN
+  complianceOverrideBy      String?
+  complianceOverrideReason  String?
+  complianceOverrideAt      DateTime?
+  readinessPct              Float               @default(0)
   completed_by              String?
   completed_at              DateTime?
   notes                     String?
   createdAt                 DateTime            @default(now())
   updatedAt                 DateTime            @updatedAt
+
+  @@index([worker_id])
+  @@index([deployment_group_id])
 }
 
 model Attendance {
@@ -1350,6 +1632,10 @@ model Attendance {
   created_by              String
   created_at              DateTime            @default(now())
   updated_at              DateTime            @updatedAt
+
+  @@unique([deployment_group_id, worker_id, work_date])
+  @@index([deployment_group_id, work_date])
+  @@index([worker_id, work_date])
 }
 
 model GroupTimesheet {
@@ -1362,6 +1648,7 @@ model GroupTimesheet {
   client_id                     String
   contract_id                   String
   project_id                    String?
+  stageId                       String?
   period_type                   String              @default("MONTHLY")
   period_start                  DateTime
   period_end                    DateTime
@@ -1374,12 +1661,17 @@ model GroupTimesheet {
   total_approved_regular_hours  Float               @default(0)
   total_approved_overtime_hours Float               @default(0)
   status                        String              @default("DRAFT")
+  payrollStatus                 String              @default("PENDING") // PENDING, COMPILED, PAID, NOT_APPLICABLE
+  billingStatus                 String              @default("PENDING") // PENDING, INVOICED, NOT_APPLICABLE
+  vendorBillStatus              String              @default("NOT_APPLICABLE") // NOT_APPLICABLE, PENDING, ACCRUED
   client_signed_document_id     String?
   submitted_by                  String?
+  submittedByUserId             String?
   submitted_at                  DateTime?
   reviewed_by                   String?
   reviewed_at                   DateTime?
   approved_by                   String?
+  approvedByUserId              String?
   approved_at                   DateTime?
   rejection_reason              String?
   send_back_comment             String?
@@ -1391,8 +1683,11 @@ model GroupTimesheet {
   invoice_records      InvoiceReadyRecord[]
   financeInvoices      FinanceInvoice[]
   payroll_batch_source PayrollBatchSource?
-  projectTimeEntries ProjectTimeEntry[]
+  projectTimeEntries   ProjectTimeEntry[]
+  vendorAccruals       ManpowerVendorAccrual[]
 
+  @@index([deployment_group_id, status])
+  @@index([manpower_requirement_id])
 }
 
 model GroupTimesheetWorker {
@@ -1410,11 +1705,15 @@ model GroupTimesheetWorker {
   leave_hours                Float                  @default(0)
   approved_regular_hours     Float                  @default(0)
   approved_overtime_hours    Float                  @default(0)
+  approved_holiday_hours     Float                  @default(0)
+  burdened_cost_total        Float                  @default(0)
   notes                      String?
   created_at                 DateTime               @default(now())
   updated_at                 DateTime               @updatedAt
 
   payroll_records PayrollReadyRecord[]
+
+  @@unique([group_timesheet_id, worker_id])
 }
 
 model PayrollReadyRecord {
@@ -1531,24 +1830,43 @@ model InvoiceReadyRecord {
 }
 
 model EquipmentAssignment {
-  id             String    @id @default(uuid())
-  code           String    @unique
-  equipmentId    String
-  assignmentType String // "PROJECT" or "RENTAL"
-  projectId      String?
-  clientId       String?
-  startDate      DateTime
-  endDate        DateTime?
-  dailyRate      Float
-  status         String    @default("ACTIVE") // ACTIVE, RETURNED, PENDING
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                       String    @id @default(uuid())
+  code                     String    @unique
+  equipmentId              String
+  assignmentType           String // "PROJECT" or "RENTAL"
+  projectId                String?
+  clientId                 String?
+  contractId               String?
+  operatorWorkerId         String?
+  hireMode                 String    @default("WITH_OPERATOR") // WITH_OPERATOR, DRY_HIRE
+  billingBasis             String    @default("DAILY") // HOURLY, DAILY, MONTHLY
+  startDate                DateTime
+  endDate                  DateTime?
+  dailyRate                Float
+  internalCostRate         Float     @default(0)
+  overtimeHourlyRate       Float     @default(0)
+  standbyDailyRate         Float     @default(0)
+  mobFee                   Float     @default(0)
+  demobFee                 Float     @default(0)
+  previousAssignmentId     String?
+  complianceOverrideReason String?
+  status                   String    @default("ACTIVE") // PENDING, ACTIVE, RETURNED, TRANSFERRED, CANCELLED
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
-  equipment Equipment @relation(fields: [equipmentId], references: [id])
-  project   Project?  @relation(fields: [projectId], references: [id])
-  client    Client?   @relation(fields: [clientId], references: [id])
+  equipment           Equipment                 @relation(fields: [equipmentId], references: [id])
+  project             Project?                  @relation(fields: [projectId], references: [id])
+  client              Client?                   @relation(fields: [clientId], references: [id])
+  contract            Contract?                 @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  operator            Worker?                   @relation("AssignmentOperator", fields: [operatorWorkerId], references: [id], onDelete: SetNull)
   requisitionDispatch ProjectEquipmentDispatch?
-  usages EquipmentUsage[]
+  usages              EquipmentUsage[]
+  fuelLogs            EquipmentFuelLog[]
+  inspections         EquipmentInspection[]
+  timesheets          EquipmentTimesheet[]
+
+  @@index([equipmentId, status])
+  @@index([operatorWorkerId, status])
 }
 
 model ContractScopeRoute {
@@ -1608,18 +1926,267 @@ model ProjectCost {
 }
 
 model ProjectAmendment {
-  id            String   @id @default(uuid())
-  code          String   @unique
-  projectId     String
-  type          String // Scope Change, Value Increase, Date Extension, etc.
-  description   String
-  valueChange   Float    @default(0)
-  status        String   @default("PENDING") // PENDING, APPROVED, REJECTED
-  approvedBy    String?
-  effectiveDate String?
-  reason        String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                String   @id @default(uuid())
+  code              String   @unique
+  projectId         String
+  type              String // Scope Change, Value Increase, Date Extension, etc.
+  description       String
+  valueChange       Float    @default(0)
+  budgetChange      Float    @default(0)
+  timeExtensionDays Int      @default(0)
+  targetStageId     String?
+  budgetCategory    String?
+  status            String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  approvedBy        String?
+  effectiveDate     String?
+  reason            String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model BoqItem {
+  id                String   @id @default(uuid())
+  code              String   @unique
+  projectId         String
+  stageId           String?
+  section           String   @default("General")
+  itemNo            String
+  description       String
+  unit              String   @default("LS")
+  contractQty       Float    @default(1)
+  unitRate          Float    @default(0)
+  contractAmount    Float    @default(0)
+  costCode          String   @default("MATERIALS")
+  estimatedUnitCost Float    @default(0)
+  measuredQty       Float    @default(0)
+  certifiedQty      Float    @default(0)
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage        Stage?           @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  measurements BoqMeasurement[]
+
+  @@index([projectId])
+  @@index([stageId])
+}
+
+model BoqMeasurement {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  boqItemId        String
+  projectId        String
+  invoiceRequestId String?
+  measurementDate  DateTime @default(now())
+  previousQty      Float    @default(0)
+  currentQty       Float    @default(0)
+  cumulativeQty    Float    @default(0)
+  measuredAmount   Float    @default(0)
+  status           String   @default("CERTIFIED") // DRAFT, CERTIFIED, INVOICED
+  measuredBy       String
+  notes            String?
+  createdAt        DateTime @default(now())
+
+  boqItem        BoqItem         @relation(fields: [boqItemId], references: [id], onDelete: Cascade)
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invoiceRequest InvoiceRequest? @relation(fields: [invoiceRequestId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([boqItemId])
+  @@index([invoiceRequestId])
+}
+
+model Subcontract {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  projectId          String
+  stageId            String?
+  vendorId           String
+  title              String
+  trade              String   @default("Civil")
+  contractValue      Float    @default(0)
+  retentionPct       Float    @default(10.0)
+  advanceAmount      Float    @default(0)
+  advanceRecoveryPct Float    @default(0)
+  startDate          String?
+  endDate            String?
+  status             String   @default("ACTIVE") // DRAFT, ACTIVE, COMPLETED, TERMINATED
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  project     Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage       Stage?                  @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  vendor      Client                  @relation("SubcontractVendor", fields: [vendorId], references: [id], onDelete: Restrict)
+  ipcs        SubcontractIpc[]
+  backcharges SubcontractBackcharge[]
+
+  @@index([projectId])
+  @@index([vendorId])
+  @@index([stageId])
+}
+
+model SubcontractIpc {
+  id                  String   @id @default(uuid())
+  code                String   @unique
+  subcontractId       String
+  projectId           String
+  periodLabel         String
+  cumulativeWorkVal   Float    @default(0)
+  previousWorkVal     Float    @default(0)
+  currentWorkVal      Float    @default(0)
+  retentionDeducted   Float    @default(0)
+  advanceDeducted     Float    @default(0)
+  backchargesDeducted Float    @default(0)
+  netPayable          Float    @default(0)
+  vatAmount           Float    @default(0)
+  grossPayable        Float    @default(0)
+  status              String   @default("PENDING") // PENDING, APPROVED, REJECTED, PAID
+  submittedById       String?
+  approvedBy          String?
+  journalEntryId      String?
+  projectCostId       String?
+  notes               String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([subcontractId])
+  @@index([projectId])
+}
+
+model SubcontractBackcharge {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  subcontractId   String
+  projectId       String
+  description     String
+  amount          Float
+  status          String   @default("OPEN") // OPEN, DEDUCTED, WAIVED
+  deductedInIpcId String?
+  createdBy       String
+  createdAt       DateTime @default(now())
+
+  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([subcontractId])
+  @@index([projectId])
+}
+
+model ProjectWipRun {
+  id                   String   @id @default(uuid())
+  code                 String   @unique
+  projectId            String
+  periodMonth          String // YYYY-MM
+  contractValue        Float
+  certifiedProgressPct Float
+  earnedRevenueToDate  Float
+  billedRevenueToDate  Float
+  wipPositionType      String // UNBILLED_ASSET, OVERBILLING_LIABILITY, BALANCED
+  wipAmount            Float
+  journalEntryId       String?
+  postedBy             String
+  postedAt             DateTime @default(now())
+  createdAt            DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, periodMonth])
+  @@index([periodMonth])
+}
+
+model DailySiteReport {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  projectId      String
+  reportDate     String // YYYY-MM-DD
+  weather        String   @default("Clear / Sunny")
+  tempHighC      Float?
+  manpowerCount  Int      @default(0)
+  equipmentCount Int      @default(0)
+  workSummary    String
+  safetyNotes    String?
+  delaysNotes    String?
+  preparedBy     String
+  createdAt      DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, reportDate])
+  @@index([projectId])
+}
+
+model ProjectRfi {
+  id         String    @id @default(uuid())
+  code       String    @unique
+  projectId  String
+  stageId    String?
+  subject    String
+  question   String
+  discipline String    @default("Civil")
+  priority   String    @default("NORMAL")
+  status     String    @default("OPEN") // OPEN, ANSWERED, CLOSED
+  response   String?
+  dueDate    String?
+  raisedBy   String
+  answeredBy String?
+  answeredAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   Stage?  @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model ProjectSnagItem {
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  projectId          String
+  stageId            String?
+  title              String
+  location           String?
+  discipline         String    @default("Civil")
+  severity           String    @default("MINOR") // MINOR, MAJOR, CRITICAL
+  status             String    @default("OPEN") // OPEN, IN_PROGRESS, RECTIFIED, VERIFIED_CLOSED
+  assignedTo         String?
+  dueDate            String?
+  rectificationNotes String?
+  verifiedBy         String?
+  verifiedAt         DateTime?
+  createdBy          String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   Stage?  @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model ProjectDlpRecord {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  projectId       String   @unique
+  pacDate         String?
+  dlpMonths       Int      @default(12)
+  dlpEndDate      String?
+  facDate         String?
+  pacRetentionPct Float    @default(50)
+  facRetentionPct Float    @default(50)
+  status          String   @default("PRE_PAC") // PRE_PAC, IN_DLP, FAC_ISSUED
+  pacSignedBy     String?
+  facSignedBy     String?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }
@@ -1728,8 +2295,9 @@ model Warehouse {
   cycleCounts      CycleCount[]
   salesOrders      SalesOrder[]
   deliveryNotes    DeliveryNote[]
-  posSessions      PosSession[]
-  posSales         PosSale[]
+  posSessions           PosSession[]
+  posSales              PosSale[]
+  maintenancePartIssues MaintenancePartIssue[]
 }
 
 model WarehouseStock {
@@ -2073,6 +2641,8 @@ model LeaveRequest {
   updatedAt   DateTime  @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, status])
 }
 
 model WorkerLoan {
@@ -2090,7 +2660,10 @@ model WorkerLoan {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  worker     Worker                @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  recoveries PayrollLoanRecovery[]
+
+  @@index([workerId, status])
 }
 
 model PayrollAdjustment {
@@ -2107,6 +2680,8 @@ model PayrollAdjustment {
   updatedAt      DateTime @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, status])
 }
 
 model EmployeeContract {
@@ -2126,6 +2701,8 @@ model EmployeeContract {
   updatedAt          DateTime  @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, status])
 }
 
 // ============================================================================
@@ -2545,4 +3122,144 @@ model ProjectControlRecord {
   updatedAt DateTime @updatedAt
   project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   @@index([projectId, kind, status])
+}
+
+// ============================================================================
+// WAVE M6 & M7 (M36-M37): OUTSOURCED LABOR AP, GOSI REMITTANCE, FINAL SETTLEMENT & CAMPS
+// ============================================================================
+
+model ManpowerVendorAccrual {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  groupTimesheetId   String
+  vendorId           String
+  projectId          String?
+  stageId            String?
+  workerCount        Int      @default(0)
+  totalRegularHours  Float    @default(0)
+  totalOvertimeHours Float    @default(0)
+  subtotalAmount     Float    @default(0)
+  vatAmount          Float    @default(0)
+  grossAmount        Float    @default(0)
+  status             String   @default("ACCRUED") // ACCRUED, BILLED, PAID
+  vendorBillId       String?
+  journalEntryId     String?
+  createdBy          String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  groupTimesheet GroupTimesheet @relation(fields: [groupTimesheetId], references: [id], onDelete: Cascade)
+  vendor         Client         @relation("ManpowerAccrualVendor", fields: [vendorId], references: [id])
+
+  @@unique([groupTimesheetId, vendorId])
+  @@index([vendorId])
+  @@index([projectId])
+}
+
+model GosiRemittance {
+  id             String    @id @default(uuid())
+  code           String    @unique
+  periodMonth    String    @unique // YYYY-MM
+  scope          String    @default("ALL") // ALL, COMPANY, MANPOWER
+  employeeCount  Int       @default(0)
+  employeeShare  Float     @default(0)
+  employerShare  Float     @default(0)
+  totalAmount    Float     @default(0)
+  sadadReference String?
+  bankAccountId  String?
+  journalEntryId String?
+  status         String    @default("PAID") // DRAFT, PAID
+  paidBy         String?
+  paidAt         DateTime?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model FinalSettlement {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  workerId         String
+  terminationType  String    @default("TERMINATION") // TERMINATION, RESIGNATION, CONTRACT_EXPIRY
+  lastWorkingDate  DateTime
+  yearsOfService   Float     @default(0)
+  monthlyWageBase  Float     @default(0)
+  eosbAward        Float     @default(0)
+  unusedLeaveDays  Float     @default(0)
+  leaveEncashment  Float     @default(0)
+  pendingWages     Float     @default(0)
+  loanOffset       Float     @default(0)
+  otherDeductions  Float     @default(0)
+  netSettlement    Float     @default(0)
+  bankAccountId    String?
+  journalEntryId   String?
+  status           String    @default("DRAFT") // DRAFT, APPROVED, PAID
+  preparedByUserId String?
+  approvedByUserId String?
+  approvedAt       DateTime?
+  paidAt           DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId])
+  @@index([status])
+}
+
+model AccommodationCamp {
+  id                String   @id @default(uuid())
+  code              String   @unique
+  name              String
+  location          String
+  campManager       String?
+  capacity          Int      @default(0)
+  dailyRatePerBed   Float    @default(0)
+  cateringDailyRate Float    @default(0)
+  status            String   @default("ACTIVE") // ACTIVE, FULL, CLOSED
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  rooms CampRoom[]
+}
+
+model CampRoom {
+  id         String   @id @default(uuid())
+  campId     String
+  roomNumber String
+  building   String?
+  capacity   Int      @default(4)
+  status     String   @default("AVAILABLE") // AVAILABLE, FULL, MAINTENANCE
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  camp        AccommodationCamp   @relation(fields: [campId], references: [id], onDelete: Cascade)
+  assignments CampBedAssignment[]
+
+  @@unique([campId, roomNumber])
+  @@index([campId])
+}
+
+model CampBedAssignment {
+  id           String    @id @default(uuid())
+  campId       String
+  roomId       String
+  workerId     String
+  bedNumber    String?
+  checkInDate  DateTime  @default(now())
+  checkOutDate DateTime?
+  status       String    @default("ACTIVE") // ACTIVE, CHECKED_OUT
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  room   CampRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  worker Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([campId])
+  @@index([roomId, status])
+  @@index([workerId, status])
 }

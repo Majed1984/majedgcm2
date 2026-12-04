@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { BarChart3, Download, Users, DollarSign, Calendar, CheckCircle2 } from "lucide-react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { apiFetch } from "../../../lib/api";
+import { formatManpowerMoney, isMaskedValue } from "../../../lib/manpower-money";
 
 export default function ReportTab({ requirementId }: { requirementId: string }) {
   const [reportType, setReportType] = useState<"SUMMARY" | "WORKERS" | "ATTENDANCE" | "COST">("SUMMARY");
@@ -40,18 +41,24 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
   const totalRemaining = lines.reduce((sum: number, l: any) => sum + (l.remaining_quantity || 0), 0);
   const avgFulfilment = totalRequired > 0 ? Math.round((totalMobilized / totalRequired) * 100) : 0;
 
-  // Cost estimates
-  const totalLaborCostEst = lines.reduce((sum: number, l: any) => {
-    const rate = Number(l.default_worker_cost_rate || 0);
-    const qty = Number(l.required_quantity || 0);
-    return sum + (rate * 8 * 26 * qty); // 8 hrs/day * 26 days/mo
-  }, 0);
+  // Mask-safe cost estimates (never produce NaN when rates are "Restricted")
+  const hasMaskedCost = lines.some((l: any) => isMaskedValue(l.default_worker_cost_rate));
+  const hasMaskedBill = lines.some((l: any) => isMaskedValue(l.client_regular_rate));
+  const totalLaborCostEst = hasMaskedCost
+    ? "Restricted"
+    : lines.reduce((sum: number, l: any) => {
+        const rate = Number(l.default_worker_cost_rate || 0);
+        const qty = Number(l.required_quantity || 0);
+        return sum + (Number.isFinite(rate) ? rate * 8 * 26 * qty : 0);
+      }, 0);
 
-  const totalBillingEst = lines.reduce((sum: number, l: any) => {
-    const rate = Number(l.client_regular_rate || 0);
-    const qty = Number(l.required_quantity || 0);
-    return sum + (rate * 8 * 26 * qty);
-  }, 0);
+  const totalBillingEst = hasMaskedBill
+    ? "Restricted"
+    : lines.reduce((sum: number, l: any) => {
+        const rate = Number(l.client_regular_rate || 0);
+        const qty = Number(l.required_quantity || 0);
+        return sum + (Number.isFinite(rate) ? rate * 8 * 26 * qty : 0);
+      }, 0);
 
   const handleExportCsv = () => {
     let headers: string[] = [];
@@ -80,7 +87,7 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
         a.worker?.iqama_number || a.worker?.passport_number || "",
         a.status || "",
         formatSafe(a.start_date, "yyyy-MM-dd") || "",
-        `SAR ${Number(a.worker?.hourly_rate || 0).toFixed(2)}`
+        formatManpowerMoney(a.worker?.hourly_rate)
       ]);
     } else if (reportType === "ATTENDANCE") {
       headers = ["Attendance ID", "Worker Name", "Date", "Regular Hours", "Overtime Hours", "Status", "Site Location"];
@@ -96,8 +103,10 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
     } else if (reportType === "COST") {
       headers = ["Line Code", "Trade", "Quantity", "Worker Hourly Cost (SAR)", "Client Regular Rate (SAR)", "Est. Monthly Labor Cost (SAR)", "Est. Monthly Billing (SAR)", "Margin (SAR)"];
       rows = lines.map((l: any) => {
-        const costRate = Number(l.default_worker_cost_rate || 0);
-        const billRate = Number(l.client_regular_rate || 0);
+        const costMasked = isMaskedValue(l.default_worker_cost_rate);
+        const billMasked = isMaskedValue(l.client_regular_rate);
+        const costRate = costMasked ? 0 : Number(l.default_worker_cost_rate || 0);
+        const billRate = billMasked ? 0 : Number(l.client_regular_rate || 0);
         const qty = Number(l.required_quantity || 0);
         const monthlyCost = costRate * 8 * 26 * qty;
         const monthlyBill = billRate * 8 * 26 * qty;
@@ -106,11 +115,11 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
           l.code || "",
           `"${l.trade || ""}"`,
           String(qty),
-          `SAR ${costRate.toFixed(2)}`,
-          `SAR ${billRate.toFixed(2)}`,
-          `SAR ${monthlyCost.toFixed(2)}`,
-          `SAR ${monthlyBill.toFixed(2)}`,
-          `SAR ${margin.toFixed(2)}`
+          costMasked ? "Restricted" : formatManpowerMoney(costRate),
+          billMasked ? "Restricted" : formatManpowerMoney(billRate),
+          costMasked ? "Restricted" : formatManpowerMoney(monthlyCost),
+          billMasked ? "Restricted" : formatManpowerMoney(monthlyBill),
+          costMasked || billMasked ? "Restricted" : formatManpowerMoney(margin)
         ];
       });
     }
@@ -326,19 +335,21 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Est. Monthly Labor Cost</span>
                   <div className="text-xl font-bold text-slate-900 mt-1 font-mono">
-                    SAR {totalLaborCostEst.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {formatManpowerMoney(totalLaborCostEst)}
                   </div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Est. Monthly Client Billing</span>
                   <div className="text-xl font-bold text-indigo-700 mt-1 font-mono">
-                    SAR {totalBillingEst.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {formatManpowerMoney(totalBillingEst)}
                   </div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Gross Margin Estimate</span>
                   <div className="text-xl font-bold text-emerald-700 mt-1 font-mono">
-                    SAR {(totalBillingEst - totalLaborCostEst).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {typeof totalBillingEst === "number" && typeof totalLaborCostEst === "number"
+                      ? formatManpowerMoney(totalBillingEst - totalLaborCostEst)
+                      : "Restricted"}
                   </div>
                 </div>
               </div>
@@ -359,16 +370,17 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {lines.map((l: any) => {
-                      const cost = Number(l.default_worker_cost_rate || 0);
-                      const bill = Number(l.client_regular_rate || 0);
-                      const margin = bill - cost;
+                      const cMasked = isMaskedValue(l.default_worker_cost_rate);
+                      const bMasked = isMaskedValue(l.client_regular_rate);
+                      const cost = cMasked ? 0 : Number(l.default_worker_cost_rate || 0);
+                      const bill = bMasked ? 0 : Number(l.client_regular_rate || 0);
                       return (
                         <tr key={l.id} className="hover:bg-slate-50">
                           <td className="px-6 py-3 font-semibold text-slate-900">{l.trade}</td>
                           <td className="px-6 py-3 font-mono">{l.required_quantity}</td>
-                          <td className="px-6 py-3 text-right font-mono text-slate-700">SAR {cost.toFixed(2)}</td>
-                          <td className="px-6 py-3 text-right font-mono font-bold text-indigo-700">SAR {bill.toFixed(2)}</td>
-                          <td className="px-6 py-3 text-right font-mono font-bold text-emerald-700">SAR {margin.toFixed(2)}</td>
+                          <td className="px-6 py-3 text-right font-mono text-slate-700">{formatManpowerMoney(l.default_worker_cost_rate)}</td>
+                          <td className="px-6 py-3 text-right font-mono font-bold text-indigo-700">{formatManpowerMoney(l.client_regular_rate)}</td>
+                          <td className="px-6 py-3 text-right font-mono font-bold text-emerald-700">{cMasked || bMasked ? "Restricted" : formatManpowerMoney(bill - cost)}</td>
                         </tr>
                       );
                     })}

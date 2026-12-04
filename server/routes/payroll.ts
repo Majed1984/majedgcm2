@@ -12,6 +12,7 @@ import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { statutoryCalculation, recordStatutoryClaim, policyError } from "../services/payroll-policy";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
+import { computeKsaWorkerRates } from "../modules/manpower/manpower-economics.service";
 
 const router = express.Router();
 router.use(companyPayrollRouter);
@@ -590,8 +591,8 @@ router.use(companyPayrollRouter);
               continue;
             }
 
-            // Exclude workers explicitly marked payroll_eligibility = false
-            if (line.worker.payroll_eligibility === false) {
+            // Exclude workers explicitly marked payroll_eligibility = false or VENDOR_SUBCONTRACTED (paid via AP VendorBill, not GCM WPS)
+            if (line.worker.payroll_eligibility === false || (line.worker as any).sponsorshipType === "VENDOR_SUBCONTRACTED") {
               continue;
             }
 
@@ -702,7 +703,7 @@ router.use(companyPayrollRouter);
         // 3. Aggregate strictly validated approved hours by worker (explicit 0 stays 0).
         const memberTimesheets: Record<
           string,
-          { member: any; regularHours: number; overtimeHours: number; periodStart: Date; periodEnd: Date }
+          { member: any; regularHours: number; overtimeHours: number; holidayHours: number; periodStart: Date; periodEnd: Date }
         > = {};
 
         for (const entry of eligibleTimesheets) {
@@ -714,12 +715,14 @@ router.use(companyPayrollRouter);
                 periodStart: new Date(entry.ts.period_start), periodEnd: new Date(entry.ts.period_end),
                 regularHours: 0,
                 overtimeHours: 0,
+                holidayHours: 0,
               };
             }
             memberTimesheets[workerId].periodStart = new Date(Math.min(memberTimesheets[workerId].periodStart.getTime(), new Date(entry.ts.period_start).getTime()));
             memberTimesheets[workerId].periodEnd = new Date(Math.max(memberTimesheets[workerId].periodEnd.getTime(), new Date(entry.ts.period_end).getTime()));
             memberTimesheets[workerId].regularHours += item.approvedRegularHours;
             memberTimesheets[workerId].overtimeHours += item.approvedOvertimeHours;
+            memberTimesheets[workerId].holidayHours += Math.max(0, Number((item.line as any)?.approved_holiday_hours ?? (item.line as any)?.holiday_hours ?? 0));
           }
         }
 
@@ -744,8 +747,10 @@ router.use(companyPayrollRouter);
           employmentType: string;
           regularHours: number;
           overtimeHours: number;
+          holidayHours: number;
           basicSalary: number;
           overtimeSalary: number;
+          holidaySalary: number;
           allowances: number;
           leaveSalary: number;
           gosiBase: number;
@@ -768,31 +773,23 @@ router.use(companyPayrollRouter);
           const allowanceEligible = data.member?.allowanceEligible !== false;
           const isFreelancer = employmentType === "FREELANCER" || employmentType === "CONTRACTOR";
 
+          // Wave M4: KSA Labor Law Art. 107 compliant regular, overtime & official holiday rates
           const rawHourlyRate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
           const rawBaseSalary = Number(data.member?.base_salary?.toString() || "0") || 0;
-          const effectiveHourlyRate =
-            rawHourlyRate > 0
-              ? rawHourlyRate
-              : rawBaseSalary > 0
-                ? roundHalala(rawBaseSalary / 176)
-                : 0;
-          const rawOtRate = Number(data.member?.overtime_rate?.toString() || "0") || 0;
-          const overtimeRate =
-            rawOtRate > 0
-              ? rawOtRate
-              : rawHourlyRate > 0
-                ? roundHalala(rawHourlyRate * 1.5)
-                : rawBaseSalary > 0
-                  ? roundHalala((rawBaseSalary / 240) * 1.5)
-                  : 0;
+          const ksaRates = computeKsaWorkerRates(data.member);
+          const effectiveHourlyRate = ksaRates.regularRate;
+          const overtimeRate = ksaRates.overtimeRate;
+          const holidayRate = ksaRates.holidayRate;
 
           const regHours = roundHalala(data.regularHours);
           const otHours = roundHalala(data.overtimeHours);
+          const holHours = roundHalala(data.holidayHours);
           const basic =
             rawHourlyRate === 0 && rawBaseSalary > 0 && regHours >= 176
               ? roundHalala(rawBaseSalary)
               : roundHalala(regHours * effectiveHourlyRate);
           const ot = roundHalala(otHours * overtimeRate);
+          const holPay = roundHalala(holHours * holidayRate);
 
           const rawHousing = Number(data.member?.housing_allowance?.toString() || "0") || 0;
           const rawTransport = Number(data.member?.transportation_allowance?.toString() || "0") || 0;
@@ -838,7 +835,7 @@ router.use(companyPayrollRouter);
           }
 
           const allowances = roundHalala(baseAllowances + bonusAdditions);
-          const grossEarnings = roundHalala(basic + ot + allowances + leaveSalary);
+          const grossEarnings = roundHalala(basic + ot + holPay + allowances + leaveSalary);
 
           // Automatic active WorkerLoan installment recovery (bounded so net never goes negative)
           const activeLoans = await tx.workerLoan.findMany({
@@ -882,8 +879,10 @@ router.use(companyPayrollRouter);
             employmentType,
             regularHours: regHours,
             overtimeHours: otHours,
+            holidayHours: holHours,
             basicSalary: basic,
             overtimeSalary: ot,
+            holidaySalary: holPay,
             allowances,
             leaveSalary,
             gosiBase: gosi.gosiBase,
@@ -908,7 +907,7 @@ router.use(companyPayrollRouter);
             id: { in: eligibleTimesheetIds },
             status: "APPROVED",
           },
-          data: { status: "PROCESSED" },
+          data: { status: "PROCESSED", payrollStatus: "COMPILED" },
         });
 
         if (claimRes.count !== eligibleTimesheetIds.length) {
@@ -941,6 +940,7 @@ router.use(companyPayrollRouter);
             totalGosiEmployer,
             totalEosbAccrual,
             createdBy: actorLabel,
+            createdByUserId: actor?.id || null,
           },
         });
 
@@ -982,8 +982,10 @@ router.use(companyPayrollRouter);
               employmentType: ps.employmentType,
               regularHours: ps.regularHours,
               overtimeHours: ps.overtimeHours,
+              holidayHours: ps.holidayHours,
               basicSalary: ps.basicSalary,
               overtimeSalary: ps.overtimeSalary,
+              holidaySalary: ps.holidaySalary,
               allowances: ps.allowances,
               leaveSalary: ps.leaveSalary,
               statutorySnapshot: JSON.stringify(ps.policySnapshot),
@@ -1000,7 +1002,7 @@ router.use(companyPayrollRouter);
           });
           createdPayslips.push(createdSlip);
 
-          // Update recovered loan balances atomically inside tx
+          // Update recovered loan balances atomically inside tx & persist exact PayrollLoanRecovery provenance
           for (const lu of ps.loanUpdates) {
             await tx.workerLoan.update({
               where: { id: lu.loanId },
@@ -1008,6 +1010,16 @@ router.use(companyPayrollRouter);
                 recoveredAmount: lu.nextRecovered,
                 remainingBalance: lu.nextRemaining,
                 status: lu.nextRemaining <= 0 ? "RECOVERED" : "ACTIVE",
+              },
+            });
+            await (tx as any).payrollLoanRecovery.create({
+              data: {
+                payrollBatchId: batch.id,
+                payslipId: createdSlip.id,
+                workerLoanId: lu.loanId,
+                workerId: ps.workerId,
+                amount: lu.installment,
+                status: "APPLIED",
               },
             });
           }
@@ -1171,7 +1183,16 @@ router.use(companyPayrollRouter);
         }
 
         if (batch.companySources.length && batch.status === "REJECTED" && requestedStatus && requestedStatus !== "REJECTED") throw Object.assign(new Error("Rejected company salary runs cannot be reopened. Create a fresh reviewed run for the released month."), { httpStatus: 409, code: "SALARY_RUN_RECOMPILE_REQUIRED" });
-        if (batch.companySources.length && requestedStatus === "APPROVED" && isSameActor(batch.createdBy, actor, role)) throw Object.assign(new Error("A different authorized approver must approve this company salary run."), { httpStatus: 403, code: "SELF_APPROVAL_DENIED" });
+        // Wave M4: Universal Segregation of Duties (SoD) for BOTH Company AND Manpower payroll batches
+        const isCreatorApproving =
+          (batch.companySources.length > 0 && isSameActor(batch.createdBy, actor, role)) ||
+          Boolean((batch as any).createdByUserId && actor?.id && (batch as any).createdByUserId === actor.id);
+        if (requestedStatus === "APPROVED" && isCreatorApproving) {
+          throw Object.assign(
+            new Error("Segregation of Duties violation: a different authorized approver must approve this payroll batch."),
+            { httpStatus: 403, code: "SELF_APPROVAL_DENIED" }
+          );
+        }
         const isPrivilegedTarget = Boolean(
           requestedStatus && PRIVILEGED_PAYROLL_STATUSES.has(requestedStatus)
         );
@@ -1222,7 +1243,25 @@ router.use(companyPayrollRouter);
           throw err;
         }
 
-        if (batch.companySources.length && requestedStatus === "PAID" && !batch.accrualJournalEntryId) throw Object.assign(new Error("Post the approved company salary accrual before recording payment, so employee and employer liabilities are preserved."), { httpStatus: 409, code: "COMPANY_PAYROLL_ACCRUAL_REQUIRED" });
+        // Wave M4: Require Stage 1 Accrual GL before payment for company batches AND any manpower batch with GOSI/EOSB/Loan subledger impacts
+        const hasStatutoryOrLoanImpact = (batch.payslips || []).some(
+          (p: any) =>
+            Number(p.gosiEmployee || 0) > 0 ||
+            Number(p.gosiEmployer || 0) > 0 ||
+            Number(p.eosbAccrual || 0) > 0 ||
+            Number(p.loanDeduction || 0) > 0
+        );
+        if (requestedStatus === "PAID" && !batch.accrualJournalEntryId && (batch.companySources.length > 0 || hasStatutoryOrLoanImpact)) {
+          throw Object.assign(
+            new Error(
+              "Post Stage 1 Payroll Accrual GL (/accrue) before recording payment so GOSI (2070), EOSB (2080), and Employee Loan Recovery (1250) liabilities reconcile cleanly."
+            ),
+            {
+              httpStatus: 409,
+              code: batch.companySources.length > 0 ? "COMPANY_PAYROLL_ACCRUAL_REQUIRED" : "PAYROLL_ACCRUAL_REQUIRED",
+            }
+          );
+        }
         const isDisbursement = requestedStatus === "PAID" && batch.status === "APPROVED";
         if (isDisbursement && roundHalala(batch.totalAmount) < 0) {
           const err: any = new Error("Cannot disburse a payroll batch with a negative total amount.");
@@ -1231,8 +1270,12 @@ router.use(companyPayrollRouter);
           throw err;
         }
 
-        const updateData: { status?: string; name?: string } = {};
+        const updateData: { status?: string; name?: string; approvedByUserId?: string | null; approvedAt?: Date } = {};
         if (requestedStatus) updateData.status = requestedStatus;
+        if (requestedStatus === "APPROVED" && batch.status !== "APPROVED") {
+          updateData.approvedByUserId = actor?.id || null;
+          updateData.approvedAt = new Date();
+        }
         if (requestedName) updateData.name = requestedName;
 
         if (Object.keys(updateData).length > 0) {
@@ -1300,7 +1343,7 @@ router.use(companyPayrollRouter);
             });
             await tx.groupTimesheet.updateMany({
               where: { id: { in: tsIds }, status: "PROCESSED" },
-              data: { status: "APPROVED" },
+              data: { status: "APPROVED", payrollStatus: "PENDING" },
             });
             await tx.payrollReadyRecord.updateMany({
               where: {
@@ -1334,31 +1377,70 @@ router.use(companyPayrollRouter);
           }
           await tx.companyPayrollSource.updateMany({ where: { payrollBatchId: batch.id }, data: { activePeriod: null } });
           await tx.statutoryPayrollClaim.updateMany({ where: { payrollBatchId: batch.id, active: true }, data: { active: false } });
-          // Roll back worker loan installment recoveries applied when compiling this rejected batch
-          for (const ps of batch.payslips || []) {
-            if (monthlyWorkerIds.has(ps.workerId)) continue;
-            let toRestore = roundHalala(Number((ps as any).loanDeduction || 0));
-            if (toRestore <= 0) continue;
-            const workerLoans = await tx.workerLoan.findMany({
-              where: { workerId: ps.workerId, recoveredAmount: { gt: 0 } },
-              orderBy: { updatedAt: "desc" },
-            });
-            for (const ln of workerLoans) {
-              if (toRestore <= 0) break;
-              const restoreHere = roundHalala(Math.min(toRestore, Number(ln.recoveredAmount || 0)));
-              if (restoreHere <= 0) continue;
-              const nextRecovered = roundHalala(Math.max(0, Number(ln.recoveredAmount || 0) - restoreHere));
-              const nextRemaining = roundHalala(Math.min(Number(ln.principalAmount || 0), Number(ln.remainingBalance || 0) + restoreHere));
-              await tx.workerLoan.update({
-                where: { id: ln.id },
-                data: {
-                  recoveredAmount: nextRecovered,
-                  remainingBalance: nextRemaining,
-                  status: nextRemaining > 0 ? "ACTIVE" : "RECOVERED",
-                },
+          // Wave M4: Exact per-loan provenance rollback via PayrollLoanRecovery (eliminates heuristic multi-loan corruption)
+          const recordedRecoveries = await (tx as any).payrollLoanRecovery.findMany({
+            where: { payrollBatchId: batch.id, status: "APPLIED" },
+          });
+          if (recordedRecoveries.length > 0) {
+            for (const rec of recordedRecoveries) {
+              const ln = await tx.workerLoan.findUnique({ where: { id: rec.workerLoanId } });
+              if (ln) {
+                const nextRecovered = roundHalala(Math.max(0, Number(ln.recoveredAmount || 0) - Number(rec.amount || 0)));
+                const nextRemaining = roundHalala(Math.min(Number(ln.principalAmount || 0), Number(ln.remainingBalance || 0) + Number(rec.amount || 0)));
+                await tx.workerLoan.update({
+                  where: { id: ln.id },
+                  data: {
+                    recoveredAmount: nextRecovered,
+                    remainingBalance: nextRemaining,
+                    status: nextRemaining > 0 ? "ACTIVE" : "RECOVERED",
+                  },
+                });
+              }
+              await (tx as any).payrollLoanRecovery.update({
+                where: { id: rec.id },
+                data: { status: "REVERSED", reversedAt: new Date() },
               });
-              toRestore = roundHalala(toRestore - restoreHere);
             }
+          } else {
+            // Legacy fallback only for pre-M34 batches lacking PayrollLoanRecovery rows
+            for (const ps of batch.payslips || []) {
+              if (monthlyWorkerIds.has(ps.workerId)) continue;
+              let toRestore = roundHalala(Number((ps as any).loanDeduction || 0));
+              if (toRestore <= 0) continue;
+              const workerLoans = await tx.workerLoan.findMany({
+                where: { workerId: ps.workerId, recoveredAmount: { gt: 0 } },
+                orderBy: { updatedAt: "desc" },
+              });
+              for (const ln of workerLoans) {
+                if (toRestore <= 0) break;
+                const restoreHere = roundHalala(Math.min(toRestore, Number(ln.recoveredAmount || 0)));
+                if (restoreHere <= 0) continue;
+                const nextRecovered = roundHalala(Math.max(0, Number(ln.recoveredAmount || 0) - restoreHere));
+                const nextRemaining = roundHalala(Math.min(Number(ln.principalAmount || 0), Number(ln.remainingBalance || 0) + restoreHere));
+                await tx.workerLoan.update({
+                  where: { id: ln.id },
+                  data: {
+                    recoveredAmount: nextRecovered,
+                    remainingBalance: nextRemaining,
+                    status: nextRemaining > 0 ? "ACTIVE" : "RECOVERED",
+                  },
+                });
+                toRestore = roundHalala(toRestore - restoreHere);
+              }
+            }
+          }
+        }
+
+        if (isDisbursement) {
+          const paidSources = await tx.payrollBatchSource.findMany({
+            where: { payrollBatchId: batch.id },
+            select: { groupTimesheetId: true },
+          });
+          if (paidSources.length > 0) {
+            await tx.groupTimesheet.updateMany({
+              where: { id: { in: paidSources.map((s) => s.groupTimesheetId) } },
+              data: { payrollStatus: "PAID" },
+            });
           }
         }
 
@@ -1382,6 +1464,17 @@ router.use(companyPayrollRouter);
               where: { id: batch.id },
               data: { paymentJournalEntryId: journalEntry.id },
             });
+          }
+          // Wave M6: Deduct selected Treasury BankAccount balance atomically inside disbursement tx
+          const bankAccountId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : null;
+          if (bankAccountId) {
+            const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
+            if (ba) {
+              await tx.bankAccount.update({
+                where: { id: bankAccountId },
+                data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - roundHalala(batch.totalAmount)) },
+              });
+            }
           }
         }
 
@@ -1574,7 +1667,8 @@ router.use(companyPayrollRouter);
           code: "WPS_INVALID_EMPLOYER_CR",
         });
       }
-      const bankCode = "RIBL";
+      const requestedBank = String(req.query.employerBankCode || (settings as any).employerBankCode || "RIBL").trim().toUpperCase();
+      const bankCode = /^[A-Z0-9]{4,8}$/.test(requestedBank) ? requestedBank : "RIBL";
       const employeeCount = batch.payslips.length;
 
       // Helper to detect Saudi bank routing codes from IBAN

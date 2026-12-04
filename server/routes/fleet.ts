@@ -15,8 +15,37 @@ import {
   roundHalala,
   escapeHtml,
   withSerializableTransaction,
+  formatAuditUser,
 } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
+import {
+  normalizeEquipmentCategory,
+  parseOptionalComplianceDate,
+  buildFleetComplianceAlerts,
+  evaluateDispatchComplianceGate,
+  validateOperatorEligibility,
+} from "../modules/fleet/fleet-compliance.service";
+import {
+  computeShiftFinancials,
+  validateUsageCapacityAndMeter,
+  computeAssetCapexAndEfficiency,
+} from "../modules/fleet/fleet-pricing.service";
+import {
+  assertEquipmentStatusEditable,
+  syncEquipmentDerivedStatus,
+} from "../modules/fleet/fleet-state.service";
+import { postFleetFuelGl } from "../modules/fleet/fleet-accounting.service";
+import {
+  generateConsolidatedPlantTimesheet,
+  decideConsolidatedPlantTimesheet,
+} from "../modules/fleet/fleet-timesheet.service";
+import {
+  consumeWarehouseMaterialAtomic,
+  issueSparePartToWorkOrder,
+  runMonthlyFleetDepreciationBatch,
+} from "../modules/fleet/fleet-workshop.service";
+
+export { normalizeEquipmentCategory };
 
 const router = express.Router();
 router.use(fleetRequisitionsRouter);
@@ -38,68 +67,8 @@ async function validateDailyEquipmentHours(tx: any, equipmentId: string, date: D
   if (Number(recorded._sum.hoursUsed || 0) + hours > 24 + 1e-9) throw Object.assign(new Error('Equipment usage exceeds 24 total hours for this asset on the UTC work date. Reject or correct overlapping logs first.'), { httpStatus: 409 });
 }
 
-/**
- * Normalize diverse equipment types (e.g. "Mobile Crane", "Excavator", "Dump Truck")
- * into consistent industrial fleet categories for dashboards and P&L analytics.
- */
-export function normalizeEquipmentCategory(rawType: string | null | undefined): string {
-  const t = String(rawType || "").toLowerCase();
-  if (
-    t.includes("crane") ||
-    t.includes("lift") ||
-    t.includes("boom") ||
-    t.includes("forklift") ||
-    t.includes("hoist") ||
-    t.includes("telehandler") ||
-    t.includes("scissor") ||
-    t.includes("lifting")
-  ) {
-    return "Lifting & Cranes";
-  }
-  if (
-    t.includes("excavator") ||
-    t.includes("loader") ||
-    t.includes("dozer") ||
-    t.includes("grader") ||
-    t.includes("roller") ||
-    t.includes("compactor") ||
-    t.includes("backhoe") ||
-    t.includes("earthmoving") ||
-    t.includes("bobcat") ||
-    t.includes("skid")
-  ) {
-    return "Earthmoving";
-  }
-  if (
-    t.includes("truck") ||
-    t.includes("tanker") ||
-    t.includes("tipper") ||
-    t.includes("trailer") ||
-    t.includes("flatbed") ||
-    t.includes("lowbed") ||
-    t.includes("bus") ||
-    t.includes("pickup") ||
-    t.includes("van") ||
-    t.includes("transport")
-  ) {
-    return "Transport & Haulage";
-  }
-  if (
-    t.includes("generator") ||
-    t.includes("compressor") ||
-    t.includes("welding") ||
-    t.includes("tower light") ||
-    t.includes("light tower") ||
-    t.includes("pump") ||
-    t.includes("power")
-  ) {
-    return "Power & Air";
-  }
-  return "Site Support";
-}
-
 async function generateUniqueFleetCode(
-  prefix: "EQ" | "MWO" | "EQA" | "EQU" | "PC" | "IRR" | "FLG",
+  prefix: "EQ" | "MWO" | "EQA" | "EQU" | "PC" | "IRR" | "FLG" | "INSP" | "ETS" | "PMP" | "MPI" | "FDP" | "MOV",
   model:
     | "equipment"
     | "equipmentMaintenance"
@@ -107,12 +76,19 @@ async function generateUniqueFleetCode(
     | "equipmentUsage"
     | "projectCost"
     | "invoiceReadyRecord"
-    | "equipmentFuelLog",
-  db: any = prisma
+    | "equipmentFuelLog"
+    | "equipmentInspection"
+    | "equipmentTimesheet"
+    | "equipmentPmPlan"
+    | "maintenancePartIssue"
+    | "equipmentDepreciationRun"
+    | "materialMovement",
+  txClient?: any
 ): Promise<string> {
+  const db = txClient || prisma;
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidate = await generateCode(prefix, "fleet", undefined, db);
-    const existing = await db[model].findUnique({
+    const existing = await (db as any)[model].findUnique({
       where: { code: candidate },
       select: { id: true },
     });
@@ -132,10 +108,219 @@ router.get("/", async (req, res) => {
   if (!hasPermission(role, "fleet", "view")) {
     return res.status(403).json({ error: "Access denied: Role cannot view fleet list." });
   }
+  const now = new Date();
   const items = await prisma.equipment.findMany({
+    include: {
+      vendor: { select: { id: true, code: true, name: true } },
+    },
     orderBy: { createdAt: "desc" },
   });
-  res.json(maskEntity(items, role));
+  const enriched = items.map((eq) => {
+    const gate = evaluateDispatchComplianceGate(eq, now);
+    return {
+      ...eq,
+      complianceStatus: gate.status,
+      complianceBlockingReasons: gate.blockingReasons,
+      complianceWarnings: gate.warnings,
+    };
+  });
+  res.json(maskEntity(enriched, role));
+});
+
+/**
+ * Eligible Certified Equipment Operators (linked Manpower Workers with active status & cert posture)
+ */
+router.get("/operators", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view fleet operators." });
+  }
+  try {
+    const now = new Date();
+    const [workers, activeAssignments] = await Promise.all([
+      prisma.worker.findMany({
+        where: { status: { not: "TERMINATED" } },
+        select: {
+          id: true,
+          code: true,
+          full_name: true,
+          trade: true,
+          job_title: true,
+          status: true,
+          certifications: {
+            select: { certType: true, certNumber: true, expiryDate: true, status: true },
+          },
+        },
+        orderBy: { full_name: "asc" },
+        take: 300,
+      }),
+      prisma.equipmentAssignment.findMany({
+        where: { status: { in: ["ACTIVE", "Active"] }, operatorWorkerId: { not: null } },
+        select: {
+          id: true,
+          code: true,
+          operatorWorkerId: true,
+          equipment: { select: { code: true, name: true } },
+        },
+      }),
+    ]);
+
+    const busyMap = new Map<string, any>();
+    for (const a of activeAssignments) {
+      if (a.operatorWorkerId) busyMap.set(a.operatorWorkerId, a);
+    }
+
+    const criticalCertTypes = new Set(["DRIVING_LICENSE", "TRADE_TUV", "IQAMA"]);
+    const operators = workers.map((w) => {
+      const expiredCerts: string[] = [];
+      for (const c of w.certifications || []) {
+        if (!c.expiryDate) continue;
+        const exp = new Date(c.expiryDate);
+        if (!Number.isNaN(exp.getTime()) && exp.getTime() < now.getTime() && criticalCertTypes.has(String(c.certType).toUpperCase())) {
+          expiredCerts.push(c.certType);
+        }
+      }
+      const activeAsg = busyMap.get(w.id) || null;
+      return {
+        id: w.id,
+        code: w.code,
+        full_name: w.full_name,
+        trade: w.trade,
+        job_title: w.job_title,
+        status: w.status,
+        isAssigned: Boolean(activeAsg),
+        activeEquipmentCode: activeAsg?.equipment?.code || null,
+        activeEquipmentName: activeAsg?.equipment?.name || null,
+        expiredCerts,
+        eligible: !activeAsg && expiredCerts.length === 0,
+        eligibleForDispatch: !activeAsg && expiredCerts.length === 0,
+      };
+    });
+
+    res.json(operators);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load fleet operators", details: e.message });
+  }
+});
+
+/**
+ * Digital Handover Inspections (PRE_DISPATCH, TRANSFER, DEMOBILIZATION)
+ */
+router.get("/inspections", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view equipment inspections." });
+  }
+  try {
+    const where: any = {};
+    if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
+    if (req.query.assignmentId) where.assignmentId = String(req.query.assignmentId);
+    const items = await prisma.equipmentInspection.findMany({
+      where,
+      include: {
+        equipment: { select: { id: true, code: true, name: true, type: true } },
+        assignment: { select: { id: true, code: true, assignmentType: true, status: true } },
+      },
+      orderBy: { inspectionDate: "desc" },
+    });
+    res.json(items);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load equipment inspections", details: e.message });
+  }
+});
+
+router.post("/inspections", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "create") && !hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot record equipment inspections." });
+  }
+  try {
+    const {
+      equipmentId,
+      assignmentId,
+      inspectionType,
+      inspectionDate,
+      meterHours,
+      fuelLevelPct,
+      hydraulicsOk,
+      safetyCertsOk,
+      fireExtinguisherOk,
+      lightsAlarmOk,
+      passed,
+      damagesNoted,
+      clientSignedBy,
+      notes,
+    } = req.body;
+
+    if (!equipmentId) {
+      return res.status(400).json({ error: "equipmentId is required." });
+    }
+    const normType = String(inspectionType || "PRE_DISPATCH").trim().toUpperCase();
+    if (!["PRE_DISPATCH", "TRANSFER", "DEMOBILIZATION"].includes(normType)) {
+      return res.status(400).json({ error: "inspectionType must be PRE_DISPATCH, TRANSFER, or DEMOBILIZATION." });
+    }
+    const parsedMeter = meterHours !== undefined && meterHours !== "" ? parseFloat(meterHours) : 0;
+    const parsedFuel = fuelLevelPct !== undefined && fuelLevelPct !== "" ? parseFloat(fuelLevelPct) : 100;
+    if (Number.isNaN(parsedMeter) || parsedMeter < 0) {
+      return res.status(400).json({ error: "meterHours must be a non-negative number." });
+    }
+    if (Number.isNaN(parsedFuel) || parsedFuel < 0 || parsedFuel > 100) {
+      return res.status(400).json({ error: "fuelLevelPct must be between 0 and 100." });
+    }
+
+    const eq = await prisma.equipment.findUnique({ where: { id: String(equipmentId) } });
+    if (!eq) return res.status(404).json({ error: "Equipment asset not found." });
+
+    const code = await generateUniqueFleetCode("INSP", "equipmentInspection");
+    const created = await withSerializableTransaction(async (tx) => {
+      const insp = await tx.equipmentInspection.create({
+        data: {
+          code,
+          equipmentId: eq.id,
+          assignmentId: assignmentId ? String(assignmentId) : null,
+          inspectionType: normType,
+          inspectionDate: inspectionDate ? new Date(inspectionDate) : new Date(),
+          meterHours: roundHalala(parsedMeter),
+          fuelLevelPct: roundHalala(parsedFuel),
+          hydraulicsOk: hydraulicsOk !== undefined ? Boolean(hydraulicsOk) : true,
+          safetyCertsOk: safetyCertsOk !== undefined ? Boolean(safetyCertsOk) : true,
+          fireExtinguisherOk: fireExtinguisherOk !== undefined ? Boolean(fireExtinguisherOk) : true,
+          lightsAlarmOk: lightsAlarmOk !== undefined ? Boolean(lightsAlarmOk) : true,
+          passed: passed !== undefined ? Boolean(passed) : true,
+          damagesNoted: damagesNoted ? String(damagesNoted).trim() : null,
+          inspectedBy: user?.name || user?.email || role,
+          clientSignedBy: clientSignedBy ? String(clientSignedBy).trim() : null,
+          notes: notes ? String(notes).trim() : null,
+        },
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true } },
+          assignment: { select: { id: true, code: true, assignmentType: true, status: true } },
+        },
+      });
+
+      if (parsedMeter > Number(eq.meterHours || 0)) {
+        await tx.equipment.update({
+          where: { id: eq.id },
+          data: { meterHours: roundHalala(parsedMeter) },
+        });
+      }
+
+      await logAudit(
+        "CREATE",
+        "EquipmentInspection",
+        insp.id,
+        `Recorded ${normType} inspection ${insp.code} for ${eq.code} (Meter: ${insp.meterHours}h, Fuel: ${insp.fuelLevelPct}%, Passed: ${insp.passed})`,
+        user || role,
+        tx
+      );
+      return insp;
+    });
+
+    res.status(201).json(created);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to record equipment inspection", details: e.message });
+  }
 });
 
 router.get("/dashboard/action-items", async (req, res) => {
@@ -295,6 +480,9 @@ router.get("/dashboard/action-items", async (req, res) => {
       unavailableEquipment,
     });
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -302,82 +490,7 @@ router.get("/dashboard/action-items", async (req, res) => {
   }
 });
 
-function parseOptionalComplianceDate(val: unknown): Date | null | undefined {
-  if (val === undefined) return undefined;
-  if (val === null || val === "") return null;
-  const d = new Date(String(val));
-  if (Number.isNaN(d.getTime())) return undefined;
-  return d;
-}
-
-function buildFleetComplianceAlerts(equipmentList: any[], now: Date) {
-  const docDefs: Array<{ field: string; label: string }> = [
-    { field: "istimaraExpiry", label: "Istimara (Vehicle Registration)" },
-    { field: "fahasExpiry", label: "Fahas (MVPI Inspection)" },
-    { field: "tuvCertExpiry", label: "TUV / Aramco Lifting Cert" },
-    { field: "insuranceExpiry", label: "Fleet Insurance Policy" },
-  ];
-  const alerts: Array<{
-    equipmentId: string;
-    equipmentCode: string;
-    equipmentName: string;
-    plateNumber: string | null;
-    docType: string;
-    docLabel: string;
-    expiryDate: string;
-    daysRemaining: number;
-    severity: "EXPIRED" | "EXPIRING_SOON" | "VALID";
-  }> = [];
-
-  let expiredCount = 0;
-  let expiringSoonCount = 0;
-  const assetsWithAlert = new Set<string>();
-
-  for (const eq of equipmentList) {
-    if (eq.status === "OUT_OF_SERVICE") continue;
-    for (const def of docDefs) {
-      const raw = eq[def.field];
-      if (!raw) continue;
-      const exp = new Date(raw);
-      if (Number.isNaN(exp.getTime())) continue;
-      const daysRemaining = Math.ceil((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-      let severity: "EXPIRED" | "EXPIRING_SOON" | "VALID" = "VALID";
-      if (daysRemaining < 0) {
-        severity = "EXPIRED";
-        expiredCount += 1;
-        assetsWithAlert.add(eq.id);
-      } else if (daysRemaining <= 30) {
-        severity = "EXPIRING_SOON";
-        expiringSoonCount += 1;
-        assetsWithAlert.add(eq.id);
-      }
-      if (severity !== "VALID") {
-        alerts.push({
-          equipmentId: eq.id,
-          equipmentCode: eq.code,
-          equipmentName: eq.name,
-          plateNumber: eq.plateNumber || null,
-          docType: def.field,
-          docLabel: def.label,
-          expiryDate: exp.toISOString().split("T")[0],
-          daysRemaining,
-          severity,
-        });
-      }
-    }
-  }
-
-  alerts.sort((a, b) => a.daysRemaining - b.daysRemaining);
-  return {
-    summary: {
-      expiredCount,
-      expiringSoonCount,
-      assetsWithAlerts: assetsWithAlert.size,
-      totalActiveAssets: equipmentList.filter((e) => e.status !== "OUT_OF_SERVICE").length,
-    },
-    alerts,
-  };
-}
+// Compliance helpers are centralized in server/modules/fleet/fleet-compliance.service.ts
 
 // ==========================================
 // 2. LIVE ASSET P&L & UTILIZATION ANALYTICS
@@ -516,6 +629,19 @@ router.get("/analytics", async (req, res) => {
 
       const totalOpCost = roundHalala(maintenanceSpend + fuelSpend);
       const netContribution = roundHalala(usageRevenue - totalOpCost);
+      const capexEff = computeAssetCapexAndEfficiency({
+        ownershipType: eq.ownershipType || "OWNED",
+        purchaseCost: Number(eq.purchaseCost || 0),
+        salvageValue: Number(eq.salvageValue || 0),
+        usefulLifeMonths: Number(eq.usefulLifeMonths || 60),
+        vendorDailyRate: Number(eq.vendorDailyRate || 0),
+        activeDays,
+        loggedHours,
+        fuelLiters,
+      });
+      const trueTotalCost = roundHalala(totalOpCost + capexEff.depreciationCost + capexEff.hireInCost);
+      const trueNetContribution = roundHalala(usageRevenue - trueTotalCost);
+      const complianceGate = evaluateDispatchComplianceGate(eq, now);
       const roiPct =
         totalOpCost > 0
           ? Math.round((netContribution / totalOpCost) * 100)
@@ -543,6 +669,9 @@ router.get("/analytics", async (req, res) => {
         ownershipType: eq.ownershipType || "OWNED",
         meterHours: eq.meterHours || 0,
         dailyRate: maskFleet ? "Restricted" : eq.dailyRate,
+        internalCostRate: maskFleet ? "Restricted" : Number(eq.internalCostRate || 0),
+        vendorDailyRate: maskFleet ? "Restricted" : Number(eq.vendorDailyRate || 0),
+        complianceStatus: complianceGate.status,
         loggedHours,
         activeDays,
         utilizationPct,
@@ -550,7 +679,11 @@ router.get("/analytics", async (req, res) => {
         maintenanceSpend: maskFleet ? "Restricted" : maintenanceSpend,
         fuelSpend: maskFleet ? "Restricted" : fuelSpend,
         fuelLiters,
+        fuelBurnRateLph: capexEff.fuelBurnRateLph,
+        depreciationCost: maskFleet ? "Restricted" : capexEff.depreciationCost,
+        hireInCost: maskFleet ? "Restricted" : capexEff.hireInCost,
         netContribution: maskFleet ? "Restricted" : netContribution,
+        trueNetContribution: maskFleet ? "Restricted" : trueNetContribution,
         roiPct: maskFleet ? null : roiPct,
         openWorkOrders,
         activeAssignmentType: activeAssig ? activeAssig.assignmentType : null,
@@ -617,6 +750,9 @@ router.get("/analytics", async (req, res) => {
       assetProfitability,
     });
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -685,7 +821,22 @@ router.post("/fuel-logs", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot log fleet fuel consumption." });
   }
   try {
-    const { equipmentId, projectId, logDate, liters, unitPrice, meterReading, operatorName, stationRef, notes } = req.body;
+    const {
+      equipmentId,
+      assignmentId,
+      projectId,
+      operatorWorkerId,
+      sourceType,
+      warehouseId,
+      materialId,
+      logDate,
+      liters,
+      unitPrice,
+      meterReading,
+      operatorName,
+      stationRef,
+      notes,
+    } = req.body;
     const parsedLiters = parseFloat(liters);
     const parsedPrice = unitPrice !== undefined && unitPrice !== "" ? parseFloat(unitPrice) : 0;
 
@@ -696,19 +847,42 @@ router.post("/fuel-logs", async (req, res) => {
       return res.status(400).json({ error: "unitPrice must be a non-negative number." });
     }
 
-    const eq = await prisma.equipment.findUnique({ where: { id: String(equipmentId) } });
+    const eq = await prisma.equipment.findUnique({
+      where: { id: String(equipmentId) },
+      include: {
+        assignments: {
+          where: { status: "ACTIVE" },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: { operator: { select: { id: true, full_name: true } } },
+        },
+      },
+    });
     if (!eq) return res.status(404).json({ error: "Equipment asset not found." });
 
+    const activeAssig = eq.assignments[0] || null;
+    const resolvedAssignmentId = assignmentId ? String(assignmentId) : activeAssig?.id || null;
     let resolvedProjectId: string | null = null;
     if (projectId) {
       const prj = await prisma.project.findUnique({ where: { id: String(projectId) }, select: { id: true } });
       if (!prj) return res.status(404).json({ error: "Linked project not found." });
       resolvedProjectId = prj.id;
+    } else if (activeAssig?.assignmentType === "PROJECT" && activeAssig.projectId) {
+      resolvedProjectId = activeAssig.projectId;
     }
 
+    const resolvedOperatorWorkerId = operatorWorkerId
+      ? String(operatorWorkerId)
+      : activeAssig?.operatorWorkerId || null;
+    const resolvedOperatorName = operatorName
+      ? String(operatorName).trim()
+      : activeAssig?.operator?.full_name || null;
+    const normalizedSourceType =
+      sourceType && ["EXTERNAL_STATION", "YARD_STOCK"].includes(String(sourceType).trim().toUpperCase())
+        ? String(sourceType).trim().toUpperCase()
+        : "EXTERNAL_STATION";
+
     const isMasked = shouldMask(role, "fleet_rates");
-    const effectivePrice = isMasked ? 0 : roundHalala(parsedPrice);
-    const totalCost = roundHalala(parsedLiters * effectivePrice);
     const parsedMeter = meterReading !== undefined && meterReading !== "" && meterReading !== null ? parseFloat(meterReading) : null;
     const dateVal = logDate ? new Date(logDate) : new Date();
     if (Number.isNaN(dateVal.getTime())) {
@@ -716,19 +890,52 @@ router.post("/fuel-logs", async (req, res) => {
     }
 
     const code = await generateUniqueFleetCode("FLG", "equipmentFuelLog");
+    const movCode =
+      normalizedSourceType === "YARD_STOCK" && warehouseId && materialId
+        ? await generateUniqueFleetCode("MOV", "materialMovement")
+        : null;
+    const actorTag = formatAuditUser(user || role);
 
-    const created = await prisma.$transaction(async (tx) => {
-      const fuelLog = await projectOperation(tx,'equipmentFuelLog','create',{
+    const created = await withSerializableTransaction(async (tx) => {
+      let effectivePrice = isMasked ? 0 : roundHalala(parsedPrice);
+      let totalCost = roundHalala(parsedLiters * effectivePrice);
+      let resolvedWarehouseId: string | null = warehouseId ? String(warehouseId) : null;
+      let resolvedMaterialId: string | null = materialId ? String(materialId) : null;
+
+      // Wave F4: Atomic Yard Tank / Diesel Inventory Deduction
+      if (normalizedSourceType === "YARD_STOCK" && resolvedWarehouseId && resolvedMaterialId && movCode) {
+        const consumed = await consumeWarehouseMaterialAtomic(tx, {
+          materialId: resolvedMaterialId,
+          warehouseId: resolvedWarehouseId,
+          quantity: parsedLiters,
+          movementCode: movCode,
+          movementType: "FUEL_ISSUE",
+          reference: code,
+          notes: notes ? String(notes).trim() : `Yard fuel refill for ${eq.code} (${code})`,
+          createdBy: actorTag,
+        });
+        if (effectivePrice <= 0 && consumed.wacUnitCost > 0) {
+          effectivePrice = consumed.wacUnitCost;
+          totalCost = consumed.totalCost;
+        }
+      }
+
+      const fuelLog = await projectOperation(tx, "equipmentFuelLog", "create", {
         data: {
           code,
           equipmentId: eq.id,
+          assignmentId: resolvedAssignmentId,
           projectId: resolvedProjectId,
+          operatorWorkerId: resolvedOperatorWorkerId,
+          sourceType: normalizedSourceType,
+          warehouseId: resolvedWarehouseId,
+          materialId: resolvedMaterialId,
           logDate: dateVal,
           liters: roundHalala(parsedLiters),
           unitPrice: effectivePrice,
           totalCost,
           meterReading: parsedMeter !== null && !Number.isNaN(parsedMeter) ? roundHalala(parsedMeter) : null,
-          operatorName: operatorName ? String(operatorName).trim() : null,
+          operatorName: resolvedOperatorName,
           stationRef: stationRef ? String(stationRef).trim() : null,
           notes: notes ? String(notes).trim() : null,
         },
@@ -737,6 +944,28 @@ router.post("/fuel-logs", async (req, res) => {
           project: { select: { id: true, code: true, title: true } },
         },
       });
+
+      // Wave F4: Balanced SOCPA GL Posting (Yard: Dr 5010 / Cr 1300; External: Dr 5010 / Cr 2010)
+      let postedJvId: string | null = null;
+      if (totalCost > 0) {
+        const jv = await postFleetFuelGl(tx, {
+          fuelLogId: fuelLog.id,
+          fuelLogCode: fuelLog.code,
+          equipmentCode: eq.code,
+          sourceType: normalizedSourceType,
+          liters: fuelLog.liters,
+          amount: totalCost,
+          entryDate: dateVal,
+          actor: user || role,
+        });
+        if (jv) {
+          postedJvId = jv.id;
+          await tx.equipmentFuelLog.update({
+            where: { id: fuelLog.id },
+            data: { journalEntryId: jv.id },
+          });
+        }
+      }
 
       // Advance Equipment.meterHours if meterReading is higher than current meterHours
       if (parsedMeter !== null && !Number.isNaN(parsedMeter) && parsedMeter > Number(eq.meterHours || 0)) {
@@ -763,7 +992,7 @@ router.post("/fuel-logs", async (req, res) => {
               unitCost: effectivePrice,
               estimatedCost: totalCost,
               actualCost: totalCost,
-              supplier: fuelLog.stationRef || "Fleet Fuel Station",
+              supplier: fuelLog.stationRef || (normalizedSourceType === "YARD_STOCK" ? "Yard Fuel Tank" : "Fleet Fuel Station"),
               reference: fuelLog.code,
               sourceModule: "FLEET",
               sourceKey,
@@ -779,12 +1008,12 @@ router.post("/fuel-logs", async (req, res) => {
         "CREATE",
         "EquipmentFuelLog",
         fuelLog.id,
-        `Logged ${fuelLog.liters}L fuel (${fuelLog.code}) for ${eq.code} ${eq.name} (SAR ${totalCost.toFixed(2)})`,
+        `Logged ${fuelLog.liters}L fuel (${fuelLog.code}, ${normalizedSourceType}) for ${eq.code} ${eq.name} (SAR ${totalCost.toFixed(2)})`,
         user || role,
         tx
       );
 
-      return fuelLog;
+      return { ...fuelLog, journalEntryId: postedJvId };
     });
 
     res.status(201).json({
@@ -793,7 +1022,9 @@ router.post("/fuel-logs", async (req, res) => {
       totalCost: isMasked ? "Restricted" : created.totalCost,
     });
   } catch (e: any) {
-    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     res.status(500).json({ error: "Failed to log fleet fuel consumption", details: e.message });
   }
 });
@@ -872,23 +1103,56 @@ router.post("/", async (req, res) => {
       req.body.meterHours !== undefined && req.body.meterHours !== "" && req.body.meterHours !== null
         ? parseFloat(req.body.meterHours)
         : 0;
+    const isMasked = shouldMask(role, "fleet_rates");
+    const parseNonNeg = (val: unknown, fallback = 0) => {
+      if (isMasked || val === undefined || val === "" || val === null || val === "Restricted") return fallback;
+      const n = parseFloat(String(val));
+      return Number.isFinite(n) && n >= 0 ? roundHalala(n) : fallback;
+    };
+    const parsedShiftHours =
+      req.body.standardShiftHours !== undefined && req.body.standardShiftHours !== ""
+        ? parseFloat(req.body.standardShiftHours)
+        : 8;
+    const parsedUsefulLife =
+      req.body.usefulLifeMonths !== undefined && req.body.usefulLifeMonths !== ""
+        ? parseInt(String(req.body.usefulLifeMonths), 10)
+        : 60;
+
+    let resolvedVendorId: string | null = null;
+    if (req.body.vendorId) {
+      const v = await prisma.client.findUnique({ where: { id: String(req.body.vendorId) }, select: { id: true } });
+      if (!v) return res.status(404).json({ error: "Hire-in supplier vendor not found." });
+      resolvedVendorId = v.id;
+    }
 
     const eq = await prisma.equipment.create({
       data: {
         code,
         name,
         type,
-        dailyRate: roundHalala(parsedRate),
+        dailyRate: isMasked ? 0 : roundHalala(parsedRate),
+        internalCostRate: parseNonNeg(req.body.internalCostRate, 0),
+        overtimeHourlyRate: parseNonNeg(req.body.overtimeHourlyRate, 0),
+        standbyDailyRate: parseNonNeg(req.body.standbyDailyRate, 0),
+        standardShiftHours: Number.isFinite(parsedShiftHours) && parsedShiftHours > 0 && parsedShiftHours <= 24 ? parsedShiftHours : 8,
         status: normalizedStatus,
         plateNumber: req.body.plateNumber ? String(req.body.plateNumber).trim() : null,
         chassisVin: req.body.chassisVin ? String(req.body.chassisVin).trim() : null,
         ownershipType,
+        vendorId: resolvedVendorId,
+        vendorDailyRate: parseNonNeg(req.body.vendorDailyRate, 0),
+        acquisitionDate: parseOptionalComplianceDate(req.body.acquisitionDate) ?? null,
+        purchaseCost: parseNonNeg(req.body.purchaseCost, 0),
+        salvageValue: parseNonNeg(req.body.salvageValue, 0),
+        usefulLifeMonths: Number.isFinite(parsedUsefulLife) && parsedUsefulLife > 0 ? parsedUsefulLife : 60,
+        currentLocation: req.body.currentLocation ? String(req.body.currentLocation).trim() : null,
         meterHours: !Number.isNaN(parsedMeterHours) && parsedMeterHours >= 0 ? roundHalala(parsedMeterHours) : 0,
         istimaraExpiry: parseOptionalComplianceDate(req.body.istimaraExpiry) ?? null,
         fahasExpiry: parseOptionalComplianceDate(req.body.fahasExpiry) ?? null,
         tuvCertExpiry: parseOptionalComplianceDate(req.body.tuvCertExpiry) ?? null,
         insuranceExpiry: parseOptionalComplianceDate(req.body.insuranceExpiry) ?? null,
       },
+      include: { vendor: { select: { id: true, code: true, name: true } } },
     });
 
     await logAudit(
@@ -901,6 +1165,9 @@ router.post("/", async (req, res) => {
 
     res.status(201).json(maskEntity(eq, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -920,7 +1187,11 @@ router.get("/usage", async (req, res) => {
   try {
     const [items, projects, assignments] = await Promise.all([
       prisma.equipmentUsage.findMany({
-        include: { equipment: true },
+        include: {
+          equipment: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true } },
+          assignment: { select: { id: true, code: true, assignmentType: true } },
+        },
         orderBy: { date: "desc" },
       }),
       prisma.project.findMany({ select: { id: true, code: true, title: true } }),
@@ -931,11 +1202,13 @@ router.get("/usage", async (req, res) => {
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const assignmentById = new Map(assignments.map((a) => [a.id, a]));
 
     const enriched = items.map((u) => {
       const proj = u.projectId ? projectMap.get(u.projectId) : null;
       const usageTime = new Date(u.date).getTime();
       const matchedAssig =
+        (u.assignmentId ? assignmentById.get(u.assignmentId) : null) ||
         assignments.find(
           (a) =>
             a.equipmentId === u.equipmentId &&
@@ -954,7 +1227,9 @@ router.get("/usage", async (req, res) => {
 
       return {
         ...u,
+        assignmentCode: u.assignment?.code || matchedAssig?.code || null,
         assignmentType,
+        operatorName: u.operatorName || u.operator?.full_name || null,
         projectName: proj?.title || matchedAssig?.project?.title || null,
         clientId: assignmentType === "RENTAL" ? matchedAssig?.clientId || null : null,
         clientName: assignmentType === "RENTAL" ? matchedAssig?.client?.name || null : null,
@@ -963,6 +1238,9 @@ router.get("/usage", async (req, res) => {
 
     res.json(maskEntity(enriched, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -989,9 +1267,29 @@ router.post("/usage", async (req, res) => {
     });
     if (!eq) return res.status(404).json({ error: "Equipment asset not found" });
 
-    const hours = fleetNumber(req.body.hoursUsed);
-    if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
-      return res.status(400).json({ error: "hoursUsed must be a positive number between 0 and 24." });
+    const parseStrictNonNeg = (val: unknown, defaultZero = true): number => {
+      if (val === undefined || val === null || val === "") return defaultZero ? 0 : NaN;
+      if (typeof val === "boolean") return NaN;
+      const n = fleetNumber(val);
+      return Number.isFinite(n) && n >= 0 ? n : NaN;
+    };
+
+    const hours = parseStrictNonNeg(req.body.hoursUsed, false);
+    const overtimeHours = parseStrictNonNeg(req.body.overtimeHours, true);
+    const standbyHours = parseStrictNonNeg(req.body.standbyHours, true);
+    const breakdownHours = parseStrictNonNeg(req.body.breakdownHours, true);
+
+    if (
+      Number.isNaN(hours) ||
+      Number.isNaN(overtimeHours) ||
+      Number.isNaN(standbyHours) ||
+      Number.isNaN(breakdownHours)
+    ) {
+      return res.status(400).json({ error: "Shift hours (hoursUsed, overtimeHours, standbyHours, breakdownHours) must be valid non-negative numbers." });
+    }
+    const combinedHours = roundHalala(hours + overtimeHours + standbyHours + breakdownHours);
+    if (combinedHours <= 0 || combinedHours > 24) {
+      return res.status(400).json({ error: "Total shift hours (working + overtime + standby + breakdown) must be between 0 and 24." });
     }
 
     const usageDate = req.body.date ? new Date(req.body.date) : new Date();
@@ -1000,28 +1298,38 @@ router.post("/usage", async (req, res) => {
     }
 
     const activeAssig = eq.assignments?.[0] || null;
-    const isMasked = shouldMask(role, "fleet_rates");
-
-    const dispatch = activeAssig ? await prisma.projectEquipmentDispatch.findUnique({ where: { assignmentId: activeAssig.id } }) : null;
-    if (dispatch && (usageDate < activeAssig.startDate || (activeAssig.endDate && usageDate.getTime() > activeAssig.endDate.getTime() + 86399999))) return res.status(400).json({ error: "Usage date is outside the dispatched request period." });
-    // Derive hourly rate from active assignment dailyRate first, falling back to asset base dailyRate
-    let hourlyRate: number;
-    if (!isMasked && req.body.rate !== undefined && req.body.rate !== "" && req.body.rate !== "Restricted") {
-      const parsedRate = fleetNumber(req.body.rate);
-      if (!Number.isFinite(parsedRate) || parsedRate < 0) {
-        return res.status(400).json({ error: "Hourly rate must be a non-negative number." });
+    let resolvedAssignment = activeAssig;
+    if (req.body.assignmentId) {
+      const explicitAsg = await prisma.equipmentAssignment.findUnique({
+        where: { id: String(req.body.assignmentId) },
+      });
+      if (!explicitAsg || explicitAsg.equipmentId !== eq.id) {
+        return res.status(400).json({ error: "Specified assignmentId does not belong to this equipment asset." });
       }
-      hourlyRate = parsedRate;
-    } else if (dispatch && activeAssig) {
-      hourlyRate = Number(activeAssig.dailyRate) / 8;
-    } else if (activeAssig && Number(activeAssig.dailyRate) > 0) {
-      hourlyRate = Number(activeAssig.dailyRate) / 8;
-    } else {
-      hourlyRate = Number(eq.dailyRate || 0) > 0 ? Number(eq.dailyRate) / 8 : 50.0;
+      resolvedAssignment = explicitAsg;
     }
 
-    const cost = roundHalala(hours * hourlyRate);
-    if (!Number.isFinite(cost) || !Number.isSafeInteger(Math.round(cost * 100))) return res.status(400).json({ error: "Usage cost is outside the supported currency range." });
+    const dispatch = resolvedAssignment
+      ? await prisma.projectEquipmentDispatch.findUnique({ where: { assignmentId: resolvedAssignment.id } })
+      : null;
+    if (
+      dispatch &&
+      resolvedAssignment &&
+      (usageDate < resolvedAssignment.startDate ||
+        (resolvedAssignment.endDate && usageDate.getTime() > resolvedAssignment.endDate.getTime() + 86399999))
+    ) {
+      return res.status(400).json({ error: "Usage date is outside the dispatched request period." });
+    }
+
+    const isMasked = shouldMask(role, "fleet_rates");
+    let explicitHourlyRate: number | null = null;
+    if (!isMasked && req.body.rate !== undefined && req.body.rate !== "" && req.body.rate !== "Restricted") {
+      const parsedRate = parseStrictNonNeg(req.body.rate, false);
+      if (Number.isNaN(parsedRate) || parsedRate < 0) {
+        return res.status(400).json({ error: "Hourly rate must be a valid non-negative number." });
+      }
+      explicitHourlyRate = parsedRate;
+    }
 
     const requestedStatus = String(req.body.status || "SUBMITTED").trim().toUpperCase();
     const canApprove =
@@ -1032,48 +1340,168 @@ router.post("/usage", async (req, res) => {
       });
     }
 
-    if (activeAssig?.assignmentType === "PROJECT" && req.body.projectId && req.body.projectId !== activeAssig.projectId) return res.status(400).json({ error: "Usage project must match the active equipment assignment." });
-    if (dispatch && Math.abs(hourlyRate - Number(activeAssig.dailyRate) / 8) > 0.000001) return res.status(409).json({ error: "Usage must use the daily rate accepted at requisition dispatch (8-hour conversion)." });
+    if (resolvedAssignment?.assignmentType === "PROJECT" && req.body.projectId && req.body.projectId !== resolvedAssignment.projectId) {
+      return res.status(400).json({ error: "Usage project must match the active equipment assignment." });
+    }
+    if (
+      dispatch &&
+      resolvedAssignment &&
+      explicitHourlyRate !== null &&
+      Math.abs(explicitHourlyRate - Number(resolvedAssignment.dailyRate) / 8) > 0.000001
+    ) {
+      return res.status(409).json({ error: "Usage must use the daily rate accepted at requisition dispatch (8-hour conversion)." });
+    }
     const resolvedProjectId =
       req.body.projectId ||
-      (activeAssig?.assignmentType === "PROJECT" ? activeAssig.projectId : null) ||
+      (resolvedAssignment?.assignmentType === "PROJECT" ? resolvedAssignment.projectId : null) ||
       null;
+    const isInternalProject = Boolean(resolvedProjectId);
 
-    const usage = await withSerializableTransaction(async tx => {
+    const billingDailyRate =
+      resolvedAssignment && Number(resolvedAssignment.dailyRate) > 0
+        ? Number(resolvedAssignment.dailyRate)
+        : Number(eq.dailyRate || 0);
+    const internalCostDailyRate =
+      resolvedAssignment && Number(resolvedAssignment.internalCostRate) > 0
+        ? Number(resolvedAssignment.internalCostRate)
+        : Number(eq.internalCostRate || 0);
+    const overtimeHourlyRate =
+      resolvedAssignment && Number(resolvedAssignment.overtimeHourlyRate) > 0
+        ? Number(resolvedAssignment.overtimeHourlyRate)
+        : Number(eq.overtimeHourlyRate || 0);
+    const standbyDailyRate =
+      resolvedAssignment && Number(resolvedAssignment.standbyDailyRate) > 0
+        ? Number(resolvedAssignment.standbyDailyRate)
+        : Number(eq.standbyDailyRate || 0);
+
+    const pricing = computeShiftFinancials(
+      {
+        workingHours: hours,
+        overtimeHours,
+        standbyHours,
+        breakdownHours,
+        standardShiftHours: Number(eq.standardShiftHours || 8),
+        billingDailyRate,
+        internalCostDailyRate,
+        overtimeHourlyRate,
+        standbyDailyRate,
+        explicitHourlyRate,
+      },
+      isInternalProject
+    );
+
+    if (
+      !Number.isFinite(pricing.canonicalCost) ||
+      !Number.isSafeInteger(Math.round(pricing.canonicalCost * 100)) ||
+      !Number.isFinite(pricing.billableAmount) ||
+      !Number.isSafeInteger(Math.round(pricing.billableAmount * 100))
+    ) {
+      return res.status(400).json({ error: "Usage cost is outside the supported currency range." });
+    }
+
+    const parsedMeterStart =
+      req.body.meterStart !== undefined && req.body.meterStart !== "" && req.body.meterStart !== null
+        ? parseStrictNonNeg(req.body.meterStart, false)
+        : null;
+    const parsedMeterEnd =
+      req.body.meterEnd !== undefined && req.body.meterEnd !== "" && req.body.meterEnd !== null
+        ? parseStrictNonNeg(req.body.meterEnd, false)
+        : null;
+    if (
+      (parsedMeterStart !== null && Number.isNaN(parsedMeterStart)) ||
+      (parsedMeterEnd !== null && Number.isNaN(parsedMeterEnd))
+    ) {
+      return res.status(400).json({ error: "meterStart and meterEnd must be valid non-negative numbers." });
+    }
+
+    const resolvedOperatorWorkerId =
+      req.body.operatorWorkerId || resolvedAssignment?.operatorWorkerId || null;
+    let resolvedOperatorName = req.body.operatorName ? String(req.body.operatorName).trim() : null;
+    if (resolvedOperatorWorkerId && !resolvedOperatorName) {
+      const opWorker = await prisma.worker.findUnique({
+        where: { id: String(resolvedOperatorWorkerId) },
+        select: { full_name: true },
+      });
+      if (opWorker) resolvedOperatorName = opWorker.full_name;
+    }
+
+    const usage = await withSerializableTransaction(async (tx) => {
       // All logs for an asset/day share this lock, not only a per-log approval lock.
       await tx.equipment.update({ where: { id: eq.id }, data: { updatedAt: new Date() } });
-      const currentAssignment = await tx.equipmentAssignment.findFirst({ where: { equipmentId: eq.id, status: 'ACTIVE' }, orderBy: { createdAt: 'desc' }, select: { id: true } });
-      if ((currentAssignment?.id || null) !== (activeAssig?.id || null)) throw Object.assign(new Error('Equipment assignment changed; refresh before recording usage.'), { httpStatus: 409 });
-      await validateDailyEquipmentHours(tx, eq.id, usageDate, hours, requestedStatus);
-      const code = await generateUniqueFleetCode('EQU', 'equipmentUsage', tx);
-      const created = await projectOperation(tx,'equipmentUsage','create',{
-      data: {
-        code,
-        equipmentId: eq.id,
-        projectId: resolvedProjectId,
-        assignmentId: activeAssig?.id || null,
-        date: usageDate,
-        hoursUsed: hours,
-        cost,
-        status: requestedStatus,
-        operatorName: req.body.operatorName ? String(req.body.operatorName).trim() : null,
-      },
-      include: { equipment: true },
-    });
+      if (!req.body.assignmentId) {
+        const currentAssignment = await tx.equipmentAssignment.findFirst({
+          where: { equipmentId: eq.id, status: "ACTIVE" },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        });
+        if ((currentAssignment?.id || null) !== (activeAssig?.id || null)) {
+          throw Object.assign(new Error("Equipment assignment changed; refresh before recording usage."), { httpStatus: 409 });
+        }
+      }
 
-    await logAudit(
-      "CREATE",
-      "EquipmentUsage",
-      created.id,
-      `Logged ${hours}h usage (${created.code}) for ${eq.name} (${eq.code}) on ${format(usageDate, "yyyy-MM-dd")}`,
-      user || role,
-      tx
-    );
+      const { nextEquipmentMeterHours } = await validateUsageCapacityAndMeter(tx, {
+        equipmentId: eq.id,
+        equipmentCode: eq.code,
+        currentMeterHours: Number(eq.meterHours || 0),
+        date: usageDate,
+        workingHours: hours,
+        overtimeHours,
+        standbyHours,
+        breakdownHours,
+        meterStart: parsedMeterStart,
+        meterEnd: parsedMeterEnd,
+      });
+
+      const code = await generateUniqueFleetCode("EQU", "equipmentUsage", tx);
+      const created = await projectOperation(tx, "equipmentUsage", "create", {
+        data: {
+          code,
+          equipmentId: eq.id,
+          assignmentId: resolvedAssignment?.id || null,
+          projectId: resolvedProjectId,
+          operatorWorkerId: resolvedOperatorWorkerId ? String(resolvedOperatorWorkerId) : null,
+          date: usageDate,
+          hoursUsed: hours,
+          overtimeHours,
+          standbyHours,
+          breakdownHours,
+          meterStart: parsedMeterStart !== null ? roundHalala(parsedMeterStart) : null,
+          meterEnd: parsedMeterEnd !== null ? roundHalala(parsedMeterEnd) : null,
+          cost: pricing.canonicalCost,
+          internalCostAmount: pricing.internalCostAmount,
+          billableAmount: pricing.billableAmount,
+          status: requestedStatus,
+          operatorName: resolvedOperatorName,
+        },
+        include: {
+          equipment: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true } },
+        },
+      });
+
+      if (nextEquipmentMeterHours !== null) {
+        await tx.equipment.update({
+          where: { id: eq.id },
+          data: { meterHours: nextEquipmentMeterHours },
+        });
+      }
+
+      await logAudit(
+        "CREATE",
+        "EquipmentUsage",
+        created.id,
+        `Logged ${hours}h work / ${overtimeHours}h OT / ${standbyHours}h standby / ${breakdownHours}h breakdown (${created.code}) for ${eq.name} (${eq.code}) on ${format(usageDate, "yyyy-MM-dd")}`,
+        user || role,
+        tx
+      );
       return created;
     });
 
     res.status(201).json(maskEntity(usage, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -1099,16 +1527,26 @@ router.put("/usage/:id", async (req, res) => {
     });
     if (!usageBefore) return res.status(404).json({ error: "Usage record not found" });
 
-    const nextStatus = req.body.status ? String(req.body.status).trim().toUpperCase() : usageBefore.status;
-    if (req.body.status && !["DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "INVOICE_READY", "INVOICED"].includes(nextStatus)) return res.status(400).json({ error: "Invalid equipment usage status." });
-    if (nextStatus === "INVOICED" && !["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status)) return res.status(400).json({ error: "Usage must be approved before invoicing." });
+    if (usageBefore.timesheetId) {
+      return res.status(409).json({
+        error: `Usage log ${usageBefore.code} is already consolidated into a Plant Timesheet. Approve or reject the consolidated timesheet instead.`,
+        code: "USAGE_LOCKED_BY_TIMESHEET",
+      });
+    }
 
-    if (
-      ["INVOICED", "INVOICE_READY", "APPROVED"].includes(usageBefore.status) &&
-      ["DRAFT", "SUBMITTED", "REJECTED"].includes(nextStatus)
-    ) {
+    const nextStatus = req.body.status
+      ? String(req.body.status).trim().toUpperCase()
+      : usageBefore.status;
+    if (req.body.status && !["DRAFT", "SUBMITTED", "REJECTED", "APPROVED", "INVOICE_READY", "INVOICED"].includes(nextStatus)) {
+      return res.status(400).json({ error: "Invalid equipment usage status." });
+    }
+    if (nextStatus === "INVOICED" && !["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status)) {
+      return res.status(400).json({ error: "Usage must be approved before invoicing." });
+    }
+
+    if (req.body.status && !checkTransition("EquipmentUsage", usageBefore.status, nextStatus)) {
       return res.status(400).json({
-        error: `Cannot revert equipment usage ${usageBefore.code} from '${usageBefore.status}' to '${nextStatus}'.`,
+        error: `Cannot transition equipment usage ${usageBefore.code} from '${usageBefore.status}' to '${nextStatus}'.`,
       });
     }
 
@@ -1131,8 +1569,29 @@ router.put("/usage/:id", async (req, res) => {
     const isMasked = shouldMask(role, "fleet_rates");
     const nextHours =
       req.body.hoursUsed !== undefined ? fleetNumber(req.body.hoursUsed) : usageBefore.hoursUsed;
-    if (!Number.isFinite(nextHours) || nextHours <= 0 || nextHours > 24) {
-      return res.status(400).json({ error: "hoursUsed must be between 0 and 24." });
+    const nextOvertime =
+      req.body.overtimeHours !== undefined ? fleetNumber(req.body.overtimeHours) : Number(usageBefore.overtimeHours || 0);
+    const nextStandby =
+      req.body.standbyHours !== undefined ? fleetNumber(req.body.standbyHours) : Number(usageBefore.standbyHours || 0);
+    const nextBreakdown =
+      req.body.breakdownHours !== undefined ? fleetNumber(req.body.breakdownHours) : Number(usageBefore.breakdownHours || 0);
+
+    if (
+      !Number.isFinite(nextHours) ||
+      nextHours < 0 ||
+      nextHours > 24 ||
+      !Number.isFinite(nextOvertime) ||
+      nextOvertime < 0 ||
+      !Number.isFinite(nextStandby) ||
+      nextStandby < 0 ||
+      !Number.isFinite(nextBreakdown) ||
+      nextBreakdown < 0
+    ) {
+      return res.status(400).json({ error: "Shift hours must be valid non-negative numbers." });
+    }
+    const nextCombinedHours = roundHalala(nextHours + nextOvertime + nextStandby + nextBreakdown);
+    if (nextCombinedHours <= 0 || nextCombinedHours > 24) {
+      return res.status(400).json({ error: "Total shift hours must be greater than 0 and at most 24." });
     }
 
     let nextCost = usageBefore.cost;
@@ -1152,55 +1611,125 @@ router.put("/usage/:id", async (req, res) => {
       nextCost = roundHalala(nextHours * impliedRate);
     }
 
-    if (!Number.isFinite(nextCost) || !Number.isSafeInteger(Math.round(nextCost * 100))) return res.status(400).json({ error: "Usage cost is outside the supported currency range." });
-    if (["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status) && (nextHours !== usageBefore.hoursUsed || nextCost !== usageBefore.cost)) return res.status(409).json({ error: "Approved usage amounts are immutable; use an authorized correction/reversal workflow." });
-    const sourceAssignment = usageBefore.assignmentId ? await prisma.equipmentAssignment.findUnique({ where: { id: usageBefore.assignmentId }, include: { requisitionDispatch: { include: { requisition: true } } } }) : await prisma.equipmentAssignment.findFirst({ where: { equipmentId: usageBefore.equipmentId, projectId: usageBefore.projectId, assignmentType: "PROJECT", startDate: { lte: usageBefore.date }, OR: [{ endDate: null }, { endDate: { gte: usageBefore.date } }] }, include: { requisitionDispatch: { include: { requisition: true } } }, orderBy: { createdAt: "desc" } });
-    if (sourceAssignment?.requisitionDispatch && Math.abs(nextCost - roundHalala(nextHours * sourceAssignment.dailyRate / 8)) > 0.001) return res.status(409).json({ error: "Cost must match the requisition dispatch rate and usage hours." });
+    if (!Number.isFinite(nextCost) || !Number.isSafeInteger(Math.round(nextCost * 100))) {
+      return res.status(400).json({ error: "Usage cost is outside the supported currency range." });
+    }
+    if (
+      ["APPROVED", "INVOICE_READY", "INVOICED"].includes(usageBefore.status) &&
+      (nextHours !== usageBefore.hoursUsed ||
+        nextOvertime !== Number(usageBefore.overtimeHours || 0) ||
+        nextStandby !== Number(usageBefore.standbyHours || 0) ||
+        nextBreakdown !== Number(usageBefore.breakdownHours || 0) ||
+        nextCost !== usageBefore.cost)
+    ) {
+      return res.status(409).json({
+        error: "Approved usage amounts are immutable; use an authorized correction/reversal workflow.",
+      });
+    }
+
+    const sourceAssignment = usageBefore.assignmentId
+      ? await prisma.equipmentAssignment.findUnique({
+          where: { id: usageBefore.assignmentId },
+          include: { requisitionDispatch: { include: { requisition: true } } },
+        })
+      : await prisma.equipmentAssignment.findFirst({
+          where: {
+            equipmentId: usageBefore.equipmentId,
+            projectId: usageBefore.projectId,
+            assignmentType: "PROJECT",
+            startDate: { lte: usageBefore.date },
+            OR: [{ endDate: null }, { endDate: { gte: usageBefore.date } }],
+          },
+          include: { requisitionDispatch: { include: { requisition: true } } },
+          orderBy: { createdAt: "desc" },
+        });
+    if (
+      sourceAssignment?.requisitionDispatch &&
+      Math.abs(nextCost - roundHalala((nextHours * sourceAssignment.dailyRate) / 8)) > 0.001
+    ) {
+      return res.status(409).json({
+        error: "Cost must match the requisition dispatch rate and usage hours.",
+      });
+    }
+
     const approvalSettings = await getSystemSettings();
     const approvalVatRate = Number(approvalSettings.vatRate ?? 0.15);
-    const result = await withSerializableTransaction(async tx => {
+
+    const result = await withSerializableTransaction(async (tx) => {
       await tx.equipment.update({ where: { id: usageBefore.equipmentId }, data: { updatedAt: new Date() } });
-      if (/^postgres(?:ql)?:/.test(process.env.DATABASE_URL || "")) await tx.$executeRaw`SELECT id FROM "EquipmentUsage" WHERE id = ${usageBefore.id} FOR UPDATE`;
+      if (/^postgres(?:ql)?:/.test(process.env.DATABASE_URL || "")) {
+        await tx.$executeRaw`SELECT id FROM "EquipmentUsage" WHERE id = ${usageBefore.id} FOR UPDATE`;
+      }
       const fresh = await tx.equipmentUsage.findUniqueOrThrow({ where: { id: usageBefore.id } });
-      if (fresh.updatedAt.getTime() !== usageBefore.updatedAt.getTime() || fresh.status !== usageBefore.status || fresh.hoursUsed !== usageBefore.hoursUsed || fresh.cost !== usageBefore.cost) throw Object.assign(new Error("Usage changed concurrently; refresh before approval."), { httpStatus: 409 });
-    await validateDailyEquipmentHours(tx, usageBefore.equipmentId, usageBefore.date, nextHours, nextStatus, usageBefore.id);
-    const usage = await projectOperation(tx,'equipmentUsage','update',{
-      where: { id: req.params.id },
-      data: {
-        status: nextStatus,
-        hoursUsed: nextHours,
-        cost: nextCost,
-        operatorName:
-          req.body.operatorName !== undefined ? req.body.operatorName : undefined,
-      },
-      include: { equipment: true },
-    });
+      if (
+        fresh.updatedAt.getTime() !== usageBefore.updatedAt.getTime() ||
+        fresh.status !== usageBefore.status ||
+        fresh.hoursUsed !== usageBefore.hoursUsed ||
+        fresh.cost !== usageBefore.cost
+      ) {
+        throw Object.assign(new Error("Usage changed concurrently; refresh before approval."), { httpStatus: 409 });
+      }
+      if (nextStatus !== "REJECTED") {
+        await validateUsageCapacityAndMeter(tx, {
+          equipmentId: usageBefore.equipmentId,
+          equipmentCode: usageBefore.equipment.code,
+          currentMeterHours: Number(usageBefore.equipment.meterHours || 0),
+          date: usageBefore.date,
+          workingHours: nextHours,
+          overtimeHours: nextOvertime,
+          standbyHours: nextStandby,
+          breakdownHours: nextBreakdown,
+          excludeUsageId: usageBefore.id,
+        });
+      }
 
-    // On Approval (DRAFT/SUBMITTED/REJECTED -> INVOICE_READY or APPROVED):
-    // 1. Idempotently post ProjectCost for internal Project assignments
-    // 2. Idempotently create InvoiceReadyRecord for BOTH Contracted Projects AND External Client Rentals
-    const newlyApproved =
-      ["INVOICE_READY", "APPROVED"].includes(nextStatus) &&
-      !["INVOICE_READY", "APPROVED", "INVOICED"].includes(usageBefore.status);
+      const usage = await projectOperation(tx, "equipmentUsage", "update", {
+        where: { id: req.params.id },
+        data: {
+          status: nextStatus,
+          hoursUsed: nextHours,
+          overtimeHours: nextOvertime,
+          standbyHours: nextStandby,
+          breakdownHours: nextBreakdown,
+          cost: nextCost,
+          operatorName:
+            req.body.operatorName !== undefined ? req.body.operatorName : undefined,
+        },
+        include: {
+          equipment: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true } },
+        },
+      });
 
-    let projectCostPosted = false;
-    let invoiceReadyCreated = false;
+      // On Approval (DRAFT/SUBMITTED/REJECTED -> INVOICE_READY or APPROVED):
+      // 1. Idempotently post ProjectCost for internal Project assignments
+      // 2. Idempotently create InvoiceReadyRecord for BOTH Contracted Projects AND External Client Rentals
+      const newlyApproved =
+        ["INVOICE_READY", "APPROVED"].includes(nextStatus) &&
+        !["INVOICE_READY", "APPROVED", "INVOICED"].includes(usageBefore.status);
 
-    if (newlyApproved) {
-      const deterministicSourceKey = `FLEET-USAGE-${usage.id}`;
-      const vatRate = approvalVatRate;
+      let projectCostPosted = false;
+      let invoiceReadyCreated = false;
 
-      // A. Internal Project Cost Posting + Project Contract Billing
-      if (usageBefore.projectId) {
-        try {
+      if (newlyApproved) {
+        const deterministicSourceKey = `FLEET-USAGE-${usage.id}`;
+        const vatRate = approvalVatRate;
+
+        // A. Internal Project Cost Posting + Project Contract Billing
+        if (usageBefore.projectId) {
           const existingCost = await tx.projectCost.findFirst({
             where: { sourceKey: deterministicSourceKey },
           });
           if (!existingCost) {
             const pcCode = await generateUniqueFleetCode("PC", "projectCost", tx);
+            const postedCost = roundHalala(
+              Number((usage as any).internalCostAmount || 0) > 0
+                ? Number((usage as any).internalCostAmount)
+                : usage.cost
+            );
             const unitCost =
-              usage.hoursUsed > 0 ? roundHalala(usage.cost / usage.hoursUsed) : usage.cost;
-            await projectOperation(tx,'projectCost','create',{
+              usage.hoursUsed > 0 ? roundHalala(postedCost / usage.hoursUsed) : postedCost;
+            await projectOperation(tx, "projectCost", "create", {
               data: {
                 code: pcCode,
                 projectId: usageBefore.projectId,
@@ -1211,7 +1740,7 @@ router.put("/usage/:id", async (req, res) => {
                 unit: "hr",
                 unitCost,
                 estimatedCost: 0,
-                actualCost: roundHalala(usage.cost),
+                actualCost: postedCost,
                 supplier: "Internal Fleet Division",
                 reference: usage.code,
                 sourceModule: "FLEET",
@@ -1221,11 +1750,7 @@ router.put("/usage/:id", async (req, res) => {
             });
             projectCostPosted = true;
           }
-        } catch (pcErr) {
-          throw pcErr;
-        }
 
-        try {
           const existingIrr = await tx.invoiceReadyRecord.findFirst({
             where: { source_key: deterministicSourceKey },
           });
@@ -1234,9 +1759,15 @@ router.put("/usage/:id", async (req, res) => {
               where: { id: usageBefore.projectId },
               include: { contract: true },
             });
-            if (project && project.contract) {
+            const suppressTmBilling =
+              project && ["LUMP_SUM_IPC", "UNIT_RATE_BOQ", "COST_PLUS"].includes(String((project as any).billingModel || "").toUpperCase());
+            if (project && project.contract && !suppressTmBilling) {
               const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
-              const billingAmount = roundHalala(usage.cost);
+              const billingAmount = roundHalala(
+                Number((usage as any).billableAmount || 0) > 0
+                  ? Number((usage as any).billableAmount)
+                  : usage.cost
+              );
               const vatAmount = roundHalala(billingAmount * vatRate);
               const totalAmount = roundHalala(billingAmount + vatAmount);
 
@@ -1268,17 +1799,35 @@ router.put("/usage/:id", async (req, res) => {
               invoiceReadyCreated = true;
             }
           }
-        } catch (irrError) {
-          throw irrError;
-        }
-      } else {
-        // B. External Commercial Client Rental Billing (projectId is null -> resolve active/overlapping RENTAL assignment)
-        try {
+        } else {
+          // B. External Commercial Client Rental Billing (projectId is null -> resolve active/overlapping RENTAL assignment)
           const existingIrr = await tx.invoiceReadyRecord.findFirst({
             where: { source_key: deterministicSourceKey },
           });
           if (!existingIrr) {
+            const usageDateVal = new Date(usageBefore.date);
             const rentalAssignment =
+              (usageBefore.assignmentId
+                ? await tx.equipmentAssignment.findFirst({
+                    where: {
+                      id: usageBefore.assignmentId,
+                      assignmentType: "RENTAL",
+                      clientId: { not: null },
+                    },
+                    include: { client: true },
+                  })
+                : null) ||
+              (await tx.equipmentAssignment.findFirst({
+                where: {
+                  equipmentId: usageBefore.equipmentId,
+                  assignmentType: "RENTAL",
+                  clientId: { not: null },
+                  startDate: { lte: usageDateVal },
+                  OR: [{ endDate: null }, { endDate: { gte: usageDateVal } }],
+                },
+                orderBy: { startDate: "desc" },
+                include: { client: true },
+              })) ||
               (await tx.equipmentAssignment.findFirst({
                 where: {
                   equipmentId: usageBefore.equipmentId,
@@ -1301,7 +1850,11 @@ router.put("/usage/:id", async (req, res) => {
 
             if (rentalAssignment && rentalAssignment.clientId) {
               const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
-              const billingAmount = roundHalala(usage.cost);
+              const billingAmount = roundHalala(
+                Number((usage as any).billableAmount || 0) > 0
+                  ? Number((usage as any).billableAmount)
+                  : usage.cost
+              );
               const vatAmount = roundHalala(billingAmount * vatRate);
               const totalAmount = roundHalala(billingAmount + vatAmount);
 
@@ -1333,25 +1886,28 @@ router.put("/usage/:id", async (req, res) => {
               invoiceReadyCreated = true;
             }
           }
-        } catch (rentalIrrErr) {
-          throw rentalIrrErr;
         }
       }
-    }
 
-    await logAudit(
-      "UPDATE",
-      "EquipmentUsage",
-      usage.id,
-      `Updated fleet usage ${usage.code} status to ${usage.status} for ${usageBefore.equipment.name}${projectCostPosted ? " (ProjectCost posted)" : ""}${invoiceReadyCreated ? " (InvoiceReady created)" : ""}`,
-      user || role, tx
-    );
+      await logAudit(
+        "UPDATE",
+        "EquipmentUsage",
+        usage.id,
+        `Updated fleet usage ${usage.code} status to ${usage.status} for ${usageBefore.equipment.name}${projectCostPosted ? " (ProjectCost posted)" : ""}${invoiceReadyCreated ? " (InvoiceReady created)" : ""}`,
+        user || role,
+        tx
+      );
 
-    if(projectCostPosted&&usageBefore.projectId)await recalculateCosts(tx,usageBefore.projectId);
-    return { ...usage, projectCostPosted, invoiceReadyCreated };
+      if (projectCostPosted && usageBefore.projectId) {
+        await recalculateCosts(tx, usageBefore.projectId);
+      }
+      return { ...usage, projectCostPosted, invoiceReadyCreated };
     });
     res.json(maskEntity(result, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -1369,12 +1925,20 @@ router.get("/assignments", async (req, res) => {
     return res.status(403).json({ error: "Access denied." });
   }
   const items = await prisma.equipmentAssignment.findMany({
-    include: { equipment: true, project: true, client: true },
+    include: {
+      equipment: true,
+      project: true,
+      client: true,
+      contract: { select: { id: true, code: true, title: true } },
+      operator: { select: { id: true, code: true, full_name: true, trade: true } },
+      inspections: { orderBy: { inspectionDate: "desc" }, take: 3 },
+    },
     orderBy: { createdAt: "desc" },
   });
   const formatted = items.map((a) => ({
     ...a,
-    contractId: a.project?.contractId || null,
+    contractId: a.contractId || a.project?.contractId || null,
+    operatorName: a.operator?.full_name || null,
   }));
   res.json(maskEntity(formatted, role));
 });
@@ -1391,10 +1955,22 @@ router.post("/assignments", async (req, res) => {
       assignmentType,
       projectId,
       clientId,
+      contractId,
+      operatorWorkerId,
+      hireMode,
+      billingBasis,
       startDate,
       endDate,
       dailyRate,
+      internalCostRate,
+      overtimeHourlyRate,
+      standbyDailyRate,
+      mobFee,
+      demobFee,
       status,
+      overrideCompliance,
+      complianceOverrideReason,
+      inspection,
     } = req.body;
 
     if (!equipmentId) {
@@ -1430,13 +2006,20 @@ router.post("/assignments", async (req, res) => {
       });
     }
 
+    let resolvedContractId: string | null = contractId ? String(contractId) : null;
     if (normalizedType === "PROJECT") {
       if (!projectId) {
         return res.status(400).json({ error: "A valid target Project is required for PROJECT mobilization." });
       }
-      const projExists = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
+      const projExists = await prisma.project.findUnique({
+        where: { id: projectId },
+        select: { id: true, contractId: true },
+      });
       if (!projExists) {
         return res.status(404).json({ error: "Target Project not found." });
+      }
+      if (!resolvedContractId && projExists.contractId) {
+        resolvedContractId = projExists.contractId;
       }
     } else {
       if (!clientId) {
@@ -1448,15 +2031,32 @@ router.post("/assignments", async (req, res) => {
       }
     }
 
-    const parsedRate =
-      dailyRate !== undefined && dailyRate !== "" && dailyRate !== "Restricted"
-        ? parseFloat(dailyRate)
-        : NaN;
-    if (!Number.isNaN(parsedRate) && parsedRate < 0) {
-      return res.status(400).json({ error: "dailyRate must be non-negative." });
-    }
+    const isMasked = shouldMask(role, "fleet_rates");
+    const parseRateField = (val: unknown): number | null => {
+      if (isMasked || val === undefined || val === "" || val === null || val === "Restricted") return null;
+      const n = parseFloat(String(val));
+      if (Number.isNaN(n) || n < 0) {
+        throw Object.assign(new Error("Rate and fee values must be valid non-negative numbers."), { statusCode: 400 });
+      }
+      return roundHalala(n);
+    };
+
+    const parsedRate = parseRateField(dailyRate);
+    const parsedInternalCostRate = parseRateField(internalCostRate);
+    const parsedOtRate = parseRateField(overtimeHourlyRate);
+    const parsedStandbyRate = parseRateField(standbyDailyRate);
+    const parsedMobFee = parseRateField(mobFee) ?? 0;
+    const parsedDemobFee = parseRateField(demobFee) ?? 0;
+
+    const normalizedHireMode = ["WITH_OPERATOR", "DRY_HIRE"].includes(String(hireMode || "WITH_OPERATOR").toUpperCase())
+      ? String(hireMode || "WITH_OPERATOR").toUpperCase()
+      : "WITH_OPERATOR";
+    const normalizedBillingBasis = ["HOURLY", "DAILY", "MONTHLY"].includes(String(billingBasis || "DAILY").toUpperCase())
+      ? String(billingBasis || "DAILY").toUpperCase()
+      : "DAILY";
 
     const code = await generateUniqueFleetCode("EQA", "equipmentAssignment");
+    const inspCode = inspection ? await generateUniqueFleetCode("INSP", "equipmentInspection") : null;
 
     const item = await prisma.$transaction(async (tx) => {
       const eq = await tx.equipment.findUnique({ where: { id: equipmentId } });
@@ -1480,7 +2080,42 @@ router.post("/assignments", async (req, res) => {
         );
       }
 
-      const effectiveRate = !Number.isNaN(parsedRate) ? roundHalala(parsedRate) : eq.dailyRate;
+      // Wave F3: KSA Pre-Dispatch Compliance Gate
+      const complianceGate = evaluateDispatchComplianceGate(eq, new Date());
+      let recordedOverrideReason: string | null = null;
+      if (!complianceGate.allowed) {
+        const canOverride = hasPermission(role, "fleet", "approve");
+        const cleanOverrideReason = String(complianceOverrideReason || "").trim();
+        if (overrideCompliance !== false && canOverride && cleanOverrideReason.length >= 5) {
+          recordedOverrideReason = `${cleanOverrideReason} (Approved by ${user?.name || user?.email || role})`;
+        } else {
+          throw Object.assign(
+            new Error(
+              `KSA Compliance Dispatch Gate blocked ${eq.code} (${eq.name}): ${complianceGate.blockingReasons.join("; ")}. Renew compliance documents or supply Fleet Approver override with reason.`
+            ),
+            {
+              statusCode: 409,
+              code: "COMPLIANCE_EXPIRED",
+              blockingReasons: complianceGate.blockingReasons,
+            }
+          );
+        }
+      }
+
+      // Wave F3: Certified Operator Eligibility Gate (when operatorWorkerId linked)
+      if (operatorWorkerId) {
+        await validateOperatorEligibility(tx, String(operatorWorkerId), {
+          allowExpiredOverride: Boolean(overrideCompliance !== false && hasPermission(role, "fleet", "approve") && recordedOverrideReason),
+        });
+      }
+
+      const effectiveRate = parsedRate !== null ? parsedRate : eq.dailyRate;
+      const effectiveInternalRate =
+        parsedInternalCostRate !== null ? parsedInternalCostRate : Number(eq.internalCostRate || 0);
+      const effectiveOtRate =
+        parsedOtRate !== null ? parsedOtRate : Number(eq.overtimeHourlyRate || 0);
+      const effectiveStandbyRate =
+        parsedStandbyRate !== null ? parsedStandbyRate : Number(eq.standbyDailyRate || 0);
       const normalizedStatus = String(status || "ACTIVE").trim().toUpperCase();
 
       const created = await projectOperation(tx,'equipmentAssignment','create',{
@@ -1490,17 +2125,72 @@ router.post("/assignments", async (req, res) => {
           assignmentType: normalizedType,
           projectId: normalizedType === "PROJECT" ? projectId : null,
           clientId: normalizedType === "RENTAL" ? clientId : null,
+          contractId: resolvedContractId,
+          operatorWorkerId: operatorWorkerId ? String(operatorWorkerId) : null,
+          hireMode: normalizedHireMode,
+          billingBasis: normalizedBillingBasis,
           startDate: parsedStart,
           endDate: parsedEnd,
           dailyRate: effectiveRate,
+          internalCostRate: effectiveInternalRate,
+          overtimeHourlyRate: effectiveOtRate,
+          standbyDailyRate: effectiveStandbyRate,
+          mobFee: parsedMobFee,
+          demobFee: parsedDemobFee,
+          complianceOverrideReason: recordedOverrideReason,
           status: normalizedStatus,
         },
-        include: { equipment: true, project: true, client: true },
+        include: {
+          equipment: true,
+          project: true,
+          client: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true } },
+        },
       });
 
       if (normalizedStatus === "ACTIVE") {
-        const claimed = await tx.equipment.updateMany({ where: { id: equipmentId, status: eq.status }, data: { status: "ASSIGNED" } });
-        if (claimed.count !== 1) throw Object.assign(new Error("Equipment was allocated concurrently."), { statusCode: 409 });
+        const claimed = await tx.equipment.updateMany({
+          where: { id: equipmentId, status: eq.status },
+          data: { status: "ASSIGNED" },
+        });
+        if (claimed.count !== 1) {
+          throw Object.assign(new Error("Equipment was allocated concurrently."), { statusCode: 409 });
+        }
+      }
+
+      // Optional inline Digital Pre-Dispatch Inspection
+      if (inspection && inspCode) {
+        const inspMeter =
+          inspection.meterHours !== undefined && inspection.meterHours !== ""
+            ? roundHalala(Math.max(0, Number(inspection.meterHours) || 0))
+            : Number(eq.meterHours || 0);
+        const inspFuel =
+          inspection.fuelLevelPct !== undefined && inspection.fuelLevelPct !== ""
+            ? Math.min(100, Math.max(0, Number(inspection.fuelLevelPct) || 100))
+            : 100;
+        await tx.equipmentInspection.create({
+          data: {
+            code: inspCode,
+            equipmentId: eq.id,
+            assignmentId: created.id,
+            inspectionType: "PRE_DISPATCH",
+            inspectionDate: parsedStart,
+            meterHours: inspMeter,
+            fuelLevelPct: inspFuel,
+            hydraulicsOk: inspection.hydraulicsOk !== undefined ? Boolean(inspection.hydraulicsOk) : true,
+            safetyCertsOk: inspection.safetyCertsOk !== undefined ? Boolean(inspection.safetyCertsOk) : true,
+            fireExtinguisherOk: inspection.fireExtinguisherOk !== undefined ? Boolean(inspection.fireExtinguisherOk) : true,
+            lightsAlarmOk: inspection.lightsAlarmOk !== undefined ? Boolean(inspection.lightsAlarmOk) : true,
+            passed: inspection.passed !== undefined ? Boolean(inspection.passed) : true,
+            damagesNoted: inspection.damagesNoted ? String(inspection.damagesNoted).trim() : null,
+            inspectedBy: user?.name || user?.email || role,
+            clientSignedBy: inspection.clientSignedBy ? String(inspection.clientSignedBy).trim() : null,
+            notes: inspection.notes ? String(inspection.notes).trim() : null,
+          },
+        });
+        if (inspMeter > Number(eq.meterHours || 0)) {
+          await tx.equipment.update({ where: { id: eq.id }, data: { meterHours: inspMeter } });
+        }
       }
 
       return created;
@@ -1510,24 +2200,217 @@ router.post("/assignments", async (req, res) => {
       "CREATE",
       "EquipmentAssignment",
       item.id,
-      `Dispatched ${item.equipment.name} (${item.equipment.code}) as ${item.assignmentType} (${item.code})`,
+      `Dispatched ${item.equipment.name} (${item.equipment.code}) as ${item.assignmentType} (${item.code})${item.operator ? ` with operator ${item.operator.full_name}` : ""}${item.complianceOverrideReason ? ` [COMPLIANCE OVERRIDE: ${item.complianceOverrideReason}]` : ""}`,
       user || role
     );
 
     const responseItem = {
       ...item,
-      contractId: item.project?.contractId || req.body.contractId || null,
+      contractId: item.contractId || item.project?.contractId || req.body.contractId || null,
+      operatorName: item.operator?.full_name || null,
     };
 
     res.status(201).json(maskEntity(responseItem, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, code: e.code });
+      return res.status(e.statusCode).json({
+        error: e.message,
+        code: e.code,
+        ...(e.blockingReasons ? { blockingReasons: e.blockingReasons } : {}),
+        ...(e.details ? { details: e.details } : {}),
+      });
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
     res.status(500).json({ error: "Failed to create assignment" });
+  }
+});
+
+/**
+ * Atomic Site-to-Site Transfer (Wave F3):
+ * Closes current ACTIVE assignment as TRANSFERRED and opens a linked ACTIVE assignment
+ * on the destination Project or Rental Client without losing asset custody.
+ */
+router.post("/assignments/:id/transfer", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "edit") && !hasPermission(role, "fleet", "create")) {
+    return res.status(403).json({ error: "Access denied: Role cannot transfer fleet assignments." });
+  }
+  try {
+    const {
+      targetAssignmentType,
+      assignmentType,
+      targetProjectId,
+      projectId,
+      targetClientId,
+      clientId,
+      transferDate,
+      dailyRate,
+      internalCostRate,
+      operatorWorkerId,
+      meterHours,
+      fuelLevelPct,
+      inspection,
+      notes,
+    } = req.body;
+
+    const resolvedTargetType = targetAssignmentType || assignmentType || "PROJECT";
+    const resolvedTargetProjectId = targetProjectId || projectId;
+    const resolvedTargetClientId = targetClientId || clientId;
+    const resolvedMeterHours = meterHours !== undefined ? meterHours : inspection?.meterHours;
+    const resolvedFuelLevelPct = fuelLevelPct !== undefined ? fuelLevelPct : inspection?.fuelLevelPct;
+
+    const normTargetType = String(resolvedTargetType).trim().toUpperCase();
+    if (!["PROJECT", "RENTAL"].includes(normTargetType)) {
+      return res.status(400).json({ error: "targetAssignmentType must be PROJECT or RENTAL." });
+    }
+    if (normTargetType === "PROJECT" && !resolvedTargetProjectId) {
+      return res.status(400).json({ error: "targetProjectId is required for PROJECT transfer." });
+    }
+    if (normTargetType === "RENTAL" && !resolvedTargetClientId) {
+      return res.status(400).json({ error: "targetClientId is required for RENTAL transfer." });
+    }
+
+    const parsedDate = transferDate ? new Date(transferDate) : new Date();
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: "Invalid transferDate." });
+    }
+
+    const newAsgCode = await generateUniqueFleetCode("EQA", "equipmentAssignment");
+    const inspCode = await generateUniqueFleetCode("INSP", "equipmentInspection");
+    const isMasked = shouldMask(role, "fleet_rates");
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const current = await tx.equipmentAssignment.findUnique({
+        where: { id: req.params.id },
+        include: { equipment: true },
+      });
+      if (!current) {
+        throw Object.assign(new Error("Source assignment not found."), { statusCode: 404 });
+      }
+      if (String(current.status).toUpperCase() !== "ACTIVE") {
+        throw Object.assign(
+          new Error(`Only ACTIVE assignments can be transferred (current status: ${current.status}).`),
+          { statusCode: 409, code: "INVALID_ASSIGNMENT_STATE" }
+        );
+      }
+
+      if (normTargetType === "PROJECT") {
+        const p = await tx.project.findUnique({ where: { id: String(resolvedTargetProjectId) }, select: { id: true } });
+        if (!p) throw Object.assign(new Error("Target project not found."), { statusCode: 404 });
+      } else {
+        const c = await tx.client.findUnique({ where: { id: String(resolvedTargetClientId) }, select: { id: true } });
+        if (!c) throw Object.assign(new Error("Target client not found."), { statusCode: 404 });
+      }
+
+      const nextOperatorId =
+        operatorWorkerId !== undefined
+          ? operatorWorkerId
+            ? String(operatorWorkerId)
+            : null
+          : current.operatorWorkerId;
+
+      if (nextOperatorId) {
+        await validateOperatorEligibility(tx, nextOperatorId, { excludeAssignmentId: current.id });
+      }
+
+      const closedSource = await tx.equipmentAssignment.update({
+        where: { id: current.id },
+        data: { status: "TRANSFERRED", endDate: parsedDate },
+      });
+
+      const nextDailyRate =
+        !isMasked && dailyRate !== undefined && dailyRate !== "" && dailyRate !== "Restricted"
+          ? roundHalala(Math.max(0, parseFloat(dailyRate)))
+          : current.dailyRate;
+      const nextInternalRate =
+        !isMasked && internalCostRate !== undefined && internalCostRate !== "" && internalCostRate !== "Restricted"
+          ? roundHalala(Math.max(0, parseFloat(internalCostRate)))
+          : current.internalCostRate;
+
+      const createdDest = await tx.equipmentAssignment.create({
+        data: {
+          code: newAsgCode,
+          equipmentId: current.equipmentId,
+          assignmentType: normTargetType,
+          projectId: normTargetType === "PROJECT" ? String(resolvedTargetProjectId) : null,
+          clientId: normTargetType === "RENTAL" ? String(resolvedTargetClientId) : null,
+          operatorWorkerId: nextOperatorId,
+          hireMode: current.hireMode,
+          billingBasis: current.billingBasis,
+          startDate: parsedDate,
+          endDate: null,
+          dailyRate: nextDailyRate,
+          internalCostRate: nextInternalRate,
+          overtimeHourlyRate: current.overtimeHourlyRate,
+          standbyDailyRate: current.standbyDailyRate,
+          previousAssignmentId: current.id,
+          status: "ACTIVE",
+        },
+        include: {
+          equipment: true,
+          project: true,
+          client: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true } },
+        },
+      });
+
+      const handoverMeter =
+        resolvedMeterHours !== undefined && resolvedMeterHours !== "" && resolvedMeterHours !== null
+          ? roundHalala(Math.max(0, Number(resolvedMeterHours) || 0))
+          : Number(current.equipment.meterHours || 0);
+      const handoverFuel =
+        resolvedFuelLevelPct !== undefined && resolvedFuelLevelPct !== "" && resolvedFuelLevelPct !== null
+          ? Math.min(100, Math.max(0, Number(resolvedFuelLevelPct) || 100))
+          : 100;
+
+      const transferInspection = await tx.equipmentInspection.create({
+        data: {
+          code: inspCode,
+          equipmentId: current.equipmentId,
+          assignmentId: createdDest.id,
+          inspectionType: "TRANSFER",
+          inspectionDate: parsedDate,
+          meterHours: handoverMeter,
+          fuelLevelPct: handoverFuel,
+          passed: true,
+          inspectedBy: user?.name || user?.email || role,
+          notes: notes ? String(notes).trim() : `Site-to-site transfer from ${current.code} to ${createdDest.code}`,
+        },
+      });
+
+      if (handoverMeter > Number(current.equipment.meterHours || 0)) {
+        await tx.equipment.update({
+          where: { id: current.equipmentId },
+          data: { meterHours: handoverMeter },
+        });
+      }
+
+      await logAudit(
+        "UPDATE",
+        "EquipmentAssignment",
+        createdDest.id,
+        `Transferred ${current.equipment.code} from ${current.code} to ${createdDest.code} (${normTargetType})`,
+        user || role,
+        tx
+      );
+
+      return {
+        closedAssignment: closedSource,
+        previousAssignment: closedSource,
+        newAssignment: createdDest,
+        inspection: transferInspection,
+      };
+    });
+
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to transfer fleet assignment", details: e.message });
   }
 });
 
@@ -1546,17 +2429,31 @@ router.put("/assignments/:id", async (req, res) => {
       return res.status(404).json({ error: "Assignment not found." });
     }
 
-    const { status, assignmentType, projectId, clientId, startDate, endDate, dailyRate } = req.body;
+    const { status, assignmentType, projectId, clientId, operatorWorkerId, startDate, endDate, dailyRate, internalCostRate, inspection } = req.body;
     const requestDispatch = await prisma.projectEquipmentDispatch.findUnique({ where: { assignmentId: existing.id } });
-    if (requestDispatch && ((dailyRate !== undefined && Number(dailyRate) !== existing.dailyRate) || (projectId !== undefined && projectId !== existing.projectId) || (assignmentType !== undefined && String(assignmentType).toUpperCase() !== "PROJECT"))) return res.status(409).json({ error: "Accepted requisition rate and project identity cannot be reassigned. Submit an amended request." });
+    if (
+      requestDispatch &&
+      ((dailyRate !== undefined && Number(dailyRate) !== existing.dailyRate) ||
+        (projectId !== undefined && projectId !== existing.projectId) ||
+        (assignmentType !== undefined && String(assignmentType).toUpperCase() !== "PROJECT"))
+    ) {
+      return res.status(409).json({
+        error: "Accepted requisition rate and project identity cannot be reassigned. Submit an amended request.",
+      });
+    }
     const isMasked = shouldMask(role, "fleet_rates");
     const dataToUpdate: Record<string, any> = {};
 
     const normalizedStatus =
       status !== undefined ? String(status).trim().toUpperCase() : undefined;
     if (normalizedStatus !== undefined) {
-      if (!["ACTIVE", "RETURNED", "PENDING"].includes(normalizedStatus)) {
+      if (!["ACTIVE", "RETURNED", "PENDING", "TRANSFERRED", "CANCELLED"].includes(normalizedStatus)) {
         return res.status(400).json({ error: `Invalid assignment status: ${status}` });
+      }
+      if (!checkTransition("EquipmentAssignment", String(existing.status).toUpperCase(), normalizedStatus)) {
+        return res.status(400).json({
+          error: `Invalid assignment status transition from '${existing.status}' to '${normalizedStatus}'.`,
+        });
       }
       dataToUpdate.status = normalizedStatus;
     }
@@ -1565,6 +2462,14 @@ router.put("/assignments/:id", async (req, res) => {
     }
     if (projectId !== undefined) dataToUpdate.projectId = projectId || null;
     if (clientId !== undefined) dataToUpdate.clientId = clientId || null;
+    if (operatorWorkerId !== undefined) {
+      if (operatorWorkerId) {
+        await validateOperatorEligibility(prisma, String(operatorWorkerId), { excludeAssignmentId: existing.id });
+        dataToUpdate.operatorWorkerId = String(operatorWorkerId);
+      } else {
+        dataToUpdate.operatorWorkerId = null;
+      }
+    }
     if (startDate !== undefined) dataToUpdate.startDate = new Date(startDate);
     if (endDate !== undefined) {
       dataToUpdate.endDate = endDate ? new Date(endDate) : null;
@@ -1579,36 +2484,65 @@ router.put("/assignments/:id", async (req, res) => {
       }
       dataToUpdate.dailyRate = roundHalala(parsedRate);
     }
-
-    const item = await projectOperation(prisma,'equipmentAssignment','update',{
-      where: { id: req.params.id },
-      data: dataToUpdate,
-      include: { equipment: true, project: true, client: true },
-    });
-
-    if (normalizedStatus === "RETURNED") {
-      const [otherActive, activeMaint] = await Promise.all([
-        prisma.equipmentAssignment.count({
-          where: {
-            equipmentId: item.equipmentId,
-            id: { not: item.id },
-            status: { in: ["ACTIVE", "Active"] },
-          },
-        }),
-        prisma.equipmentMaintenance.count({
-          where: {
-            equipmentId: item.equipmentId,
-            status: { in: ["IN_PROGRESS", "WAITING_PARTS"] },
-          },
-        }),
-      ]);
-      const nextEqStatus =
-        activeMaint > 0 ? "MAINTENANCE" : otherActive > 0 ? "ASSIGNED" : "AVAILABLE";
-      await prisma.equipment.update({
-        where: { id: item.equipmentId },
-        data: { status: nextEqStatus },
-      });
+    if (!isMasked && internalCostRate !== undefined && internalCostRate !== "Restricted" && internalCostRate !== "") {
+      const parsedInt = parseFloat(internalCostRate);
+      if (Number.isNaN(parsedInt) || parsedInt < 0) {
+        return res.status(400).json({ error: "internalCostRate must be a non-negative number." });
+      }
+      dataToUpdate.internalCostRate = roundHalala(parsedInt);
     }
+
+    const demobInspCode =
+      normalizedStatus === "RETURNED" && inspection
+        ? await generateUniqueFleetCode("INSP", "equipmentInspection")
+        : null;
+
+    const item = await withSerializableTransaction(async (tx) => {
+      const updated = await projectOperation(tx, "equipmentAssignment", "update", {
+        where: { id: req.params.id },
+        data: dataToUpdate,
+        include: {
+          equipment: true,
+          project: true,
+          client: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true } },
+        },
+      });
+
+      if (normalizedStatus === "RETURNED" && inspection && demobInspCode) {
+        const closeMeter =
+          inspection.meterHours !== undefined && inspection.meterHours !== ""
+            ? roundHalala(Math.max(0, Number(inspection.meterHours) || 0))
+            : Number(existing.equipment.meterHours || 0);
+        await tx.equipmentInspection.create({
+          data: {
+            code: demobInspCode,
+            equipmentId: updated.equipmentId,
+            assignmentId: updated.id,
+            inspectionType: "DEMOBILIZATION",
+            inspectionDate: new Date(),
+            meterHours: closeMeter,
+            fuelLevelPct:
+              inspection.fuelLevelPct !== undefined && inspection.fuelLevelPct !== ""
+                ? Math.min(100, Math.max(0, Number(inspection.fuelLevelPct) || 100))
+                : 100,
+            passed: inspection.passed !== undefined ? Boolean(inspection.passed) : true,
+            damagesNoted: inspection.damagesNoted ? String(inspection.damagesNoted).trim() : null,
+            inspectedBy: user?.name || user?.email || role,
+            clientSignedBy: inspection.clientSignedBy ? String(inspection.clientSignedBy).trim() : null,
+            notes: inspection.notes ? String(inspection.notes).trim() : null,
+          },
+        });
+        if (closeMeter > Number(existing.equipment.meterHours || 0)) {
+          await tx.equipment.update({ where: { id: updated.equipmentId }, data: { meterHours: closeMeter } });
+        }
+      }
+
+      if (normalizedStatus === "RETURNED" || normalizedStatus === "CANCELLED") {
+        await syncEquipmentDerivedStatus(tx, updated.equipmentId);
+      }
+      return updated;
+    });
 
     await logAudit(
       "UPDATE",
@@ -1618,8 +2552,11 @@ router.put("/assignments/:id", async (req, res) => {
       user || role
     );
 
-    res.json(maskEntity(item, role));
+    res.json(maskEntity({ ...item, operatorName: item.operator?.full_name || null }, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -1642,6 +2579,12 @@ router.get("/assignments/:id/dispatch-pdf", async (req, res) => {
           equipment: true,
           project: { include: { contract: { include: { client: true } } } },
           client: true,
+          operator: { select: { id: true, code: true, full_name: true, trade: true, iqama_number: true } },
+          inspections: {
+            where: { inspectionType: { in: ["PRE_DISPATCH", "TRANSFER"] } },
+            orderBy: { inspectionDate: "desc" },
+            take: 1,
+          },
         },
       }),
       getSystemSettings(),
@@ -1667,6 +2610,21 @@ router.get("/assignments/:id/dispatch-pdf", async (req, res) => {
       ? "Restricted / مقيد"
       : `SAR ${Number(assignment.dailyRate || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} / Day`;
     const category = normalizeEquipmentCategory(assignment.equipment?.type);
+    const latestInspection = assignment.inspections?.[0] || null;
+    const operatorDisplay = assignment.operator
+      ? `${assignment.operator.full_name} (${assignment.operator.code} — ${assignment.operator.trade || "Operator"})`
+      : assignment.hireMode === "DRY_HIRE"
+        ? "Dry Hire (Client Operator)"
+        : "Not Assigned / غير محدد";
+    const hireModeDisplay =
+      assignment.hireMode === "DRY_HIRE"
+        ? "Dry Hire (Machine Only) / تأجير بدون مشغل"
+        : "Wet / With Operator / مع مشغل معتمد";
+    const tick = (ok?: boolean | null) =>
+      latestInspection ? (ok !== false ? "[ X ] OK" : "[ ! ] Issue") : "[ &nbsp; ] OK";
+    const meterFuelDisplay = latestInspection
+      ? `Hrs: ${Number(latestInspection.meterHours || 0).toFixed(1)} &nbsp;|&nbsp; Fuel: ${Number(latestInspection.fuelLevelPct || 0).toFixed(0)}% &nbsp;(${escapeHtml(latestInspection.code)})`
+      : `Hrs: ${Number(assignment.equipment?.meterHours || 0).toFixed(1)} (Asset Master) &nbsp; Fuel: ____%`;
 
     const html = `<!DOCTYPE html>
 <html lang="en">
@@ -1733,6 +2691,8 @@ router.get("/assignments/:id/dispatch-pdf", async (req, res) => {
       <div><div class="field-label">Agreed Daily Rate</div><div class="field-val">${escapeHtml(rateDisplay)}</div></div>
       <div><div class="field-label">Mobilization Date</div><div class="field-val">${escapeHtml(startStr)}</div></div>
       <div><div class="field-label">Demobilization / Return Date</div><div class="field-val">${escapeHtml(endStr)}</div></div>
+      <div><div class="field-label">Certified Operator / المشغل المعتمد</div><div class="field-val">${escapeHtml(operatorDisplay)}</div></div>
+      <div><div class="field-label">Hire Mode / نظام التشغيل</div><div class="field-val">${hireModeDisplay}</div></div>
     </div>
   </div>
 
@@ -1741,13 +2701,13 @@ router.get("/assignments/:id/dispatch-pdf", async (req, res) => {
     <div class="checklist">
       <table>
         <thead>
-          <tr><th>Inspection Checkpoint / بند الفحص</th><th style="width:90px;">Status</th><th>Remarks / ملاحظات</th></tr>
+          <tr><th>Inspection Checkpoint / بند الفحص</th><th style="width:95px;">Status</th><th>Remarks / ملاحظات</th></tr>
         </thead>
         <tbody>
-          <tr><td>Engine, Hydraulics &amp; Fluid Levels Verified / فحص المحرك والهيدروليك والزيوت</td><td>[ &nbsp; ] OK</td><td></td></tr>
-          <tr><td>Valid Istimara, Insurance &amp; TUV / 3rd-Party Safety Cert / الاستمارة والتأمين وشهادة السلامة</td><td>[ &nbsp; ] OK</td><td></td></tr>
-          <tr><td>Fire Extinguisher, Reverse Alarm &amp; Beacon Light / طفاية حريق ومنبه الرجوع</td><td>[ &nbsp; ] OK</td><td></td></tr>
-          <tr><td>Opening Meter Hours / Fuel Level Recorded / قراءة العداد ومستوى الوقود</td><td>[ &nbsp; ] OK</td><td>Hrs: ________ &nbsp; Fuel: ____%</td></tr>
+          <tr><td>Engine, Hydraulics &amp; Fluid Levels Verified / فحص المحرك والهيدروليك والزيوت</td><td>${tick(latestInspection?.hydraulicsOk)}</td><td>${escapeHtml(latestInspection?.damagesNoted || "")}</td></tr>
+          <tr><td>Valid Istimara, Insurance &amp; TUV / 3rd-Party Safety Cert / الاستمارة والتأمين وشهادة السلامة</td><td>${tick(latestInspection?.safetyCertsOk)}</td><td>${assignment.complianceOverrideReason ? `Override: ${escapeHtml(assignment.complianceOverrideReason)}` : ""}</td></tr>
+          <tr><td>Fire Extinguisher, Reverse Alarm &amp; Beacon Light / طفاية حريق ومنبه الرجوع</td><td>${tick(latestInspection ? latestInspection.fireExtinguisherOk && latestInspection.lightsAlarmOk : null)}</td><td>${latestInspection ? `Inspected by ${escapeHtml(latestInspection.inspectedBy || "Fleet Officer")}` : ""}</td></tr>
+          <tr><td>Opening Meter Hours / Fuel Level Recorded / قراءة العداد ومستوى الوقود</td><td>${latestInspection ? (latestInspection.passed ? "[ X ] PASS" : "[ ! ] FAIL") : "[ &nbsp; ] OK"}</td><td>${meterFuelDisplay}</td></tr>
         </tbody>
       </table>
     </div>
@@ -1780,6 +2740,9 @@ router.get("/assignments/:id/dispatch-pdf", async (req, res) => {
     );
     res.send(pdfBuffer);
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -1842,6 +2805,9 @@ router.get("/maintenance", async (req, res) => {
 
     res.json(maskEntity(formatted, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -1911,6 +2877,9 @@ router.get("/maintenance/stats", async (req, res) => {
       )
     );
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -1930,22 +2899,41 @@ router.get("/maintenance/schedules", async (req, res) => {
   }
 
   try {
-    const equipmentList = await prisma.equipment.findMany({
-      include: {
-        maintenances: {
-          where: { status: { not: "CANCELLED" } },
-          orderBy: { scheduledDate: "desc" },
+    const [equipmentList, activePlans] = await Promise.all([
+      prisma.equipment.findMany({
+        include: {
+          maintenances: {
+            where: { status: { not: "CANCELLED" } },
+            orderBy: { scheduledDate: "desc" },
+          },
+          usages: {
+            where: { status: { not: "REJECTED" } },
+            select: { date: true, hoursUsed: true },
+          },
         },
-        usages: {
-          where: { status: { not: "REJECTED" } },
-          select: { date: true, hoursUsed: true },
-        },
-      },
-      orderBy: { name: "asc" },
-    });
+        orderBy: { name: "asc" },
+      }),
+      prisma.equipmentPmPlan.findMany({
+        where: { isActive: true },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
 
     const now = new Date();
-    const schedules = equipmentList.map((eq) => {
+    const schedules: any[] = [];
+
+    for (const eq of equipmentList) {
+      const normCat = normalizeEquipmentCategory(eq.type);
+      const matchingPlans = activePlans.filter(
+        (p) =>
+          (p.equipmentId && p.equipmentId === eq.id) ||
+          (!p.equipmentId &&
+            p.equipmentCategory &&
+            (p.equipmentCategory.toLowerCase() === normCat.toLowerCase() ||
+              p.equipmentCategory.toLowerCase() === eq.type.toLowerCase() ||
+              p.equipmentCategory.toUpperCase() === "ALL"))
+      );
+
       const lowerType = eq.type.toLowerCase();
       const isCrane = lowerType.includes("crane");
       const isManlift = lowerType.includes("lift") || lowerType.includes("boom");
@@ -1955,93 +2943,110 @@ router.get("/maintenance/schedules", async (req, res) => {
         lowerType.includes("tipper") ||
         lowerType.includes("trailer");
 
-      let taskTitle = "250-Hour Lube & Engine Filter Service";
-      let intervalType: "HOURS" | "CALENDAR" | "SAFETY_CERT" = "HOURS";
-      let intervalValue = 250;
-      let intervalDays = 90;
+      const ruleList =
+        matchingPlans.length > 0
+          ? matchingPlans.map((p) => ({
+              idSuffix: p.id,
+              planId: p.id,
+              planCode: p.code,
+              taskTitle: p.name,
+              intervalType: (p.serviceType === "INSPECTION_SAFETY"
+                ? "SAFETY_CERT"
+                : p.intervalHours && p.intervalHours > 0
+                  ? "HOURS"
+                  : "CALENDAR") as "HOURS" | "CALENDAR" | "SAFETY_CERT",
+              intervalValue: p.intervalHours && p.intervalHours > 0 ? p.intervalHours : p.intervalDays || 90,
+              intervalDays: p.intervalDays || 90,
+            }))
+          : [
+              {
+                idSuffix: eq.id,
+                planId: null,
+                planCode: null,
+                taskTitle: isCrane
+                  ? "Aramco / TUV 6-Month Crane Load Test & Third-Party Safety Certification"
+                  : isManlift
+                    ? "Semi-Annual Hydraulic System & Aerial Platform Tilt Safety Inspection"
+                    : isTruck
+                      ? "Commercial Vehicle Heavy Axle, Brake & Fahas Pre-Inspection"
+                      : "250-Hour Lube & Engine Filter Service",
+                intervalType: (isCrane || isManlift
+                  ? "SAFETY_CERT"
+                  : isTruck
+                    ? "CALENDAR"
+                    : "HOURS") as "HOURS" | "CALENDAR" | "SAFETY_CERT",
+                intervalValue: isCrane || isManlift ? 180 : isTruck ? 90 : 250,
+                intervalDays: isCrane || isManlift ? 180 : 90,
+              },
+            ];
 
-      if (isCrane) {
-        taskTitle = "Aramco / TUV 6-Month Crane Load Test & Third-Party Safety Certification";
-        intervalType = "SAFETY_CERT";
-        intervalValue = 180;
-        intervalDays = 180;
-      } else if (isManlift) {
-        taskTitle = "Semi-Annual Hydraulic System & Aerial Platform Tilt Safety Inspection";
-        intervalType = "SAFETY_CERT";
-        intervalValue = 180;
-        intervalDays = 180;
-      } else if (isTruck) {
-        taskTitle = "Commercial Vehicle Heavy Axle, Brake & Fahas Pre-Inspection";
-        intervalType = "CALENDAR";
-        intervalValue = 90;
-        intervalDays = 90;
+      for (const rule of ruleList) {
+        const openMaint = eq.maintenances.find((m) =>
+          ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"].includes(m.status)
+        );
+        const lastCompleted = eq.maintenances.find((m) => m.status === "COMPLETED");
+
+        const lastServiceAnchor = lastCompleted
+          ? new Date(lastCompleted.completedDate || lastCompleted.scheduledDate)
+          : null;
+
+        const hoursSinceLastService = roundHalala(
+          eq.usages
+            .filter((u) => !lastServiceAnchor || new Date(u.date) >= lastServiceAnchor)
+            .reduce((sum, u) => sum + (Number(u.hoursUsed) || 0), 0)
+        );
+
+        let dueDate: Date;
+        if (openMaint) {
+          dueDate = new Date(openMaint.scheduledDate);
+        } else if (lastServiceAnchor) {
+          dueDate = new Date(lastServiceAnchor.getTime() + rule.intervalDays * 86400000);
+        } else {
+          dueDate = new Date(new Date(eq.createdAt).getTime() + rule.intervalDays * 86400000);
+        }
+
+        const daysUntilDue = Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+        let status: "DUE_SOON" | "OVERDUE" | "GOOD" = "GOOD";
+        if (
+          daysUntilDue < 0 ||
+          (rule.intervalType === "HOURS" && hoursSinceLastService >= rule.intervalValue)
+        ) {
+          status = "OVERDUE";
+        } else if (
+          daysUntilDue <= 14 ||
+          (rule.intervalType === "HOURS" && hoursSinceLastService >= rule.intervalValue * 0.85)
+        ) {
+          status = "DUE_SOON";
+        }
+
+        schedules.push({
+          id: `SCH-${eq.id}-${rule.idSuffix}`,
+          planId: rule.planId,
+          planCode: rule.planCode,
+          equipmentId: eq.id,
+          equipmentName: eq.name,
+          equipmentCode: eq.code,
+          equipmentType: eq.type,
+          taskTitle: openMaint && !rule.planId ? openMaint.title : rule.taskTitle,
+          intervalType: rule.intervalType,
+          intervalValue: rule.intervalValue,
+          hoursSinceLastService,
+          openWorkOrderCode: openMaint?.code || null,
+          lastServiceDate: lastServiceAnchor ? lastServiceAnchor.toISOString().split("T")[0] : null,
+          nextDueDate: dueDate.toISOString().split("T")[0],
+          status,
+          daysUntilDue,
+        });
       }
-
-      const openMaint = eq.maintenances.find((m) =>
-        ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"].includes(m.status)
-      );
-      const lastCompleted = eq.maintenances.find((m) => m.status === "COMPLETED");
-
-      const lastServiceAnchor = lastCompleted
-        ? new Date(lastCompleted.completedDate || lastCompleted.scheduledDate)
-        : null;
-
-      // Real accumulated operating hours since last completed service
-      const hoursSinceLastService = roundHalala(
-        eq.usages
-          .filter((u) => !lastServiceAnchor || new Date(u.date) >= lastServiceAnchor)
-          .reduce((sum, u) => sum + (Number(u.hoursUsed) || 0), 0)
-      );
-
-      let dueDate: Date;
-      if (openMaint) {
-        // Real scheduled WO drives the next due date directly
-        dueDate = new Date(openMaint.scheduledDate);
-      } else if (lastServiceAnchor) {
-        dueDate = new Date(lastServiceAnchor.getTime() + intervalDays * 86400000);
-      } else {
-        // Asset has never been serviced yet: due intervalDays after registration date
-        dueDate = new Date(new Date(eq.createdAt).getTime() + intervalDays * 86400000);
-      }
-
-      const daysUntilDue = Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-      let status: "DUE_SOON" | "OVERDUE" | "GOOD" = "GOOD";
-      if (
-        daysUntilDue < 0 ||
-        (intervalType === "HOURS" && hoursSinceLastService >= intervalValue)
-      ) {
-        status = "OVERDUE";
-      } else if (
-        daysUntilDue <= 14 ||
-        (intervalType === "HOURS" && hoursSinceLastService >= intervalValue * 0.85)
-      ) {
-        status = "DUE_SOON";
-      }
-
-      return {
-        id: `SCH-${eq.id}`,
-        equipmentId: eq.id,
-        equipmentName: eq.name,
-        equipmentCode: eq.code,
-        equipmentType: eq.type,
-        taskTitle: openMaint ? openMaint.title : taskTitle,
-        intervalType,
-        intervalValue,
-        hoursSinceLastService,
-        openWorkOrderCode: openMaint?.code || null,
-        lastServiceDate: lastServiceAnchor
-          ? lastServiceAnchor.toISOString().split("T")[0]
-          : null,
-        nextDueDate: dueDate.toISOString().split("T")[0],
-        status,
-        daysUntilDue,
-      };
-    });
+    }
 
     schedules.sort((a, b) => a.daysUntilDue - b.daysUntilDue);
 
     res.json(schedules);
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -2141,6 +3146,9 @@ router.post("/maintenance", async (req, res) => {
 
     res.status(201).json(maskEntity(record, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -2263,6 +3271,9 @@ router.put("/maintenance/:id", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -2318,10 +3329,338 @@ router.delete("/maintenance/:id", async (req, res) => {
 
     res.json({ message: "Maintenance record deleted successfully" });
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
     res.status(500).json({ error: "Failed to delete maintenance record" });
+  }
+});
+
+// ==========================================
+// 6B. WAVE F4: CONSOLIDATED PLANT TIMESHEETS, CONFIGURABLE PM PLANS,
+//     WORKSHOP SPARE PARTS INVENTORY ISSUE & MONTHLY DEPRECIATION
+// ==========================================
+
+router.get("/timesheets", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view plant timesheets." });
+  }
+  try {
+    const where: any = {};
+    if (req.query.status && req.query.status !== "ALL") where.status = String(req.query.status).toUpperCase();
+    if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
+    if (req.query.assignmentId) where.assignmentId = String(req.query.assignmentId);
+
+    const items = await prisma.equipmentTimesheet.findMany({
+      where,
+      include: {
+        equipment: { select: { id: true, code: true, name: true, type: true } },
+        assignment: { select: { id: true, code: true, assignmentType: true } },
+        project: { select: { id: true, code: true, title: true } },
+        client: { select: { id: true, code: true, name: true } },
+        _count: { select: { usages: true } },
+      },
+      orderBy: { periodEnd: "desc" },
+    });
+
+    res.json(maskEntity(items, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load consolidated plant timesheets", details: e.message });
+  }
+});
+
+router.post("/timesheets/generate", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "create") && !hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot generate plant timesheets." });
+  }
+  try {
+    const { assignmentId, periodStart, periodEnd, includeMobFee, includeDemobFee, clientSignedRef, notes } = req.body;
+    if (!assignmentId || !periodStart || !periodEnd) {
+      return res.status(400).json({ error: "assignmentId, periodStart, and periodEnd are required." });
+    }
+    const startDt = new Date(periodStart);
+    const endDt = new Date(periodEnd);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+      return res.status(400).json({ error: "Invalid periodStart or periodEnd date." });
+    }
+
+    const code = await generateUniqueFleetCode("ETS", "equipmentTimesheet");
+    const actorTag = formatAuditUser(user || role);
+
+    const result = await withSerializableTransaction(async (tx) =>
+      generateConsolidatedPlantTimesheet(tx, {
+        code,
+        assignmentId: String(assignmentId),
+        periodStart: startDt,
+        periodEnd: endDt,
+        includeMobFee: Boolean(includeMobFee),
+        includeDemobFee: Boolean(includeDemobFee),
+        clientSignedRef: clientSignedRef || null,
+        notes: notes || null,
+        actorTag,
+        actor: user || role,
+      })
+    );
+
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to generate consolidated plant timesheet", details: e.message });
+  }
+});
+
+router.put("/timesheets/:id", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "approve") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({
+      error: "Access denied: Only Fleet Manager, Finance Manager, or Executive roles may approve or reject consolidated plant timesheets.",
+    });
+  }
+  try {
+    const decision = String(req.body.status || "").trim().toUpperCase();
+    if (!["APPROVED", "REJECTED"].includes(decision)) {
+      return res.status(400).json({ error: "status must be APPROVED or REJECTED." });
+    }
+    const actorTag = formatAuditUser(user || role);
+    const settings = await getSystemSettings();
+    const vatRate = Number(settings.vatRate ?? 0.15);
+
+    const result = await withSerializableTransaction(async (tx) =>
+      decideConsolidatedPlantTimesheet(tx, {
+        timesheetId: req.params.id,
+        decision: decision as "APPROVED" | "REJECTED",
+        clientSignedRef: req.body.clientSignedRef,
+        notes: req.body.notes,
+        user,
+        role,
+        actorTag,
+        vatRate,
+        generateIrrCode: (txClient) => generateUniqueFleetCode("IRR", "invoiceReadyRecord", txClient),
+      })
+    );
+
+    res.json(maskEntity(result, role));
+  } catch (e: any) {
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to process consolidated plant timesheet", details: e.message });
+  }
+});
+
+// Configurable Preventive Maintenance (PM) Plans
+router.get("/pm-plans", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view PM plans." });
+  }
+  try {
+    const plans = await prisma.equipmentPmPlan.findMany({
+      include: { equipment: { select: { id: true, code: true, name: true, type: true } } },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(maskEntity(plans, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load PM plans", details: e.message });
+  }
+});
+
+router.post("/pm-plans", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "create") && !hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot create PM plans." });
+  }
+  try {
+    const name = String(req.body.name || "").trim();
+    if (!name) return res.status(400).json({ error: "PM plan name is required." });
+
+    const intervalHours =
+      req.body.intervalHours !== undefined && req.body.intervalHours !== "" && req.body.intervalHours !== null
+        ? parseFloat(req.body.intervalHours)
+        : null;
+    const intervalDays =
+      req.body.intervalDays !== undefined && req.body.intervalDays !== "" && req.body.intervalDays !== null
+        ? parseInt(String(req.body.intervalDays), 10)
+        : null;
+    if ((intervalHours === null || intervalHours <= 0) && (intervalDays === null || intervalDays <= 0)) {
+      return res.status(400).json({ error: "Specify positive intervalHours and/or intervalDays." });
+    }
+
+    const equipmentId = req.body.equipmentId ? String(req.body.equipmentId) : null;
+    const equipmentCategory = req.body.equipmentCategory ? String(req.body.equipmentCategory).trim() : null;
+    if (!equipmentId && !equipmentCategory) {
+      return res.status(400).json({ error: "Provide either equipmentId or equipmentCategory (or 'ALL')." });
+    }
+
+    const isMasked = shouldMask(role, "fleet_rates");
+    const estParts =
+      !isMasked && req.body.estimatedPartsCost !== undefined && req.body.estimatedPartsCost !== ""
+        ? roundHalala(Math.max(0, parseFloat(req.body.estimatedPartsCost) || 0))
+        : 0;
+
+    const code = await generateUniqueFleetCode("PMP", "equipmentPmPlan");
+    const created = await prisma.equipmentPmPlan.create({
+      data: {
+        code,
+        name,
+        equipmentId,
+        equipmentCategory,
+        intervalHours: intervalHours && intervalHours > 0 ? intervalHours : null,
+        intervalDays: intervalDays && intervalDays > 0 ? intervalDays : null,
+        serviceType: req.body.serviceType ? String(req.body.serviceType).trim().toUpperCase() : "PREVENTATIVE",
+        estimatedPartsCost: estParts,
+        isActive: req.body.isActive !== undefined ? Boolean(req.body.isActive) : true,
+        notes: req.body.notes ? String(req.body.notes).trim() : null,
+      },
+      include: { equipment: { select: { id: true, code: true, name: true, type: true } } },
+    });
+
+    await logAudit("CREATE", "EquipmentPmPlan", created.id, `Created PM plan ${created.code} (${created.name})`, user || role);
+    res.status(201).json(maskEntity(created, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to create PM plan", details: e.message });
+  }
+});
+
+router.delete("/pm-plans/:id", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot delete PM plans." });
+  }
+  try {
+    const existing = await prisma.equipmentPmPlan.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: "PM plan not found." });
+    await prisma.equipmentPmPlan.delete({ where: { id: existing.id } });
+    await logAudit("DELETE", "EquipmentPmPlan", existing.id, `Deleted PM plan ${existing.code}`, user || role);
+    res.json({ message: "PM plan deleted successfully" });
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to delete PM plan", details: e.message });
+  }
+});
+
+// Workshop Spare Parts Issue (Inventory WarehouseStock + Balanced SOCPA GL Dr 6030 / Cr 1300)
+router.get("/maintenance/:id/parts", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view workshop spare parts." });
+  }
+  try {
+    const issues = await prisma.maintenancePartIssue.findMany({
+      where: { maintenanceId: req.params.id },
+      include: {
+        material: { select: { id: true, code: true, name: true, unit: true } },
+        warehouse: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: { issuedAt: "desc" },
+    });
+    res.json(maskEntity(issues, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load workshop spare part issues", details: e.message });
+  }
+});
+
+router.post("/maintenance/:id/parts", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "edit") && !hasPermission(role, "fleet", "create")) {
+    return res.status(403).json({ error: "Access denied: Role cannot issue workshop spare parts." });
+  }
+  try {
+    const { materialId, warehouseId, quantity, notes } = req.body;
+    const qty = parseFloat(quantity);
+    if (!materialId || !warehouseId || Number.isNaN(qty) || qty <= 0) {
+      return res.status(400).json({ error: "materialId, warehouseId, and positive quantity are required." });
+    }
+
+    const partIssueCode = await generateUniqueFleetCode("MPI", "maintenancePartIssue");
+    const movementCode = await generateUniqueFleetCode("MOV", "materialMovement");
+    const actorTag = formatAuditUser(user || role);
+
+    const result = await withSerializableTransaction(async (tx) =>
+      issueSparePartToWorkOrder(tx, {
+        maintenanceId: req.params.id,
+        materialId: String(materialId),
+        warehouseId: String(warehouseId),
+        quantity: qty,
+        partIssueCode,
+        movementCode,
+        notes: notes || null,
+        actorTag,
+        actor: user || role,
+      })
+    );
+
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to issue spare parts to work order", details: e.message });
+  }
+});
+
+// Monthly Fleet CapEx Depreciation Ledger & Batch Run (Dr 6080 / Cr 1590)
+router.get("/depreciation", async (req, res) => {
+  const role = (req as any).user?.role as string;
+  if (!hasPermission(role, "fleet", "view")) {
+    return res.status(403).json({ error: "Access denied: Role cannot view fleet depreciation runs." });
+  }
+  try {
+    const where: any = {};
+    if (req.query.periodMonth) where.periodMonth = String(req.query.periodMonth);
+    if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
+
+    const runs = await prisma.equipmentDepreciationRun.findMany({
+      where,
+      include: { equipment: { select: { id: true, code: true, name: true, type: true, purchaseCost: true, salvageValue: true, usefulLifeMonths: true } } },
+      orderBy: [{ periodMonth: "desc" }, { createdAt: "desc" }],
+    });
+    res.json(maskEntity(runs, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load fleet depreciation runs", details: e.message });
+  }
+});
+
+router.post("/depreciation/run", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "approve") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({
+      error: "Access denied: Only Fleet Manager, Finance Manager, or Executive roles may run monthly fleet depreciation.",
+    });
+  }
+  try {
+    const periodMonth = String(req.body.periodMonth || format(new Date(), "yyyy-MM")).trim();
+    const equipmentId = req.body.equipmentId ? String(req.body.equipmentId) : undefined;
+    const actorTag = formatAuditUser(user || role);
+
+    const summary = await withSerializableTransaction(async (tx) =>
+      runMonthlyFleetDepreciationBatch(tx, {
+        periodMonth,
+        equipmentId,
+        generateRunCode: (txClient) => generateUniqueFleetCode("FDP", "equipmentDepreciationRun", txClient),
+        actorTag,
+        actor: user || role,
+      })
+    );
+
+    res.status(201).json(maskEntity(summary, role));
+  } catch (e: any) {
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to execute monthly fleet depreciation run", details: e.message });
   }
 });
 
@@ -2357,11 +3696,48 @@ router.put("/:id", async (req, res) => {
       }
       data.dailyRate = roundHalala(parsedRate);
     }
+    if (!isMasked) {
+      const rateFields = [
+        "internalCostRate",
+        "overtimeHourlyRate",
+        "standbyDailyRate",
+        "vendorDailyRate",
+        "purchaseCost",
+        "salvageValue",
+      ] as const;
+      for (const rf of rateFields) {
+        if (req.body[rf] !== undefined && req.body[rf] !== "" && req.body[rf] !== "Restricted") {
+          const val = parseFloat(req.body[rf]);
+          if (Number.isNaN(val) || val < 0) {
+            return res.status(400).json({ error: `${rf} must be a non-negative number.` });
+          }
+          data[rf] = roundHalala(val);
+        }
+      }
+    }
+    if (req.body.standardShiftHours !== undefined && req.body.standardShiftHours !== "") {
+      const sh = parseFloat(req.body.standardShiftHours);
+      if (Number.isFinite(sh) && sh > 0 && sh <= 24) data.standardShiftHours = sh;
+    }
+    if (req.body.usefulLifeMonths !== undefined && req.body.usefulLifeMonths !== "") {
+      const ul = parseInt(String(req.body.usefulLifeMonths), 10);
+      if (Number.isFinite(ul) && ul > 0) data.usefulLifeMonths = ul;
+    }
+    if (req.body.vendorId !== undefined) {
+      data.vendorId = req.body.vendorId ? String(req.body.vendorId) : null;
+    }
+    if (req.body.currentLocation !== undefined) {
+      data.currentLocation = req.body.currentLocation ? String(req.body.currentLocation).trim() : null;
+    }
+    const acqDate = parseOptionalComplianceDate(req.body.acquisitionDate);
+    if (acqDate !== undefined) data.acquisitionDate = acqDate;
+
     if (req.body.status !== undefined) {
       const normalizedStatus = String(req.body.status).trim().toUpperCase();
       if (!["AVAILABLE", "ASSIGNED", "MAINTENANCE", "OUT_OF_SERVICE"].includes(normalizedStatus)) {
         return res.status(400).json({ error: `Invalid equipment status: ${req.body.status}` });
       }
+      await assertEquipmentStatusEditable(prisma, existing.id, normalizedStatus);
       data.status = normalizedStatus;
     }
     if (req.body.plateNumber !== undefined) {
@@ -2402,6 +3778,9 @@ router.put("/:id", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
@@ -2457,6 +3836,9 @@ router.delete("/:id", async (req, res) => {
 
     res.json({ message: "Equipment asset deleted successfully" });
   } catch (e: any) {
+    if (e?.statusCode) {
+      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }

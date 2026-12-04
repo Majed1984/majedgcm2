@@ -16,7 +16,8 @@ import {
   CheckCircle2, 
   RefreshCw,
   ExternalLink,
-  Briefcase
+  Briefcase,
+  Download
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -28,7 +29,7 @@ import {
   Pagination,
   ActionButton
 } from "../SharedComponents";
-import { shouldMask } from "../../lib/erp-engines";
+import { shouldMask, hasPermission } from "../../lib/erp-engines";
 import { formatSafe } from "../../lib/dateUtils";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
@@ -38,6 +39,8 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
   const [searchParams, setSearchParams] = useSearchParams();
   const role = propRole || getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canCreateProject = hasPermission(role, "projects", "create");
+  const canViewFinance = hasPermission(role, "finance", "view");
 
   const [actions,setActions]=useState<any[]>([]),[actionsUnavailable,setActionsUnavailable]=useState(false);
   const requestGeneration=useRef(0);
@@ -148,9 +151,31 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
     }
   };
 
+  const exportPortfolioCsv = () => {
+    const headers = ["Code", "Title", "Client", "PM", "Billing Model", "Status", "Progress (%)", ...(isFinancialMasked ? [] : ["Contract Value (SAR)", "Budget (SAR)", "Actual Cost (SAR)"])];
+    const rows = paginatedProjects.map((p: any) => [
+      p.code || "",
+      `"${String(p.title || "").replace(/"/g, '""')}"`,
+      `"${String(p.client?.name || p.contract?.client?.name || "").replace(/"/g, '""')}"`,
+      `"${String(p.projectManager || "").replace(/"/g, '""')}"`,
+      p.billingModel || "TIME_AND_MATERIAL",
+      p.status || "",
+      Number(p.progress || 0),
+      ...(isFinancialMasked ? [] : [Number(p.contractValue || 0), Number(p.estimatedCost || 0), Number(p.actualCost || 0)]),
+    ]);
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `projects-portfolio-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="w-full space-y-6 animate-fade-in">
-      {(actions.length>0||actionsUnavailable)&&<section className="bg-white border rounded-xl p-5 space-y-3"><h2 className="font-bold text-slate-900">My Project Actions</h2>{actionsUnavailable?<p role="status">Project actions could not be loaded. Refresh to retry.</p>:<div className="grid md:grid-cols-2 gap-3">{actions.map(action=><a key={action.id} href={`/projects/${action.project.id}?tab=controls`} className="block border rounded-lg p-3 focus-visible:outline-indigo-600"><strong>{action.project.code} · {action.title}</strong><p className="text-sm text-slate-600">{action.owner} · {action.status.replaceAll('_',' ')}</p><p className="text-sm">{action.nextAction}</p>{action.targetDate&&<p className="text-xs text-slate-500">Required: {action.targetDate}</p>}</a>)}</div>}</section>}
+      {(actions.length>0||actionsUnavailable)&&<section className="bg-white border rounded-xl p-5 space-y-3"><h2 className="font-bold text-slate-900">My Project Actions</h2>{actionsUnavailable?<p role="status">Project actions could not be loaded. Refresh to retry.</p>:<div className="grid md:grid-cols-2 gap-3">{actions.map(action=><Link key={action.id} to={`/projects/${action.project.id}?tab=controls`} className="block border rounded-lg p-3 hover:border-brand-purple/40 focus-visible:outline-indigo-600"><strong>{action.project.code} · {action.title}</strong><p className="text-sm text-slate-600">{action.owner} · {action.status.replaceAll('_',' ')}</p><p className="text-sm">{action.nextAction}</p>{action.targetDate&&<p className="text-xs text-slate-500">Required: {action.targetDate}</p>}</Link>)}</div>}</section>}
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>
@@ -166,21 +191,28 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            to="/invoice-requests"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg shadow-xs transition-colors"
-          >
-            <FileText size={14} />
-            Billing Claims Console
-          </Link>
-          <ActionButton
-            type="button"
-            icon={Plus}
-            variant="primary"
-            onClick={() => navigate("/projects/new")}
-          >
-            + New Project
+          <ActionButton type="button" icon={Download} variant="outline" onClick={exportPortfolioCsv}>
+            Export CSV
           </ActionButton>
+          {canViewFinance && (
+            <Link
+              to="/invoice-requests"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg shadow-xs transition-colors"
+            >
+              <FileText size={14} />
+              Billing Claims Console
+            </Link>
+          )}
+          {canCreateProject && (
+            <ActionButton
+              type="button"
+              icon={Plus}
+              variant="primary"
+              onClick={() => navigate("/projects/new")}
+            >
+              + New Project
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -217,7 +249,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Search Bar */}
           <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+            <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
             <input
               type="text"
               placeholder="Search by code, title, client, PM, or location..."
@@ -226,7 +258,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+              className="w-full ps-9 pe-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
             />
           </div>
 

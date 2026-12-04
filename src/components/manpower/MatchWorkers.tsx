@@ -16,6 +16,7 @@ import {
   Check 
 } from "lucide-react";
 import { apiFetch } from "../../lib/apiFetch";
+import { formatManpowerMoney } from "../../lib/manpower-money";
 import { 
   PageBreadcrumb, 
   WorkflowStepper, 
@@ -158,7 +159,7 @@ export default function MatchWorkers() {
 
       const createdGroup = await groupRes.json();
 
-      await apiFetch(`/api/manpower/deployment-groups/${createdGroup.id}/workers`, {
+      const assignRes = await apiFetch(`/api/manpower/deployment-groups/${createdGroup.id}/workers`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -166,6 +167,11 @@ export default function MatchWorkers() {
         },
         body: JSON.stringify({ worker_ids: selectedWorkers }),
       });
+
+      if (!assignRes.ok) {
+        const assignErr = await assignRes.json().catch(() => ({}));
+        throw new Error(assignErr.error || "Failed to allocate selected workers to the new deployment crew.");
+      }
 
       navigate(`/manpower/deployment-groups/${createdGroup.id}`);
     } catch (err: any) {
@@ -232,7 +238,7 @@ export default function MatchWorkers() {
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">{l.trade}</span>
               <p className="text-base font-black font-mono text-slate-800 mt-0.5">{l.required_quantity ?? l.required_headcount ?? 0} needed</p>
               <span className="text-[10px] text-brand-purple font-mono font-bold block mt-0.5">
-                SAR {parseFloat(l.client_regular_rate || 0).toFixed(2)}/hr
+                {formatManpowerMoney(l.client_regular_rate, { perHour: true })}
               </span>
             </div>
           ))}
@@ -375,7 +381,7 @@ export default function MatchWorkers() {
                         Iqama: <strong className="font-mono">{w.iqama_number || "Verified"}</strong> • {w.nationality || "Expat"}
                       </p>
                       <p className="text-[10px] text-slate-400 font-mono">
-                        Base: SAR {parseFloat(w.hourly_rate || 0).toFixed(2)}/hr
+                        Base: {formatManpowerMoney(w.hourly_rate, { perHour: true })}
                       </p>
                     </div>
 

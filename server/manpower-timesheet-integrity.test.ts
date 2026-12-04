@@ -31,3 +31,29 @@ it('promotes attendance after rejection and resubmission while retaining explici
   const pay=await prisma.payrollReadyRecord.findFirstOrThrow({where:{group_timesheet_id:id}});expect(pay.approved_regular_hours).toBe(explicitZero?0:8);expect(pay.payroll_amount).toBe(explicitZero?0:160);
  }
 });
+it('preserves holiday work and stage costing while combining eligibility, vendor and project billing controls',async()=>{
+ for(const billingModel of ['TIME_AND_MATERIAL','LUMP_SUM_IPC']){
+  const f=await setup();await prisma.project.update({where:{id:f.project.id},data:{billingModel}});
+  const milestone=await prisma.milestone.create({data:{code:'TI-HOL-M-'+f.i,name:'Work',projectId:f.project.id}});
+  const stage=await prisma.stage.create({data:{code:'TI-HOL-S-'+f.i,name:'Holiday shift',milestoneId:milestone.id}});
+  await prisma.deploymentGroup.update({where:{id:f.group.id},data:{stageId:stage.id}});
+  await prisma.attendance.updateMany({where:{deployment_group_id:f.group.id},data:{holiday_hours:2}});
+  if(billingModel==='LUMP_SUM_IPC')await prisma.worker.update({where:{id:f.worker.id},data:{sponsorshipType:'VENDOR_SUBCONTRACTED'}});
+  const generated=await generate(f);expect(generated.status).toBe(201);const sheet=generated.data.timesheet;
+  expect(sheet.submittedByUserId).toBe(users['Manpower Manager'].id);expect(sheet.stageId).toBe(stage.id);expect(sheet.total_holiday_hours).toBe(2);expect(sheet.workers[0].approved_holiday_hours).toBe(0);
+  expect((await request('/manpower/group-timesheets/'+sheet.id+'/approve',{},'PUT','Admin')).status).toBe(200);
+  const source=await prisma.groupTimesheetWorker.findFirstOrThrow({where:{group_timesheet_id:sheet.id}});expect(source.approved_holiday_hours).toBe(2);
+  const cost=await prisma.projectCost.findFirstOrThrow({where:{sourceKey:'MP-TS-'+sheet.id}});expect(cost.stageId).toBe(stage.id);expect(cost.actualCost).toBe(220);
+  expect(await prisma.payrollReadyRecord.count({where:{group_timesheet_id:sheet.id}})).toBe(billingModel==='TIME_AND_MATERIAL'?1:0);
+  expect(await prisma.invoiceReadyRecord.count({where:{group_timesheet_id:sheet.id}})).toBe(billingModel==='TIME_AND_MATERIAL'?1:0);
+  if(billingModel==='TIME_AND_MATERIAL')expect((await prisma.payrollReadyRecord.findFirstOrThrow({where:{group_timesheet_id:sheet.id}})).payroll_amount).toBe(220);
+ }
+});
+it('retains a reviewer explicit zero holiday adjustment after return and resubmission',async()=>{
+ const f=await setup();await prisma.attendance.updateMany({where:{deployment_group_id:f.group.id},data:{holiday_hours:2}});const created=await generate(f);const id=created.data.timesheet.id;
+ const line=await prisma.groupTimesheetWorker.findFirstOrThrow({where:{group_timesheet_id:id}});
+ expect((await request('/manpower/group-timesheets/'+id,{status:'SENT_BACK',workers:[{id:line.id,approved_regular_hours:8,approved_overtime_hours:0,approved_holiday_hours:0}]},'PUT','Admin')).status).toBe(200);
+ expect((await request('/manpower/group-timesheets/'+id,{status:'PENDING_VERIFICATION'},'PUT')).status).toBe(200);
+ expect((await request('/manpower/group-timesheets/'+id+'/approve',{},'PUT','Admin')).status).toBe(200);
+ expect((await prisma.groupTimesheetWorker.findUniqueOrThrow({where:{id:line.id}})).approved_holiday_hours).toBe(0);expect((await prisma.payrollReadyRecord.findFirstOrThrow({where:{group_timesheet_id:id}})).payroll_amount).toBe(160);
+});

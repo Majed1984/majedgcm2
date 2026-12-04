@@ -22,6 +22,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
   let server: http.Server;
   let baseUrl = "";
   let adminAuth = "";
+  let financeApproverAuth = "";
   const secret = process.env.JWT_SECRET || "test-suite-ephemeral-jwt-secret-for-vitest-only";
   const suffix = `W4-${Date.now().toString().slice(-6)}`;
 
@@ -37,6 +38,17 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
     adminAuth = `Bearer ${jwt.sign(
       { id: adminUser.id, email: adminUser.email, name: "HR Admin", role: "Admin" },
+      secret,
+      { expiresIn: "1h" }
+    )}`;
+    const financeApprover = await prisma.user.findFirst({ where: { role: "Finance Manager" } });
+    financeApproverAuth = `Bearer ${jwt.sign(
+      {
+        id: financeApprover?.id || `fin-approver-${suffix}`,
+        email: financeApprover?.email || `fin-${suffix}@gcm.local`,
+        name: "Finance Approver",
+        role: "Finance Manager",
+      },
       secret,
       { expiresIn: "1h" }
     )}`;
@@ -391,10 +403,10 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     expect(batch.totalGosiEmployee).toBe(975);
     expect(batch.totalGosiEmployer).toBe(1275);
 
-    // F. Approve Batch -> Stage 1 Accrual GL -> Stage 2 Payment GL (clears 2060 instead of 5010!)
+    // F. Approve Batch (distinct approver per Wave M4 SoD) -> Stage 1 Accrual GL -> Stage 2 Payment GL
     const approveBatchRes = await fetch(`${baseUrl}/payroll/batches/${batch.id}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: financeApproverAuth },
       body: JSON.stringify({ status: "APPROVED" }),
     });
     expect(approveBatchRes.status).toBe(200);

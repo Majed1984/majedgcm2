@@ -38,7 +38,7 @@ router.get("/:id/line-items", async (req, res) => {
 
 router.post('/:id/line-items', async (req, res) => {
   const actor = (req as any).user;
-  if (!hasPermission(actor?.role, 'projects', 'edit')) return res.status(403).json({ error: 'Access denied' });
+  if (!hasPermission(actor?.role, 'projects', 'edit') || shouldMask(actor?.role, 'projects')) return res.status(403).json({ error: 'Access denied' });
   try {
     const { itemName, category = 'OTHER', unit = 'unit', isActual = false } = req.body;
     if (typeof itemName !== 'string' || !itemName.trim() || typeof isActual !== 'boolean' || typeof unit !== 'string' || typeof category !== 'string' || !['MATERIALS', 'MANPOWER', 'EQUIPMENT', 'SUBCONTRACTOR', 'TRANSPORTATION', 'OVERHEAD', 'OTHER'].includes(category.toUpperCase())) throw Object.assign(new Error('Item name and boolean cost basis are required.'), { httpStatus: 400 });
@@ -56,7 +56,7 @@ router.post('/:id/line-items', async (req, res) => {
 });
 router.delete('/:stageId/line-items/:itemId', async (req, res) => {
   const actor = (req as any).user;
-  if (!hasPermission(actor?.role, 'projects', 'edit')) return res.status(403).json({ error: 'Access denied' });
+  if (!hasPermission(actor?.role, 'projects', 'edit') || shouldMask(actor?.role, 'projects')) return res.status(403).json({ error: 'Access denied' });
   try {
 await withSerializableTransaction(async db => {
       const row = await db.stageCostLineItem.findUnique({ where: { id: req.params.itemId }, include: { stage: { include: { milestone: true } } } });

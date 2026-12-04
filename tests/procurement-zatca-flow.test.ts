@@ -495,18 +495,18 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
 
       expect(res.status).toBe(201);
       const body = await res.json();
-      expect(body.success).toBe(true);
-      expect(body.ipcCalculation.cumulativeWorkVal).toBe(200000);
-      expect(body.ipcCalculation.previousWorkVal).toBe(0);
-      expect(body.ipcCalculation.currentWorkVal).toBe(200000);
-      expect(body.ipcCalculation.retentionDeducted).toBe(20000);
-      expect(body.ipcCalculation.advanceDeducted).toBe(10000);
-      expect(body.ipcCalculation.netPayable).toBe(170000);
-      expect(body.invoiceRequest.amount).toBe(170000);
+
+      expect(body.cumulativeWorkVal).toBe(200000);
+      expect(body.previousWorkVal).toBe(0);
+      expect(body.currentWorkVal).toBe(200000);
+      expect(body.retentionDeducted).toBe(20000);
+      expect(body.advanceDeducted).toBe(10000);
+      expect(body.netPayable).toBe(170000);
+      expect(body.amount).toBe(170000);
       // A successor certificate requires review of the pending predecessor.
-      const selfReview = await fetch(`${baseUrl}/projects/${testProjectId}/billing/${body.invoiceRequest.id}/approve`, {method:'POST',headers:{Authorization:`Bearer ${authToken}`}});
+      const selfReview = await fetch(`${baseUrl}/projects/${testProjectId}/billing/${body.id}/approve`, {method:'POST',headers:{Authorization:`Bearer ${authToken}`}});
       expect(selfReview.status).toBe(403);
-      const review = await fetch(`${baseUrl}/projects/${testProjectId}/billing/${body.invoiceRequest.id}/approve`, {method:'POST',headers:{Authorization:`Bearer ${reviewerToken}`}});
+      const review = await fetch(`${baseUrl}/projects/${testProjectId}/billing/${body.id}/approve`, {method:'POST',headers:{Authorization:`Bearer ${reviewerToken}`}});
       expect(review.status).toBe(200);
     });
 
@@ -533,13 +533,13 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
 
       expect(res.status).toBe(201);
       const body = await res.json();
-      expect(body.ipcCalculation.cumulativeWorkVal).toBe(500000);
-      expect(body.ipcCalculation.previousWorkVal).toBe(200000);
-      expect(body.ipcCalculation.currentWorkVal).toBe(300000);
-      expect(body.ipcCalculation.retentionDeducted).toBe(30000);
-      expect(body.ipcCalculation.advanceDeducted).toBe(15000);
-      expect(body.ipcCalculation.netPayable).toBe(255000);
-      expect(body.invoiceRequest.amount).toBe(255000);
+      expect(body.cumulativeWorkVal).toBe(500000);
+      expect(body.previousWorkVal).toBe(200000);
+      expect(body.currentWorkVal).toBe(300000);
+      expect(body.retentionDeducted).toBe(30000);
+      expect(body.advanceDeducted).toBe(15000);
+      expect(body.netPayable).toBe(255000);
+      expect(body.amount).toBe(255000);
     });
   });
 

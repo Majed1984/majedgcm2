@@ -1,4 +1,6 @@
 import {projectOperation} from '../services/project-operation';
+import { recalculateCosts } from '../services/project-controls';
+import { AccountingAutomationService } from '../services/accounting-automation.service';
 import express from "express";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
 
@@ -498,14 +500,25 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             }
           });
 
-          // Cross-module project cost handoff when issued to a valid project
+          // Cross-module project cost handoff + SOCPA GL (Dr 5010 / Cr 1300) when issued to a valid project
           if (req.body.projectId) {
             const targetProject = await tx.project.findUnique({ where: { id: String(req.body.projectId) } });
             if (targetProject) {
+              let resolvedStageId: string | null = null;
+              if (req.body.stageId) {
+                const stg = await tx.stage.findUnique({
+                  where: { id: String(req.body.stageId) },
+                  include: { milestone: true },
+                });
+                if (stg && stg.milestone?.projectId === targetProject.id) {
+                  resolvedStageId = stg.id;
+                }
+              }
               const issueCost = Math.round(((qty * Number(mat.unitCost || 0)) + Number.EPSILON) * 100) / 100;
               await projectOperation(tx,'projectCost','create',{
                 data: {
                   projectId: targetProject.id,
+                  stageId: resolvedStageId,
                   code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
                   category: "Materials",
                   description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
@@ -520,10 +533,15 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
                   notes: mvt.notes || undefined
                 }
               });
+              await recalculateCosts(tx, targetProject.id);
               if (issueCost > 0) {
-                await tx.project.update({
-                  where: { id: targetProject.id },
-                  data: { actualCost: { increment: issueCost } }
+                await AccountingAutomationService.postMaterialIssueToProject(tx, {
+                  movementId: mvt.id,
+                  movementCode: mvt.code,
+                  materialName: `${mat.name} (${mat.code})`,
+                  projectCode: targetProject.code,
+                  amount: issueCost,
+                  performedBy: user || role,
                 });
               }
             }
@@ -644,6 +662,52 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
               createdBy: user?.name || user?.email || role || "Storekeeper"
             }
           });
+
+          if (type === "ISSUE" && typeof req.body.projectId === "string" && req.body.projectId) {
+            const targetProject = await tx.project.findUnique({ where: { id: req.body.projectId } });
+            if (targetProject) {
+              let resolvedStageId: string | null = null;
+              if (req.body.stageId) {
+                const stg = await tx.stage.findUnique({
+                  where: { id: String(req.body.stageId) },
+                  include: { milestone: true },
+                });
+                if (stg && stg.milestone?.projectId === targetProject.id) {
+                  resolvedStageId = stg.id;
+                }
+              }
+              const issueCost = Math.round(((qty * Number(mat.unitCost || 0)) + Number.EPSILON) * 100) / 100;
+              await projectOperation(tx, "projectCost", "create", {
+                data: {
+                  projectId: targetProject.id,
+                  stageId: resolvedStageId,
+                  code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
+                  category: "Materials",
+                  description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
+                  quantity: qty,
+                  unit: mat.unit,
+                  unitCost: Number(mat.unitCost || 0),
+                  estimatedCost: 0,
+                  actualCost: issueCost,
+                  reference: mvt.code,
+                  sourceModule: "MATERIALS",
+                  sourceKey: mvt.id,
+                  notes: mvt.notes || undefined,
+                },
+              });
+              await recalculateCosts(tx, targetProject.id);
+              if (issueCost > 0) {
+                await AccountingAutomationService.postMaterialIssueToProject(tx, {
+                  movementId: mvt.id,
+                  movementCode: mvt.code,
+                  materialName: `${mat.name} (${mat.code})`,
+                  projectCode: targetProject.code,
+                  amount: issueCost,
+                  performedBy: user || role,
+                });
+              }
+            }
+          }
 
           await logAudit(
             "CREATE",

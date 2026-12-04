@@ -113,16 +113,30 @@ export default function WorkerDetail() {
     }
   };
 
+  const [confirmDeleteCertId, setConfirmDeleteCertId] = useState<string | null>(null);
+  const [certActionError, setCertActionError] = useState<string | null>(null);
+
   const handleDeleteCertification = async (certId: string) => {
-    if (!window.confirm("Remove this worker compliance certification?")) return;
+    if (confirmDeleteCertId !== certId) {
+      setConfirmDeleteCertId(certId);
+      return;
+    }
+    setCertActionError(null);
     try {
       const res = await apiFetch(`/api/manpower/certifications/${certId}`, {
         method: "DELETE",
         headers: { "x-user-role": activeRole },
       });
-      if (res.ok) fetchWorker();
-    } catch (err) {
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setCertActionError(err.error || "Failed to delete certification");
+      } else {
+        setConfirmDeleteCertId(null);
+        fetchWorker();
+      }
+    } catch (err: any) {
       console.error(err);
+      setCertActionError(err?.message || "Failed to delete certification");
     }
   };
 
@@ -257,9 +271,34 @@ export default function WorkerDetail() {
           <ActionButton
             icon={Printer}
             variant="outline"
-            onClick={() => window.print()}
+            onClick={async () => {
+              const res = await apiFetch(`/api/manpower/workers/${worker.id}/gate-pass-pdf`, {
+                headers: { "x-user-role": activeRole },
+              });
+              if (res.ok) {
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                window.open(url, "_blank");
+              }
+            }}
           >
-            Print Badge
+            Gate Pass Badge PDF
+          </ActionButton>
+          <ActionButton
+            icon={FileText}
+            variant="outline"
+            onClick={async () => {
+              const res = await apiFetch(`/api/manpower/workers/${worker.id}/deployment-letter-pdf`, {
+                headers: { "x-user-role": activeRole },
+              });
+              if (res.ok) {
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                window.open(url, "_blank");
+              }
+            }}
+          >
+            Deployment Letter PDF
           </ActionButton>
         </div>
       </div>

@@ -27,7 +27,7 @@ import { SummaryCardGrid, SummaryCard, StatusBadge, ActionButton, FormError } fr
 import { shouldMask, hasPermission } from '../../lib/erp-engines';
 
 interface DashboardTabProps {
-  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance') => void;
+  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance' | 'fuel_pnl' | 'requisitions') => void;
 }
 
 export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
