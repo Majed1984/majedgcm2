@@ -1,0 +1,34 @@
+import { createHash } from 'node:crypto';
+
+/** Includes legacy direct departmental obligations, not only project requisition envelopes. */
+export function purchaseOrderNeedsReconciliation(po:any){
+ return po.items.some((i:any)=>i.receivedQuantity+0.000001<i.quantity)||!po.vendorBills.length||po.vendorBills.some((b:any)=>b.status!=='PAID'||b.matchingStatus!=='MATCHED')||po.items.some((i:any)=>po.vendorBills.flatMap((b:any)=>b.billItems||[]).filter((b:any)=>b.poItemId===i.id).reduce((sum:number,b:any)=>sum+b.quantityBilled,0)+0.000001<i.receivedQuantity);
+}
+export async function projectFinancialBlockers(db: any, projectId: string) {
+  const [orders, bills, payroll, claims, unissued] = await Promise.all([
+    db.purchaseOrder.findMany({ where: { OR: [{ projectId }, { requisition: { projectId } }], status: { notIn: ['CANCELLED', 'REJECTED'] } }, select: { id: true, items: { select: { id:true,quantity: true, receivedQuantity: true } }, vendorBills: { select: { status: true, matchingStatus: true,billItems:{select:{poItemId:true,quantityBilled:true}} } } } }),
+    db.vendorBill.count({ where: { OR: [{ projectId }, { po: { projectId } }, { po: { requisition: { projectId } } }], status: { notIn: ['PAID', 'CANCELLED'] } } }),
+    db.payrollReadyRecord.count({ where: { AND: [{ OR: [{ manpower_requirement: { project_id: projectId } }, { group_timesheet: { project_id: projectId } }, { WorkerAssignment: { OR: [{ projectId }, { project_id: projectId }] } }] }, { OR: [{ payroll_amount: { gt: 0 } }, { total_cost: { gt: 0 } }, { gross_pay_amount: { gt: 0 } }] }, { OR: [{ payroll_batch_id: null }, { payroll_batch: { status: { not: 'PAID' } } }] }] } }),
+    db.invoiceRequest.findMany({where:{projectId,status:{in:['APPROVED','INVOICED']}},select:{requestType:true,amount:true,retentionDeducted:true,advanceDeducted:true}}),
+    db.invoiceReadyRecord.count({where:{AND:[{OR:[{projectId},{project_id:projectId},{manpower_requirement:{project_id:projectId}},{group_timesheet:{project_id:projectId}}]},{status:{notIn:['INVOICED','BYPASSED','CANCELLED','REJECTED']}},{financeInvoiceId:null},{OR:[{amount:{gt:0}},{billing_amount:{gt:0}},{total_billable_amount:{gt:0}},{total_billing:{gt:0}}]}]}}),
+  ]);
+  const retained=claims.reduce((n:number,r:any)=>n+r.retentionDeducted-(r.requestType==='RETENTION_RELEASE'?r.amount:0),0);
+  const advance=claims.reduce((n:number,r:any)=>n+(r.requestType==='ADVANCE_PAYMENT'?r.amount:0)-r.advanceDeducted,0);
+  return [
+    {key:'retention',label:'Retained balances awaiting release and settlement',count:retained>0.005?1:0},
+    {key:'advance',label:'Advance balances awaiting reconciliation',count:advance>0.005?1:0},
+    {key:'unissuedSources',label:'Billable source records awaiting invoicing',count:unissued},
+    {key:'purchaseOrders',label:'Purchase orders awaiting receipt or bill reconciliation',count:orders.filter(purchaseOrderNeedsReconciliation).length},
+    { key: 'supplierBills', label: 'Supplier bills awaiting settlement', count: bills },
+    { key: 'payroll', label: 'Project payroll sources awaiting payment', count: payroll },
+  ];
+}
+export async function projectFinancialSignature(db: any, projectId: string) {
+  const [project, costs, lines, claims] = await Promise.all([
+    db.project.findUnique({ where: { id: projectId }, select: { contractValue: true, estimatedCost: true, actualCost: true } }),
+    db.projectCost.findMany({ where: { projectId }, orderBy: { id: 'asc' }, select: { id: true, stageId: true, category: true, actualCost: true, estimatedCost: true, quantity: true, unitCost: true, sourceModule: true, sourceKey: true } }),
+    db.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId } }, isActual: true }, orderBy: { id: 'asc' }, select: { id: true, stageId: true, quantity: true, unitPrice: true, category: true } }),
+    db.invoiceRequest.findMany({where:{projectId},orderBy:{id:'asc'},select:{id:true,amount:true,status:true,requestType:true,retentionDeducted:true,advanceDeducted:true,cumulativeWorkVal:true}}),
+  ]);
+  return createHash('sha256').update(JSON.stringify({ project, costs, lines, claims })).digest('hex');
+}

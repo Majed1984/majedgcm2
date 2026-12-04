@@ -1,3 +1,5 @@
+import {projectOperation} from './project-operation';
+import {purchaseOrderNeedsReconciliation} from './project-financial-close';
 import crypto from 'node:crypto';
 import { hasPermission, formatAuditUser, logAudit, roundHalala } from '../utils';
 import { projectRequestProgress } from './project-request-progress';
@@ -74,7 +76,7 @@ export async function reviewResourceChange(tx:any,actor:any,projectId:string,id:
     const costs=await tx.projectCost.findMany({where:{projectId:r.projectId,sourceModule:'SMR',description:`Budget Commitment for SMR ${r.material.code}`}});
     if(costs.some((c:any)=>c.actualCost!==0))throw error('Actual costs must be reversed through their source before cancellation.');
     change.releasedCommitments=costs.map((c:any)=>({id:c.id,estimatedCost:c.estimatedCost}));
-    await tx.projectCost.updateMany({where:{id:{in:costs.map((c:any)=>c.id)}},data:{estimatedCost:0}});
+    await projectOperation(tx,'projectCost','updateMany',{where:{id:{in:costs.map((c:any)=>c.id)}},data:{estimatedCost:0}});
     await tx.siteMaterialRequisition.update({where:{id:r.materialId},data:{status:'CANCELLED'}});
    }
   }else{
@@ -107,7 +109,7 @@ export async function closeResourceRequest(tx:any,actor:any,projectId:string,id:
  }))throw error('Complete fulfilment and named site acceptance before closure.');
  if(r.dispatches.some((e:any)=>e.assignment.status!=='RETURNED'||e.assignment.usages.some((u:any)=>!['APPROVED','INVOICE_READY','INVOICED'].includes(u.status))))throw error('Return equipment and approve every usage record through Fleet first.');
  if(r.material){for(const po of r.material.purchaseOrders.filter((p:any)=>!['CANCELLED','REJECTED'].includes(p.status))){
-  if(po.items.some((i:any)=>i.receivedQuantity+0.000001<i.quantity)||!po.vendorBills.length||po.vendorBills.some((b:any)=>b.status!=='PAID'||b.matchingStatus!=='MATCHED')||po.items.some((i:any)=>po.vendorBills.flatMap((b:any)=>b.billItems).filter((b:any)=>b.poItemId===i.id).reduce((s:number,b:any)=>s+b.quantityBilled,0)+0.000001<i.receivedQuantity))throw error('Complete receipts and matched supplier-bill settlement through Procurement/Finance first.');
+  if(purchaseOrderNeedsReconciliation(po))throw error('Complete receipts and matched supplier-bill settlement through Procurement/Finance first.');
  }}
  if(r.manpower&&(r.manpower.assignments.some((a:any)=>!['COMPLETED','ENDED','DEMOBILIZED','RETURNED','CANCELLED'].includes(a.status))||r.manpower.group_timesheets.some((t:any)=>!['APPROVED','PAYROLL_READY','INVOICE_READY','INVOICED','REJECTED'].includes(t.status))||r.manpower.payroll_records.some((p:any)=>Number(p.payroll_amount||p.total_cost||0)>0&&p.payroll_batch?.status!=='PAID')))throw error('End worker assignments and settle reviewed time/payroll through Manpower/Finance first.');
  const costIds=Array.isArray(body.costIds)?[...new Set(body.costIds as string[])]:[];
@@ -119,7 +121,7 @@ export async function closeResourceRequest(tx:any,actor:any,projectId:string,id:
  const commitments=r.dispatches.map((e:any)=>e.commitment);
  if(r.material)commitments.push(...await tx.projectCost.findMany({where:{projectId:r.projectId,sourceModule:'SMR',description:`Budget Commitment for SMR ${r.material.code}`}}));
  d.closure={reference,note,financialOutcome:body.financialOutcome,costs:costs.map((c:any)=>({id:c.id,actualCost:c.actualCost})),releasedCommitments:commitments.map((c:any)=>({id:c.id,estimatedCost:c.estimatedCost})),closedBy:formatAuditUser(actor),closedAt:new Date().toISOString()};
- for(const commitment of commitments)await tx.projectCost.update({where:{id:commitment.id},data:{estimatedCost:0}});
+ for(const commitment of commitments)await projectOperation(tx,'projectCost','update',{where:{id:commitment.id},data:{estimatedCost:0}});
  if(r.manpowerId)await tx.manpowerRequirement.update({where:{id:r.manpowerId},data:{status:'CLOSED'}});
  if(r.materialId)await tx.siteMaterialRequisition.update({where:{id:r.materialId},data:{status:'CLOSED'}});
  await tx.projectRequisition.update({where:{id:r.id},data:{status:'CLOSED',details:JSON.stringify(d)}});

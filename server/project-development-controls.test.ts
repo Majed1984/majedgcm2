@@ -205,3 +205,40 @@ it('keeps fleet fuel costs and their reversal consistent with project actual tot
   expect((await asRole('Admin', `/fleet/fuel-logs/${response.data.id}`, undefined, 'DELETE')).status).toBe(200);
   expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(0); expect(await prisma.projectCost.count({ where: { projectId: p.id } })).toBe(0);
 });
+
+it('blocks financial close for direct supplier obligations and invalidates stale closeout before archive',async()=>{
+ const {p}=await setup();await prisma.project.update({where:{id:p.id},data:{status:'COMPLETED',actualCost:100}});
+ const po=await prisma.purchaseOrder.create({data:{code:'DIRECT-CLOSE-PO',projectId:p.id,supplierName:'Fixture supplier',totalAmount:100,status:'FULLY_RECEIVED'}});
+ const bill=await prisma.vendorBill.create({data:{code:'DIRECT-CLOSE-BILL',vendorBillNo:'TEST-001',supplierName:'Fixture supplier',poId:po.id,projectId:p.id,totalAmount:100,subtotal:100,status:'PENDING_MATCH'}});
+ const cost=await prisma.projectCost.create({data:{code:'DIRECT-CLOSE-COST',projectId:p.id,category:'MATERIALS',description:'Matched supplier source',sourceModule:'PROCUREMENT',actualCost:100}});
+ const request=await asRole('Finance Manager',`/projects/${p.id}/controls`,{kind:'FINANCIAL_CLOSE',title:'Supplier closeout',description:'Reconcile source obligations',reference:'FIN-001'},'POST','supplier-close-001');expect(request.status).toBe(201);
+ expect((await asRole('Admin',`/projects/${p.id}/controls/${request.data.id}/review`,{decision:'APPROVED',note:'Not yet paid',version:0})).status).toBe(409);
+ await prisma.vendorBill.update({where:{id:bill.id},data:{status:'PAID',matchingStatus:'MATCHED'}});
+ const line=await prisma.poItem.create({data:{poId:po.id,description:'Delivered line',quantity:2,receivedQuantity:2,unitPrice:50}});
+ const partial=await prisma.vendorBillItem.create({data:{billId:bill.id,poItemId:line.id,quantityBilled:1,unitPrice:50,totalExVat:50}});
+ expect((await asRole('Admin',`/projects/${p.id}/controls/${request.data.id}/review`,{decision:'APPROVED',note:'Remaining received quantity is not billed',version:0})).status).toBe(409);
+ await prisma.vendorBillItem.update({where:{id:partial.id},data:{quantityBilled:2,totalExVat:100}});
+
+ expect((await asRole('Admin',`/projects/${p.id}/controls/${request.data.id}/review`,{decision:'APPROVED',note:'Source settlement checked',version:0})).status).toBe(200);
+ await prisma.projectCost.update({where:{id:cost.id},data:{actualCost:200}});await prisma.project.update({where:{id:p.id},data:{actualCost:200}});
+ expect((await asRole('Finance Manager',`/projects/${p.id}`,{status:'ARCHIVED'},'PUT')).status).toBe(409);
+ const revised=await asRole('Finance Manager',`/projects/${p.id}/controls`,{kind:'FINANCIAL_CLOSE',title:'Revised source closeout',description:'Source correction reviewed',reference:'FIN-002'},'POST','supplier-close-002');expect(revised.status).toBe(201);
+ expect((await asRole('Admin',`/projects/${p.id}/controls/${revised.data.id}/review`,{decision:'APPROVED',note:'Revised source evidence checked',version:0})).status).toBe(200);
+ expect((await asRole('Finance Manager',`/projects/${p.id}`,{status:'ARCHIVED'},'PUT')).status).toBe(200);
+});
+
+it('keeps retained and advance balances open while allowing capped retention settlement after site completion',async()=>{
+ const {p}=await setup();await prisma.project.update({where:{id:p.id},data:{status:'COMPLETED'}});
+ await prisma.invoiceRequest.create({data:{code:'CLOSE-HELD-RETENTION',projectId:p.id,amount:90,status:'INVOICED',requestType:'PROGRESS_BILLING',retentionDeducted:10}});
+ await prisma.invoiceRequest.create({data:{code:'CLOSE-ADVANCE-BALANCE',projectId:p.id,amount:20,status:'INVOICED',requestType:'ADVANCE_PAYMENT'}});
+ await prisma.invoiceReadyRecord.create({data:{code:'CLOSE-UNISSUED-SOURCE',projectId:p.id,amount:25,status:'PENDING'}});
+ const response=await fetch(url+`/projects/${p.id}/workflow`,{headers:{Authorization:tokens['Finance Manager']}});const ready:any=await response.json();expect(response.status).toBe(200);
+ for(const key of ['retention','advance','unissuedSources'])expect(ready.financialItems.find((i:any)=>i.key===key).count).toBe(1);
+ const release=await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:10,description:'Contract retention release'},'POST','retention-close-001');expect(release.status).toBe(201);
+ expect((await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:1},'POST','retention-close-002')).status).toBe(400);
+ expect((await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'MANUAL',amount:1},'POST')).status).toBe(409);
+ const closure=await asRole('Finance Manager',`/projects/${p.id}/controls`,{kind:'FINANCIAL_CLOSE',title:'Unsettled closeout',description:'Attempt with pending balances',reference:'OPEN-BALANCES'},'POST','unsettled-close-001');expect(closure.status).toBe(201);
+ expect((await asRole('Admin',`/projects/${p.id}/controls/${closure.data.id}/review`,{decision:'APPROVED',note:'Balances still require settlement',version:0})).status).toBe(409);
+ await prisma.project.update({where:{id:p.id},data:{status:'ARCHIVED'}});
+ expect((await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:1},'POST','retention-close-003')).status).toBe(409);
+});

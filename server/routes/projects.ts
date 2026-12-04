@@ -1,3 +1,4 @@
+import {projectOperation} from '../services/project-operation';
 import { projectControlsRouter } from './project-controls';
 import { assertProjectClaimApproval, createProjectClaim } from '../services/project-claims';
 import { mutateProjectScope, updateProjectDetails, createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber, validDate } from '../services/project-controls';
@@ -43,6 +44,7 @@ router.use('/:id',async(req,res,next)=>{
  if(['GET','HEAD','OPTIONS'].includes(req.method))return next();
  if(req.path==='/'||req.path===''||req.path.startsWith('/access')||req.path.startsWith('/controls')||/^\/requisitions\/[^/]+\/close$/.test(req.path))return next();
  try{const p=await prisma.project.findUnique({where:{id:req.params.id}});if(!p)return res.status(404).json({error:'Project not found'});
+ if(p.status==='COMPLETED' && (req.path==='/billing' && req.method==='POST' && req.body.requestType==='RETENTION_RELEASE' || /^\/billing\/[^/]+\/(approve|reject)$/.test(req.path)))return next();
  if(['COMPLETED','CANCELLED','CLOSED','ARCHIVED'].includes(p.status))return res.status(409).json({error:'Project is closed for operational changes.'});next();}catch(error){projectError(res,error);}
 });
 router.use(projectMembershipsRouter);
@@ -558,7 +560,7 @@ router.post("/:id/costs", async (req, res) => {
     }
     const cost = await withSerializableTransaction(async tx => {
       await lockProject(tx,req.params.id);
-      const created = await tx.projectCost.create({
+      const created = await projectOperation(tx,'projectCost','create',{
         data: {
           projectId: req.params.id,
           code: await generateCode("PCOST", "ProjectCost", undefined, tx),
@@ -594,7 +596,7 @@ router.delete("/:id/costs/:costId", async (req, res) => {
       const existing = await tx.projectCost.findUnique({ where: { id: req.params.costId } });
       if (!existing || existing.projectId !== req.params.id) throw Object.assign(new Error("Cost entry not found on this project"), { httpStatus: 404 });
       if (existing.sourceModule && existing.sourceModule !== "MANUAL") throw Object.assign(new Error(`Cannot delete system-posted cost from module '${existing.sourceModule}'. Reverse it in the originating module.`), { httpStatus: 400 });
-      await tx.projectCost.delete({ where: { id: req.params.costId } });
+      await projectOperation(tx,'projectCost','delete',{ where: { id: req.params.costId } });
       await recalculateProjectCostRollups(req.params.id, existing.stageId || null, tx);
       await logAudit("DELETE", "ProjectCost", existing.id, `Deleted manual cost ${existing.code}`, user || role, tx);
     });

@@ -503,7 +503,7 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             const targetProject = await tx.project.findUnique({ where: { id: String(req.body.projectId) } });
             if (targetProject) {
               const issueCost = Math.round(((qty * Number(mat.unitCost || 0)) + Number.EPSILON) * 100) / 100;
-              await tx.projectCost.create({
+              await projectOperation(tx,'projectCost','create',{
                 data: {
                   projectId: targetProject.id,
                   code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,

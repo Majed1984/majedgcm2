@@ -2624,7 +2624,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         if (targetStatus === "APPROVED" && ts.project_id && totalTimesheetPayrollCost > 0) {
           const sourceKey = `MP-TS-${ts.id}`;
           if (!(await tx.projectCost.findFirst({ where: { sourceKey } }))) {
-            await tx.projectCost.create({ data: {
+            await projectOperation(tx,'projectCost','create',{ data: {
               code: generateCollisionSafeCode("PC"), projectId: ts.project_id,
               category: "Manpower", description: `Manpower Crew Timesheet ${ts.code}`,
               quantity: totalTimesheetHours, unit: "hr",

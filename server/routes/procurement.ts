@@ -1,3 +1,4 @@
+import {projectOperation} from '../services/project-operation';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -174,7 +175,7 @@ const router = express.Router();
       const code = req.body.code ? String(req.body.code).trim() : generatedCode;
 
       const po = await prisma.$transaction(async (tx) => {
-        const created = await tx.purchaseOrder.create({
+        const created = await projectOperation(tx,'purchaseOrder','create',{
           data: {
             code,
             projectId: projectId || null,
@@ -290,7 +291,7 @@ const router = express.Router();
         safeUpdate.totalAmount = validation.data.totalAmount;
       }
 
-      const po = await prisma.purchaseOrder.update({
+      const po = await projectOperation(prisma,'purchaseOrder','update',{
         where: { id: req.params.id },
         data: safeUpdate
       });
@@ -601,7 +602,7 @@ const router = express.Router();
       if (allFullyReceived) nextStatus = "DELIVERED";
       else if (!zeroReceived) nextStatus = "PARTIALLY_RECEIVED";
 
-      await prisma.purchaseOrder.update({
+      await projectOperation(prisma,'purchaseOrder','update',{
         where: { id: poId },
         data: { status: nextStatus }
       });

@@ -1234,10 +1234,10 @@ function registerManpowerOutputSecuritySuite(
         harness.users["Admin"].id
       );
 
-      const project = await harness.client.project.create({ data: {
-        code: `PRJ-${fix.dgId}`, title: "Transactional manpower costing fixture",
-        status: "ACTIVE",
-      } });
+      // Keep the requirement, deployment and actor membership on the same project so
+      // the test reaches the injected database failure rather than an access denial.
+      const requirement=await harness.client.manpowerRequirement.findUniqueOrThrow({where:{id:fix.mprId}});
+      const project=await harness.client.project.update({where:{id:requirement.project_id!},data:{status:'ACTIVE'}});
       await harness.client.deploymentGroup.update({ where: { id: fix.dgId }, data: { project_id: project.id } });
 
       // G1: Failure on GroupTimesheetWorker insert rolls back GroupTimesheet and AuditLog

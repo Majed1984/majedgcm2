@@ -253,7 +253,7 @@ export class SiteRequisitionService {
         }
 
         // Record commitment in ProjectCost
-        await tx.projectCost.create({
+        await projectOperation(tx,'projectCost','create',{
           data: {
             code: `COST-SMR-${requisition.code}`,
             projectId: requisition.projectId,
@@ -348,7 +348,7 @@ export class SiteRequisitionService {
         });
         poCode = `PO-${year}-${String(sequence.sequence).padStart(6, "0")}`;
       } while (await tx.purchaseOrder.findUnique({ where: { code: poCode }, select: { id: true } }));
-      const po = await tx.purchaseOrder.create({
+      const po = await projectOperation(tx,'purchaseOrder','create',{
         data: {
           code: poCode,
           projectId: requisition.projectId, requisitionId: requisition.id, supplierName,
@@ -406,7 +406,7 @@ export class SiteRequisitionService {
         );
 
         // 1. Rollback and delete any linked ProjectCost commitments
-        const deletedCosts = await tx.projectCost.deleteMany({
+        const deletedCosts = await projectOperation(tx,'projectCost','deleteMany',{
           where: {
             projectId: requisition.projectId,
             sourceModule: "SMR",

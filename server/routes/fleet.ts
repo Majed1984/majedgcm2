@@ -752,7 +752,7 @@ router.post("/fuel-logs", async (req, res) => {
         const existingCost = await tx.projectCost.findFirst({ where: { sourceKey } });
         if (!existingCost) {
           const pcCode = await generateCode("PC", "projects", undefined, tx);
-          await tx.projectCost.create({
+          await projectOperation(tx,'projectCost','create',{
             data: {
               code: pcCode,
               projectId: resolvedProjectId,
@@ -810,7 +810,7 @@ router.delete("/fuel-logs/:id", async (req, res) => {
 
     await withSerializableTransaction(async tx=>{
       await projectOperation(tx,'equipmentFuelLog','delete',{where:{id:existing.id}});
-      await tx.projectCost.deleteMany({where:{sourceKey:`FLEET-FUEL-${existing.id}`}});
+      await projectOperation(tx,'projectCost','deleteMany',{where:{sourceKey:`FLEET-FUEL-${existing.id}`}});
       if(existing.projectId)await recalculateCosts(tx,existing.projectId);
       await logAudit('DELETE','EquipmentFuelLog',existing.id,`Deleted fleet fuel log ${existing.code} and reconciled project totals.`,user||role,tx);
     });
@@ -1200,7 +1200,7 @@ router.put("/usage/:id", async (req, res) => {
             const pcCode = await generateUniqueFleetCode("PC", "projectCost", tx);
             const unitCost =
               usage.hoursUsed > 0 ? roundHalala(usage.cost / usage.hoursUsed) : usage.cost;
-            await tx.projectCost.create({
+            await projectOperation(tx,'projectCost','create',{
               data: {
                 code: pcCode,
                 projectId: usageBefore.projectId,

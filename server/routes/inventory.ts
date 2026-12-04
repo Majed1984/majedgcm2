@@ -1,3 +1,4 @@
+import {projectOperation} from '../services/project-operation';
 import express from "express";
 import {
   prisma,
@@ -133,7 +134,7 @@ router.post("/replenish", async (req, res) => {
     }
 
     const poCode = await generateCode("PO", "procurement");
-    const po = await prisma.purchaseOrder.create({
+    const po = await projectOperation(prisma,'purchaseOrder','create',{
       data: {
         code: poCode,
         supplierName: supplierName ? String(supplierName).trim() : "General Stock Supplier",

@@ -1,3 +1,4 @@
+import { projectFinancialBlockers, projectFinancialSignature } from '../services/project-financial-close';
 import { projectRequestProgress } from '../services/project-request-progress';
 import express from 'express';
 import crypto from 'node:crypto';
@@ -41,7 +42,7 @@ export async function projectReadiness(db: any, projectId: string) {
   const planMatches = !!baseline && JSON.parse(baseline.payload).approvedPlanSignature === projectPlanSignature(await db.milestone.findMany({ where: { projectId }, include: { stages: true } }), await db.projectScope.findMany({ where: { projectId } }));
   const certifiedProgress = rollupProgress(await db.milestone.findMany({ where: { projectId }, select: { weight: true, approvedProgress: true } }), "approvedProgress");
   const items = [['requests', 'Open resource requests'], ['time', 'Unreviewed operational time'], ['claims', 'Pending billing claims'], ['changes', 'Pending variations'], ['equipment', 'Equipment awaiting return'], ['assignments', 'Personnel awaiting demobilization'], ['issues', 'Open risks or quality issues']].map(([key, label]) => ({ key, label, count: (counts as any)[key] }));
-  const financialItems = [{ key: 'financialRequests', label: 'Resources awaiting financial closure', count: counts.financialRequests }, { key: 'unbilled', label: 'Approved claims awaiting invoicing', count: counts.unbilled }, { key: 'invoices', label: 'Invoices awaiting settlement', count: counts.invoices }];
+  const financialItems = [...await projectFinancialBlockers(db, projectId), { key: 'financialRequests', label: 'Resources awaiting financial closure', count: counts.financialRequests }, { key: 'unbilled', label: 'Approved claims awaiting invoicing', count: counts.unbilled }, { key: 'invoices', label: 'Customer invoices awaiting collection', count: counts.invoices }];
   return { projectId, status: p.status, physicalProgress: p.progress, certifiedProgress, items, financialItems, hasBaseline: planMatches, hasHandover: counts.handovers > 0, canComplete: items.every(i => i.count === 0) && counts.handovers > 0 && p.progress >= 100 && certifiedProgress >= 100 };
 }
 projectControlsRouter.get('/actions', async (req, res) => {
@@ -120,6 +121,7 @@ projectControlsRouter.post('/:projectId/controls', async (req, res) => {
         const priorBaseline = await db.projectControlRecord.findFirst({ where: { projectId: project.id, kind: 'BASELINE', status: 'APPROVED' } });
         snapshot = { priorBaselineId: priorBaseline?.id || null, scopePlan, project: { contractValue: project.contractValue, estimatedCost: amount, startDate: project.startDate, targetEndDate: project.targetEndDate }, milestones, scopes, allocations };
       }
+      if(kind === 'FINANCIAL_CLOSE') snapshot = { financialSignature: await projectFinancialSignature(db, project.id), financialSummary: { actualCost: project.actualCost, estimatedCost: project.estimatedCost, contractValue: project.contractValue } };
       if(kind === 'PROGRESS_REPORT') {
         if(!stage) throw projectFault('A progress report requires a project stage.');
         snapshot = { reportedProgress: finiteNumber(req.body.progress, 'progress', 100), stageId: stage.id, previousProgress: stage.progress };
@@ -183,7 +185,11 @@ projectControlsRouter.post('/:projectId/controls/:id/review', async (req, res) =
         if(row.kind === 'HANDOVER') {
           const ready = await projectReadiness(db, p.id); if(ready.physicalProgress < 100 || ready.certifiedProgress < 100 || ready.items.some((i: any) => ['issues', 'time'].includes(i.key) && i.count)) throw projectFault('Complete and review work and resolve technical issues before handover.', 409);
         }
-        if(finance) { const ready = await projectReadiness(db, p.id); if(!['COMPLETED', 'CLOSING', 'CANCELLED'].includes(p.status) || [...ready.items, ...ready.financialItems].some((i: any) => i.count)) throw projectFault('Resolve project closeout blockers before financial close.', 409); }
+        if(finance) {
+          const ready = await projectReadiness(db, p.id); if(!['COMPLETED', 'CLOSING', 'CANCELLED'].includes(p.status) || [...ready.items, ...ready.financialItems].some((i: any) => i.count)) throw projectFault('Resolve project closeout blockers before financial close.', 409); const signature = await projectFinancialSignature(db, p.id);
+          if(payload.financialSignature !== signature) throw projectFault('Financial facts changed since submission. Submit a fresh closeout for review.', 409);
+          await db.projectControlRecord.updateMany({ where: { projectId: p.id, kind: 'FINANCIAL_CLOSE', status: 'APPROVED' }, data: { status: 'SUPERSEDED' } });
+        }
       }
       const changed = await db.projectControlRecord.updateMany({ where: { id: row.id, version }, data: { status: decision, reviewedById: actor.id, version: { increment: 1 }, payload: JSON.stringify({ ...payload, review: { note, reviewedAt: new Date().toISOString(), reviewedById: actor.id } }) } });
       if(changed.count !== 1) throw projectFault('Concurrent review detected.', 409);

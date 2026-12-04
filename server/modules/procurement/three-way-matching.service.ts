@@ -1,3 +1,4 @@
+import {projectOperation} from '../../services/project-operation';
 /**
  * SOCPA Three-Way Matching Engine
  * 
@@ -396,7 +397,7 @@ export class ThreeWayMatchingService {
         await tx.$executeRaw`SELECT "id" FROM "PurchaseOrder" WHERE "id" = ${poId} FOR UPDATE`;
       }
 
-      const lockPo = await tx.purchaseOrder.updateMany({
+      const lockPo = await projectOperation(tx,'purchaseOrder','updateMany',{
         where: { id: poId },
         data: { updatedAt: new Date() },
       });
@@ -672,7 +673,7 @@ export class ThreeWayMatchingService {
           });
           if (!existingPc) {
             const pcCode = `PC-VB-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
-            await tx.projectCost.create({
+            await projectOperation(tx,'projectCost','create',{
               data: {
                 code: pcCode,
                 projectId: po.projectId,
