@@ -113,7 +113,9 @@ describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and pr
     expect((await request("Finance Manager", `/batches/${next.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(200);
     expect((await db.payrollBatch.findUnique({ where: { id: next.id } })).paymentJournalEntryId).toBeTruthy();
     expect(await db.companyPayrollSource.count({ where: { workerId: worker.id } })).toBe(2);
-    expect(await db.groupTimesheet.count()).toBe(0);
+    // Prove HR salary never created operational time for this company employee;
+    // other native suites legitimately retain their own Manpower fixtures.
+    expect(await db.groupTimesheet.count({where:{workers:{some:{worker_id:worker.id}}}})).toBe(0);
   }, 60000);
 
   it("serializes competing material approvals against the same stage without posting commitments as expenses", async () => {
