@@ -666,7 +666,12 @@ export const ai = new GoogleGenAI({
     if (shouldMask(role, "fleet_rates")) {
       const fleetFields = [
         "dailyRate", "dailyCostRate", "dailyRentalRate", "cost", "repairCost", "rentalRate",
-        "partsCost", "laborCost", "totalCost", "totalMaintenanceSpend"
+        "partsCost", "laborCost", "totalCost", "totalMaintenanceSpend",
+        "internalCostRate", "overtimeHourlyRate", "standbyDailyRate", "vendorDailyRate",
+        "purchaseCost", "salvageValue", "mobFee", "demobFee",
+        "internalCostAmount", "billableAmount", "depreciationCost", "hireInCost", "trueNetContribution",
+        "internalCostTotal", "billableTotal", "mobFeeAmount", "demobFeeAmount",
+        "wacUnitCost", "estimatedPartsCost", "accumulatedAfter", "bookValueAfter", "totalPostedAmount"
       ];
       for (const f of fleetFields) {
         if (f in copy) {
@@ -1043,6 +1048,28 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "WAITING_PARTS": ["IN_PROGRESS", "COMPLETED", "CANCELLED", "WAITING_PARTS"],
     "COMPLETED": ["COMPLETED"],
     "CANCELLED": ["CANCELLED"]
+  },
+  EquipmentAssignment: {
+    "PENDING": ["ACTIVE", "CANCELLED", "PENDING"],
+    "ACTIVE": ["RETURNED", "TRANSFERRED", "ACTIVE"],
+    "RETURNED": ["RETURNED"],
+    "TRANSFERRED": ["TRANSFERRED"],
+    "CANCELLED": ["CANCELLED"]
+  },
+  EquipmentUsage: {
+    "DRAFT": ["SUBMITTED", "APPROVED", "INVOICE_READY", "REJECTED", "DRAFT"],
+    "SUBMITTED": ["APPROVED", "INVOICE_READY", "REJECTED", "DRAFT", "SUBMITTED"],
+    "REJECTED": ["DRAFT", "SUBMITTED", "APPROVED", "INVOICE_READY", "REJECTED"],
+    "APPROVED": ["INVOICE_READY", "INVOICED", "APPROVED"],
+    "INVOICE_READY": ["INVOICED", "INVOICE_READY"],
+    "INVOICED": ["INVOICED"]
+  },
+  EquipmentTimesheet: {
+    "DRAFT": ["SUBMITTED", "APPROVED", "REJECTED", "DRAFT"],
+    "SUBMITTED": ["APPROVED", "REJECTED", "SUBMITTED"],
+    "APPROVED": ["INVOICED", "APPROVED"],
+    "REJECTED": ["REJECTED"],
+    "INVOICED": ["INVOICED"]
   }
 };
 

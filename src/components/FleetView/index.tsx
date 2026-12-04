@@ -1,19 +1,28 @@
-import { getAuthenticatedRole } from "../../lib/authUtils";
+import { getAuthenticatedRole } from '../../lib/authUtils';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Truck, Activity, Layers, MapPin, Clock, ShieldCheck, Plus } from 'lucide-react';
+import { Truck, Activity, Layers, MapPin, Clock, ShieldCheck, Plus, Fuel } from 'lucide-react';
 import { PageBreadcrumb, ActionButton } from '../SharedComponents';
 import { hasPermission } from '../../lib/erp-engines';
+import { useLanguage } from '../../lib/i18n';
 import DashboardTab from './DashboardTab';
 import EquipmentTab from './EquipmentTab';
 import AssignmentTab from './AssignmentTab';
 import UsageTab from './UsageTab';
 import MaintenanceTab from './MaintenanceTab';
+import FuelAndPnlTab from './FuelAndPnlTab';
 
-type FleetTab = 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance';
+export type FleetTab =
+  | 'dashboard'
+  | 'equipment'
+  | 'assignments'
+  | 'usage'
+  | 'maintenance'
+  | 'fuel_pnl';
 
 export default function FleetView() {
   const [searchParams] = useSearchParams();
+  const { isRtl } = useLanguage();
   const [activeTab, setActiveTab] = useState<FleetTab>('dashboard');
   const [initialAction, setInitialAction] = useState<'register' | 'mobilize' | 'log' | null>(null);
   const currentRole = getAuthenticatedRole();
@@ -28,24 +37,32 @@ export default function FleetView() {
     if (tabParam === 'mobilization' || tabParam === 'assignments' || contractId || projectId) {
       setActiveTab('assignments');
       setInitialAction('mobilize');
-    } else if (tabParam === 'usage') {
+    } else if (tabParam === 'usage' || tabParam === 'timesheets') {
       setActiveTab('usage');
       if (actionParam === 'log') {
         setInitialAction('log');
       }
-    } else if (tabParam === 'maintenance') {
+    } else if (tabParam === 'maintenance' || tabParam === 'workshop') {
       setActiveTab('maintenance');
+    } else if (tabParam === 'fuel' || tabParam === 'pnl' || tabParam === 'fuel_pnl' || tabParam === 'depreciation') {
+      setActiveTab('fuel_pnl');
     } else if (tabParam === 'equipment') {
       setActiveTab('equipment');
     }
   }, [searchParams]);
 
-  const tabs: { id: FleetTab; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[] = [
-    { id: 'dashboard', label: 'Control Tower & Alerts', icon: Activity },
-    { id: 'equipment', label: 'Asset Registry', icon: Layers },
-    { id: 'assignments', label: 'Mobilization & Rentals', icon: MapPin },
-    { id: 'usage', label: 'Shift Usage & Billing', icon: Clock },
-    { id: 'maintenance', label: 'Workshop, PM & Asset P&L', icon: ShieldCheck },
+  const tabs: {
+    id: FleetTab;
+    labelEn: string;
+    labelAr: string;
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+  }[] = [
+    { id: 'dashboard', labelEn: 'Control Tower & Alerts', labelAr: 'برج التحكم والتنبيهات', icon: Activity },
+    { id: 'equipment', labelEn: 'Asset Registry & 360°', labelAr: 'سجل المعدات 360°', icon: Layers },
+    { id: 'assignments', labelEn: 'Mobilization & Rentals', labelAr: 'التحريك والتأجير', icon: MapPin },
+    { id: 'usage', labelEn: 'Shifts & Plant Timesheets', labelAr: 'الورديات وكشوف التشغيل', icon: Clock },
+    { id: 'maintenance', labelEn: 'Workshop, PM & Parts', labelAr: 'الورشة والصيانة وقطع الغيار', icon: ShieldCheck },
+    { id: 'fuel_pnl', labelEn: 'Fuel, Deprec. & Asset P&L', labelAr: 'الوقود والإهلاك وأرباح المعدات', icon: Fuel },
   ];
 
   const handleRegisterClick = () => {
@@ -59,34 +76,41 @@ export default function FleetView() {
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in">
+    <div className="w-full space-y-6 animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
       {/* Top Header with Breadcrumbs & Action Buttons */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>
-          <PageBreadcrumb items={[{ label: 'Logistics & Resources' }, { label: 'Fleet & Heavy Machinery' }]} />
+          <PageBreadcrumb
+            items={[
+              { label: isRtl ? 'اللوجستيات والموارد' : 'Logistics & Resources' },
+              { label: isRtl ? 'الأسطول والمعدات الثقيلة' : 'Fleet & Heavy Machinery' },
+            ]}
+          />
           <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
             <Truck className="text-brand-purple shrink-0" size={26} />
-            Fleet & Heavy Machinery
+            {isRtl ? 'الأسطول والمعدات الثقيلة' : 'Fleet & Heavy Machinery'}
           </h1>
           <p className="text-sm text-brand-text-secondary mt-1">
-            Plant asset registry, project mobilization, commercial rentals, workshop PM schedules, and per-asset P&amp;L control
+            {isRtl
+              ? 'سجل الأصول الثقيلة 360°، التحريك والتأجير، كشوف التشغيل، صيانة الورش وقطع الغيار، الوقود والإهلاك الشهري'
+              : 'Asset 360° registry, mobilization & rentals, consolidated plant timesheets, workshop PM & spare parts, fuel & CapEx depreciation P&L'}
           </p>
         </div>
 
         {canCreate && (
           <div className="flex items-center gap-2.5 shrink-0">
             <ActionButton variant="outline" icon={Plus} onClick={handleRegisterClick}>
-              Register Equipment
+              {isRtl ? 'تسجيل معدة جديدة' : 'Register Equipment'}
             </ActionButton>
 
             <ActionButton variant="primary" icon={Plus} onClick={handleMobilizeClick}>
-              Mobilize Asset
+              {isRtl ? 'تحريك / تأجير معدة' : 'Mobilize Asset'}
             </ActionButton>
           </div>
         )}
       </div>
 
-      {/* Enterprise Sub-Module Segmented Navigation Bar */}
+      {/* Enterprise 6-Workspace Sub-Module Navigation Bar */}
       <div className="bg-slate-50/80 border border-slate-200/80 p-1.5 rounded-2xl overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {tabs.map((tab) => {
@@ -107,7 +131,7 @@ export default function FleetView() {
                 }`}
               >
                 <Icon size={15} />
-                {tab.label}
+                {isRtl ? tab.labelAr : tab.labelEn}
               </button>
             );
           })}
@@ -138,6 +162,7 @@ export default function FleetView() {
           />
         )}
         {activeTab === 'maintenance' && <MaintenanceTab onSelectTab={setActiveTab} />}
+        {activeTab === 'fuel_pnl' && <FuelAndPnlTab />}
       </div>
     </div>
   );

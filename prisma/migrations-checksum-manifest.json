@@ -86,6 +86,16 @@
       "id": "M17",
       "name": "20261120000000_wave_c5_structural_fks_fleet_ksa_compliance",
       "sha256": "a42e81e221ee303446400d6d0e7a3758ec79c7c2bab5518d19cd49ee5f97cc58"
+    },
+    {
+      "id": "M18",
+      "name": "20261121000000_fleet_wave_f3_rates_operators_compliance_telemetry",
+      "sha256": "db0ce1854abb3418e511964678affd1d293ac5b79c30a66ea3733e7a0595d706"
+    },
+    {
+      "id": "M19",
+      "name": "20261122000000_fleet_wave_f4_timesheets_parts_pm_gl",
+      "sha256": "6b3e6f66e8467ee4ec1e9a91aceae83ceafb4e68d50144c6f378eff83f0485f7"
     }
   ],
   "historicalMigrationCompatibility": {

@@ -17,6 +17,8 @@ import {
   BarChart3,
   FileText,
   Fuel,
+  Package,
+  Calculator,
 } from 'lucide-react';
 import {
   FleetEquipment,
@@ -28,6 +30,7 @@ import {
   MaintenanceStatus,
   FleetAnalyticsResponse,
   FleetFuelLog,
+  FleetPmPlan,
 } from './types';
 import { FleetAPI, formatFleetSAR, extractApiError } from './api';
 import {
@@ -40,7 +43,7 @@ import {
 import { shouldMask, hasPermission } from '../../lib/erp-engines';
 
 interface MaintenanceTabProps {
-  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance') => void;
+  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance' | 'fuel_pnl') => void;
 }
 
 const SERVICE_TYPES: { value: MaintenanceServiceType; label: string }[] = [
@@ -67,12 +70,42 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');
+  const canApprove =
+    hasPermission(currentRole, 'fleet', 'approve') ||
+    hasPermission(currentRole, 'finance', 'approve');
 
   const [activeSubView, setActiveSubView] = useState<'WORK_ORDERS' | 'PM_SCHEDULES' | 'ASSET_PNL' | 'FUEL_LOGS'>(
     'WORK_ORDERS'
   );
   const [equipmentList, setEquipmentList] = useState<FleetEquipment[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
+  const [materials, setMaterials] = useState<any[]>([]);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [pmPlans, setPmPlans] = useState<FleetPmPlan[]>([]);
+  const [actionBanner, setActionBanner] = useState<string | null>(null);
+
+  // Wave F4: Spare Parts Issue Modal
+  const [partIssueTarget, setPartIssueTarget] = useState<FleetMaintenanceRecord | null>(null);
+  const [partForm, setPartForm] = useState({ materialId: '', warehouseId: '', quantity: '1', notes: '' });
+  const [partError, setPartError] = useState<string | null>(null);
+  const [isIssuingPart, setIsIssuingPart] = useState(false);
+
+  // Wave F4: Configurable PM Plan Modal
+  const [showPmPlanModal, setShowPmPlanModal] = useState(false);
+  const [pmPlanError, setPmPlanError] = useState<string | null>(null);
+  const [isSavingPmPlan, setIsSavingPmPlan] = useState(false);
+  const [pmPlanForm, setPmPlanForm] = useState({
+    name: '',
+    equipmentCategory: 'Lifting & Cranes',
+    intervalHours: '250',
+    intervalDays: '90',
+    serviceType: 'PREVENTATIVE',
+    estimatedPartsCost: '0',
+  });
+
+  // Wave F4: Monthly Depreciation Batch
+  const [deprecMonth, setDeprecMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [isRunningDeprec, setIsRunningDeprec] = useState(false);
   const [fuelLogs, setFuelLogs] = useState<FleetFuelLog[]>([]);
   const [fuelSubmitting, setFuelSubmitting] = useState(false);
   const [fuelForm, setFuelForm] = useState({
@@ -156,7 +189,7 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
     setLoading(true);
     setPageError(null);
     try {
-      const [eq, recs, st, sch, anal, fls, prjRes] = await Promise.all([
+      const [eq, recs, st, sch, anal, fls, prjRes, matRes, whRes, plans] = await Promise.all([
         FleetAPI.getEquipment(),
         FleetAPI.getMaintenanceRecords(),
         FleetAPI.getMaintenanceStats(),
@@ -164,6 +197,9 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
         FleetAPI.getAnalytics().catch(() => null),
         FleetAPI.getFuelLogs().catch(() => []),
         axios.get('/api/projects?pageSize=200').catch(() => ({ data: [] })),
+        axios.get('/api/materials?pageSize=200').catch(() => ({ data: [] })),
+        axios.get('/api/inventory/warehouses').catch(() => ({ data: [] })),
+        FleetAPI.getPmPlans().catch(() => []),
       ]);
       setEquipmentList(eq);
       setRecords(recs);
@@ -173,6 +209,11 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
       setFuelLogs(Array.isArray(fls) ? fls : []);
       const rawP = prjRes.data;
       setProjects(Array.isArray(rawP) ? rawP : rawP?.items || []);
+      const rawM = matRes.data;
+      setMaterials(Array.isArray(rawM) ? rawM : rawM?.items || rawM?.data || []);
+      const rawW = whRes.data;
+      setWarehouses(Array.isArray(rawW) ? rawW : rawW?.items || rawW?.data || []);
+      setPmPlans(Array.isArray(plans) ? plans : []);
     } catch (err) {
       setPageError(extractApiError(err, 'Failed to load workshop maintenance & analytics data.'));
     } finally {
@@ -334,6 +375,80 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
     setShowCreateModal(true);
   };
 
+  const handleIssueSparePart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!partIssueTarget) return;
+    setPartError(null);
+    setActionBanner(null);
+    setIsIssuingPart(true);
+    try {
+      const res = await FleetAPI.issueMaintenancePart(partIssueTarget.id, {
+        materialId: partForm.materialId,
+        warehouseId: partForm.warehouseId,
+        quantity: Number(partForm.quantity) || 0,
+        notes: partForm.notes.trim() || undefined,
+      });
+      await loadData();
+      setPartIssueTarget(null);
+      setPartForm({ materialId: '', warehouseId: '', quantity: '1', notes: '' });
+      setActionBanner(
+        `Issued spare part ${res.partIssue.code} to ${partIssueTarget.code} — Warehouse stock decremented & SOCPA GL (Dr 6030 / Cr 1300) posted.`
+      );
+    } catch (err) {
+      setPartError(extractApiError(err, 'Failed to issue spare parts from warehouse inventory.'));
+    } finally {
+      setIsIssuingPart(false);
+    }
+  };
+
+  const handleCreatePmPlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPmPlanError(null);
+    setIsSavingPmPlan(true);
+    try {
+      await FleetAPI.createPmPlan({
+        name: pmPlanForm.name.trim(),
+        equipmentCategory: pmPlanForm.equipmentCategory,
+        intervalHours: pmPlanForm.intervalHours ? Number(pmPlanForm.intervalHours) : null,
+        intervalDays: pmPlanForm.intervalDays ? Number(pmPlanForm.intervalDays) : null,
+        serviceType: pmPlanForm.serviceType,
+        estimatedPartsCost: isRateMasked ? 0 : Number(pmPlanForm.estimatedPartsCost) || 0,
+      });
+      await loadData();
+      setShowPmPlanModal(false);
+      setPmPlanForm({
+        name: '',
+        equipmentCategory: 'Lifting & Cranes',
+        intervalHours: '250',
+        intervalDays: '90',
+        serviceType: 'PREVENTATIVE',
+        estimatedPartsCost: '0',
+      });
+      setActionBanner('Configurable Preventive Maintenance (PM) plan saved — schedule forecast refreshed.');
+    } catch (err) {
+      setPmPlanError(extractApiError(err, 'Failed to save PM template.'));
+    } finally {
+      setIsSavingPmPlan(false);
+    }
+  };
+
+  const handleRunDepreciation = async () => {
+    setPageError(null);
+    setActionBanner(null);
+    setIsRunningDeprec(true);
+    try {
+      const summary = await FleetAPI.runMonthlyDepreciation({ periodMonth: deprecMonth });
+      await loadData();
+      setActionBanner(
+        `Monthly Fleet Depreciation (${summary.periodMonth}): ${summary.postedCount} asset(s) posted (GL Dr 6080 / Cr 1590), ${summary.skippedCount} skipped.`
+      );
+    } catch (err) {
+      setPageError(extractApiError(err, 'Failed to execute monthly fleet depreciation run.'));
+    } finally {
+      setIsRunningDeprec(false);
+    }
+  };
+
   const filteredRecords = records.filter((r) => {
     const q = searchTerm.toLowerCase();
     const matchesQ =
@@ -369,6 +484,16 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
   return (
     <div className="space-y-6 animate-fade-in">
       {pageError && <FormError message={pageError} />}
+      {actionBanner && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 size={15} /> {actionBanner}
+          </span>
+          <button onClick={() => setActionBanner(null)} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* KPI STRIP */}
       <SummaryCardGrid>
@@ -408,16 +533,6 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
               label: `Preventive PM Schedules (${schedules.filter((s) => s.status !== 'GOOD').length} Due)`,
               icon: Calendar,
             },
-            {
-              id: 'ASSET_PNL' as const,
-              label: 'Asset P&L & Utilization',
-              icon: BarChart3,
-            },
-            {
-              id: 'FUEL_LOGS' as const,
-              label: `Fuel & Efficiency (${fuelLogs.length})`,
-              icon: Fuel,
-            },
           ].map((sub) => {
             const Icon = sub.icon;
             return (
@@ -435,6 +550,15 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
               </button>
             );
           })}
+          {onSelectTab && (
+            <button
+              onClick={() => onSelectTab('fuel_pnl')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-all cursor-pointer"
+            >
+              <Fuel size={14} />
+              Fuel, Deprec. &amp; Asset P&amp;L →
+            </button>
+          )}
         </div>
 
         {canCreate && (
@@ -588,6 +712,18 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center gap-1">
+                                {rec.status !== 'CANCELLED' && (
+                                  <button
+                                    onClick={() => {
+                                      setPartError(null);
+                                      setPartIssueTarget(rec);
+                                    }}
+                                    title="Issue Spare Parts from Warehouse Stock (GL Dr 6030 / Cr 1300)"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                  >
+                                    <Package size={12} /> Parts
+                                  </button>
+                                )}
                                 {canComplete && (
                                   <button
                                     onClick={() => handleQuickComplete(rec)}
@@ -628,15 +764,27 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
       {/* SUB-VIEW 2: REAL HISTORY-DRIVEN PM SCHEDULES */}
       {activeSubView === 'PM_SCHEDULES' && (
         <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-brand-border bg-slate-50 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-brand-border bg-slate-50 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Preventive Maintenance &amp; TUV Certification Forecast
+                Preventive Maintenance &amp; TUV Certification Forecast ({pmPlans.length} Active Custom Plans)
               </h3>
               <p className="text-xs text-slate-500">
-                Computed directly from completed service history, open work orders, and logged shift operating hours
+                Computed directly from configurable PM templates, completed service history, open work orders, and logged shift operating hours
               </p>
             </div>
+            {canCreate && (
+              <ActionButton
+                variant="outline"
+                icon={Plus}
+                onClick={() => {
+                  setPmPlanError(null);
+                  setShowPmPlanModal(true);
+                }}
+              >
+                New PM Template
+              </ActionButton>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -742,13 +890,32 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                   Live comparison of approved shift revenue vs. workshop parts &amp; labor spend per machine
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                 <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold">
                   Revenue: {formatFleetSAR(analytics?.summary?.totalRevenueEarned, isRateMasked)}
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold">
                   Maint: {formatFleetSAR(analytics?.summary?.totalMaintenanceSpend, isRateMasked)}
                 </span>
+                {canApprove && (
+                  <div className="inline-flex items-center gap-1.5 pl-2 border-l border-slate-200 font-sans">
+                    <input
+                      type="month"
+                      value={deprecMonth}
+                      onChange={(e) => setDeprecMonth(e.target.value)}
+                      className="px-2 py-1 text-xs border border-slate-200 rounded-lg bg-white font-mono"
+                    />
+                    <button
+                      disabled={isRunningDeprec}
+                      onClick={handleRunDepreciation}
+                      title="Post idempotent monthly CapEx depreciation (GL Dr 6080 / Cr 1590)"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-purple text-white hover:bg-brand-purple/90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Calculator size={13} />
+                      {isRunningDeprec ? 'Posting...' : 'Run Depreciation'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -762,20 +929,31 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                     <th className="py-3.5 px-4">Utilization %</th>
                     <th className="py-3.5 px-4 text-right">Revenue Earned</th>
                     <th className="py-3.5 px-4 text-right">Maint. Spend</th>
-                    <th className="py-3.5 px-4 text-right">Net Contribution</th>
+                    <th className="py-3.5 px-4 text-right">Deprec. / Hire-In</th>
+                    <th className="py-3.5 px-4 text-right">Fuel (L/hr)</th>
+                    <th className="py-3.5 px-4 text-right">True Net P&amp;L</th>
                     <th className="py-3.5 px-4 text-right">ROI</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {!analytics || analytics.assetProfitability.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                      <td colSpan={10} className="py-12 text-center text-slate-400">
                         No fleet analytics available yet.
                       </td>
                     </tr>
                   ) : (
                     analytics.assetProfitability.map((a) => {
-                      const netNum = typeof a.netContribution === 'number' ? a.netContribution : 0;
+                      const trueNet = a.trueNetContribution !== undefined ? a.trueNetContribution : a.netContribution;
+                      const netNum = typeof trueNet === 'number' ? trueNet : 0;
+                      const capexOrHire =
+                        typeof a.hireInCost === 'number' && a.hireInCost > 0
+                          ? a.hireInCost
+                          : typeof a.depreciationCost === 'number'
+                            ? a.depreciationCost
+                            : isRateMasked
+                              ? 'Restricted'
+                              : 0;
                       return (
                         <tr key={a.id} className="hover:bg-slate-50/70">
                           <td className="py-3.5 px-4">
@@ -831,6 +1009,14 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                           <td className="py-3.5 px-4 text-right font-mono text-xs font-semibold text-amber-700">
                             {formatFleetSAR(a.maintenanceSpend, isRateMasked, 2)}
                           </td>
+                          <td className="py-3.5 px-4 text-right font-mono text-xs text-slate-600">
+                            {formatFleetSAR(capexOrHire, isRateMasked, 2)}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono text-xs text-slate-600">
+                            {a.fuelBurnRateLph !== null && a.fuelBurnRateLph !== undefined
+                              ? `${a.fuelBurnRateLph.toFixed(1)} L/h`
+                              : '—'}
+                          </td>
                           <td
                             className={`py-3.5 px-4 text-right font-mono text-xs font-bold ${
                               isRateMasked
@@ -840,7 +1026,7 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                                   : 'text-rose-700'
                             }`}
                           >
-                            {formatFleetSAR(a.netContribution, isRateMasked, 2)}
+                            {formatFleetSAR(trueNet, isRateMasked, 2)}
                           </td>
                           <td className="py-3.5 px-4 text-right font-mono text-xs font-bold text-slate-700">
                             {isRateMasked || a.roiPct === null ? 'Restricted' : `${a.roiPct}%`}
@@ -1606,6 +1792,174 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                 </ActionButton>
                 <ActionButton type="submit" variant="primary" disabled={isSavingEdit}>
                   {isSavingEdit ? 'Saving...' : 'Save Changes'}
+                </ActionButton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* WAVE F4: ISSUE WORKSHOP SPARE PARTS FROM WAREHOUSE INVENTORY */}
+      {partIssueTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Issue Spare Part — <span className="font-mono text-brand-purple">{partIssueTarget.code}</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Atomically deducts WarehouseStock &amp; posts GL (Dr 6030 / Cr 1300)
+                </p>
+              </div>
+              <button
+                onClick={() => setPartIssueTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleIssueSparePart} className="p-6 space-y-4">
+              {partError && <FormError message={partError} />}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Warehouse *</label>
+                <select
+                  required
+                  value={partForm.warehouseId}
+                  onChange={(e) => setPartForm({ ...partForm, warehouseId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                >
+                  <option value="">-- Select Warehouse --</option>
+                  {warehouses.map((w: any) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Spare Part / Material SKU *</label>
+                <select
+                  required
+                  value={partForm.materialId}
+                  onChange={(e) => setPartForm({ ...partForm, materialId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                >
+                  <option value="">-- Select Material SKU --</option>
+                  {materials.map((m: any) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} — {m.name} (On-hand: {m.quantity} {m.unit || 'PCS'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Quantity *</label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="any"
+                  value={partForm.quantity}
+                  onChange={(e) => setPartForm({ ...partForm, quantity: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Hydraulic filter replacement"
+                  value={partForm.notes}
+                  onChange={(e) => setPartForm({ ...partForm, notes: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <ActionButton type="button" variant="outline" onClick={() => setPartIssueTarget(null)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="primary" disabled={isIssuingPart}>
+                  {isIssuingPart ? 'Issuing...' : 'Issue from Stock'}
+                </ActionButton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* WAVE F4: NEW CONFIGURABLE PM TEMPLATE MODAL */}
+      {showPmPlanModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Create Configurable PM Plan</h3>
+                <p className="text-xs text-slate-500">Define hours/days service intervals per fleet class</p>
+              </div>
+              <button
+                onClick={() => setShowPmPlanModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleCreatePmPlan} className="p-6 space-y-4">
+              {pmPlanError && <FormError message={pmPlanError} />}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">PM Plan Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. 500-Hour Hydraulic & Transmission Service"
+                  value={pmPlanForm.name}
+                  onChange={(e) => setPmPlanForm({ ...pmPlanForm, name: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Equipment Category *</label>
+                <select
+                  value={pmPlanForm.equipmentCategory}
+                  onChange={(e) => setPmPlanForm({ ...pmPlanForm, equipmentCategory: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                >
+                  <option value="ALL">All Equipment Classes</option>
+                  <option value="Lifting & Cranes">Lifting &amp; Cranes</option>
+                  <option value="Earthmoving">Earthmoving</option>
+                  <option value="Transport & Haulage">Transport &amp; Haulage</option>
+                  <option value="Power & Air">Power &amp; Air</option>
+                  <option value="Site Support">Site Support</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Interval (Hours)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={pmPlanForm.intervalHours}
+                    onChange={(e) => setPmPlanForm({ ...pmPlanForm, intervalHours: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Interval (Days)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={pmPlanForm.intervalDays}
+                    onChange={(e) => setPmPlanForm({ ...pmPlanForm, intervalDays: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <ActionButton type="button" variant="outline" onClick={() => setShowPmPlanModal(false)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="primary" disabled={isSavingPmPlan}>
+                  {isSavingPmPlan ? 'Saving...' : 'Save PM Plan'}
                 </ActionButton>
               </div>
             </form>
