@@ -4,6 +4,8 @@ export type FleetEquipmentStatus = 'Available' | 'Assigned' | 'Maintenance' | 'O
 
 export type NumericOrMasked = number | 'Restricted';
 
+export type FleetComplianceStatus = 'COMPLIANT' | 'EXPIRING_SOON' | 'NON_COMPLIANT';
+
 export interface FleetEquipment {
   id: string;
   name: string;
@@ -13,14 +15,64 @@ export interface FleetEquipment {
   status: FleetEquipmentStatus;
   dailyCostRate: NumericOrMasked;
   dailyRentalRate: NumericOrMasked;
+  internalCostRate?: NumericOrMasked;
+  overtimeHourlyRate?: NumericOrMasked;
+  standbyDailyRate?: NumericOrMasked;
+  standardShiftHours?: number;
   plateNumber?: string | null;
   chassisVin?: string | null;
   ownershipType?: 'OWNED' | 'RENTED_IN';
+  vendorId?: string | null;
+  vendorName?: string | null;
+  vendorDailyRate?: NumericOrMasked;
+  acquisitionDate?: string | null;
+  purchaseCost?: NumericOrMasked;
+  salvageValue?: NumericOrMasked;
+  usefulLifeMonths?: number;
+  currentLocation?: string | null;
   meterHours?: number;
   istimaraExpiry?: string | null;
   fahasExpiry?: string | null;
   tuvCertExpiry?: string | null;
   insuranceExpiry?: string | null;
+  complianceStatus?: FleetComplianceStatus;
+  complianceBlockingReasons?: string[];
+  complianceWarnings?: string[];
+}
+
+export interface FleetOperatorOption {
+  id: string;
+  code: string;
+  full_name: string;
+  trade?: string | null;
+  status: string;
+  isAssigned: boolean;
+  activeEquipmentCode?: string | null;
+  expiredCerts: string[];
+  eligible: boolean;
+}
+
+export interface FleetInspectionInput {
+  inspectionType?: 'PRE_DISPATCH' | 'TRANSFER' | 'DEMOBILIZATION';
+  meterHours?: number;
+  fuelLevelPct?: number;
+  hydraulicsOk?: boolean;
+  safetyCertsOk?: boolean;
+  fireExtinguisherOk?: boolean;
+  lightsAlarmOk?: boolean;
+  passed?: boolean;
+  damagesNoted?: string | null;
+  clientSignedBy?: string | null;
+  notes?: string | null;
+}
+
+export interface FleetInspection extends FleetInspectionInput {
+  id: string;
+  code: string;
+  equipmentId: string;
+  assignmentId?: string | null;
+  inspectionDate: string;
+  inspectedBy?: string | null;
 }
 
 export interface FleetComplianceAlert {
@@ -71,10 +123,22 @@ export interface FleetAssignment {
   projectName?: string;
   clientId?: string;
   clientName?: string;
+  contractId?: string | null;
+  operatorWorkerId?: string | null;
+  operatorName?: string | null;
+  hireMode?: 'WITH_OPERATOR' | 'DRY_HIRE';
+  billingBasis?: 'HOURLY' | 'DAILY' | 'MONTHLY';
   startDate: string;
   endDate: string | null;
   dailyRate: NumericOrMasked;
-  status: 'Active' | 'Returned' | 'Pending';
+  internalCostRate?: NumericOrMasked;
+  overtimeHourlyRate?: NumericOrMasked;
+  standbyDailyRate?: NumericOrMasked;
+  mobFee?: NumericOrMasked;
+  demobFee?: NumericOrMasked;
+  previousAssignmentId?: string | null;
+  complianceOverrideReason?: string | null;
+  status: 'Active' | 'Returned' | 'Pending' | 'Transferred' | 'Cancelled';
 }
 
 export interface FleetUsageLog {
@@ -82,14 +146,23 @@ export interface FleetUsageLog {
   code?: string;
   equipmentId: string;
   assignmentId?: string;
+  assignmentCode?: string | null;
   assignmentType?: AssignmentType;
   projectId?: string;
   projectName?: string;
   clientId?: string;
   clientName?: string;
+  operatorWorkerId?: string | null;
   date: string;
   engineHours: number;
+  overtimeHours?: number;
+  standbyHours?: number;
+  breakdownHours?: number;
+  meterStart?: number | null;
+  meterEnd?: number | null;
   cost?: NumericOrMasked;
+  internalCostAmount?: NumericOrMasked;
+  billableAmount?: NumericOrMasked;
   operatorName?: string;
   status: 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Invoiced';
 }
@@ -227,12 +300,20 @@ export interface FleetAnalyticsAsset {
   category: string;
   status: string;
   dailyRate: NumericOrMasked;
+  internalCostRate?: NumericOrMasked;
+  vendorDailyRate?: NumericOrMasked;
   loggedHours: number;
   activeDays: number;
   utilizationPct: number;
   revenueEarned: NumericOrMasked;
   maintenanceSpend: NumericOrMasked;
+  fuelSpend?: NumericOrMasked;
+  depreciationCost?: NumericOrMasked;
+  hireInCost?: NumericOrMasked;
   netContribution: NumericOrMasked;
+  trueNetContribution?: NumericOrMasked;
+  fuelBurnRateLph?: number | null;
+  complianceStatus?: FleetComplianceStatus;
   roiPct: number | null;
   openWorkOrders: number;
   activeAssignmentType?: string | null;
@@ -268,4 +349,93 @@ export interface FleetAnalyticsResponse {
   };
   categoryBreakdown: FleetAnalyticsCategory[];
   assetProfitability: FleetAnalyticsAsset[];
+}
+
+export interface FleetPlantTimesheet {
+  id: string;
+  code: string;
+  assignmentId: string;
+  equipmentId: string;
+  projectId?: string | null;
+  clientId?: string | null;
+  periodStart: string;
+  periodEnd: string;
+  totalWorkingHours: number;
+  totalOvertimeHours: number;
+  totalStandbyHours: number;
+  totalBreakdownHours: number;
+  mobFeeAmount: NumericOrMasked;
+  demobFeeAmount: NumericOrMasked;
+  internalCostTotal: NumericOrMasked;
+  billableTotal: NumericOrMasked;
+  clientSignedRef?: string | null;
+  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'INVOICED';
+  createdBy: string;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  projectCostId?: string | null;
+  invoiceReadyRecordId?: string | null;
+  journalEntryId?: string | null;
+  notes?: string | null;
+  equipment?: { id: string; code: string; name: string; type: string };
+  assignment?: { id: string; code: string; assignmentType: string };
+  project?: { id: string; code: string; title: string } | null;
+  client?: { id: string; code: string; name: string } | null;
+  _count?: { usages: number };
+}
+
+export interface FleetPmPlan {
+  id: string;
+  code: string;
+  name: string;
+  equipmentId?: string | null;
+  equipmentCategory?: string | null;
+  intervalHours?: number | null;
+  intervalDays?: number | null;
+  serviceType: string;
+  estimatedPartsCost: NumericOrMasked;
+  isActive: boolean;
+  notes?: string | null;
+  equipment?: { id: string; code: string; name: string; type: string } | null;
+}
+
+export interface FleetPartIssue {
+  id: string;
+  code: string;
+  maintenanceId: string;
+  materialId: string;
+  warehouseId: string;
+  quantity: number;
+  wacUnitCost: NumericOrMasked;
+  totalCost: NumericOrMasked;
+  materialMovementId?: string | null;
+  journalEntryId?: string | null;
+  issuedBy: string;
+  issuedAt: string;
+  notes?: string | null;
+  material?: { id: string; code: string; name: string; unit?: string | null };
+  warehouse?: { id: string; code: string; name: string };
+}
+
+export interface FleetDepreciationRun {
+  id: string;
+  code: string;
+  equipmentId: string;
+  periodMonth: string;
+  amount: NumericOrMasked;
+  accumulatedAfter: NumericOrMasked;
+  bookValueAfter: NumericOrMasked;
+  journalEntryId?: string | null;
+  postedBy: string;
+  postedAt: string;
+  equipment?: { id: string; code: string; name: string; type: string };
+}
+
+export interface FleetDepreciationBatchSummary {
+  periodMonth: string;
+  postedCount: number;
+  skippedCount: number;
+  totalPostedAmount: NumericOrMasked;
+  runs: FleetDepreciationRun[];
+  skipped: Array<{ equipmentId: string; code: string; reason: string }>;
 }

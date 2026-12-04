@@ -12,8 +12,10 @@ import {
   Calendar,
   Truck,
   CheckCircle2,
+  ArrowRightLeft,
+  ShieldAlert,
 } from 'lucide-react';
-import { FleetEquipment, FleetAssignment, AssignmentType } from './types';
+import { FleetEquipment, FleetAssignment, AssignmentType, FleetOperatorOption } from './types';
 import { FleetAPI, formatFleetSAR, extractApiError } from './api';
 import {
   SummaryCardGrid,
@@ -25,7 +27,7 @@ import {
 import { shouldMask, hasPermission } from '../../lib/erp-engines';
 
 interface AssignmentTabProps {
-  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance') => void;
+  onSelectTab?: (tab: 'dashboard' | 'equipment' | 'assignments' | 'usage' | 'maintenance' | 'fuel_pnl' | 'requisitions') => void;
   initialAction?: 'mobilize' | null;
   onActionConsumed?: () => void;
 }
@@ -52,15 +54,17 @@ export default function AssignmentTab({
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');
+  const canApprove = hasPermission(currentRole, 'fleet', 'approve');
 
   const [equipmentList, setEquipmentList] = useState<FleetEquipment[]>([]);
   const [assignments, setAssignments] = useState<FleetAssignment[]>([]);
+  const [operators, setOperators] = useState<FleetOperatorOption[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'Project' | 'Rental'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Active' | 'Returned'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Active' | 'Returned' | 'Transferred'>('ALL');
 
   const [showAssignForm, setShowAssignForm] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -72,31 +76,81 @@ export default function AssignmentTab({
     assignmentType: AssignmentType;
     projectId: string;
     clientId: string;
+    operatorWorkerId: string;
+    hireMode: 'WITH_OPERATOR' | 'DRY_HIRE';
     startDate: string;
     endDate: string;
     dailyRate: string;
+    internalCostRate: string;
+    mobFee: string;
+    demobFee: string;
+    complianceOverrideReason: string;
+    openingMeterHours: string;
+    openingFuelPct: string;
+    hydraulicsOk: boolean;
+    safetyCertsOk: boolean;
+    fireExtinguisherOk: boolean;
+    lightsAlarmOk: boolean;
   }>({
     equipmentId: '',
     assignmentType: 'Project',
     projectId: '',
     clientId: '',
+    operatorWorkerId: '',
+    hireMode: 'WITH_OPERATOR',
     startDate: new Date().toISOString().split('T')[0],
     endDate: '',
     dailyRate: '',
+    internalCostRate: '',
+    mobFee: '',
+    demobFee: '',
+    complianceOverrideReason: '',
+    openingMeterHours: '',
+    openingFuelPct: '100',
+    hydraulicsOk: true,
+    safetyCertsOk: true,
+    fireExtinguisherOk: true,
+    lightsAlarmOk: true,
+  });
+
+  // Transfer Modal State
+  const [transferTarget, setTransferTarget] = useState<FleetAssignment | null>(null);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [isTransferring, setIsTransferring] = useState(false);
+  const [transferForm, setTransferForm] = useState<{
+    assignmentType: AssignmentType;
+    projectId: string;
+    clientId: string;
+    operatorWorkerId: string;
+    transferDate: string;
+    dailyRate: string;
+    meterHours: string;
+    fuelLevelPct: string;
+  }>({
+    assignmentType: 'Project',
+    projectId: '',
+    clientId: '',
+    operatorWorkerId: '',
+    transferDate: new Date().toISOString().split('T')[0],
+    dailyRate: '',
+    meterHours: '',
+    fuelLevelPct: '100',
   });
 
   const loadData = async () => {
     setLoading(true);
     setPageError(null);
     try {
-      const [eq, asg, projRes, clientRes] = await Promise.all([
+      const [eq, asg, ops, projRes, clientRes] = await Promise.all([
         FleetAPI.getEquipment(),
         FleetAPI.getAssignments(),
+        FleetAPI.getOperators().catch(() => []),
         axios.get('/api/projects').catch(() => ({ data: [] })),
         axios.get('/api/clients').catch(() => ({ data: [] })),
       ]);
       setEquipmentList(eq);
       setAssignments(asg);
+      setOperators(Array.isArray(ops) ? ops : []);
 
       const rawProjs = Array.isArray(projRes.data)
         ? projRes.data
@@ -152,10 +206,17 @@ export default function AssignmentTab({
       eq && eq.dailyRentalRate !== 'Restricted' && !isRateMasked
         ? String(eq.dailyRentalRate ?? 0)
         : '';
+    const defaultInternal =
+      eq && eq.internalCostRate !== 'Restricted' && !isRateMasked && Number(eq.internalCostRate || 0) > 0
+        ? String(eq.internalCostRate)
+        : '';
     setNewAssign((prev) => ({
       ...prev,
       equipmentId: eqId,
       dailyRate: defaultRate,
+      internalCostRate: defaultInternal,
+      openingMeterHours: eq ? String(eq.meterHours ?? 0) : '',
+      complianceOverrideReason: '',
     }));
   };
 
@@ -190,10 +251,37 @@ export default function AssignmentTab({
         assignmentType: newAssign.assignmentType,
         projectId: newAssign.assignmentType === 'Project' ? newAssign.projectId : undefined,
         clientId: newAssign.assignmentType === 'Rental' ? newAssign.clientId : undefined,
+        operatorWorkerId:
+          newAssign.hireMode === 'WITH_OPERATOR' && newAssign.operatorWorkerId
+            ? newAssign.operatorWorkerId
+            : null,
+        hireMode: newAssign.hireMode,
         startDate: newAssign.startDate,
         endDate: newAssign.endDate || null,
         dailyRate: isRateMasked ? 'Restricted' : parsedRate,
+        internalCostRate:
+          isRateMasked || newAssign.internalCostRate === ''
+            ? undefined
+            : Number(newAssign.internalCostRate) || 0,
+        mobFee: isRateMasked || newAssign.mobFee === '' ? undefined : Number(newAssign.mobFee) || 0,
+        demobFee:
+          isRateMasked || newAssign.demobFee === '' ? undefined : Number(newAssign.demobFee) || 0,
+        complianceOverrideReason: newAssign.complianceOverrideReason.trim() || null,
         status: 'Active',
+        inspection: {
+          inspectionType: 'PRE_DISPATCH',
+          meterHours: Number(newAssign.openingMeterHours) || 0,
+          fuelLevelPct: Number(newAssign.openingFuelPct) || 100,
+          hydraulicsOk: newAssign.hydraulicsOk,
+          safetyCertsOk: newAssign.safetyCertsOk,
+          fireExtinguisherOk: newAssign.fireExtinguisherOk,
+          lightsAlarmOk: newAssign.lightsAlarmOk,
+          passed:
+            newAssign.hydraulicsOk &&
+            newAssign.safetyCertsOk &&
+            newAssign.fireExtinguisherOk &&
+            newAssign.lightsAlarmOk,
+        },
       });
       await loadData();
       setShowAssignForm(false);
@@ -202,14 +290,81 @@ export default function AssignmentTab({
         assignmentType: 'Project',
         projectId: '',
         clientId: '',
+        operatorWorkerId: '',
+        hireMode: 'WITH_OPERATOR',
         startDate: new Date().toISOString().split('T')[0],
         endDate: '',
         dailyRate: '',
+        internalCostRate: '',
+        mobFee: '',
+        demobFee: '',
+        complianceOverrideReason: '',
+        openingMeterHours: '',
+        openingFuelPct: '100',
+        hydraulicsOk: true,
+        safetyCertsOk: true,
+        fireExtinguisherOk: true,
+        lightsAlarmOk: true,
       });
     } catch (err) {
       setFormError(extractApiError(err, 'Failed to mobilize equipment asset.'));
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const openTransferModal = (a: FleetAssignment) => {
+    const eq = getEquipment(a.equipmentId);
+    setTransferError(null);
+    setTransferTarget(a);
+    setTransferForm({
+      assignmentType: a.assignmentType,
+      projectId: '',
+      clientId: '',
+      operatorWorkerId: a.operatorWorkerId || '',
+      transferDate: new Date().toISOString().split('T')[0],
+      dailyRate:
+        !isRateMasked && a.dailyRate !== 'Restricted' ? String(a.dailyRate ?? 0) : '',
+      meterHours: eq ? String(eq.meterHours ?? 0) : '0',
+      fuelLevelPct: '100',
+    });
+  };
+
+  const handleConfirmTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferTarget) return;
+    setTransferError(null);
+    if (transferForm.assignmentType === 'Project' && !transferForm.projectId) {
+      setTransferError('Select a destination Project for the site transfer.');
+      return;
+    }
+    if (transferForm.assignmentType === 'Rental' && !transferForm.clientId) {
+      setTransferError('Select a destination Client for the rental transfer.');
+      return;
+    }
+    setIsTransferring(true);
+    try {
+      await FleetAPI.transferAssignment(transferTarget.id, {
+        assignmentType: transferForm.assignmentType,
+        projectId: transferForm.assignmentType === 'Project' ? transferForm.projectId : undefined,
+        clientId: transferForm.assignmentType === 'Rental' ? transferForm.clientId : undefined,
+        operatorWorkerId: transferForm.operatorWorkerId || null,
+        transferDate: transferForm.transferDate,
+        dailyRate:
+          !isRateMasked && transferForm.dailyRate !== '' ? Number(transferForm.dailyRate) : undefined,
+        inspection: {
+          inspectionType: 'TRANSFER',
+          meterHours: Number(transferForm.meterHours) || 0,
+          fuelLevelPct: Number(transferForm.fuelLevelPct) || 100,
+          passed: true,
+        },
+      });
+      await loadData();
+      setTransferTarget(null);
+    } catch (err) {
+      setTransferError(extractApiError(err, 'Failed to transfer equipment assignment.'));
+    } finally {
+      setIsTransferring(false);
     }
   };
 
@@ -302,12 +457,13 @@ export default function AssignmentTab({
 
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Active' | 'Returned')}
+            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Active' | 'Returned' | 'Transferred')}
             className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-xl bg-white text-slate-700"
           >
             <option value="ALL">All Statuses</option>
             <option value="Active">Active</option>
             <option value="Returned">Returned</option>
+            <option value="Transferred">Transferred</option>
           </select>
         </div>
 
@@ -386,6 +542,15 @@ export default function AssignmentTab({
                             ? a.projectName || 'Internal Project'
                             : a.clientName || 'External Client'}
                         </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {a.hireMode === 'DRY_HIRE'
+                              ? 'Dry Hire (No Op)'
+                              : a.operatorName
+                                ? `Op: ${a.operatorName}`
+                                : 'Operator TBD'}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 text-xs text-slate-600">
                         <div className="flex items-center gap-1.5 font-mono">
@@ -426,16 +591,25 @@ export default function AssignmentTab({
                           </button>
 
                           {canEdit && a.status === 'Active' && (
-                            <button
-                              onClick={() => handleReturnEquipment(a.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 cursor-pointer"
-                            >
-                              <RotateCcw size={13} /> Return
-                            </button>
+                            <>
+                              <button
+                                onClick={() => openTransferModal(a)}
+                                title="Atomic Site-to-Site / Client Transfer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                              >
+                                <ArrowRightLeft size={13} /> Transfer
+                              </button>
+                              <button
+                                onClick={() => handleReturnEquipment(a.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 cursor-pointer"
+                              >
+                                <RotateCcw size={13} /> Return
+                              </button>
+                            </>
                           )}
-                          {a.status === 'Returned' && (
+                          {(a.status === 'Returned' || a.status === 'Transferred') && (
                             <span className="inline-flex items-center gap-1 text-xs text-emerald-600 font-semibold px-1.5">
-                              <CheckCircle2 size={13} /> Closed
+                              <CheckCircle2 size={13} /> {a.status === 'Transferred' ? 'Transferred' : 'Closed'}
                             </span>
                           )}
                         </div>
@@ -450,16 +624,19 @@ export default function AssignmentTab({
       </div>
 
       {/* NEW MOBILIZATION / COMMERCIAL RENTAL MODAL */}
-      {showAssignForm && (
+      {showAssignForm && (() => {
+        const selectedEq = equipmentList.find((e) => e.id === newAssign.equipmentId);
+        const isComplianceBlocked = selectedEq?.complianceStatus === 'NON_COMPLIANT';
+        return (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Mobilize Equipment / Commercial Rental
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Dispatch a yard-ready asset to an internal project or external client
+                  Dispatch a yard-ready asset with KSA compliance check, certified operator &amp; handover inspection
                 </p>
               </div>
               <button
@@ -470,7 +647,7 @@ export default function AssignmentTab({
               </button>
             </div>
 
-            <form onSubmit={handleCreateAssignment} className="p-6 space-y-4">
+            <form onSubmit={handleCreateAssignment} className="p-6 space-y-4 overflow-y-auto">
               {formError && <FormError message={formError} />}
 
               {/* Track Toggle */}
@@ -505,7 +682,7 @@ export default function AssignmentTab({
                   <option value="">-- Choose Yard-Ready Asset --</option>
                   {availableEquipment.map((eq) => (
                     <option key={eq.id} value={eq.id}>
-                      {eq.code} — {eq.name} ({eq.category})
+                      {eq.code} — {eq.name} ({eq.category}){eq.complianceStatus === 'NON_COMPLIANT' ? ' [KSA EXPIRED]' : ''}
                     </option>
                   ))}
                 </select>
@@ -515,6 +692,40 @@ export default function AssignmentTab({
                   </p>
                 )}
               </div>
+
+              {isComplianceBlocked && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
+                  <div className="flex items-start gap-2 text-xs font-bold text-rose-800">
+                    <ShieldAlert size={15} className="shrink-0 mt-0.5" />
+                    <div>
+                      <div>KSA Compliance Dispatch Gate Triggered</div>
+                      <div className="font-normal text-[11px] text-rose-700 mt-0.5">
+                        {(selectedEq?.complianceBlockingReasons || []).join(' • ')}
+                      </div>
+                    </div>
+                  </div>
+                  {canApprove ? (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-rose-800 mb-1">
+                        Approver Override Justification (Required to Dispatch)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Emergency yard transfer approved by HSE pending TUV renewal"
+                        value={newAssign.complianceOverrideReason}
+                        onChange={(e) =>
+                          setNewAssign({ ...newAssign, complianceOverrideReason: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-rose-700">
+                      Only a Fleet Manager or Executive can override expired KSA compliance certificates.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {newAssign.assignmentType === 'Project' ? (
                 <div>
@@ -558,6 +769,48 @@ export default function AssignmentTab({
                 </div>
               )}
 
+              {/* Hire Mode & Certified Operator */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hire Mode</label>
+                  <select
+                    value={newAssign.hireMode}
+                    onChange={(e) =>
+                      setNewAssign({
+                        ...newAssign,
+                        hireMode: e.target.value as 'WITH_OPERATOR' | 'DRY_HIRE',
+                        operatorWorkerId: e.target.value === 'DRY_HIRE' ? '' : newAssign.operatorWorkerId,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="WITH_OPERATOR">With Certified Operator (Wet)</option>
+                    <option value="DRY_HIRE">Dry Hire (Machine Only)</option>
+                  </select>
+                </div>
+                {newAssign.hireMode === 'WITH_OPERATOR' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Certified Operator (HR Registry)
+                    </label>
+                    <select
+                      value={newAssign.operatorWorkerId}
+                      onChange={(e) => setNewAssign({ ...newAssign, operatorWorkerId: e.target.value })}
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white"
+                    >
+                      <option value="">-- Optional / Assign Later --</option>
+                      {operators.map((op) => (
+                        <option key={op.id} value={op.id} disabled={!op.eligible}>
+                          {op.code} — {op.full_name} ({op.trade || 'Operator'})
+                          {op.isAssigned ? ` [Busy: ${op.activeEquipmentCode}]` : ''}
+                          {op.expiredCerts.length > 0 ? ` [Cert Expired]` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -585,24 +838,131 @@ export default function AssignmentTab({
               </div>
 
               {!isRateMasked && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Agreed Daily Rate (SAR / Day)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="Auto-filled from asset rate"
-                    value={newAssign.dailyRate}
-                    onChange={(e) => setNewAssign({ ...newAssign, dailyRate: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Shift usage logs automatically compute hourly pricing from this agreed daily rate ÷ 8 hrs.
-                  </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Billing /Day
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="SAR"
+                      value={newAssign.dailyRate}
+                      onChange={(e) => setNewAssign({ ...newAssign, dailyRate: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Internal /Day
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="Auto"
+                      value={newAssign.internalCostRate}
+                      onChange={(e) => setNewAssign({ ...newAssign, internalCostRate: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Mob Fee
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="10"
+                      placeholder="0"
+                      value={newAssign.mobFee}
+                      onChange={(e) => setNewAssign({ ...newAssign, mobFee: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Demob Fee
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="10"
+                      placeholder="0"
+                      value={newAssign.demobFee}
+                      onChange={(e) => setNewAssign({ ...newAssign, demobFee: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
                 </div>
               )}
+
+              {/* Pre-Dispatch Handover Inspection */}
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-brand-purple">
+                  Pre-Dispatch Gate Pass Inspection (Auto-printed on PDF)
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Opening Meter (Hrs)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={newAssign.openingMeterHours}
+                      onChange={(e) => setNewAssign({ ...newAssign, openingMeterHours: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Opening Fuel (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={newAssign.openingFuelPct}
+                      onChange={(e) => setNewAssign({ ...newAssign, openingFuelPct: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newAssign.hydraulicsOk}
+                      onChange={(e) => setNewAssign({ ...newAssign, hydraulicsOk: e.target.checked })}
+                    />
+                    Engine &amp; Hydraulics OK
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newAssign.safetyCertsOk}
+                      onChange={(e) => setNewAssign({ ...newAssign, safetyCertsOk: e.target.checked })}
+                    />
+                    KSA Docs &amp; TUV Verified
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newAssign.fireExtinguisherOk}
+                      onChange={(e) => setNewAssign({ ...newAssign, fireExtinguisherOk: e.target.checked })}
+                    />
+                    Fire Extinguisher OK
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newAssign.lightsAlarmOk}
+                      onChange={(e) => setNewAssign({ ...newAssign, lightsAlarmOk: e.target.checked })}
+                    />
+                    Beacon &amp; Reverse Alarm OK
+                  </label>
+                </div>
+              </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <ActionButton
@@ -614,6 +974,150 @@ export default function AssignmentTab({
                 </ActionButton>
                 <ActionButton type="submit" variant="primary" disabled={isSubmitting}>
                   {isSubmitting ? 'Dispatching...' : 'Confirm Dispatch'}
+                </ActionButton>
+              </div>
+            </form>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* ATOMIC SITE-TO-SITE TRANSFER MODAL */}
+      {transferTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Site-to-Site Asset Transfer — <span className="font-mono text-brand-purple">{transferTarget.code}</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Atomically closes current assignment as Transferred and opens a new Active deployment
+                </p>
+              </div>
+              <button
+                onClick={() => setTransferTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmTransfer} className="p-6 space-y-4 overflow-y-auto">
+              {transferError && <FormError message={transferError} />}
+
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                {(['Project', 'Rental'] as AssignmentType[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setTransferForm((prev) => ({ ...prev, assignmentType: mode }))}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      transferForm.assignmentType === mode
+                        ? 'bg-white text-brand-purple shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {mode === 'Project' ? <Building2 size={14} /> : <User size={14} />}
+                    {mode === 'Project' ? 'Transfer to Project' : 'Transfer to Rental Client'}
+                  </button>
+                ))}
+              </div>
+
+              {transferForm.assignmentType === 'Project' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Destination Project *</label>
+                  <select
+                    required
+                    value={transferForm.projectId}
+                    onChange={(e) => setTransferForm({ ...transferForm, projectId: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="">-- Select Target Project --</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.code ? `${p.code} — ` : ''}{p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Destination Client *</label>
+                  <select
+                    required
+                    value={transferForm.clientId}
+                    onChange={(e) => setTransferForm({ ...transferForm, clientId: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="">-- Select Target Client --</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code ? `${c.code} — ` : ''}{c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Transfer Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={transferForm.transferDate}
+                    onChange={(e) => setTransferForm({ ...transferForm, transferDate: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+                {!isRateMasked && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">New Daily Rate (SAR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={transferForm.dailyRate}
+                      onChange={(e) => setTransferForm({ ...transferForm, dailyRate: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Handover Meter (Hrs)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={transferForm.meterHours}
+                    onChange={(e) => setTransferForm({ ...transferForm, meterHours: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Handover Fuel (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value={transferForm.fuelLevelPct}
+                    onChange={(e) => setTransferForm({ ...transferForm, fuelLevelPct: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <ActionButton type="button" variant="outline" onClick={() => setTransferTarget(null)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="primary" disabled={isTransferring}>
+                  {isTransferring ? 'Transferring...' : 'Execute Site Transfer'}
                 </ActionButton>
               </div>
             </form>

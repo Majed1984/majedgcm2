@@ -136,6 +136,16 @@
       "id": "M27",
       "name": "20261210000000_project_workflow_controls",
       "sha256": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e"
+    },
+    {
+      "id": "M28",
+      "name": "20261211000000_fleet_wave_f3_rates_operators_compliance_telemetry",
+      "sha256": "db0ce1854abb3418e511964678affd1d293ac5b79c30a66ea3733e7a0595d706"
+    },
+    {
+      "id": "M29",
+      "name": "20261212000000_fleet_wave_f4_timesheets_parts_pm_gl",
+      "sha256": "6b3e6f66e8467ee4ec1e9a91aceae83ceafb4e68d50144c6f378eff83f0485f7"
     }
   ],
   "historicalMigrationCompatibility": {

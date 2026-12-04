@@ -58,7 +58,10 @@ model Client {
   deliveryNotes        DeliveryNote[]
   priceOverrides       ClientPriceOverride[]
   posSales             PosSale[]
-  purchaseOrders       PurchaseOrder[]       @relation("PurchaseOrderVendor")
+  purchaseOrders       PurchaseOrder[]        @relation("PurchaseOrderVendor")
+  rentedInEquipment    Equipment[]            @relation("EquipmentVendor")
+  equipmentTimesheets  EquipmentTimesheet[]
+  maintenanceVendors   EquipmentMaintenance[] @relation("MaintenanceVendor")
 }
 
 model Contact {
@@ -153,8 +156,9 @@ model Contract {
   projects            Project[]
   ManpowerRequirement ManpowerRequirement[]
   WorkerAssignment    WorkerAssignment[]
-  InvoiceReadyRecord  InvoiceReadyRecord[]
-  scopeRoutes         ContractScopeRoute[]
+  InvoiceReadyRecord   InvoiceReadyRecord[]
+  scopeRoutes          ContractScopeRoute[]
+  equipmentAssignments EquipmentAssignment[]
 }
 
 model Project {
@@ -202,8 +206,8 @@ model Project {
   audits                   ProjectAudit[]
   siteMaterialRequisitions SiteMaterialRequisition[]
   equipmentFuelLogs        EquipmentFuelLog[]
-  projectTimeEntries ProjectTimeEntry[]
-
+  projectTimeEntries       ProjectTimeEntry[]
+  equipmentTimesheets      EquipmentTimesheet[]
 }
 
 model Milestone {
@@ -469,57 +473,116 @@ model AuditLog {
 }
 
 model Equipment {
-  id              String    @id @default(uuid())
-  code            String    @unique
-  name            String
-  type            String
-  dailyRate       Float
-  status          String    @default("AVAILABLE")
-  plateNumber     String?
-  chassisVin      String?
-  ownershipType   String    @default("OWNED") // OWNED, RENTED_IN
-  meterHours      Float     @default(0)
-  istimaraExpiry  DateTime?
-  fahasExpiry     DateTime?
-  tuvCertExpiry   DateTime?
-  insuranceExpiry DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  name               String
+  type               String
+  dailyRate          Float
+  internalCostRate   Float     @default(0) // Internal daily plant cost for ProjectCost (falls back to dailyRate if 0)
+  overtimeHourlyRate Float     @default(0) // Hourly OT rate beyond standardShiftHours
+  standbyDailyRate   Float     @default(0) // Client-caused standby daily rate (e.g., 50%-70% of dailyRate)
+  standardShiftHours Float     @default(8) // Standard operating shift hours (8h or 10h)
+  status             String    @default("AVAILABLE")
+  plateNumber        String?
+  chassisVin         String?
+  ownershipType      String    @default("OWNED") // OWNED, RENTED_IN
+  vendorId           String?   // Hire-in supplier FK when ownershipType = RENTED_IN
+  vendorDailyRate    Float     @default(0) // Supplier daily hire-in rate for RENTED_IN margin tracking
+  acquisitionDate    DateTime?
+  purchaseCost       Float     @default(0)
+  salvageValue       Float     @default(0)
+  usefulLifeMonths   Int       @default(60)
+  currentLocation    String?
+  meterHours         Float     @default(0)
+  istimaraExpiry     DateTime?
+  fahasExpiry        DateTime?
+  tuvCertExpiry      DateTime?
+  insuranceExpiry    DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  usages       EquipmentUsage[]
-  assignments  EquipmentAssignment[]
-  maintenances EquipmentMaintenance[]
-  fuelLogs     EquipmentFuelLog[]
+  vendor           Client?                    @relation("EquipmentVendor", fields: [vendorId], references: [id], onDelete: SetNull)
+  usages           EquipmentUsage[]
+  assignments      EquipmentAssignment[]
+  maintenances     EquipmentMaintenance[]
+  fuelLogs         EquipmentFuelLog[]
+  inspections      EquipmentInspection[]
+  timesheets       EquipmentTimesheet[]
+  pmPlans          EquipmentPmPlan[]
+  depreciationRuns EquipmentDepreciationRun[]
+
+  @@index([vendorId])
 }
 
 model EquipmentFuelLog {
-  id           String   @id @default(uuid())
-  code         String   @unique
-  equipmentId  String
-  projectId    String?
-  logDate      DateTime @default(now())
-  liters       Float
-  unitPrice    Float    @default(0)
-  totalCost    Float    @default(0)
-  meterReading Float?
-  operatorName String?
-  stationRef   String?
-  notes        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id               String   @id @default(uuid())
+  code             String   @unique
+  equipmentId      String
+  assignmentId     String?
+  projectId        String?
+  operatorWorkerId String?
+  sourceType       String   @default("EXTERNAL_STATION") // EXTERNAL_STATION, YARD_STOCK
+  warehouseId      String?
+  materialId       String?
+  journalEntryId   String?
+  logDate          DateTime @default(now())
+  liters           Float
+  unitPrice        Float    @default(0)
+  totalCost        Float    @default(0)
+  meterReading     Float?
+  operatorName     String?
+  stationRef       String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
-  project   Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  equipment  Equipment            @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  project    Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  operator   Worker?              @relation("FuelLogOperator", fields: [operatorWorkerId], references: [id], onDelete: SetNull)
 
   @@index([equipmentId])
+  @@index([assignmentId])
   @@index([projectId])
   @@index([logDate])
+}
+
+model EquipmentInspection {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  equipmentId        String
+  assignmentId       String?
+  inspectionType     String   @default("PRE_DISPATCH") // PRE_DISPATCH, TRANSFER, DEMOBILIZATION
+  inspectionDate     DateTime @default(now())
+  meterHours         Float    @default(0)
+  fuelLevelPct       Float    @default(100)
+  hydraulicsOk       Boolean  @default(true)
+  safetyCertsOk      Boolean  @default(true)
+  fireExtinguisherOk Boolean  @default(true)
+  lightsAlarmOk      Boolean  @default(true)
+  passed             Boolean  @default(true)
+  damagesNoted       String?
+  inspectedBy        String?
+  clientSignedBy     String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  equipment  Equipment            @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+
+  @@index([equipmentId])
+  @@index([assignmentId])
 }
 
 model EquipmentMaintenance {
   id              String    @id @default(uuid())
   code            String    @unique
   equipmentId     String
+  vendorId        String?
+  purchaseOrderId String?
+  vendorBillId    String?
+  journalEntryId  String?
   serviceType     String    @default("PREVENTATIVE") // PREVENTATIVE, BREAKDOWN, INSPECTION_SAFETY, OIL_SERVICE, TIRE_TRACK, HYDRAULIC, GENERAL_OVERHAUL
   priority        String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
   status          String    @default("SCHEDULED") // SCHEDULED, IN_PROGRESS, WAITING_PARTS, COMPLETED, CANCELLED
@@ -527,6 +590,8 @@ model EquipmentMaintenance {
   description     String?
   scheduledDate   DateTime
   completedDate   DateTime?
+  downFrom        DateTime?
+  downUntil       DateTime?
   meterHours      Float?
   technicianName  String?
   workshopVendor  String?
@@ -539,25 +604,149 @@ model EquipmentMaintenance {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipment  Equipment              @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  vendor     Client?                @relation("MaintenanceVendor", fields: [vendorId], references: [id], onDelete: SetNull)
+  partIssues MaintenancePartIssue[]
+
+  @@index([vendorId])
 }
 
 model EquipmentUsage {
-  id           String   @id @default(uuid())
-  code         String   @unique
-  equipmentId  String
-  projectId    String?
-  date         DateTime
-  hoursUsed    Float
-  cost         Float
-  status       String   @default("DRAFT") // DRAFT, INVOICE_READY, INVOICED
-  operatorName String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  equipmentId        String
+  assignmentId       String?
+  timesheetId        String?
+  projectId          String?
+  operatorWorkerId   String?
+  date               DateTime
+  hoursUsed          Float
+  overtimeHours      Float    @default(0)
+  standbyHours       Float    @default(0)
+  breakdownHours     Float    @default(0)
+  meterStart         Float?
+  meterEnd           Float?
+  cost               Float
+  internalCostAmount Float    @default(0)
+  billableAmount     Float    @default(0)
+  status             String   @default("DRAFT") // DRAFT, SUBMITTED, INVOICE_READY, APPROVED, REJECTED, INVOICED
+  operatorName       String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  assignmentId String?
+  equipment  Equipment            @relation(fields: [equipmentId], references: [id])
   assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
-  equipment Equipment @relation(fields: [equipmentId], references: [id])
+  timesheet  EquipmentTimesheet?  @relation(fields: [timesheetId], references: [id], onDelete: SetNull)
+  operator   Worker?              @relation("UsageOperator", fields: [operatorWorkerId], references: [id], onDelete: SetNull)
+
+  @@index([assignmentId])
+  @@index([timesheetId])
+  @@index([equipmentId, date])
+}
+
+model EquipmentTimesheet {
+  id                   String    @id @default(uuid())
+  code                 String    @unique
+  assignmentId         String
+  equipmentId          String
+  projectId            String?
+  clientId             String?
+  periodStart          DateTime
+  periodEnd            DateTime
+  totalWorkingHours    Float     @default(0)
+  totalOvertimeHours   Float     @default(0)
+  totalStandbyHours    Float     @default(0)
+  totalBreakdownHours  Float     @default(0)
+  mobFeeAmount         Float     @default(0)
+  demobFeeAmount       Float     @default(0)
+  internalCostTotal    Float     @default(0)
+  billableTotal        Float     @default(0)
+  clientSignedRef      String?
+  status               String    @default("SUBMITTED") // DRAFT, SUBMITTED, APPROVED, REJECTED, INVOICED
+  createdBy            String
+  approvedBy           String?
+  approvedAt           DateTime?
+  projectCostId        String?
+  invoiceReadyRecordId String?
+  journalEntryId       String?
+  notes                String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  assignment EquipmentAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  equipment  Equipment           @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  project    Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client     Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  usages     EquipmentUsage[]
+
+  @@index([assignmentId])
+  @@index([equipmentId, periodStart, periodEnd])
+  @@index([status])
+}
+
+model EquipmentPmPlan {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  name               String
+  equipmentId        String?
+  equipmentCategory  String?
+  intervalHours      Float?
+  intervalDays       Int?
+  serviceType        String   @default("PREVENTATIVE")
+  estimatedPartsCost Float    @default(0)
+  isActive           Boolean  @default(true)
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  equipment Equipment? @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@index([equipmentId])
+  @@index([equipmentCategory])
+}
+
+model MaintenancePartIssue {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  maintenanceId      String
+  materialId         String
+  warehouseId        String
+  quantity           Float
+  wacUnitCost        Float    @default(0)
+  totalCost          Float    @default(0)
+  materialMovementId String?
+  journalEntryId     String?
+  issuedBy           String
+  issuedAt           DateTime @default(now())
+  notes              String?
+  createdAt          DateTime @default(now())
+
+  maintenance EquipmentMaintenance @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
+  material    Material             @relation(fields: [materialId], references: [id])
+  warehouse   Warehouse            @relation(fields: [warehouseId], references: [id])
+
+  @@index([maintenanceId])
+  @@index([materialId])
+  @@index([warehouseId])
+}
+
+model EquipmentDepreciationRun {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  equipmentId      String
+  periodMonth      String // YYYY-MM
+  amount           Float
+  accumulatedAfter Float    @default(0)
+  bookValueAfter   Float    @default(0)
+  journalEntryId   String?
+  postedBy         String
+  postedAt         DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([equipmentId, periodMonth])
+  @@index([periodMonth])
 }
 
 model PurchaseOrder {
@@ -805,8 +994,9 @@ model Material {
   stockAdjustments     StockAdjustment[]
   cycleCountItems      CycleCountItem[]
   priceListItems       PriceListItem[]
-  clientOverrides      ClientPriceOverride[]
-  posSaleItems         PosSaleItem[]
+  clientOverrides       ClientPriceOverride[]
+  posSaleItems          PosSaleItem[]
+  maintenancePartIssues MaintenancePartIssue[]
 }
 
 model MaterialMovement {
@@ -1079,10 +1269,12 @@ model Worker {
   payrollAdjustments           PayrollAdjustment[]
   hrContracts                  EmployeeContract[]
   certifications               WorkerCertification[]
+  projectTimeEntries           ProjectTimeEntry[]
+  equipmentAssignments         EquipmentAssignment[]   @relation("AssignmentOperator")
+  equipmentUsages              EquipmentUsage[]        @relation("UsageOperator")
+  equipmentFuelLogs            EquipmentFuelLog[]      @relation("FuelLogOperator")
 
   @@index([personnelDomain])
-  projectTimeEntries ProjectTimeEntry[]
-
   @@index([personnelDomain, code, id])
   @@index([personnelDomain, createdAt, id])
 }
@@ -1531,24 +1723,43 @@ model InvoiceReadyRecord {
 }
 
 model EquipmentAssignment {
-  id             String    @id @default(uuid())
-  code           String    @unique
-  equipmentId    String
-  assignmentType String // "PROJECT" or "RENTAL"
-  projectId      String?
-  clientId       String?
-  startDate      DateTime
-  endDate        DateTime?
-  dailyRate      Float
-  status         String    @default("ACTIVE") // ACTIVE, RETURNED, PENDING
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                       String    @id @default(uuid())
+  code                     String    @unique
+  equipmentId              String
+  assignmentType           String // "PROJECT" or "RENTAL"
+  projectId                String?
+  clientId                 String?
+  contractId               String?
+  operatorWorkerId         String?
+  hireMode                 String    @default("WITH_OPERATOR") // WITH_OPERATOR, DRY_HIRE
+  billingBasis             String    @default("DAILY") // HOURLY, DAILY, MONTHLY
+  startDate                DateTime
+  endDate                  DateTime?
+  dailyRate                Float
+  internalCostRate         Float     @default(0)
+  overtimeHourlyRate       Float     @default(0)
+  standbyDailyRate         Float     @default(0)
+  mobFee                   Float     @default(0)
+  demobFee                 Float     @default(0)
+  previousAssignmentId     String?
+  complianceOverrideReason String?
+  status                   String    @default("ACTIVE") // PENDING, ACTIVE, RETURNED, TRANSFERRED, CANCELLED
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
-  equipment Equipment @relation(fields: [equipmentId], references: [id])
-  project   Project?  @relation(fields: [projectId], references: [id])
-  client    Client?   @relation(fields: [clientId], references: [id])
+  equipment           Equipment                 @relation(fields: [equipmentId], references: [id])
+  project             Project?                  @relation(fields: [projectId], references: [id])
+  client              Client?                   @relation(fields: [clientId], references: [id])
+  contract            Contract?                 @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  operator            Worker?                   @relation("AssignmentOperator", fields: [operatorWorkerId], references: [id], onDelete: SetNull)
   requisitionDispatch ProjectEquipmentDispatch?
-  usages EquipmentUsage[]
+  usages              EquipmentUsage[]
+  fuelLogs            EquipmentFuelLog[]
+  inspections         EquipmentInspection[]
+  timesheets          EquipmentTimesheet[]
+
+  @@index([equipmentId, status])
+  @@index([operatorWorkerId, status])
 }
 
 model ContractScopeRoute {
@@ -1728,8 +1939,9 @@ model Warehouse {
   cycleCounts      CycleCount[]
   salesOrders      SalesOrder[]
   deliveryNotes    DeliveryNote[]
-  posSessions      PosSession[]
-  posSales         PosSale[]
+  posSessions           PosSession[]
+  posSales              PosSale[]
+  maintenancePartIssues MaintenancePartIssue[]
 }
 
 model WarehouseStock {
