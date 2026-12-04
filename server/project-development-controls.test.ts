@@ -248,6 +248,7 @@ it('transfers only eligible balances with independent Finance approval and retai
  const client=await prisma.client.create({data:{code:'SETTLEMENT-CLIENT',name:'Settlement fixture'}});
  const claim=await prisma.invoiceRequest.create({data:{code:'TRANSFER-CLAIM',projectId:p.id,amount:90,retentionDeducted:10,requestType:'PROGRESS_BILLING',status:'INVOICED'}});
  const invoice=await prisma.financeInvoice.create({data:{code:'TRANSFER-INVOICE',clientId:client.id,requestId:claim.id,amount:90,status:'UNPAID'}});
+ await prisma.payment.create({data:{code:'TRANSFER-PARTIAL-PAY',invoiceId:invoice.id,amount:40}});await prisma.financeInvoice.update({where:{id:invoice.id},data:{status:'PARTIAL'}});
  const body={kind:'FINANCIAL_CLOSE',title:'Approved settlement handoff',description:'Specified balances remain collectible; no writeoff',reference:'FIN-TRANSFER-001',closeoutPolicy:'TRANSFER_TO_SETTLEMENT',ownerId:actors['Finance Manager'].id,targetDate:'2099-12-31'};
  expect((await asRole('Project Manager',`/projects/${p.id}/controls`,body,'POST','transfer-pm-denied')).status).toBe(403);
  expect((await asRole('Finance Manager',`/projects/${p.id}/controls`,{...body,ownerId:null},'POST','transfer-no-owner')).status).toBe(400);
@@ -257,8 +258,8 @@ it('transfers only eligible balances with independent Finance approval and retai
  expect((await asRole('Admin',`/projects/${p.id}/controls/${close.data.id}/review`,{decision:'APPROVED',note:'Unissued work cannot transfer',version:0})).status).toBe(409);
  await prisma.invoiceReadyRecord.update({where:{id:source.id},data:{status:'CANCELLED'}});
  expect((await asRole('Admin',`/projects/${p.id}/controls/${close.data.id}/review`,{decision:'APPROVED',note:'Reviewed owner, due date and all source balances',version:0})).status).toBe(200);
- const register=await prisma.projectControlRecord.findFirstOrThrow({where:{projectId:p.id,kind:'SETTLEMENT',status:'OPEN'}});expect(register.ownerId).toBe(actors['Finance Manager'].id);expect(JSON.parse(register.payload).snapshot.invoices[0].id).toBe(invoice.id);
- expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:invoice.id}})).status).toBe('UNPAID');expect((await prisma.invoiceRequest.findUniqueOrThrow({where:{id:claim.id}})).retentionDeducted).toBe(10);
+ const register=await prisma.projectControlRecord.findFirstOrThrow({where:{projectId:p.id,kind:'SETTLEMENT',status:'OPEN'}});expect(register.ownerId).toBe(actors['Finance Manager'].id);expect(JSON.parse(register.payload).snapshot.invoices[0].id).toBe(invoice.id);expect(JSON.parse(register.payload).snapshot.invoices[0].remainingAmount).toBe(50);
+ expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:invoice.id}})).status).toBe('PARTIAL');expect((await prisma.invoiceRequest.findUniqueOrThrow({where:{id:claim.id}})).retentionDeducted).toBe(10);
  expect((await asRole('Finance Manager',`/projects/${p.id}`,{status:'ARCHIVED'},'PUT')).status).toBe(200);
  expect((await asRole('Finance Manager',`/projects/${p.id}/controls/${register.id}/review`,{decision:'RESOLVED',note:'Evidence alone is not settlement',version:0})).status).toBe(409);
  const release=await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:10,description:'Transferred retained balance'},'POST','transfer-release-001');expect(release.status).toBe(201);

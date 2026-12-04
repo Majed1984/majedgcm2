@@ -40,8 +40,9 @@ export function blocksProjectFinancialClose(items: any[], payload: any) {
 }
 export async function projectSettlementSnapshot(db: any, projectId: string) {
   const claims = await db.invoiceRequest.findMany({where:{projectId,status:{in:['APPROVED','INVOICED']}},orderBy:{id:'asc'},select:{id:true,code:true,requestType:true,amount:true,retentionDeducted:true,advanceDeducted:true}});
-  const invoices = await db.financeInvoice.findMany({where:{status:{notIn:['PAID','CANCELLED']},OR:[{request:{projectId}},{groupTimesheet:{project_id:projectId}},{readyRecords:{some:{OR:[{projectId},{project_id:projectId}]}}}]},select:{id:true,code:true,amount:true,grossAmount:true,status:true},orderBy:{id:'asc'}});
-  return { claims, invoices, retainedBalance:Math.max(0,claims.reduce((n:number,r:any)=>n+r.retentionDeducted-(r.requestType==='RETENTION_RELEASE'?r.amount:0),0)),advanceBalance:Math.max(0,claims.reduce((n:number,r:any)=>n+(r.requestType==='ADVANCE_PAYMENT'?r.amount:0)-r.advanceDeducted,0)) };
+  const invoices = await db.financeInvoice.findMany({where:{status:{notIn:['PAID','CANCELLED']},OR:[{request:{projectId}},{groupTimesheet:{project_id:projectId}},{readyRecords:{some:{OR:[{projectId},{project_id:projectId}]}}}]},select:{id:true,code:true,amount:true,vatAmount:true,grossAmount:true,status:true,payments:{select:{id:true,amount:true},orderBy:{id:'asc'}}},orderBy:{id:'asc'}});
+  const receivables=invoices.map((i:any)=>({...i,remainingAmount:Math.max(0,Math.round(((i.grossAmount??i.amount+(i.vatAmount??0))-i.payments.reduce((n:number,p:any)=>n+p.amount,0))*100)/100)}));
+  return { claims, invoices:receivables, retainedBalance:Math.max(0,claims.reduce((n:number,r:any)=>n+r.retentionDeducted-(r.requestType==='RETENTION_RELEASE'?r.amount:0),0)),advanceBalance:Math.max(0,claims.reduce((n:number,r:any)=>n+(r.requestType==='ADVANCE_PAYMENT'?r.amount:0)-r.advanceDeducted,0)) };
 }
 export async function hasRetentionSettlement(db: any, projectId: string) {
   const rows=await db.projectControlRecord.findMany({where:{projectId,kind:'SETTLEMENT',status:'OPEN'}});
