@@ -11,6 +11,7 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [formData, setFormData] = useState({
     title: "",
     category: "Client Mobilization Agreement",
@@ -51,20 +52,47 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
     setSuccess(null);
 
     try {
-      const res = await apiFetch("/api/documents", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityType: "ManpowerRequirement",
-          entityId: requirementId,
-          name: formData.title.trim(),
-          title: formData.title.trim(),
-          category: formData.category,
-          fileType: formData.fileType,
-          fileSize: 1024 * 125, // 125 KB simulated default
-          notes: formData.notes || undefined,
-        }),
-      });
+      let res: Response;
+      if (selectedFile) {
+        const base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = String(reader.result || "");
+            resolve(raw.includes(",") ? raw.split(",")[1] : raw);
+          };
+          reader.onerror = () => reject(new Error("Failed to read selected file"));
+          reader.readAsDataURL(selectedFile);
+        });
+        res = await apiFetch("/api/documents/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entityType: "ManpowerRequirement",
+            entityId: requirementId,
+            title: formData.title.trim(),
+            name: selectedFile.name,
+            category: formData.category,
+            mimeType: selectedFile.type || formData.fileType,
+            base64Data,
+            notes: formData.notes || undefined,
+          }),
+        });
+      } else {
+        res = await apiFetch("/api/documents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entityType: "ManpowerRequirement",
+            entityId: requirementId,
+            name: formData.title.trim(),
+            title: formData.title.trim(),
+            category: formData.category,
+            fileType: formData.fileType,
+            fileSize: 0,
+            notes: formData.notes || undefined,
+          }),
+        });
+      }
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -73,6 +101,7 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
 
       setSuccess("Document uploaded successfully.");
       setShowForm(false);
+      setSelectedFile(null);
       setFormData({
         title: "",
         category: "Client Mobilization Agreement",
@@ -172,6 +201,22 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
                 <option value="application/vnd.ms-excel">Excel Spreadsheet (.xlsx)</option>
                 <option value="image/jpeg">Scanned Certificate (.jpg / .png)</option>
               </select>
+            </div>
+
+            <div className="md:col-span-3">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Attach File (PDF / Image / Excel, max 10 MB)</label>
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.doc,.docx"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setSelectedFile(file);
+                  if (file && !formData.title.trim()) {
+                    setFormData((prev) => ({ ...prev, title: file.name, fileType: file.type || prev.fileType }));
+                  }
+                }}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white file:mr-3 file:py-1 file:px-3 file:rounded-md file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
+              />
             </div>
 
             <div className="md:col-span-3">

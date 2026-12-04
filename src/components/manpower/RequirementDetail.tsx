@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense, lazy } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
   ArrowLeft, Edit2, Plus, Users, UserCheck, Calendar, DollarSign, 
@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { formatSafe } from "../../lib/dateUtils";
 import { apiFetch } from "../../lib/apiFetch";
+import { formatManpowerMoney } from "../../lib/manpower-money";
 import { 
   PageBreadcrumb, 
   WorkflowStepper, 
@@ -17,13 +18,13 @@ import {
   ActionButton 
 } from "../SharedComponents";
 
-import WorkersTab from "./requirement-tabs/WorkersTab";
-import MobilizationTab from "./requirement-tabs/MobilizationTab";
-import TimesheetsTab from "./requirement-tabs/TimesheetsTab";
-import ApprovalTab from "./requirement-tabs/ApprovalTab";
-import ReportTab from "./requirement-tabs/ReportTab";
-import DocumentsTab from "./requirement-tabs/DocumentsTab";
-import TimelineTab from "./requirement-tabs/TimelineTab";
+const WorkersTab = lazy(() => import("./requirement-tabs/WorkersTab"));
+const MobilizationTab = lazy(() => import("./requirement-tabs/MobilizationTab"));
+const TimesheetsTab = lazy(() => import("./requirement-tabs/TimesheetsTab"));
+const ApprovalTab = lazy(() => import("./requirement-tabs/ApprovalTab"));
+const ReportTab = lazy(() => import("./requirement-tabs/ReportTab"));
+const DocumentsTab = lazy(() => import("./requirement-tabs/DocumentsTab"));
+const TimelineTab = lazy(() => import("./requirement-tabs/TimelineTab"));
 
 export default function RequirementDetail() {
   const { id } = useParams();
@@ -533,10 +534,10 @@ export default function RequirementDetail() {
                           <td className="px-5 py-3.5 font-bold text-slate-800">{line.trade}</td>
                           <td className="px-5 py-3.5 font-mono font-bold text-brand-purple">{line.required_quantity ?? line.required_headcount ?? 0}</td>
                           <td className="px-5 py-3.5 font-mono text-slate-900 font-semibold text-right">
-                            SAR {parseFloat(line.client_regular_rate || 0).toFixed(2)}
+                            {formatManpowerMoney(line.client_regular_rate)}
                           </td>
                           <td className="px-5 py-3.5 font-mono text-slate-600 text-right">
-                            SAR {parseFloat(line.client_overtime_rate || 0).toFixed(2)}
+                            {formatManpowerMoney(line.client_overtime_rate)}
                           </td>
                         </tr>
                       ))}
@@ -547,13 +548,15 @@ export default function RequirementDetail() {
             </div>
           )}
 
-          {activeTab === "WORKERS" && <WorkersTab requirementId={req.id} lines={req.lines || []} activeRole={activeRole} />}
-          {activeTab === "MOBILIZATION" && <MobilizationTab requirementId={req.id} activeRole={activeRole} />}
-          {activeTab === "TIMESHEET" && <TimesheetsTab requirementId={req.id} activeRole={activeRole} />}
-          {activeTab === "APPROVAL" && <ApprovalTab requirementId={req.id} />}
-          {activeTab === "REPORT" && <ReportTab requirementId={req.id} />}
-          {activeTab === "DOCUMENTS" && <DocumentsTab requirementId={req.id} />}
-          {activeTab === "TIMELINE" && <TimelineTab requirementId={req.id} />}
+          <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading tab...</div>}>
+            {activeTab === "WORKERS" && <WorkersTab requirementId={req.id} lines={req.lines || []} activeRole={activeRole} />}
+            {activeTab === "MOBILIZATION" && <MobilizationTab requirementId={req.id} activeRole={activeRole} />}
+            {activeTab === "TIMESHEET" && <TimesheetsTab requirementId={req.id} activeRole={activeRole} />}
+            {activeTab === "APPROVAL" && <ApprovalTab requirementId={req.id} />}
+            {activeTab === "REPORT" && <ReportTab requirementId={req.id} />}
+            {activeTab === "DOCUMENTS" && <DocumentsTab requirementId={req.id} />}
+            {activeTab === "TIMELINE" && <TimelineTab requirementId={req.id} />}
+          </Suspense>
         </div>
       </div>
     </div>

@@ -1243,6 +1243,44 @@ router.post("/invoices", async (req, res) => {
   }
 });
 
+// Wave M4: Expose approved/processed unbilled T&M GroupTimesheets directly to Finance Manager
+router.get("/invoicing/approved-timesheets", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const timesheets = await prisma.groupTimesheet.findMany({
+      where: {
+        status: { in: ["APPROVED", "PROCESSED"] },
+        billingStatus: { notIn: ["INVOICED", "NOT_APPLICABLE"] },
+        invoice_records: { some: { status: { in: ["PENDING", "READY"] }, financeInvoiceId: null } },
+      },
+      include: {
+        deployment_group: { select: { id: true, code: true, name: true } },
+        manpower_requirement: {
+          select: {
+            id: true,
+            code: true,
+            request_title: true,
+            client: { select: { id: true, code: true, name: true } },
+            project: { select: { id: true, code: true, title: true, billingModel: true } },
+          },
+        },
+        invoice_records: {
+          where: { status: { in: ["PENDING", "READY"] }, financeInvoiceId: null },
+          select: { id: true, total_billable_amount: true, total_billing: true, amount: true },
+        },
+      },
+      orderBy: { period_end: "desc" },
+      take: 100,
+    });
+    res.json(maskEntity(timesheets, role));
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to load billable group timesheets", message: e.message });
+  }
+});
+
 // Phase M3: 1-Click Consolidated Group Timesheet -> ZATCA Draft Invoice (trade-grouped HUR lines)
 router.post("/invoices/from-timesheet/:id", async (req, res) => {
   try {
@@ -1270,10 +1308,16 @@ router.post("/invoices/from-timesheet/:id", async (req, res) => {
     if (!ts) {
       return res.status(404).json({ error: "Group timesheet not found." });
     }
-    if (ts.status !== "APPROVED") {
+    if (!["APPROVED", "PROCESSED"].includes(ts.status)) {
       return res.status(400).json({
         error: `Group timesheet ${ts.code} must be APPROVED before generating a consolidated ZATCA invoice (current status: ${ts.status}).`,
         code: "TIMESHEET_NOT_APPROVED",
+      });
+    }
+    if ((ts as any).billingStatus === "INVOICED") {
+      return res.status(400).json({
+        error: `Group timesheet ${ts.code} has already been billed.`,
+        code: "DUPLICATE_TIMESHEET_INVOICE",
       });
     }
 
@@ -1433,6 +1477,11 @@ router.post("/invoices/from-timesheet/:id", async (req, res) => {
           lines: { orderBy: { lineNumber: "asc" } },
           client: true,
         },
+      });
+
+      await tx.groupTimesheet.update({
+        where: { id: ts.id },
+        data: { billingStatus: "INVOICED" },
       });
 
       await tx.invoiceReadyRecord.updateMany({

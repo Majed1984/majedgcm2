@@ -623,6 +623,8 @@ export const ai = new GoogleGenAI({
         "monthlyWageBase", "fullTerminationAward", "resignationAward", "monthlyAccrualProvision", "paidSalary",
         "principalAmount", "monthlyInstallment", "recoveredAmount", "remainingBalance",
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
+        "gosiRegisteredWage", "leaveSalary", "penaltyDeduction", "statutorySnapshot",
+        "vendorHourlyCostRate", "burdenedHourlyCost", "burdened_cost_total", "holidaySalary",
         "iban", "bank_account", "passport_number"
       ];
       for (const f of payrollFields) {

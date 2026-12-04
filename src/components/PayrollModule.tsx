@@ -26,10 +26,14 @@ import {
   FormSuccess
 } from "./SharedComponents";
 import { hasPermission, shouldMask } from "../lib/erp-engines";
+import { isMaskedValue } from "../lib/manpower-money";
 
-// Strict SAR Currency Formatter
-const formatSAR = (amount: number) => {
-  return `SAR ${Number(amount || 0).toLocaleString("en-US", {
+// Strict Mask-Safe SAR Currency Formatter
+const formatSAR = (amount: unknown) => {
+  if (isMaskedValue(amount)) return "Restricted";
+  const num = Number(amount ?? 0);
+  if (!Number.isFinite(num)) return "Restricted";
+  return `SAR ${num.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;

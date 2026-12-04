@@ -256,6 +256,20 @@ export async function validateOperatorEligibility(
     );
   }
 
+  // Wave M5: Bidirectional Cross-Module Guard — block dispatching an operator actively deployed in a Manpower Crew
+  const activeManpowerCrew = await tx.deploymentGroupWorker.findFirst({
+    where: { worker_id: operatorWorkerId, status: "ACTIVE" },
+    include: { deployment_group: { select: { code: true, name: true } } },
+  });
+  if (activeManpowerCrew) {
+    throw Object.assign(
+      new Error(
+        `Operator ${worker.full_name} (${worker.code}) is currently actively deployed in Manpower Crew ${activeManpowerCrew.deployment_group?.code || ""} (${activeManpowerCrew.deployment_group?.name || ""}). Release from crew before dispatching to Fleet.`
+      ),
+      { statusCode: 409, code: "OPERATOR_DEPLOYED_IN_MANPOWER" }
+    );
+  }
+
   const now = options?.now || new Date();
   const blockingCerts: string[] = [];
   const warnings: string[] = [];

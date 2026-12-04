@@ -305,6 +305,7 @@ export default function WeeklyMusterMatrix({
     setSaving(true);
     setFeedback(null);
 
+    const todayIso = new Date().toISOString().slice(0, 10);
     const attendance_rows: any[] = [];
     for (const dgw of rosterWorkers) {
       const wId = dgw.worker_id || dgw.worker?.id;
@@ -313,6 +314,8 @@ export default function WeeklyMusterMatrix({
       for (const iso of weekDates) {
         const cell = rowDays[iso];
         if (!cell) continue;
+        // Wave M5: Never silently fabricate attendance on future dates unless explicitly edited by supervisor
+        if (iso > todayIso && !cell.dirty) continue;
         attendance_rows.push({
           worker_id: wId,
           work_date: iso,
@@ -321,6 +324,11 @@ export default function WeeklyMusterMatrix({
           overtime_hours: cell.overtime_hours,
         });
       }
+    }
+    if (attendance_rows.length === 0) {
+      setSaving(false);
+      setFeedback({ type: "error", text: "No past/current or edited cells to save." });
+      return;
     }
 
     try {

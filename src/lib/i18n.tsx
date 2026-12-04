@@ -1061,7 +1061,29 @@ export const ARABIC_TERMS: Record<string, string> = {
   "Print FAC PDF": "طباعة شهادة FAC",
   "Log Daily Report": "تسجيل التقرير اليومي",
   "Raise RFI": "رفع استفسار هندسي RFI",
-  "Log Snag Item": "تسجيل ملاحظة جودة"
+  "Log Snag Item": "تسجيل ملاحظة جودة",
+  "Control Tower": "برج التحكم والتشغيل",
+  "Demand & Requisitions": "الطلبات والاحتياجات",
+  "Workforce Pool": "مجمع القوى العاملة",
+  "Crews & Mobilization": "الفرق الميدانية والتجهيز",
+  "Muster & Timesheets": "الحضور والجداول الزمنية",
+  "Billing, Payroll & Margin": "الفوترة والرواتب والهامش",
+  "Active Crews": "الفرق النشطة",
+  "Mobilization Gate": "بوابة التجهيز الميداني",
+  "All Assignments": "جميع التكليفات",
+  "Weekly Muster Matrix": "جدول الحضور الأسبوعي",
+  "Monthly Muster Matrix": "جدول الحضور الشهري",
+  "Daily Muster Log": "سجل الحضور اليومي",
+  "Group Timesheets": "الجداول الزمنية للفرق",
+  "Worker Master Registry": "السجل الرئيسي للعمالة",
+  "Manpower Demand Requisitions": "طلبات احتياج القوى العاملة",
+  "Gross Margin & Utilization": "الهامش الإجمالي ونسبة التشغيل",
+  "Payroll & Billing Hub": "مركز الرواتب والفوترة",
+  "Operational Reports": "التقارير التشغيلية",
+  "All Deployment States": "جميع حالات التوزيع",
+  "Bench / Idle": "احتياط / غير موزع",
+  "Mobilized On-Site": "مجهز بالموقع",
+  "KSA Compliance Radar": "رادار الامتثال السعودي"
 };
 
 // Lowercase index for case-insensitive lookup

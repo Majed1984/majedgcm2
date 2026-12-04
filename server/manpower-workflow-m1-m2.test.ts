@@ -401,7 +401,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const approveRes = await fetch(`${baseUrl}/manpower/group-timesheets/${createdIds.tsId}/approve`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: mpMgr2Auth },
       body: JSON.stringify({ status: "APPROVED" }),
     });
     expect(approveRes.status).toBe(200);

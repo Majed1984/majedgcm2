@@ -22,7 +22,7 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M33 inventory and preserves an M10 legacy record on upgrade", async () => {
+  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M35 inventory and preserves an M10 legacy record on upgrade", async () => {
     const migrations = loadMigrationManifest().migrations;
     for (const legacySeed of [false, true]) {
       const pg = new PGlite();
@@ -34,9 +34,9 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
           }
         }
         const tables = await pg.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public'");
-        expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(["PayrollBatchSource", "SalesOrder", "PosSession", "WorkerLoan", "BankAccount", "WorkerCertification", "EquipmentFuelLog", "ProjectTimeEntry", "EquipmentInspection", "EquipmentTimesheet", "EquipmentPmPlan", "MaintenancePartIssue", "EquipmentDepreciationRun", "BoqItem", "BoqMeasurement", "Subcontract", "SubcontractIpc", "SubcontractBackcharge", "ProjectWipRun", "DailySiteReport", "ProjectRfi", "ProjectSnagItem", "ProjectDlpRecord"]));
+        expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(["PayrollBatchSource", "PayrollLoanRecovery", "SalesOrder", "PosSession", "WorkerLoan", "BankAccount", "WorkerCertification", "EquipmentFuelLog", "ProjectTimeEntry", "EquipmentInspection", "EquipmentTimesheet", "EquipmentPmPlan", "MaintenancePartIssue", "EquipmentDepreciationRun", "BoqItem", "BoqMeasurement", "Subcontract", "SubcontractIpc", "SubcontractBackcharge", "ProjectWipRun", "DailySiteReport", "ProjectRfi", "ProjectSnagItem", "ProjectDlpRecord"]));
         const constraints = await pg.query<{ conname: string }>("SELECT conname FROM pg_constraint WHERE contype='f'");
-        expect(constraints.rows.map(row => row.conname)).toEqual(expect.arrayContaining(["PurchaseOrder_vendorId_fkey", "Payment_bankAccountId_fkey", "VendorBill_bankAccountId_fkey", "Project_projectManagerId_fkey", "BoqItem_projectId_fkey", "BoqMeasurement_boqItemId_fkey", "Subcontract_vendorId_fkey", "SubcontractIpc_subcontractId_fkey", "ProjectWipRun_projectId_fkey", "ProjectSnagItem_projectId_fkey"]));
+        expect(constraints.rows.map(row => row.conname)).toEqual(expect.arrayContaining(["PurchaseOrder_vendorId_fkey", "Payment_bankAccountId_fkey", "VendorBill_bankAccountId_fkey", "Project_projectManagerId_fkey", "BoqItem_projectId_fkey", "BoqMeasurement_boqItemId_fkey", "Subcontract_vendorId_fkey", "SubcontractIpc_subcontractId_fkey", "ProjectWipRun_projectId_fkey", "ProjectSnagItem_projectId_fkey", "PayrollLoanRecovery_payrollBatchId_fkey", "PayrollLoanRecovery_workerLoanId_fkey"]));
         if (legacySeed) {
           const record = await pg.query<{ name: string }>("SELECT name FROM \"Client\" WHERE id='manifest-upgrade-client'");
           expect(record.rows).toEqual([{ name: "Preserved M10 Client" }]);
@@ -47,12 +47,12 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     }
   }, 60000);
 
-  it("1. Verifies all M1-M33 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("1. Verifies all M1-M35 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(33);
-    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 33 }, (_, i) => `M${i + 1}`));
+    expect(result.checkedCount).toBe(35);
+    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 35 }, (_, i) => `M${i + 1}`));
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );
@@ -743,5 +743,5 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
 
 it("verifies migration checksums without initializing or touching a configured database",()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gcm-readonly-manifest-")),dbFile=path.join(dir,"must-not-be-created.db");
- try{const output=childProcess.execFileSync(path.resolve("node_modules/.bin/tsx"),["scripts/verify-native-postgres-helpers.ts","verify-manifest"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"development",DATABASE_URL:"file:"+dbFile,AUTO_SEED:"false"},encoding:"utf8",timeout:30000});expect(output).toContain("Verified all 33 migration SQL files");expect(fs.existsSync(dbFile)).toBe(false);expect(output).not.toContain("database is now in sync");}finally{fs.rmSync(dir,{recursive:true,force:true});}
+ try{const output=childProcess.execFileSync(path.resolve("node_modules/.bin/tsx"),["scripts/verify-native-postgres-helpers.ts","verify-manifest"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"development",DATABASE_URL:"file:"+dbFile,AUTO_SEED:"false"},encoding:"utf8",timeout:30000});expect(output).toContain("Verified all 35 migration SQL files");expect(fs.existsSync(dbFile)).toBe(false);expect(output).not.toContain("database is now in sync");}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

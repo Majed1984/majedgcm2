@@ -24,6 +24,7 @@ import {
   ActionButton 
 } from "../SharedComponents";
 import { shouldMask } from "../../lib/erp-engines";
+import { formatManpowerMoney, getSafeActiveRole } from "../../lib/manpower-money";
 
 export default function WorkerList() {
   const navigate = useNavigate();
@@ -31,22 +32,25 @@ export default function WorkerList() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [deploymentFilter, setDeploymentFilter] = useState("ALL");
   const [tradeFilter, setTradeFilter] = useState("ALL");
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
+  const [serverKpis, setServerKpis] = useState<{ total: number; active: number; bench: number; mobilized: number } | null>(null);
   const pageSize = 15;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = getSafeActiveRole();
   const isRatesMasked = shouldMask(activeRole, "payroll_salaries");
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setLoading(true);
       const statusParam = statusFilter !== "ALL" ? `&status=${encodeURIComponent(statusFilter)}` : "";
+      const depParam = deploymentFilter !== "ALL" ? `&deploymentStatus=${encodeURIComponent(deploymentFilter)}` : "";
       const tradeParam = tradeFilter !== "ALL" ? `&trade=${encodeURIComponent(tradeFilter)}` : "";
       
       apiFetch(
-        `/api/manpower/workers?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${tradeParam}${statusParam}`,
+        `/api/manpower/workers?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${tradeParam}${statusParam}${depParam}`,
         {
           headers: { "x-user-role": activeRole }
         }
@@ -56,6 +60,7 @@ export default function WorkerList() {
           if (data && data.items) {
             setWorkers(data.items);
             setTotalItems(data.total || 0);
+            if (data.kpis) setServerKpis(data.kpis);
           } else {
             const arr = Array.isArray(data) ? data : [];
             setWorkers(arr);
@@ -70,11 +75,11 @@ export default function WorkerList() {
         });
     }, 300);
     return () => clearTimeout(timer);
-  }, [currentPage, searchTerm, tradeFilter, statusFilter, activeRole]);
+  }, [currentPage, searchTerm, tradeFilter, statusFilter, deploymentFilter, activeRole]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, tradeFilter, statusFilter]);
+  }, [searchTerm, tradeFilter, statusFilter, deploymentFilter]);
 
   const mapStatusVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
     switch ((status || "").toUpperCase()) {
@@ -94,10 +99,10 @@ export default function WorkerList() {
     }
   };
 
-  // Metrics
-  const totalCount = totalItems || workers.length;
-  const activeDeployed = useMemo(() => workers.filter((w) => (w.status || "").toUpperCase() === "ACTIVE").length, [workers]);
-  const availableReserve = useMemo(() => workers.filter((w) => ["STANDBY", "AVAILABLE"].includes((w.status || "").toUpperCase())).length, [workers]);
+  // Server-backed Metrics (never distorted by 15-row pagination)
+  const totalCount = serverKpis?.total ?? (totalItems || workers.length);
+  const activeDeployed = serverKpis?.mobilized ?? workers.filter((w) => (w.deploymentStatus || "").toUpperCase() === "MOBILIZED").length;
+  const availableReserve = serverKpis?.bench ?? workers.filter((w) => (w.deploymentStatus || "").toUpperCase() === "BENCH").length;
   const onLeaveCount = useMemo(() => workers.filter((w) => ["ON_LEAVE", "VACATION"].includes((w.status || "").toUpperCase())).length, [workers]);
 
   const statusTabs = [
@@ -174,20 +179,33 @@ export default function WorkerList() {
             />
           </div>
 
-          <div className="flex items-center gap-1 overflow-x-auto bg-slate-100 p-1 rounded-lg scrollbar-none">
-            {statusTabs.map((tab) => (
-              <button
-                key={tab.value}
-                onClick={() => setStatusFilter(tab.value)}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap ${
-                  statusFilter === tab.value
-                    ? "bg-white text-brand-purple shadow-xs font-black"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by deployment pool"
+              value={deploymentFilter}
+              onChange={(e) => setDeploymentFilter(e.target.value)}
+              className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+            >
+              <option value="ALL">All Deployment States</option>
+              <option value="BENCH">Bench / Idle</option>
+              <option value="ALLOCATED">Allocated</option>
+              <option value="MOBILIZED">Mobilized On-Site</option>
+            </select>
+            <div className="flex items-center gap-1 overflow-x-auto bg-slate-100 p-1 rounded-lg scrollbar-none">
+              {statusTabs.map((tab) => (
+                <button
+                  key={tab.value}
+                  onClick={() => setStatusFilter(tab.value)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap ${
+                    statusFilter === tab.value
+                      ? "bg-white text-brand-purple shadow-xs font-black"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -288,7 +306,7 @@ export default function WorkerList() {
                       </td>
 
                       <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-slate-900 text-right">
-                        {isRatesMasked ? "***" : `SAR ${parseFloat(w.hourly_rate || 0).toFixed(2)}`}
+                        {isRatesMasked ? "Restricted" : formatManpowerMoney(w.hourly_rate)}
                       </td>
 
                       <td className="py-3.5 px-4">

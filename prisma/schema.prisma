@@ -931,14 +931,18 @@ model PayrollBatch {
   totalEosbAccrual      Float    @default(0)
   accrualJournalEntryId String?
   paymentJournalEntryId String?
-  createdBy             String   @default("SYSTEM")
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  createdBy             String    @default("SYSTEM")
+  createdByUserId       String?
+  approvedByUserId      String?
+  approvedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   payslips            Payslip[]
   sources             PayrollBatchSource[]
   companySources      CompanyPayrollSource[]
   payrollReadyRecords PayrollReadyRecord[]
+  loanRecoveries      PayrollLoanRecovery[]
 }
 
 model PayrollBatchSource {
@@ -966,8 +970,10 @@ model Payslip {
   employmentType   String   @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
   regularHours     Float
   overtimeHours    Float
+  holidayHours     Float    @default(0)
   basicSalary      Float
   overtimeSalary   Float
+  holidaySalary    Float    @default(0)
   allowances       Float    @default(0)
   leaveSalary      Float    @default(0)
   gosiBase         Float    @default(0)
@@ -985,6 +991,29 @@ model Payslip {
 
   batch  PayrollBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
   worker Worker       @relation(fields: [workerId], references: [id])
+
+  @@index([batchId])
+  @@index([workerId])
+}
+
+model PayrollLoanRecovery {
+  id             String    @id @default(uuid())
+  payrollBatchId String
+  payslipId      String?
+  workerLoanId   String
+  workerId       String
+  amount         Float
+  status         String    @default("APPLIED") // APPLIED, REVERSED
+  createdAt      DateTime  @default(now())
+  reversedAt     DateTime?
+
+  payrollBatch PayrollBatch @relation(fields: [payrollBatchId], references: [id], onDelete: Cascade)
+  workerLoan   WorkerLoan   @relation(fields: [workerLoanId], references: [id], onDelete: Cascade)
+  worker       Worker       @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([payrollBatchId])
+  @@index([workerLoanId])
+  @@index([workerId])
 }
 
 model Material {
@@ -1250,6 +1279,13 @@ model Worker {
   /// Null means HR review required; never infer historical classification from pay type.
   personnelDomain          String?
   employmentType           String    @default("EMPLOYEE") // EMPLOYEE, FREELANCER, CONTRACTOR
+  sponsorshipType          String    @default("OWN_SPONSORSHIP") // OWN_SPONSORSHIP, AJEER_SECONDMENT, VENDOR_SUBCONTRACTED
+  iqamaProfession          String?
+  muqeemNumber             String?
+  qiwaContractId           String?
+  ajeerPermitNumber        String?
+  vendorId                 String?
+  vendorHourlyCostRate     Float?
   isSaudiNational          Boolean   @default(false)
   gosiCohort String?
   gosiReviewReference String?
@@ -1296,10 +1332,15 @@ model Worker {
   equipmentAssignments         EquipmentAssignment[]   @relation("AssignmentOperator")
   equipmentUsages              EquipmentUsage[]        @relation("UsageOperator")
   equipmentFuelLogs            EquipmentFuelLog[]      @relation("FuelLogOperator")
+  loanRecoveries               PayrollLoanRecovery[]
 
   @@index([personnelDomain])
   @@index([personnelDomain, code, id])
   @@index([personnelDomain, createdAt, id])
+  @@index([personnelDomain, status])
+  @@index([deploymentStatus])
+  @@index([iqama_expiry])
+  @@index([vendorId])
 }
 
 model WorkerCertification {
@@ -1393,6 +1434,7 @@ model ManpowerRequirementLine {
   client_regular_rate      Decimal?
   client_overtime_rate     Decimal?
   default_worker_cost_rate Decimal?
+  stageId                  String?
   start_date               DateTime
   end_date                 DateTime?
   notes                    String?
@@ -1402,6 +1444,8 @@ model ManpowerRequirementLine {
   deployment_group_workers DeploymentGroupWorker[]
   worker_assignments       WorkerAssignment[]
   payroll_records          PayrollReadyRecord[]
+
+  @@index([manpower_requirement_id])
 }
 
 model DeploymentGroup {
@@ -1414,6 +1458,7 @@ model DeploymentGroup {
   contract_id                String
   contract_scope_id          String?
   project_id                 String?
+  stageId                    String?
   site_location              String?
   supervisor_id              String?
   coordinator_id             String?
@@ -1441,6 +1486,9 @@ model DeploymentGroup {
   group_timesheets     GroupTimesheet[]
   payroll_records      PayrollReadyRecord[]
   invoice_records      InvoiceReadyRecord[]
+
+  @@index([manpower_requirement_id])
+  @@index([status])
 }
 
 model DeploymentGroupWorker {
@@ -1462,6 +1510,8 @@ model DeploymentGroupWorker {
   client_overtime_rate         Decimal?
   worker_regular_cost_rate     Decimal?
   worker_overtime_cost_rate    Decimal?
+  burdenMultiplier             Float                   @default(1.0)
+  burdenedHourlyCost           Float                   @default(0)
   start_date                   DateTime
   end_date                     DateTime?
   status                       String                  @default("ACTIVE")
@@ -1474,6 +1524,9 @@ model DeploymentGroupWorker {
   release_reason               String?
 
   group_timesheet_workers GroupTimesheetWorker[]
+
+  @@index([worker_id, status])
+  @@index([deployment_group_id, status])
 }
 
 model WorkerAssignment {
@@ -1509,6 +1562,9 @@ model WorkerAssignment {
   projectId                String?
   projectTimeEntries ProjectTimeEntry[]
 
+  @@index([worker_id, status])
+  @@index([deployment_group_id])
+  @@index([projectId])
 }
 
 model MobilizationRecord {
@@ -1532,11 +1588,19 @@ model MobilizationRecord {
   planned_mobilization_date DateTime
   actual_mobilization_date  DateTime?
   status                    String              @default("PENDING")
+  complianceGateStatus      String              @default("PENDING") // PENDING, PASSED, BLOCKED, OVERRIDDEN
+  complianceOverrideBy      String?
+  complianceOverrideReason  String?
+  complianceOverrideAt      DateTime?
+  readinessPct              Float               @default(0)
   completed_by              String?
   completed_at              DateTime?
   notes                     String?
   createdAt                 DateTime            @default(now())
   updatedAt                 DateTime            @updatedAt
+
+  @@index([worker_id])
+  @@index([deployment_group_id])
 }
 
 model Attendance {
@@ -1565,6 +1629,10 @@ model Attendance {
   created_by              String
   created_at              DateTime            @default(now())
   updated_at              DateTime            @updatedAt
+
+  @@unique([deployment_group_id, worker_id, work_date])
+  @@index([deployment_group_id, work_date])
+  @@index([worker_id, work_date])
 }
 
 model GroupTimesheet {
@@ -1577,6 +1645,7 @@ model GroupTimesheet {
   client_id                     String
   contract_id                   String
   project_id                    String?
+  stageId                       String?
   period_type                   String              @default("MONTHLY")
   period_start                  DateTime
   period_end                    DateTime
@@ -1589,12 +1658,16 @@ model GroupTimesheet {
   total_approved_regular_hours  Float               @default(0)
   total_approved_overtime_hours Float               @default(0)
   status                        String              @default("DRAFT")
+  payrollStatus                 String              @default("PENDING") // PENDING, COMPILED, PAID, NOT_APPLICABLE
+  billingStatus                 String              @default("PENDING") // PENDING, INVOICED, NOT_APPLICABLE
   client_signed_document_id     String?
   submitted_by                  String?
+  submittedByUserId             String?
   submitted_at                  DateTime?
   reviewed_by                   String?
   reviewed_at                   DateTime?
   approved_by                   String?
+  approvedByUserId              String?
   approved_at                   DateTime?
   rejection_reason              String?
   send_back_comment             String?
@@ -1608,6 +1681,8 @@ model GroupTimesheet {
   payroll_batch_source PayrollBatchSource?
   projectTimeEntries ProjectTimeEntry[]
 
+  @@index([deployment_group_id, status])
+  @@index([manpower_requirement_id])
 }
 
 model GroupTimesheetWorker {
@@ -1625,11 +1700,15 @@ model GroupTimesheetWorker {
   leave_hours                Float                  @default(0)
   approved_regular_hours     Float                  @default(0)
   approved_overtime_hours    Float                  @default(0)
+  approved_holiday_hours     Float                  @default(0)
+  burdened_cost_total        Float                  @default(0)
   notes                      String?
   created_at                 DateTime               @default(now())
   updated_at                 DateTime               @updatedAt
 
   payroll_records PayrollReadyRecord[]
+
+  @@unique([group_timesheet_id, worker_id])
 }
 
 model PayrollReadyRecord {
@@ -2557,6 +2636,8 @@ model LeaveRequest {
   updatedAt   DateTime  @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, status])
 }
 
 model WorkerLoan {
@@ -2574,7 +2655,10 @@ model WorkerLoan {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  worker     Worker                @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  recoveries PayrollLoanRecovery[]
+
+  @@index([workerId, status])
 }
 
 model PayrollAdjustment {
@@ -2591,6 +2675,8 @@ model PayrollAdjustment {
   updatedAt      DateTime @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, status])
 }
 
 model EmployeeContract {
@@ -2610,6 +2696,8 @@ model EmployeeContract {
   updatedAt          DateTime  @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, status])
 }
 
 // ============================================================================

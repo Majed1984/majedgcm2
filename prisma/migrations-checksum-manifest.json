@@ -166,6 +166,16 @@
       "id": "M33",
       "name": "20261216000000_project_wave_p6_field_ops_snags_dlp",
       "sha256": "60a3f6e144e04bb998a84182a5062b1ec809c749ec042a53eda834fe3370fa58"
+    },
+    {
+      "id": "M34",
+      "name": "20261217000000_manpower_wave_m4_security_payroll_gl_integrity",
+      "sha256": "daeae2a1af0baf311464e0c13b8a7ff290ae1d0d82573b2c4cb539eefb141f41"
+    },
+    {
+      "id": "M35",
+      "name": "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux",
+      "sha256": "85981ea701a4173033efdf323bd0d0e7dc4fc10befe8f3761cb474a5cb8afeb3"
     }
   ],
   "historicalMigrationCompatibility": {

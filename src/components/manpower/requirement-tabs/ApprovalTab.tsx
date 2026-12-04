@@ -1,10 +1,15 @@
 import React, { useState, useEffect } from "react";
 import { apiFetch } from "../../../lib/apiFetch";
+import { hasPermission } from "../../../lib/erp-engines";
+import { getSafeActiveRole } from "../../../lib/manpower-money";
 import { CheckCircle2, AlertCircle, Clock } from "lucide-react";
 
 export default function ApprovalTab({ requirementId }: { requirementId: string }) {
   const [pendingTimesheets, setPendingTimesheets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const activeRole = getSafeActiveRole();
+  const canApprove = hasPermission(activeRole, "manpower", "approve");
 
   useEffect(() => {
     fetchPending();
@@ -16,7 +21,6 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
       const res = await apiFetch(`/api/manpower/requirements/${requirementId}/timesheets`);
       if (res.ok) {
         const data = await res.json();
-        // Filter all pending / reviewable timesheet statuses
         const pending = (data.items || []).filter((ts: any) =>
           ["PENDING_VERIFICATION", "PENDING_APPROVAL", "SUBMITTED", "UNDER_REVIEW", "CLIENT_SIGNED", "DRAFT"].includes(ts.status)
         );
@@ -30,14 +34,15 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
   };
 
   const handleApprove = async (id: string, status: 'APPROVED' | 'REJECTED' | 'DRAFT') => {
+    setActionError(null);
     try {
       const endpoint =
         status === "APPROVED"
           ? `/api/manpower/group-timesheets/${id}/approve`
           : `/api/manpower/group-timesheets/${id}`;
-      await apiFetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-user-role": activeRole },
         body: JSON.stringify({
           status,
           comments:
@@ -48,9 +53,15 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
                 : "Sent back to Draft for correction"
         })
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        setActionError(errBody.error || `Action failed (HTTP ${res.status})`);
+        return;
+      }
       fetchPending();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      setActionError(err?.message || "Failed to process approval action");
     }
   };
 
@@ -64,6 +75,13 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
           <p className="text-sm text-slate-500">Review and approve items for this requirement</p>
         </div>
       </div>
+
+      {actionError && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+          <AlertCircle size={16} className="shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <table className="w-full text-sm text-left">
@@ -103,11 +121,15 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <div className="flex justify-end gap-2">
-                      <button onClick={() => handleApprove(ts.id, 'APPROVED')} className="px-3 py-1 bg-emerald-600 text-white rounded font-bold text-xs hover:bg-emerald-700">Approve</button>
-                      <button onClick={() => handleApprove(ts.id, 'DRAFT')} className="px-3 py-1 bg-slate-200 text-slate-800 rounded font-bold text-xs hover:bg-slate-300">Send Back</button>
-                      <button onClick={() => handleApprove(ts.id, 'REJECTED')} className="px-3 py-1 bg-rose-600 text-white rounded font-bold text-xs hover:bg-rose-700">Reject</button>
-                    </div>
+                    {canApprove ? (
+                      <div className="flex justify-end gap-2">
+                        <button onClick={() => handleApprove(ts.id, 'APPROVED')} className="px-3 py-1 bg-emerald-600 text-white rounded font-bold text-xs hover:bg-emerald-700">Approve</button>
+                        <button onClick={() => handleApprove(ts.id, 'DRAFT')} className="px-3 py-1 bg-slate-200 text-slate-800 rounded font-bold text-xs hover:bg-slate-300">Send Back</button>
+                        <button onClick={() => handleApprove(ts.id, 'REJECTED')} className="px-3 py-1 bg-rose-600 text-white rounded font-bold text-xs hover:bg-rose-700">Reject</button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">Approval role required</span>
+                    )}
                   </td>
                 </tr>
               ))

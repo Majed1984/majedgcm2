@@ -17,6 +17,7 @@ import {
   ShieldAlert
 } from "lucide-react";
 import { apiFetch } from "../../lib/apiFetch";
+import { isMaskedValue } from "../../lib/manpower-money";
 import { 
   PageBreadcrumb, 
   WorkflowStepper, 
@@ -280,13 +281,24 @@ export default function RequirementForm() {
     setSaving(true);
     const payload = {
       ...formData,
-      lines: lines.map((l) => ({
-        ...l,
-        required_headcount: Number(l.required_quantity) || 1,
-        client_regular_rate: parseFloat(l.client_regular_rate) || 0,
-        client_overtime_rate: parseFloat(l.client_overtime_rate) || 0,
-        start_date: l.start_date || formData.required_start_date,
-      })),
+      lines: lines.map((l) => {
+        const lineObj: Record<string, any> = {
+          ...l,
+          required_headcount: Number(l.required_quantity) || 1,
+          start_date: l.start_date || formData.required_start_date,
+        };
+        if (isMaskedValue(l.client_regular_rate)) {
+          delete lineObj.client_regular_rate;
+        } else {
+          lineObj.client_regular_rate = parseFloat(l.client_regular_rate) || 0;
+        }
+        if (isMaskedValue(l.client_overtime_rate)) {
+          delete lineObj.client_overtime_rate;
+        } else {
+          lineObj.client_overtime_rate = parseFloat(l.client_overtime_rate) || 0;
+        }
+        return lineObj;
+      }),
     };
 
     const method = isEdit ? "PUT" : "POST";

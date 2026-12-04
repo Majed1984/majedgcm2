@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../../../lib/apiFetch";
+import { isCheckpointClearedUi } from "../../../lib/manpower-money";
 import { Truck, CheckCircle2, AlertCircle, HardHat, Car, FileCheck, Stethoscope } from "lucide-react";
 
 export default function MobilizationTab({ requirementId, activeRole }: { requirementId: string, activeRole: string }) {
@@ -106,19 +107,19 @@ export default function MobilizationTab({ requirementId, activeRole }: { require
                   <td className="px-6 py-4 text-slate-600">{rec.worker_assignment?.worker?.trade}</td>
                   <td className="px-6 py-4">
                     <div className="flex gap-2">
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${rec.medical_clearance_status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Medical Check">
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${isCheckpointClearedUi(rec.medical_clearance_status) ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Medical Check">
                         <CheckCircle2 size={12} />
                       </div>
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${rec.safety_induction_status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Safety Induction">
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${isCheckpointClearedUi(rec.safety_induction_status) ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Safety Induction">
                         <CheckCircle2 size={12} />
                       </div>
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${rec.gate_pass_status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Gate Pass">
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${isCheckpointClearedUi(rec.gate_pass_status) ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Gate Pass">
                         <CheckCircle2 size={12} />
                       </div>
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${rec.ppe_issue_status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="PPE">
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${isCheckpointClearedUi(rec.ppe_issue_status) ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="PPE">
                         <CheckCircle2 size={12} />
                       </div>
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${rec.transport_status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Transport">
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${isCheckpointClearedUi(rec.transport_status) ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`} title="Transport">
                         <CheckCircle2 size={12} />
                       </div>
                     </div>

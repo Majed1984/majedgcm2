@@ -378,10 +378,10 @@ describe("Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertific
     const ts = await tsRes.json();
     ids.tsId = ts.id;
 
-    // Approve GroupTimesheet
+    // Approve GroupTimesheet (distinct authorized approver per Wave M4 SoD)
     const appRes = await fetch(`${baseUrl}/manpower/group-timesheets/${ts.id}`, {
       method: "PUT",
-      headers: { Authorization: manpowerMgrAuth, "Content-Type": "application/json" },
+      headers: { Authorization: adminAuth, "Content-Type": "application/json" },
       body: JSON.stringify({ status: "APPROVED" }),
     });
     expect(appRes.status).toBe(200);

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Routes, Route, Link, useLocation } from "react-router-dom";
 import {
   Users,
@@ -13,29 +13,29 @@ import {
   Grid,
 } from "lucide-react";
 
-import Dashboard from "./manpower/Dashboard";
-import WorkerList from "./manpower/WorkerList";
-import WorkerDetail from "./manpower/WorkerDetail";
-import WorkerForm from "./manpower/WorkerForm";
-import RequirementList from "./manpower/RequirementList";
-import RequirementDetail from "./manpower/RequirementDetail";
-import RequirementForm from "./manpower/RequirementForm";
-import AssignmentList from "./manpower/AssignmentList";
-import AssignmentForm from "./manpower/AssignmentForm";
-import AssignmentDetail from "./manpower/AssignmentDetail";
-import AttendanceList from "./manpower/AttendanceList";
-import AttendanceForm from "./manpower/AttendanceForm";
-import WeeklyMusterMatrix from "./manpower/WeeklyMusterMatrix";
-import MonthlyMusterMatrix from "./manpower/MonthlyMusterMatrix";
-import TimesheetList from "./manpower/TimesheetList";
-import TimesheetForm from "./manpower/TimesheetForm";
-import TimesheetDetail from "./manpower/TimesheetDetail";
-import ManpowerAnalyticsHub from "./manpower/ManpowerAnalyticsHub";
-import DeploymentGroupList from "./manpower/DeploymentGroupList";
-import DeploymentGroupDetail from "./manpower/DeploymentGroupDetail";
-import DeploymentGroupForm from "./manpower/DeploymentGroupForm";
-import MobilizationList from "./manpower/MobilizationList";
-import MatchWorkers from "./manpower/MatchWorkers";
+const Dashboard = lazy(() => import("./manpower/Dashboard"));
+const WorkerList = lazy(() => import("./manpower/WorkerList"));
+const WorkerDetail = lazy(() => import("./manpower/WorkerDetail"));
+const WorkerForm = lazy(() => import("./manpower/WorkerForm"));
+const RequirementList = lazy(() => import("./manpower/RequirementList"));
+const RequirementDetail = lazy(() => import("./manpower/RequirementDetail"));
+const RequirementForm = lazy(() => import("./manpower/RequirementForm"));
+const AssignmentList = lazy(() => import("./manpower/AssignmentList"));
+const AssignmentForm = lazy(() => import("./manpower/AssignmentForm"));
+const AssignmentDetail = lazy(() => import("./manpower/AssignmentDetail"));
+const AttendanceList = lazy(() => import("./manpower/AttendanceList"));
+const AttendanceForm = lazy(() => import("./manpower/AttendanceForm"));
+const WeeklyMusterMatrix = lazy(() => import("./manpower/WeeklyMusterMatrix"));
+const MonthlyMusterMatrix = lazy(() => import("./manpower/MonthlyMusterMatrix"));
+const TimesheetList = lazy(() => import("./manpower/TimesheetList"));
+const TimesheetForm = lazy(() => import("./manpower/TimesheetForm"));
+const TimesheetDetail = lazy(() => import("./manpower/TimesheetDetail"));
+const ManpowerAnalyticsHub = lazy(() => import("./manpower/ManpowerAnalyticsHub"));
+const DeploymentGroupList = lazy(() => import("./manpower/DeploymentGroupList"));
+const DeploymentGroupDetail = lazy(() => import("./manpower/DeploymentGroupDetail"));
+const DeploymentGroupForm = lazy(() => import("./manpower/DeploymentGroupForm"));
+const MobilizationList = lazy(() => import("./manpower/MobilizationList"));
+const MatchWorkers = lazy(() => import("./manpower/MatchWorkers"));
 import { PageBreadcrumb } from "./SharedComponents";
 
 export default function ManpowerModule() {
@@ -243,8 +243,15 @@ export default function ManpowerModule() {
 
       {/* Routed Content Container (All Legacy Routes Preserved) */}
       <div className="pb-12 bg-white rounded-b-xl border-x border-b border-slate-200 p-6 shadow-xs">
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-16 text-sm text-slate-500">
+              Loading manpower workspace...
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
 
           <Route path="/requirements" element={<RequirementList />} />
           <Route path="/requirements/new" element={<RequirementForm />} />
@@ -287,8 +294,9 @@ export default function ManpowerModule() {
           <Route path="/analytics" element={<ManpowerAnalyticsHub initialTab="margin" />} />
           <Route path="/payroll-ready" element={<ManpowerAnalyticsHub initialTab="processing" />} />
           <Route path="/processing-hub" element={<ManpowerAnalyticsHub initialTab="processing" />} />
-          <Route path="/reports" element={<ManpowerAnalyticsHub initialTab="reports" />} />
-        </Routes>
+            <Route path="/reports" element={<ManpowerAnalyticsHub initialTab="reports" />} />
+          </Routes>
+        </Suspense>
       </div>
     </div>
   );
