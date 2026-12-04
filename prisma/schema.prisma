@@ -62,8 +62,9 @@ model Client {
   subcontracts         Subcontract[]           @relation("SubcontractVendor")
   purchaseOrders       PurchaseOrder[]        @relation("PurchaseOrderVendor")
   rentedInEquipment    Equipment[]            @relation("EquipmentVendor")
-  equipmentTimesheets  EquipmentTimesheet[]
-  maintenanceVendors   EquipmentMaintenance[] @relation("MaintenanceVendor")
+  equipmentTimesheets    EquipmentTimesheet[]
+  maintenanceVendors     EquipmentMaintenance[]  @relation("MaintenanceVendor")
+  manpowerVendorAccruals ManpowerVendorAccrual[] @relation("ManpowerAccrualVendor")
 }
 
 model Contact {
@@ -1333,6 +1334,8 @@ model Worker {
   equipmentUsages              EquipmentUsage[]        @relation("UsageOperator")
   equipmentFuelLogs            EquipmentFuelLog[]      @relation("FuelLogOperator")
   loanRecoveries               PayrollLoanRecovery[]
+  finalSettlements             FinalSettlement[]
+  campBedAssignments           CampBedAssignment[]
 
   @@index([personnelDomain])
   @@index([personnelDomain, code, id])
@@ -1660,6 +1663,7 @@ model GroupTimesheet {
   status                        String              @default("DRAFT")
   payrollStatus                 String              @default("PENDING") // PENDING, COMPILED, PAID, NOT_APPLICABLE
   billingStatus                 String              @default("PENDING") // PENDING, INVOICED, NOT_APPLICABLE
+  vendorBillStatus              String              @default("NOT_APPLICABLE") // NOT_APPLICABLE, PENDING, ACCRUED
   client_signed_document_id     String?
   submitted_by                  String?
   submittedByUserId             String?
@@ -1679,7 +1683,8 @@ model GroupTimesheet {
   invoice_records      InvoiceReadyRecord[]
   financeInvoices      FinanceInvoice[]
   payroll_batch_source PayrollBatchSource?
-  projectTimeEntries ProjectTimeEntry[]
+  projectTimeEntries   ProjectTimeEntry[]
+  vendorAccruals       ManpowerVendorAccrual[]
 
   @@index([deployment_group_id, status])
   @@index([manpower_requirement_id])
@@ -3117,4 +3122,144 @@ model ProjectControlRecord {
   updatedAt DateTime @updatedAt
   project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   @@index([projectId, kind, status])
+}
+
+// ============================================================================
+// WAVE M6 & M7 (M36-M37): OUTSOURCED LABOR AP, GOSI REMITTANCE, FINAL SETTLEMENT & CAMPS
+// ============================================================================
+
+model ManpowerVendorAccrual {
+  id                 String   @id @default(uuid())
+  code               String   @unique
+  groupTimesheetId   String
+  vendorId           String
+  projectId          String?
+  stageId            String?
+  workerCount        Int      @default(0)
+  totalRegularHours  Float    @default(0)
+  totalOvertimeHours Float    @default(0)
+  subtotalAmount     Float    @default(0)
+  vatAmount          Float    @default(0)
+  grossAmount        Float    @default(0)
+  status             String   @default("ACCRUED") // ACCRUED, BILLED, PAID
+  vendorBillId       String?
+  journalEntryId     String?
+  createdBy          String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  groupTimesheet GroupTimesheet @relation(fields: [groupTimesheetId], references: [id], onDelete: Cascade)
+  vendor         Client         @relation("ManpowerAccrualVendor", fields: [vendorId], references: [id])
+
+  @@unique([groupTimesheetId, vendorId])
+  @@index([vendorId])
+  @@index([projectId])
+}
+
+model GosiRemittance {
+  id             String    @id @default(uuid())
+  code           String    @unique
+  periodMonth    String    @unique // YYYY-MM
+  scope          String    @default("ALL") // ALL, COMPANY, MANPOWER
+  employeeCount  Int       @default(0)
+  employeeShare  Float     @default(0)
+  employerShare  Float     @default(0)
+  totalAmount    Float     @default(0)
+  sadadReference String?
+  bankAccountId  String?
+  journalEntryId String?
+  status         String    @default("PAID") // DRAFT, PAID
+  paidBy         String?
+  paidAt         DateTime?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model FinalSettlement {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  workerId         String
+  terminationType  String    @default("TERMINATION") // TERMINATION, RESIGNATION, CONTRACT_EXPIRY
+  lastWorkingDate  DateTime
+  yearsOfService   Float     @default(0)
+  monthlyWageBase  Float     @default(0)
+  eosbAward        Float     @default(0)
+  unusedLeaveDays  Float     @default(0)
+  leaveEncashment  Float     @default(0)
+  pendingWages     Float     @default(0)
+  loanOffset       Float     @default(0)
+  otherDeductions  Float     @default(0)
+  netSettlement    Float     @default(0)
+  bankAccountId    String?
+  journalEntryId   String?
+  status           String    @default("DRAFT") // DRAFT, APPROVED, PAID
+  preparedByUserId String?
+  approvedByUserId String?
+  approvedAt       DateTime?
+  paidAt           DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId])
+  @@index([status])
+}
+
+model AccommodationCamp {
+  id                String   @id @default(uuid())
+  code              String   @unique
+  name              String
+  location          String
+  campManager       String?
+  capacity          Int      @default(0)
+  dailyRatePerBed   Float    @default(0)
+  cateringDailyRate Float    @default(0)
+  status            String   @default("ACTIVE") // ACTIVE, FULL, CLOSED
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  rooms CampRoom[]
+}
+
+model CampRoom {
+  id         String   @id @default(uuid())
+  campId     String
+  roomNumber String
+  building   String?
+  capacity   Int      @default(4)
+  status     String   @default("AVAILABLE") // AVAILABLE, FULL, MAINTENANCE
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  camp        AccommodationCamp   @relation(fields: [campId], references: [id], onDelete: Cascade)
+  assignments CampBedAssignment[]
+
+  @@unique([campId, roomNumber])
+  @@index([campId])
+}
+
+model CampBedAssignment {
+  id           String    @id @default(uuid())
+  campId       String
+  roomId       String
+  workerId     String
+  bedNumber    String?
+  checkInDate  DateTime  @default(now())
+  checkOutDate DateTime?
+  status       String    @default("ACTIVE") // ACTIVE, CHECKED_OUT
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  room   CampRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  worker Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([campId])
+  @@index([roomId, status])
+  @@index([workerId, status])
 }

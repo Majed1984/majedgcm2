@@ -17,6 +17,25 @@ import {
   computeMobilizationReadiness,
 } from "../modules/manpower/manpower-compliance.service";
 import { checkWorkerCrossModuleAvailability } from "../modules/manpower/manpower-availability.service";
+import {
+  listManpowerVendorAccruals,
+  accrueSubcontractedTimesheet,
+  listGosiRemittances,
+  createAndPayGosiRemittance,
+  listFinalSettlements,
+  createFinalSettlement,
+  approveFinalSettlement,
+  payFinalSettlement,
+  listCampsWithOccupancy,
+  createCamp,
+  addCampRoom,
+  checkInWorkerToCamp,
+  checkOutWorkerFromCamp,
+  postCampCostAllocationToProject,
+  getWorker360Profile,
+  renderWorkerGatePassBadgePdf,
+  renderDeploymentLetterPdf,
+} from "../modules/manpower/manpower-enterprise.service";
 
 const router = express.Router();
 
@@ -5404,6 +5423,232 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ success: true, updatedCount: updatedIds.length, blocked });
     } catch (e: any) {
       res.status(500).json({ error: "Failed to bulk update mobilizations" });
+    }
+  });
+
+  // --- Wave M6 & M7: Outsourced Labor AP, GOSI Remittance, Final Settlements, Camps, Worker 360° & Bilingual PDFs ---
+
+  router.get("/vendor-accruals", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const items = await listManpowerVendorAccruals({
+        vendorId: req.query.vendorId as string | undefined,
+        projectId: req.query.projectId as string | undefined,
+      });
+      res.json(maskEntity(items, role));
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message || "Failed to list vendor accruals" });
+    }
+  });
+
+  router.post("/group-timesheets/:id/accrue-vendor-ap", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "create") && !hasPermission(role, "finance", "approve") && !["Admin", "System Admin", "MD / Executive Director"].includes(role)) {
+      return res.status(403).json({ error: "Access denied: Finance clearance required to accrue outsourced manpower AP." });
+    }
+    try {
+      const result = await accrueSubcontractedTimesheet(req.params.id, user || role);
+      res.status(201).json(maskEntity(result, role));
+    } catch (e: any) {
+      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.get("/gosi-remittances", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "finance", "view") && !hasPermission(role, "hr", "statutory")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const items = await listGosiRemittances();
+      res.json(maskEntity(items, role));
+    } catch (e: any) {
+      res.status(500).json({ error: e.message || "Failed to list GOSI remittances" });
+    }
+  });
+
+  router.post("/gosi-remittances", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "payroll", "approve") && !hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: Finance/Payroll approval required to remit GOSI." });
+    }
+    try {
+      const result = await createAndPayGosiRemittance(req.body, user || role);
+      res.status(201).json(maskEntity(result, role));
+    } catch (e: any) {
+      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.get("/final-settlements", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "payroll", "view") && !hasPermission(role, "hr", "view") && !hasPermission(role, "manpower", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const items = await listFinalSettlements(req.query.workerId as string | undefined);
+      res.json(maskEntity(items, role));
+    } catch (e: any) {
+      res.status(500).json({ error: e.message || "Failed to load final settlements" });
+    }
+  });
+
+  router.post("/final-settlements", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "payroll", "create") && !hasPermission(role, "hr", "edit")) {
+      return res.status(403).json({ error: "Access denied: HR/Payroll permission required to prepare final settlements." });
+    }
+    try {
+      const created = await createFinalSettlement(req.body, user || role);
+      res.status(201).json(maskEntity(created, role));
+    } catch (e: any) {
+      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.post("/final-settlements/:id/approve", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "payroll", "approve") && !hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: Approval permission required." });
+    }
+    try {
+      const approved = await approveFinalSettlement(req.params.id, user || role);
+      res.json(maskEntity(approved, role));
+    } catch (e: any) {
+      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.post("/final-settlements/:id/pay", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "payroll", "approve") && !hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: Finance/Payroll disbursement approval required." });
+    }
+    try {
+      const paid = await payFinalSettlement(req.params.id, req.body, user || role);
+      res.json(maskEntity(paid, role));
+    } catch (e: any) {
+      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.get("/camps", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const camps = await listCampsWithOccupancy();
+      res.json(maskEntity(camps, role));
+    } catch (e: any) {
+      res.status(500).json({ error: e.message || "Failed to fetch camps" });
+    }
+  });
+
+  router.post("/camps", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "create") && !hasPermission(role, "manpower", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const camp = await createCamp(req.body, user || role);
+      res.status(201).json(camp);
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.post("/camps/:campId/rooms", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "edit")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const room = await addCampRoom(req.params.campId, req.body, user || role);
+      res.status(201).json(room);
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.post("/camps/rooms/:roomId/check-in", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "edit")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const asg = await checkInWorkerToCamp(req.params.roomId, req.body, user || role);
+      res.status(201).json(asg);
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.post("/camps/assignments/:assignmentId/check-out", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "edit")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const updated = await checkOutWorkerFromCamp(req.params.assignmentId, user || role);
+      res.json(updated);
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.post("/camps/allocate-cost", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "manpower", "approve") && !hasPermission(role, "finance", "create")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const result = await postCampCostAllocationToProject(req.body, user || role);
+      res.status(201).json(maskEntity(result, role));
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+    }
+  });
+
+  router.get("/workers/:id/profile-360", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const profile = await getWorker360Profile(req.params.id);
+      res.json(maskEntity(profile, role));
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message || "Failed to load Worker 360 profile" });
+    }
+  });
+
+  router.get("/workers/:id/gate-pass-pdf", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const { pdf, filename } = await renderWorkerGatePassBadgePdf(req.params.id);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+      res.send(pdf);
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message || "Failed to generate Gate Pass PDF" });
+    }
+  });
+
+  router.get("/workers/:id/deployment-letter-pdf", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "manpower", "view")) return res.status(403).json({ error: "Access denied" });
+    try {
+      const { pdf, filename } = await renderDeploymentLetterPdf(req.params.id);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+      res.send(pdf);
+    } catch (e: any) {
+      res.status(e.statusCode || 500).json({ error: e.message || "Failed to generate Deployment Letter PDF" });
     }
   });
 

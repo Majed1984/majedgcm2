@@ -271,9 +271,34 @@ export default function WorkerDetail() {
           <ActionButton
             icon={Printer}
             variant="outline"
-            onClick={() => window.print()}
+            onClick={async () => {
+              const res = await apiFetch(`/api/manpower/workers/${worker.id}/gate-pass-pdf`, {
+                headers: { "x-user-role": activeRole },
+              });
+              if (res.ok) {
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                window.open(url, "_blank");
+              }
+            }}
           >
-            Print Badge
+            Gate Pass Badge PDF
+          </ActionButton>
+          <ActionButton
+            icon={FileText}
+            variant="outline"
+            onClick={async () => {
+              const res = await apiFetch(`/api/manpower/workers/${worker.id}/deployment-letter-pdf`, {
+                headers: { "x-user-role": activeRole },
+              });
+              if (res.ok) {
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                window.open(url, "_blank");
+              }
+            }}
+          >
+            Deployment Letter PDF
           </ActionButton>
         </div>
       </div>

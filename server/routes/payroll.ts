@@ -1465,6 +1465,17 @@ router.use(companyPayrollRouter);
               data: { paymentJournalEntryId: journalEntry.id },
             });
           }
+          // Wave M6: Deduct selected Treasury BankAccount balance atomically inside disbursement tx
+          const bankAccountId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : null;
+          if (bankAccountId) {
+            const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
+            if (ba) {
+              await tx.bankAccount.update({
+                where: { id: bankAccountId },
+                data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - roundHalala(batch.totalAmount)) },
+              });
+            }
+          }
         }
 
         const updatedBatch =
@@ -1656,7 +1667,8 @@ router.use(companyPayrollRouter);
           code: "WPS_INVALID_EMPLOYER_CR",
         });
       }
-      const bankCode = "RIBL";
+      const requestedBank = String(req.query.employerBankCode || (settings as any).employerBankCode || "RIBL").trim().toUpperCase();
+      const bankCode = /^[A-Z0-9]{4,8}$/.test(requestedBank) ? requestedBank : "RIBL";
       const employeeCount = batch.payslips.length;
 
       // Helper to detect Saudi bank routing codes from IBAN

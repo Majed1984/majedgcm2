@@ -11,6 +11,8 @@ import {
   CalendarClock,
   TrendingUp,
   Grid,
+  Building2,
+  Landmark,
 } from "lucide-react";
 
 const Dashboard = lazy(() => import("./manpower/Dashboard"));
@@ -36,6 +38,8 @@ const DeploymentGroupDetail = lazy(() => import("./manpower/DeploymentGroupDetai
 const DeploymentGroupForm = lazy(() => import("./manpower/DeploymentGroupForm"));
 const MobilizationList = lazy(() => import("./manpower/MobilizationList"));
 const MatchWorkers = lazy(() => import("./manpower/MatchWorkers"));
+const CampRosterView = lazy(() => import("./manpower/CampRosterView"));
+const OutsourcedAndStatutoryPanel = lazy(() => import("./manpower/OutsourcedAndStatutoryPanel"));
 import { PageBreadcrumb } from "./SharedComponents";
 
 export default function ManpowerModule() {
@@ -47,7 +51,8 @@ export default function ManpowerModule() {
     path.startsWith("/manpower/deployments") ||
     path.startsWith("/manpower/mobilization") ||
     path.startsWith("/manpower/mobilizations") ||
-    path.startsWith("/manpower/assignments");
+    path.startsWith("/manpower/assignments") ||
+    path.startsWith("/manpower/camps");
 
   const isMusterWorkspace =
     path.startsWith("/manpower/muster-matrix") ||
@@ -59,7 +64,8 @@ export default function ManpowerModule() {
     path.startsWith("/manpower/analytics") ||
     path.startsWith("/manpower/payroll-ready") ||
     path.startsWith("/manpower/processing-hub") ||
-    path.startsWith("/manpower/reports");
+    path.startsWith("/manpower/reports") ||
+    path.startsWith("/manpower/statutory");
 
   const workspaces = [
     {
@@ -118,6 +124,12 @@ export default function ManpowerModule() {
       path: "/manpower/assignments",
       icon: Briefcase,
       active: path.startsWith("/manpower/assignments"),
+    },
+    {
+      name: "Camps & Beds",
+      path: "/manpower/camps",
+      icon: Building2,
+      active: path.startsWith("/manpower/camps"),
     },
   ];
 
@@ -239,9 +251,37 @@ export default function ManpowerModule() {
             })}
           </div>
         )}
+        {/* Contextual Sub-Switcher for Billing, Payroll & Margin */}
+        {isAnalyticsWorkspace && (
+          <div className="px-4 py-2 bg-white/80 border-t border-slate-200 flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+              Financial &amp; Statutory:
+            </span>
+            <Link
+              to="/manpower/analytics"
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                !path.startsWith("/manpower/statutory")
+                  ? "bg-purple-50 text-purple-700 border border-purple-200"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <TrendingUp size={12} />
+              Gross Margin &amp; Processing
+            </Link>
+            <Link
+              to="/manpower/statutory"
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                path.startsWith("/manpower/statutory")
+                  ? "bg-purple-50 text-purple-700 border border-purple-200"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Landmark size={12} />
+              GOSI, EOSB &amp; Outsourced AP
+            </Link>
+          </div>
+        )}
       </div>
-
-      {/* Routed Content Container (All Legacy Routes Preserved) */}
       <div className="pb-12 bg-white rounded-b-xl border-x border-b border-slate-200 p-6 shadow-xs">
         <Suspense
           fallback={
@@ -281,6 +321,7 @@ export default function ManpowerModule() {
 
           <Route path="/mobilization" element={<MobilizationList />} />
           <Route path="/mobilizations" element={<MobilizationList />} />
+          <Route path="/camps" element={<CampRosterView />} />
 
           <Route path="/muster-matrix" element={<WeeklyMusterMatrix />} />
           <Route path="/monthly-muster" element={<MonthlyMusterMatrix />} />
@@ -295,6 +336,7 @@ export default function ManpowerModule() {
           <Route path="/payroll-ready" element={<ManpowerAnalyticsHub initialTab="processing" />} />
           <Route path="/processing-hub" element={<ManpowerAnalyticsHub initialTab="processing" />} />
             <Route path="/reports" element={<ManpowerAnalyticsHub initialTab="reports" />} />
+            <Route path="/statutory" element={<OutsourcedAndStatutoryPanel />} />
           </Routes>
         </Suspense>
       </div>

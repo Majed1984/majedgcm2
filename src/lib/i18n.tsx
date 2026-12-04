@@ -1083,7 +1083,15 @@ export const ARABIC_TERMS: Record<string, string> = {
   "All Deployment States": "جميع حالات التوزيع",
   "Bench / Idle": "احتياط / غير موزع",
   "Mobilized On-Site": "مجهز بالموقع",
-  "KSA Compliance Radar": "رادار الامتثال السعودي"
+  "KSA Compliance Radar": "رادار الامتثال السعودي",
+  "Camps & Beds": "المجمعات السكنية والأسرة",
+  "Labor Camps & Bed Roster": "سجل المجمعات السكنية وتوزيع الأسرة",
+  "GOSI, EOSB & Outsourced AP": "التأمينات ومكافأة نهاية الخدمة وموردو العمالة",
+  "GOSI Remittance": "سداد التأمينات الاجتماعية",
+  "EOSB Settlements": "تسويات نهاية الخدمة",
+  "Outsourced Labor AP": "مستحقات موردي العمالة الخارجية",
+  "Gate Pass Badge PDF": "طباعة بطاقة وتصريح الدخول PDF",
+  "Deployment Letter PDF": "خطاب التوجيه والمباشرة PDF"
 };
 
 // Lowercase index for case-insensitive lookup

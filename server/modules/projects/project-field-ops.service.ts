@@ -31,8 +31,45 @@ export async function getProjectFieldOpsOverview(db: any, projectId: string) {
     (s: any) => s.status !== "VERIFIED_CLOSED" && ["CRITICAL", "MAJOR"].includes(String(s.severity).toUpperCase())
   ).length;
 
+  // Wave M6: Reconcile DailySiteReport.manpowerCount against live Attendance + ProjectTimeEntry headcount
+  const enrichedDailyReports = await Promise.all(
+    dailyReports.map(async (dsr: any) => {
+      const dateStr = String(dsr.reportDate || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return { ...dsr, systemAttendanceCount: 0, headcountVariance: Number(dsr.manpowerCount || 0) };
+      }
+      const dayStart = new Date(`${dateStr}T00:00:00.000Z`);
+      const dayEnd = new Date(`${dateStr}T23:59:59.999Z`);
+      const [attRows, pteRows] = await Promise.all([
+        db.attendance.findMany({
+          where: {
+            work_date: { gte: dayStart, lte: dayEnd },
+            attendance_status: { in: ["PRESENT", "LATE", "HALF_DAY"] },
+            deployment_group: { project_id: projectId },
+          },
+          select: { worker_id: true },
+        }),
+        db.projectTimeEntry.findMany({
+          where: {
+            projectId,
+            workDate: { gte: dayStart, lte: dayEnd },
+            status: { not: "REJECTED" },
+          },
+          select: { workerId: true },
+        }),
+      ]);
+      const distinctWorkers = new Set<string>([
+        ...attRows.map((a: any) => a.worker_id),
+        ...pteRows.map((p: any) => p.workerId),
+      ]);
+      const systemAttendanceCount = distinctWorkers.size;
+      const headcountVariance = Number(dsr.manpowerCount || 0) - systemAttendanceCount;
+      return { ...dsr, systemAttendanceCount, headcountVariance };
+    })
+  );
+
   return {
-    dailyReports,
+    dailyReports: enrichedDailyReports,
     rfis,
     snags,
     dlpRecord,
