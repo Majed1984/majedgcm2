@@ -50,7 +50,7 @@ export async function recalculateCosts(db: any, projectId: string) {
   for(const stage of stages) {
     const buckets = Object.fromEntries(categories.map(c => [c, 0]));
     for(const cost of costs.filter((c: any) => c.stageId === stage.id)) {
-      const raw = cost.category.toUpperCase(); const cat = ['MATERIAL', 'MATERIALS'].includes(raw) ? 'MATERIALS' : ['LABOR', 'LABOUR'].includes(raw) ? 'MANPOWER' : raw === 'FLEET' ? 'EQUIPMENT' : categories.includes(raw) ? raw : 'OTHER';
+      const raw = cost.category.toUpperCase(); const cat = ['MATERIAL', 'MATERIALS'].includes(raw) ? 'MATERIALS' : ['LABOR', 'LABOUR'].includes(raw) ? 'MANPOWER' : ['FLEET', 'FUEL', 'PLANT'].includes(raw) ? 'EQUIPMENT' : categories.includes(raw) ? raw : 'OTHER';
       buckets[cat] += Number(cost.actualCost || 0);
     }
     for(const line of lines.filter((l: any) => l.stageId === stage.id && l.isActual)) buckets[categories.includes(line.category) ? line.category : 'OTHER'] += line.quantity * line.unitPrice;
@@ -139,9 +139,23 @@ export async function updateProjectDetails(id: string, body: any, actor: any) {
   const { checkTransition, shouldMask } = await import('../utils');
   return withSerializableTransaction(async db => {
     const p = await lockProject(db, id, false), data: any = {};
-    const fields = ['title', 'description', 'status', 'startDate', 'targetEndDate', 'actualEndDate', 'projectManager', 'priority', 'site', 'location', 'poReference', 'notes'];
+    const fields = ['title', 'description', 'status', 'startDate', 'targetEndDate', 'actualEndDate', 'projectManager', 'projectManagerId', 'billingModel', 'priority', 'site', 'location', 'poReference', 'notes'];
     const dates = ['startDate', 'targetEndDate', 'actualEndDate'];
     for(const key of fields) if(key in body) { if(dates.includes(key)) data[key] = validDate(body[key], key); else { if(typeof body[key] !== 'string' && body[key] !== null) throw projectFault(`${key} must be text.`); data[key] = body[key]; } }
+    if('billingModel' in data) {
+      const normBilling = String(data.billingModel || 'TIME_AND_MATERIAL').trim().toUpperCase();
+      if(!['LUMP_SUM_IPC', 'UNIT_RATE_BOQ', 'TIME_AND_MATERIAL', 'COST_PLUS'].includes(normBilling)) throw projectFault('Invalid billingModel. Must be LUMP_SUM_IPC, UNIT_RATE_BOQ, TIME_AND_MATERIAL, or COST_PLUS.');
+      data.billingModel = normBilling;
+    }
+    if('projectManagerId' in data) {
+      if(data.projectManagerId) {
+        const pmUser = await db.user.findUnique({ where: { id: data.projectManagerId }, select: { id: true, name: true, isActive: true } });
+        if(!pmUser || !pmUser.isActive) throw projectFault('Selected Project Manager user not found or inactive.', 400);
+        if(!data.projectManager) data.projectManager = pmUser.name;
+      } else {
+        data.projectManagerId = null;
+      }
+    }
     if(data.status) data.status = String(data.status).trim().toUpperCase().replace(/^PLANNING$/, 'PLANNED');
     if(data.startDate && data.targetEndDate && data.startDate > data.targetEndDate) throw projectFault('Project end must not precede start.');
     const start = data.startDate === undefined ? p.startDate : data.startDate, end = data.targetEndDate === undefined ? p.targetEndDate : data.targetEndDate;

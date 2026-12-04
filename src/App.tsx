@@ -761,11 +761,11 @@ export default function App() {
             <Route path="contracts/:id/scope-routing" element={<ProtectedRoute module="contracts" role={role}><ContractScopeRouting role={role} /></ProtectedRoute>} />
             
             {/* Projects Module */}
-            <Route path="projects" element={<ProtectedRoute module="projects" role={role}><ProjectsDashboard /></ProtectedRoute>} />
-            <Route path="projects/list" element={<ProtectedRoute module="projects" role={role}><ProjectsList /></ProtectedRoute>} />
-            <Route path="projects/new" element={<ProtectedRoute module="projects" action="create" role={role}><ProjectForm /></ProtectedRoute>} />
-            <Route path="projects/:id/edit" element={<ProtectedRoute module="projects" action="edit" role={role}><ProjectForm isEdit /></ProtectedRoute>} />
-            <Route path="projects/:id/*" element={<ProtectedRoute module="projects" role={role}><ProjectDetail /></ProtectedRoute>} />
+            <Route path="projects" element={<ProtectedRoute module="projects" role={role}><ProjectsDashboard role={role} /></ProtectedRoute>} />
+            <Route path="projects/list" element={<ProtectedRoute module="projects" role={role}><ProjectsList role={role} /></ProtectedRoute>} />
+            <Route path="projects/new" element={<ProtectedRoute module="projects" action="create" role={role}><ProjectForm role={role} /></ProtectedRoute>} />
+            <Route path="projects/:id/edit" element={<ProtectedRoute module="projects" action="edit" role={role}><ProjectForm isEdit role={role} /></ProtectedRoute>} />
+            <Route path="projects/:id/*" element={<ProtectedRoute module="projects" role={role}><ProjectDetail role={role} /></ProtectedRoute>} />
             
             {/* Operational Logistics & Resource Modules */}
             <Route path="manpower/*" element={<ProtectedRoute module="manpower" role={role}><ManpowerModule /></ProtectedRoute>} />

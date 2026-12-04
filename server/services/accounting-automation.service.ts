@@ -538,7 +538,7 @@ export class AccountingAutomationService {
       where: { id: invoiceId },
       include: {
         client: true,
-        request: true,
+        request: { include: { project: { select: { id: true, contractId: true } } } },
         lines: true,
       },
     });
@@ -598,10 +598,194 @@ export class AccountingAutomationService {
       requireExistingAccounts
     );
 
+    const requestType = String(invoice.request?.requestType || "").toUpperCase();
     const retentionDeducted = roundHalala(invoice.request?.retentionDeducted || 0);
-    const creditRevenue = netAmount;
-    const totalDebit = grossTotal;
-    const totalCredit = roundHalala(creditRevenue + vatAmount);
+    const advanceDeducted = roundHalala(invoice.request?.advanceDeducted || 0);
+
+    const isAdvancePayment = requestType === "ADVANCE_PAYMENT";
+    const isRetentionRelease = requestType === "RETENTION_RELEASE";
+    const isProgressWithAdjustments =
+      !isAdvancePayment &&
+      !isRetentionRelease &&
+      Boolean(invoice.request) &&
+      (retentionDeducted > 0 || advanceDeducted > 0);
+
+    const retentionAccount =
+      isRetentionRelease || (isProgressWithAdjustments && retentionDeducted > 0)
+        ? await this.getOrCreateAccount(
+            {
+              code: "1260",
+              name: "Contract Retention Receivable",
+              nameAr: "محتجزات ضمان عقود لدى العملاء",
+              type: "ASSET",
+              category: "CURRENT_ASSETS",
+            },
+            db,
+            requireExistingAccounts
+          )
+        : null;
+
+    const advanceAccount =
+      isAdvancePayment || (isProgressWithAdjustments && advanceDeducted > 0)
+        ? await this.getOrCreateAccount(
+            {
+              code: "2150",
+              name: "Customer Advances & Unearned Revenue",
+              nameAr: "دفعات مقدمة من العملاء وإيرادات غير مكتسبة",
+              type: "LIABILITY",
+              category: "CURRENT_LIABILITIES",
+            },
+            db,
+            requireExistingAccounts
+          )
+        : null;
+
+    const linesToCreate: Array<{ accountId: string; debit: number; credit: number; description: string }> = [];
+    const accountBalanceDeltas: Array<{ accountId: string; delta: number }> = [];
+    let ledgerEntryType: "ADVANCE_PAYMENT" | "IPC_PROGRESS" | "RETENTION_RELEASE" = "IPC_PROGRESS";
+    let ledgerAmount = netAmount;
+
+    if (isAdvancePayment && advanceAccount) {
+      // Advance Payment Invoice: Dr 1200 AR / Cr 2150 Customer Advances + Cr 2050 VAT Output (NOT 4010 Revenue)
+      ledgerEntryType = "ADVANCE_PAYMENT";
+      linesToCreate.push(
+        {
+          accountId: arAccount.id,
+          debit: grossTotal,
+          credit: 0,
+          description: `Debit Accounts Receivable 1200: Advance Payment Invoice ${invoice.code}`,
+        },
+        {
+          accountId: advanceAccount.id,
+          debit: 0,
+          credit: netAmount,
+          description: `Credit Customer Advances 2150: Advance Payment Liability for Invoice ${invoice.code}`,
+        }
+      );
+      accountBalanceDeltas.push(
+        { accountId: arAccount.id, delta: grossTotal },
+        { accountId: advanceAccount.id, delta: netAmount }
+      );
+      if (vatAmount > 0) {
+        linesToCreate.push({
+          accountId: vatAccount.id,
+          debit: 0,
+          credit: vatAmount,
+          description: `Credit VAT Output Tax Payable 2050 to ZATCA for Advance Invoice ${invoice.code}`,
+        });
+        accountBalanceDeltas.push({ accountId: vatAccount.id, delta: vatAmount });
+      }
+    } else if (isRetentionRelease && retentionAccount) {
+      // Retention Release Invoice: Dr 1200 AR / Cr 1260 Contract Retention Receivable (zero revenue double-counting)
+      ledgerEntryType = "RETENTION_RELEASE";
+      linesToCreate.push(
+        {
+          accountId: arAccount.id,
+          debit: grossTotal,
+          credit: 0,
+          description: `Debit Accounts Receivable 1200: Retention Release Invoice ${invoice.code}`,
+        },
+        {
+          accountId: retentionAccount.id,
+          debit: 0,
+          credit: netAmount,
+          description: `Credit Contract Retention Receivable 1260: Release of Held Retention for Invoice ${invoice.code}`,
+        }
+      );
+      accountBalanceDeltas.push(
+        { accountId: arAccount.id, delta: grossTotal },
+        { accountId: retentionAccount.id, delta: -netAmount }
+      );
+      if (vatAmount > 0) {
+        linesToCreate.push({
+          accountId: vatAccount.id,
+          debit: 0,
+          credit: vatAmount,
+          description: `Credit VAT Output Tax Payable 2050 to ZATCA for Retention Release ${invoice.code}`,
+        });
+        accountBalanceDeltas.push({ accountId: vatAccount.id, delta: vatAmount });
+      }
+    } else if (isProgressWithAdjustments) {
+      // FIDIC Progress IPC: Dr 1200 AR + Dr 1260 Retention + Dr 2150 Advance Recovery / Cr 4010 Gross Work Revenue + Cr 2050 VAT
+      const grossWorkRevenue = roundHalala(netAmount + retentionDeducted + advanceDeducted);
+      ledgerAmount = grossWorkRevenue;
+      linesToCreate.push({
+        accountId: arAccount.id,
+        debit: grossTotal,
+        credit: 0,
+        description: `Debit Accounts Receivable 1200: Net IPC Payable Inc. VAT for Invoice ${invoice.code}`,
+      });
+      accountBalanceDeltas.push({ accountId: arAccount.id, delta: grossTotal });
+
+      if (retentionDeducted > 0 && retentionAccount) {
+        linesToCreate.push({
+          accountId: retentionAccount.id,
+          debit: retentionDeducted,
+          credit: 0,
+          description: `Debit Contract Retention Receivable 1260: Retention Holdback (${invoice.request?.retentionRate ?? 10}%) for IPC ${invoice.code}`,
+        });
+        accountBalanceDeltas.push({ accountId: retentionAccount.id, delta: retentionDeducted });
+      }
+      if (advanceDeducted > 0 && advanceAccount) {
+        linesToCreate.push({
+          accountId: advanceAccount.id,
+          debit: advanceDeducted,
+          credit: 0,
+          description: `Debit Customer Advances 2150: Advance Payment Recovery for IPC ${invoice.code}`,
+        });
+        accountBalanceDeltas.push({ accountId: advanceAccount.id, delta: -advanceDeducted });
+      }
+
+      linesToCreate.push({
+        accountId: revAccount.id,
+        debit: 0,
+        credit: grossWorkRevenue,
+        description: `Credit Contracting Revenue 4010: Gross Certified IPC Work Value for Invoice ${invoice.code}`,
+      });
+      accountBalanceDeltas.push({ accountId: revAccount.id, delta: grossWorkRevenue });
+
+      if (vatAmount > 0) {
+        linesToCreate.push({
+          accountId: vatAccount.id,
+          debit: 0,
+          credit: vatAmount,
+          description: `Credit VAT Output Tax Payable 2050 to ZATCA for IPC Invoice ${invoice.code}`,
+        });
+        accountBalanceDeltas.push({ accountId: vatAccount.id, delta: vatAmount });
+      }
+    } else {
+      // Standard Invoice: Dr 1200 AR / Cr 4010 Revenue + Cr 2050 VAT Output
+      linesToCreate.push(
+        {
+          accountId: arAccount.id,
+          debit: grossTotal,
+          credit: 0,
+          description: `Debit Accounts Receivable 1200: Gross Total Inc. VAT for Invoice ${invoice.code}`,
+        },
+        {
+          accountId: revAccount.id,
+          debit: 0,
+          credit: netAmount,
+          description: `Credit Contracting Revenue 4010: Net Amount for Invoice ${invoice.code}`,
+        }
+      );
+      accountBalanceDeltas.push(
+        { accountId: arAccount.id, delta: grossTotal },
+        { accountId: revAccount.id, delta: netAmount }
+      );
+      if (vatAmount > 0) {
+        linesToCreate.push({
+          accountId: vatAccount.id,
+          debit: 0,
+          credit: vatAmount,
+          description: `Credit VAT Output Tax Payable 2050 to ZATCA for Invoice ${invoice.code}`,
+        });
+        accountBalanceDeltas.push({ accountId: vatAccount.id, delta: vatAmount });
+      }
+    }
+
+    const totalDebit = roundHalala(linesToCreate.reduce((s, l) => s + l.debit, 0));
+    const totalCredit = roundHalala(linesToCreate.reduce((s, l) => s + l.credit, 0));
 
     if (Math.abs(totalDebit - totalCredit) >= 0.001) {
       throw new Error(`Unbalanced Invoice journal entry: Debit ${totalDebit} !== Credit ${totalCredit}`);
@@ -615,56 +799,62 @@ export class AccountingAutomationService {
       data: {
         code: jvCode,
         entryDate,
-        description: `Automated revenue recognition & ZATCA Phase 2 VAT accrual for Customer Invoice ${invoice.code} (${invoice.client?.name || "Client"})`,
+        description: `Automated SOCPA GL & ZATCA Phase 2 posting for Customer Invoice ${invoice.code} (${invoice.client?.name || "Client"})`,
         referenceType: "INVOICE",
         referenceId: invoice.id,
         status: "POSTED",
         totalDebit,
         totalCredit,
         lines: {
-          create: [
-            {
-              accountId: arAccount.id,
-              debit: totalDebit,
-              credit: 0,
-              description: `Debit Accounts Receivable 1200: Gross Total Inc. VAT for Invoice ${invoice.code}`,
-            },
-            {
-              accountId: revAccount.id,
-              debit: 0,
-              credit: creditRevenue,
-              description: `Credit Contracting Revenue 4010: Net Amount for Invoice ${invoice.code}${retentionDeducted > 0 ? ` (Retention adjusted: SAR ${retentionDeducted.toFixed(2)})` : ""}`,
-            },
-            {
-              accountId: vatAccount.id,
-              debit: 0,
-              credit: vatAmount,
-              description: `Credit VAT Output Tax Payable 2050 to ZATCA for Invoice ${invoice.code}`,
-            },
-          ],
+          create: linesToCreate,
         },
       },
       include: { lines: true },
     });
 
-    await db.account.update({
-      where: { id: arAccount.id },
-      data: { balance: { increment: grossTotal } },
-    });
-    await db.account.update({
-      where: { id: revAccount.id },
-      data: { balance: { increment: creditRevenue } },
-    });
-    await db.account.update({
-      where: { id: vatAccount.id },
-      data: { balance: { increment: vatAmount } },
-    });
+    for (const item of accountBalanceDeltas) {
+      if (Math.abs(item.delta) < 0.0001) continue;
+      await db.account.update({
+        where: { id: item.accountId },
+        data: { balance: { increment: roundHalala(item.delta) } },
+      });
+    }
+
+    // Auto-sync ContractBillingLedger when an IPC/Advance/Retention invoice is linked to a Contract
+    const resolvedContractId =
+      (invoice as any).contractId || (invoice.request as any)?.project?.contractId || null;
+    if (invoice.request && resolvedContractId) {
+      const existingLedger = await db.contractBillingLedger.findFirst({
+        where: { invoiceId: invoice.id },
+      });
+      if (!existingLedger) {
+        const cblCode = `CBL-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        await db.contractBillingLedger.create({
+          data: {
+            code: cblCode,
+            contractId: resolvedContractId,
+            clientId: invoice.clientId || null,
+            entryType: ledgerEntryType,
+            invoiceId: invoice.id,
+            amount: ledgerAmount,
+            vatAmount,
+            retentionPct: Number(invoice.request.retentionRate || 0),
+            retentionHeld: isRetentionRelease ? -netAmount : retentionDeducted,
+            progressPct: Number(invoice.request.progressPercent || 0),
+            status: isRetentionRelease ? "RELEASED" : "POSTED",
+            journalEntryId: journalEntry.id,
+            notes: `Auto-synced from Invoice ${invoice.code} (${invoice.request.code})`,
+            createdBy: performedByRole,
+          },
+        });
+      }
+    }
 
     await logAudit(
       "CREATE",
       "JournalEntry",
       journalEntry.id,
-      `Posted automated GL journal ${journalEntry.code} for Invoice ${invoice.code}: Dr 1200 SAR ${grossTotal.toLocaleString()} | Cr 4010 SAR ${creditRevenue.toLocaleString()} | Cr 2050 SAR ${vatAmount.toLocaleString()}.`,
+      `Posted automated GL journal ${journalEntry.code} for Invoice ${invoice.code} (${requestType || "STANDARD"}): Dr ${totalDebit.toLocaleString()} / Cr ${totalCredit.toLocaleString()}.`,
       performedByRole,
       db
     );
@@ -1045,6 +1235,105 @@ export class AccountingAutomationService {
       db
     );
 
+    return journalEntry;
+  }
+
+  /**
+   * Wave P3: Post balanced SOCPA GL when Central Warehouse inventory is issued directly to a Project:
+   *   Dr 5010 Direct Project Material Cost
+   *   Cr 1300 Inventory & Materials Stock
+   */
+  static async postMaterialIssueToProject(
+    db: any,
+    params: {
+      movementId: string;
+      movementCode: string;
+      materialName: string;
+      projectCode: string;
+      amount: number;
+      performedBy: any;
+    }
+  ) {
+    const issueAmount = roundHalala(params.amount);
+    if (issueAmount <= 0) return null;
+
+    const existing = await db.journalEntry.findFirst({
+      where: { referenceType: "MATERIAL_ISSUE", referenceId: params.movementId },
+    });
+    if (existing) return existing;
+
+    const entryDate = new Date();
+    await this.assertAccountingPeriodOpen(entryDate, db);
+
+    const cogsAccount = await this.getOrCreateAccount(
+      {
+        code: "5010",
+        name: "Direct Project Costs (Materials & Subcontractors)",
+        nameAr: "التكاليف المباشرة للمشاريع (مواد ومقاولي باطن)",
+        type: "EXPENSE",
+        category: "DIRECT_COSTS",
+      },
+      db
+    );
+    const invAccount = await this.getOrCreateAccount(
+      {
+        code: "1300",
+        name: "Inventory & Materials In-Transit",
+        nameAr: "المخزون والمواد في الطريق",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      db
+    );
+
+    const jvCode = await this.generateJvCode("JV-MAT", db);
+    const journalEntry = await db.journalEntry.create({
+      data: {
+        code: jvCode,
+        entryDate,
+        description: `Warehouse Material Issue ${params.movementCode} (${params.materialName}) to Project ${params.projectCode}`,
+        referenceType: "MATERIAL_ISSUE",
+        referenceId: params.movementId,
+        status: "POSTED",
+        totalDebit: issueAmount,
+        totalCredit: issueAmount,
+        lines: {
+          create: [
+            {
+              accountId: cogsAccount.id,
+              debit: issueAmount,
+              credit: 0,
+              description: `Dr 5010 Direct Project Material Cost: ${params.materialName} -> ${params.projectCode}`,
+            },
+            {
+              accountId: invAccount.id,
+              debit: 0,
+              credit: issueAmount,
+              description: `Cr 1300 Inventory Stock Issued: ${params.movementCode}`,
+            },
+          ],
+        },
+      },
+      include: { lines: true },
+    });
+
+    await db.account.update({
+      where: { id: cogsAccount.id },
+      data: { balance: { increment: issueAmount } },
+    });
+    await db.account.update({
+      where: { id: invAccount.id },
+      data: { balance: { decrement: issueAmount } },
+    });
+
+    await logAudit(
+      "CREATE",
+      "JournalEntry",
+      journalEntry.id,
+      `Posted Material Issue GL ${journalEntry.code} (${params.movementCode} -> ${params.projectCode}): Dr 5010 / Cr 1300 SAR ${issueAmount.toFixed(2)}.`,
+      params.performedBy,
+      db
+    );
     return journalEntry;
   }
 }

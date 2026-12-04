@@ -1,5 +1,7 @@
 import { format } from "date-fns";
 import { generateCode, getSystemSettings, isSameActor, logAudit, roundHalala } from "../../utils";
+import { projectOperation } from "../../services/project-operation";
+import { recalculateCosts } from "../../services/project-controls";
 import { postInternalPlantRechargeGl } from "./fleet-accounting.service";
 
 /**
@@ -244,7 +246,7 @@ export async function decideConsolidatedPlantTimesheet(
     if (!existingCost) {
       const pcCode = await generateCode("PC", "projects", undefined, tx);
       const totalLoggedHrs = roundHalala(ts.totalWorkingHours + ts.totalOvertimeHours + ts.totalStandbyHours);
-      const createdPc = await tx.projectCost.create({
+      const createdPc = await projectOperation(tx, "projectCost", "create", {
         data: {
           code: pcCode,
           projectId: ts.projectId,
@@ -262,10 +264,7 @@ export async function decideConsolidatedPlantTimesheet(
           notes: ts.clientSignedRef ? `Signed Ref: ${ts.clientSignedRef}` : null,
         },
       });
-      await tx.project.update({
-        where: { id: ts.projectId },
-        data: { actualCost: { increment: ts.internalCostTotal } },
-      });
+      await recalculateCosts(tx, ts.projectId);
       projectCostId = createdPc.id;
       projectCostPosted = true;
     }
@@ -295,7 +294,12 @@ export async function decideConsolidatedPlantTimesheet(
       ? ts.project?.contractId || ts.assignment.contractId || null
       : ts.assignment.contractId || null;
 
-  if (resolvedClientId && ts.billableTotal > 0) {
+  const suppressProjectTmBilling =
+    ts.assignment.assignmentType === "PROJECT" &&
+    ts.project &&
+    ["LUMP_SUM_IPC", "UNIT_RATE_BOQ", "COST_PLUS"].includes(String((ts.project as any).billingModel || "").toUpperCase());
+
+  if (resolvedClientId && ts.billableTotal > 0 && !suppressProjectTmBilling) {
     const existingIrr = await tx.invoiceReadyRecord.findFirst({ where: { source_key: sourceKey } });
     if (!existingIrr) {
       const irrCode = await params.generateIrrCode(tx);

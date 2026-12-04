@@ -107,7 +107,12 @@ const router = express.Router();
       if (validation.data.description !== undefined) safeUpdateData.description = validation.data.description;
 
       const result = await withSerializableTransaction(async (tx) => {
-        if(current.projectId)await lockProject(tx,current.projectId,false);
+        if(current.projectId) {
+          const lockedProj = await lockProject(tx, current.projectId, false);
+          if (lockedProj.status === "ARCHIVED" && current.requestType !== "RETENTION_RELEASE") {
+            throw Object.assign(new Error("Archived projects only allow retention release claim decisions."), { httpStatus: 409 });
+          }
+        }
         const live=await tx.invoiceRequest.findUnique({where:{id:current.id}});
         if(live.status!==current.status)throw projectFault('Claim changed during review.',409);
         if(['REJECTED','PENDING'].includes(validation.data.status||'')&&current.status==='APPROVED'){
@@ -186,6 +191,19 @@ const router = express.Router();
               data: { status: "READY" }
             });
           }
+
+          if (current.milestoneId) {
+            await tx.milestone.updateMany({
+              where: { id: current.milestoneId, projectId: current.projectId },
+              data: { invoiceStatus: "INVOICE_READY" },
+            });
+          }
+          if (current.stageId) {
+            await tx.stage.updateMany({
+              where: { id: current.stageId, milestone: { projectId: current.projectId } },
+              data: { invoiceRequestStatus: "APPROVED" },
+            });
+          }
         }
         return ir;
       });
@@ -200,6 +218,7 @@ const router = express.Router();
       
       res.json(maskEntity(result, role));
     } catch(e: any) {
+      if (e?.httpStatus || e?.statusCode) return projectError(res, e);
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to update IR" });
     }
@@ -362,7 +381,12 @@ const router = express.Router();
       }
       const reason = String(req.body?.reason || "Rejected during review").trim();
       const updated = await withSerializableTransaction(async (tx) => {
-        if(current.projectId)await lockProject(tx,current.projectId,false);
+        if(current.projectId) {
+          const lockedProj = await lockProject(tx, current.projectId, false);
+          if (lockedProj.status === "ARCHIVED" && current.requestType !== "RETENTION_RELEASE") {
+            throw Object.assign(new Error("Archived projects only allow retention release claim decisions."), { httpStatus: 409 });
+          }
+        }
         const currentState=await tx.invoiceRequest.findUnique({where:{id:current.id}});
         if(currentState.status!=='PENDING')throw Object.assign(new Error('Claim was reviewed concurrently.'),{httpStatus:409});
         const rec = await tx.invoiceRequest.update({

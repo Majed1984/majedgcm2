@@ -1,20 +1,24 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { formatSafe } from "../../../lib/dateUtils";
-import { Receipt, Plus, X, CheckCircle2, AlertCircle, DollarSign, QrCode, ShieldCheck, ChevronDown, ChevronUp, Printer, ArrowRight } from "lucide-react";
+import { Receipt, Plus, X, CheckCircle2, AlertCircle, DollarSign, QrCode, ShieldCheck, ChevronDown, ChevronUp, Printer, ArrowRight, Layers } from "lucide-react";
 import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
-import { shouldMask } from "../../../lib/erp-engines";
+import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function BillingTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();
-  const submissionKey=useRef(crypto.randomUUID());
-  const isFinancialMasked = shouldMask(role, "finance_totals");
+  // Wave P3 fix (P0-6): align IPC visibility with "projects" masking domain so Project Managers can prepare IPCs
+  const isFinancialMasked = shouldMask(role, "projects");
+  const canCreateClaim =
+    (hasPermission(role, "projects", "edit") || hasPermission(role, "finance", "create")) &&
+    !isFinancialMasked;
 
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [generatingBoqIpc, setGeneratingBoqIpc] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signingInvoiceId, setSigningInvoiceId] = useState<string | null>(null);
   const [zatcaModalData, setZatcaModalData] = useState<any | null>(null);
@@ -30,7 +34,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     try {
       const res = await apiFetch(`/api/finance/invoices/${invoiceId}/zatca-sign`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -52,7 +56,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ path }),
       });
       if (!tokenRes.ok) throw new Error("Failed to authorize IPC PDF export.");
@@ -60,6 +64,35 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       window.open(`${path}?token=${encodeURIComponent(token)}`, "_blank");
     } catch (err: any) {
       setError(err.message || "Failed to open IPC Certificate PDF.");
+    }
+  };
+
+  const boqCertifiedTotal = (project.boqItems || []).reduce(
+    (s: number, it: any) => s + Number(it.certifiedQty || 0) * Number(it.unitRate || 0),
+    0
+  );
+
+  const handleGenerateBoqIpc = async () => {
+    setGeneratingBoqIpc(true);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/projects/${project.id}/boq/generate-ipc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({
+          retentionRate: parseFloat(formData.retentionRate) || 10,
+          advanceDeducted: parseFloat(formData.advanceDeducted) || 0,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to generate BOQ-valued IPC.");
+      }
+      onUpdate();
+    } catch (err: any) {
+      setError(err.message || "Failed to generate BOQ-valued IPC.");
+    } finally {
+      setGeneratingBoqIpc(false);
     }
   };
 
@@ -113,12 +146,13 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     }
 
     setSubmitting(true);
+    const actionKey = crypto.randomUUID();
     try {
       if (isIpc) {
         // Submit via IPC calculation engine endpoint
         const res = await apiFetch(`/api/projects/${project.id}/ipc`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": actionKey },
           body: JSON.stringify({
             cumulativeWorkVal: cumValNum,
             retentionRate: retRateNum,
@@ -136,7 +170,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       } else {
         const res = await apiFetch("/api/invoice-requests", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": actionKey },
           body: JSON.stringify({
             projectId: project.id,
             milestoneId: formData.milestoneId || undefined,
@@ -155,7 +189,6 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       }
 
       setShowForm(false);
-      submissionKey.current=crypto.randomUUID();
       setFormData({
         milestoneId: "",
         stageId: "",
@@ -246,13 +279,27 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">Submit milestone and progress payment claims for executive approval and ZATCA clearance</p>
         </div>
-        <ActionButton
-          icon={showForm ? X : Plus}
-          variant={showForm ? "outline" : "primary"}
-          onClick={() => setShowForm(!showForm)}
-        >
-          {showForm ? "Cancel" : "Create Invoice Request"}
-        </ActionButton>
+        <div className="flex flex-wrap items-center gap-2">
+          {canCreateClaim && boqCertifiedTotal > previousCumulativeVal && (
+            <ActionButton
+              icon={Layers}
+              variant="secondary"
+              disabled={generatingBoqIpc}
+              onClick={handleGenerateBoqIpc}
+            >
+              {generatingBoqIpc ? "Valuing BOQ..." : `Value IPC from BOQ (SAR ${boqCertifiedTotal.toLocaleString()})`}
+            </ActionButton>
+          )}
+          {canCreateClaim && (
+            <ActionButton
+              icon={showForm ? X : Plus}
+              variant={showForm ? "outline" : "primary"}
+              onClick={() => setShowForm(!showForm)}
+            >
+              {showForm ? "Cancel" : "Create Invoice Request"}
+            </ActionButton>
+          )}
+        </div>
       </div>
 
       {/* Inline Form */}

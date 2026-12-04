@@ -958,10 +958,11 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "NOT_STARTED": ["ACTIVE", "IN_PROGRESS", "ON_HOLD", "CANCELLED", "NOT_STARTED"],
     "ACTIVE": ["IN_PROGRESS", "CLOSING", "COMPLETED", "ON_HOLD", "CANCELLED", "ACTIVE"],
     "IN_PROGRESS": ["ACTIVE", "CLOSING", "COMPLETED", "ON_HOLD", "CANCELLED", "IN_PROGRESS"],
-    "CLOSING": ["COMPLETED", "ACTIVE", "ON_HOLD", "CLOSING"],
+    "CLOSING": ["COMPLETED", "ACTIVE", "ON_HOLD", "ARCHIVED", "CLOSING"],
     "ON_HOLD": ["ACTIVE", "IN_PROGRESS", "CLOSING", "COMPLETED", "CANCELLED", "ON_HOLD"],
-    "COMPLETED": ["COMPLETED"],
-    "CANCELLED": ["CANCELLED"]
+    "COMPLETED": ["CLOSING", "ARCHIVED", "COMPLETED"],
+    "CANCELLED": ["ARCHIVED", "CANCELLED"],
+    "ARCHIVED": ["ARCHIVED"]
   },
   Rfq: {
     "Pending Review": ["Accepted", "Declined", "Assigned", "On Sourcing", "Proposal Preparation", "Pending Review"],

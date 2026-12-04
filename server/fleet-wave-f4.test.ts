@@ -110,6 +110,9 @@ describe("Fleet Wave F4 — Consolidated Plant Timesheets (SoD), Workshop Parts 
       },
     });
     ids.projectId = project.id;
+    await prisma.projectMembership.create({
+      data: { userId: createdUserIds[2], projectId: project.id, assignedBy: createdUserIds[0] },
+    });
 
     const warehouse = await prisma.warehouse.create({
       data: {

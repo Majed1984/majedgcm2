@@ -3,12 +3,19 @@ import { formatSafe } from "../../../lib/dateUtils";
 import { FileText, Plus, X, UploadCloud, Download, CheckCircle, AlertCircle, File, FolderOpen } from "lucide-react";
 import { ActionButton, EmptyState } from "../../SharedComponents";
 import { apiFetch } from "../../../lib/api";
+import { hasPermission } from "../../../lib/erp-engines";
+
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function DocumentsTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
+  const role = getRole();
+  const canUpload = hasPermission(role, "projects", "edit") || hasPermission(role, "documents", "create");
+
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const [formData, setFormData] = useState({
     title: "",
@@ -17,10 +24,42 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
     notes: "",
   });
 
+  const readFileAsBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const idx = result.indexOf(",");
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error("Failed to read selected file."));
+      reader.readAsDataURL(file);
+    });
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    setSelectedFile(file);
+    if (file) {
+      setFormData((prev) => ({
+        ...prev,
+        title: prev.title || file.name.replace(/\.[^.]+$/, ""),
+        fileType: file.type || prev.fileType || "application/octet-stream",
+      }));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title.trim()) {
       setError("Please enter a document title.");
+      return;
+    }
+    if (!selectedFile) {
+      setError("Please select a file to upload (up to 10 MiB).");
+      return;
+    }
+    if (selectedFile.size > 10 * 1024 * 1024) {
+      setError("Selected file exceeds the 10 MiB maximum limit.");
       return;
     }
 
@@ -29,7 +68,8 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
     setSuccess(null);
 
     try {
-      const res = await apiFetch("/api/documents", {
+      const fileBase64 = await readFileAsBase64(selectedFile);
+      const res = await apiFetch("/api/documents/upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -38,8 +78,8 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
           name: formData.title.trim(),
           title: formData.title.trim(),
           category: formData.category,
-          fileType: formData.fileType,
-          fileSize: 1024 * 180, // 180 KB simulated default
+          fileType: selectedFile.type || formData.fileType || "application/octet-stream",
+          fileBase64,
           notes: formData.notes || undefined,
         }),
       });
@@ -49,8 +89,9 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
         throw new Error(err.error || "Failed to upload document");
       }
 
-      setSuccess("Document registered and uploaded successfully.");
+      setSuccess(`Document "${selectedFile.name}" (${(selectedFile.size / 1024).toFixed(1)} KB) stored with SHA-256 verification.`);
       setShowForm(false);
+      setSelectedFile(null);
       setFormData({
         title: "",
         category: "Technical Specification",
@@ -101,13 +142,15 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
             Specifications, blueprints, permits, and engineering submittals for {project.title}
           </p>
         </div>
-        <ActionButton
-          icon={showForm ? X : Plus}
-          variant={showForm ? "outline" : "primary"}
-          onClick={() => setShowForm(!showForm)}
-        >
-          {showForm ? "Cancel" : "Upload Document"}
-        </ActionButton>
+        {canUpload && (
+          <ActionButton
+            icon={showForm ? X : Plus}
+            variant={showForm ? "outline" : "primary"}
+            onClick={() => setShowForm(!showForm)}
+          >
+            {showForm ? "Cancel" : "Upload Document"}
+          </ActionButton>
+        )}
       </div>
 
       {success && (
@@ -171,17 +214,19 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">File Format</label>
-              <select
-                value={formData.fileType}
-                onChange={(e) => setFormData({ ...formData, fileType: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
-              >
-                <option value="application/pdf">PDF Document (.pdf)</option>
-                <option value="application/vnd.ms-excel">Excel Spreadsheet (.xlsx)</option>
-                <option value="image/png">Drawing Image (.png / .jpg)</option>
-                <option value="application/acad">CAD Drawing (.dwg)</option>
-              </select>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Attach File (Max 10 MiB) *</label>
+              <input
+                type="file"
+                required
+                accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv,.doc,.docx,.dwg,.txt"
+                onChange={handleFileChange}
+                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-900 file:me-3 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-brand-purple hover:file:bg-indigo-100"
+              />
+              {selectedFile && (
+                <p className="text-[11px] text-emerald-700 font-semibold mt-1">
+                  {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
+                </p>
+              )}
             </div>
 
             <div className="md:col-span-3">

@@ -146,6 +146,16 @@
       "id": "M29",
       "name": "20261212000000_fleet_wave_f4_timesheets_parts_pm_gl",
       "sha256": "6b3e6f66e8467ee4ec1e9a91aceae83ceafb4e68d50144c6f378eff83f0485f7"
+    },
+    {
+      "id": "M30",
+      "name": "20261213000000_project_wave_p3_billing_model_pm_fk_gl",
+      "sha256": "3ad308206f57ddf53b390a18d2b077a4f98c61494120d6e55908337f28cdbda7"
+    },
+    {
+      "id": "M31",
+      "name": "20261214000000_project_wave_p4_boq_3d_vo_cost_control",
+      "sha256": "eefb6195be73ca569a4d848e165e27682027105de9e197f476a936f7769163ef"
     }
   ],
   "historicalMigrationCompatibility": {

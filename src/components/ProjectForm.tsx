@@ -14,25 +14,33 @@ import {
   AlertCircle
 } from "lucide-react";
 import axios from "axios";
-import { 
-  PageBreadcrumb, 
-  FormError, 
-  ActionButton 
+import {
+  PageBreadcrumb,
+  FormError,
+  ActionButton,
 } from "./SharedComponents";
+import { shouldMask } from "../lib/erp-engines";
 
-export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
+const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+
+export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit?: boolean; role?: string }) {
   const { id } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialContractId = searchParams.get("contractId") || "";
+  const role = propRole || getRole();
+  const isFinancialMasked = shouldMask(role, "projects");
 
   const [contracts, setContracts] = useState<any[]>([]);
+  const [managers, setManagers] = useState<any[]>([]);
   const [formData, setFormData] = useState({
     title: "",
     contractId: initialContractId,
     clientId: "",
     clientName: "",
     projectManager: "",
+    projectManagerId: "",
+    billingModel: "LUMP_SUM_IPC",
     site: "",
     location: "Riyadh Industrial City",
     priority: "NORMAL",
@@ -52,11 +60,15 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const contractsRes = await axios.get("/api/contracts?pageSize=500");
+        const [contractsRes, managersRes] = await Promise.all([
+          axios.get("/api/contracts?pageSize=500"),
+          axios.get("/api/projects/managers").catch(() => ({ data: [] })),
+        ]);
         const contractList = Array.isArray(contractsRes.data)
           ? contractsRes.data
           : (Array.isArray(contractsRes.data?.items) ? contractsRes.data.items : []);
         setContracts(contractList);
+        setManagers(Array.isArray(managersRes.data) ? managersRes.data : []);
 
         if (isEdit && id) {
           const projectRes = await axios.get(`/api/projects/${id}`);
@@ -67,6 +79,8 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
             clientId: p.clientId || "",
             clientName: p.client?.name || "",
             projectManager: p.projectManager || "",
+            projectManagerId: p.projectManagerId || "",
+            billingModel: p.billingModel || "TIME_AND_MATERIAL",
             site: p.site || "",
             location: p.location || "Riyadh Industrial City",
             priority: p.priority || "NORMAL",
@@ -145,6 +159,8 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
         contractId: formData.contractId || null,
         clientId: formData.clientId || null,
         projectManager: formData.projectManager.trim() || null,
+        projectManagerId: formData.projectManagerId || null,
+        billingModel: formData.billingModel || "LUMP_SUM_IPC",
         site: formData.site.trim() || null,
         location: formData.location.trim() || null,
         priority: formData.priority,
@@ -331,19 +347,57 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Project Manager (PM)
+                Project Manager (PM Account)
               </label>
               <div className="relative">
-                <User className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                <input
-                  type="text"
-                  name="projectManager"
-                  placeholder="e.g., Eng. Tariq Al-Ghamdi"
-                  value={formData.projectManager}
-                  onChange={handleChange}
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
-                />
+                <User className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                <select
+                  name="projectManagerId"
+                  value={formData.projectManagerId}
+                  onChange={(e) => {
+                    const selectedId = e.target.value;
+                    const mgr = managers.find((m) => m.id === selectedId);
+                    setFormData((prev) => ({
+                      ...prev,
+                      projectManagerId: selectedId,
+                      projectManager: mgr ? mgr.name : prev.projectManager,
+                    }));
+                  }}
+                  className="w-full ps-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+                >
+                  <option value="">-- Select Registered PM or Enter Name Below --</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.role})
+                    </option>
+                  ))}
+                </select>
               </div>
+              <input
+                type="text"
+                name="projectManager"
+                placeholder="PM display name (e.g., Eng. Tariq Al-Ghamdi)"
+                value={formData.projectManager}
+                onChange={handleChange}
+                className="w-full mt-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Commercial Billing Model
+              </label>
+              <select
+                name="billingModel"
+                value={formData.billingModel}
+                onChange={handleChange}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+              >
+                <option value="LUMP_SUM_IPC">Lump Sum — Monthly FIDIC IPC (No T&amp;M Timesheet Billing)</option>
+                <option value="UNIT_RATE_BOQ">Unit Rate — BOQ Measured Quantities IPC</option>
+                <option value="TIME_AND_MATERIAL">Time &amp; Material (T&amp;M Manpower/Fleet Billing)</option>
+                <option value="COST_PLUS">Cost Plus (% Management Fee)</option>
+              </select>
             </div>
 
             <div>
@@ -400,13 +454,13 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
                 Planned Start Date
               </label>
               <div className="relative">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                <Calendar className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="date"
                   name="startDate"
                   value={formData.startDate}
                   onChange={handleChange}
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+                  className="w-full ps-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                 />
               </div>
             </div>
@@ -416,46 +470,50 @@ export default function ProjectForm({ isEdit = false }: { isEdit?: boolean }) {
                 Target Handover Date
               </label>
               <div className="relative">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                <Calendar className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="date"
                   name="targetEndDate"
                   value={formData.targetEndDate}
                   onChange={handleChange}
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+                  className="w-full ps-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Contract Commitment Value (SAR)
-              </label>
-              <input
-                type="number"
-                step="any"
-                name="contractValue"
-                placeholder="0.00"
-                value={formData.contractValue}
-                onChange={handleChange}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
-              />
-            </div>
+            {!isFinancialMasked && (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Contract Commitment Value (SAR)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    name="contractValue"
+                    placeholder="0.00"
+                    value={formData.contractValue === "Restricted" ? "" : formData.contractValue}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Internal Estimated Cost Budget (SAR)
-              </label>
-              <input
-                type="number"
-                step="any"
-                name="estimatedCost"
-                placeholder="0.00"
-                value={formData.estimatedCost}
-                onChange={handleChange}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Internal Estimated Cost Budget (SAR)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    name="estimatedCost"
+                    placeholder="0.00"
+                    value={formData.estimatedCost === "Restricted" ? "" : formData.estimatedCost}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+                  />
+                </div>
+              </>
+            )}
 
             <div className="md:col-span-2 lg:col-span-4">
               <label className="block text-xs font-bold text-slate-700 mb-1">

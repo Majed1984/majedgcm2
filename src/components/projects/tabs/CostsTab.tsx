@@ -1,14 +1,16 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
-import { Plus, X, DollarSign, AlertCircle, CheckCircle2, TrendingUp, TrendingDown, Trash2, FileDiff, Activity, Check, XCircle } from "lucide-react";
+import { Plus, X, DollarSign, AlertCircle, CheckCircle2, TrendingUp, TrendingDown, Trash2, FileDiff, Activity, Check, XCircle, Printer } from "lucide-react";
 import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
 import { shouldMask, hasPermission } from "../../../lib/erp-engines";
+import { apiFetch } from "../../../lib/api";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function CostsTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canEditCosts = hasPermission(role, "projects", "edit") && !isFinancialMasked;
   const canApproveVo = hasPermission(role, "projects", "approve") || hasPermission(role, "finance", "approve");
 
   const [showForm, setShowForm] = useState(false);
@@ -16,7 +18,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
   const [error, setError] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<any>(null);
 
-  // Variation Order (ProjectAmendment) state
+  // Wave P4: 3-Dimensional Variation Order (Contract Value + Budget Revision + EOT Schedule)
   const [showVoForm, setShowVoForm] = useState(false);
   const [savingVo, setSavingVo] = useState(false);
   const [voProcessingId, setVoProcessingId] = useState<string | null>(null);
@@ -24,6 +26,10 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
     type: "VARIATION_ORDER",
     description: "",
     valueChange: "",
+    budgetChange: "",
+    timeExtensionDays: "",
+    targetStageId: "",
+    budgetCategory: "MATERIALS",
     effectiveDate: new Date().toISOString().split("T")[0],
     reason: "",
   });
@@ -130,6 +136,10 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         type: voForm.type,
         description: voForm.description.trim(),
         valueChange: parseFloat(voForm.valueChange) || 0,
+        budgetChange: parseFloat(voForm.budgetChange) || 0,
+        timeExtensionDays: parseInt(voForm.timeExtensionDays, 10) || 0,
+        targetStageId: voForm.targetStageId || undefined,
+        budgetCategory: voForm.targetStageId ? voForm.budgetCategory : undefined,
         effectiveDate: voForm.effectiveDate || null,
         reason: voForm.reason.trim() || undefined,
       });
@@ -137,6 +147,10 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         type: "VARIATION_ORDER",
         description: "",
         valueChange: "",
+        budgetChange: "",
+        timeExtensionDays: "",
+        targetStageId: "",
+        budgetCategory: "MATERIALS",
         effectiveDate: new Date().toISOString().split("T")[0],
         reason: "",
       });
@@ -146,6 +160,23 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       setError(err.response?.data?.error || "Failed to submit variation order.");
     } finally {
       setSavingVo(false);
+    }
+  };
+
+  const handlePrintVoPdf = async (amdId: string) => {
+    setError(null);
+    const path = `/api/projects/${project.id}/amendments/${amdId}/print-pdf`;
+    try {
+      const tokenRes = await apiFetch("/api/auth/download-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ path }),
+      });
+      if (!tokenRes.ok) throw new Error("Failed to authorize Variation Order PDF export.");
+      const { token } = await tokenRes.json();
+      window.open(`${path}?token=${encodeURIComponent(token)}`, "_blank");
+    } catch (err: any) {
+      setError(err.message || "Failed to open Variation Order PDF.");
     }
   };
 
@@ -184,7 +215,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
   const variance = totalEstimated - totalActual;
   const variancePercent = totalEstimated > 0 ? ((variance / totalEstimated) * 100) : 0;
 
-  // Category breakdown calculation
+  // 4-Column Category Breakdown (Budget | Committed | Actual | EAC | Variance)
   const categoryBreakdown = categories.map(cat => {
     const est = (project.costs || [])
       .filter((c: any) => (c.category || "").toUpperCase() === cat)
@@ -192,8 +223,19 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
     const act = (project.costs || [])
       .filter((c: any) => (c.category || "").toUpperCase() === cat)
       .reduce((sum: number, c: any) => sum + (Number(c.actualCost) || 0), 0);
-    const global=analytics?.byCategory?.find((r:any)=>r.category===cat);
-    return {category:cat,estimated:global?Number(global.estimated)||0:est,actual:global?Number(global.actual)||0:act,diff:global?(Number(global.estimated)||0)-(Number(global.actual)||0):est-act};
+    const global = analytics?.byCategory?.find((r: any) => r.category === cat);
+    const budgetVal = global && typeof global.estimated === "number" ? global.estimated : est;
+    const committedVal = global && typeof global.committed === "number" ? global.committed : 0;
+    const actualVal = global && typeof global.actual === "number" ? global.actual : act;
+    const eacVal = global && typeof global.eac === "number" ? global.eac : Math.max(budgetVal, actualVal + committedVal);
+    return {
+      category: cat,
+      estimated: budgetVal,
+      committed: committedVal,
+      actual: actualVal,
+      eac: eacVal,
+      diff: budgetVal - (actualVal + committedVal),
+    };
   });
 
   return (
@@ -414,36 +456,68 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         </div>
       )}
 
-      {/* Category Variance Summary Table */}
+      {/* 4-Column Category Cost Control & Utilization Breakdown */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700">Category Cost Variance Breakdown</h4>
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+            4-Column Cost Control Ledger (Budget | Committed | Actual | Forecast EAC)
+          </h4>
+          {analytics?.costControl && !isFinancialMasked && typeof analytics.costControl.committed === "number" && (
+            <span className="text-[11px] font-mono font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+              Open Commitments: SAR {Number(analytics.costControl.committed || 0).toLocaleString()}
+              {" "}
+              (SMR {Number(analytics.costControl.commitmentsBreakdown?.smrOpenCommitment || 0).toLocaleString()} ·
+              PO {Number(analytics.costControl.commitmentsBreakdown?.directPoOpenCommitment || 0).toLocaleString()} ·
+              Fleet {Number(analytics.costControl.commitmentsBreakdown?.fleetOpenCommitment || 0).toLocaleString()})
+            </span>
+          )}
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead className="border-b border-slate-200 text-[10px] uppercase font-bold text-slate-400 bg-slate-50/50">
               <tr>
                 <th className="px-5 py-2.5">Category</th>
-                <th className="px-5 py-2.5 text-right">Est. Budget</th>
-                <th className="px-5 py-2.5 text-right">Actual Incurred</th>
-                <th className="px-5 py-2.5 text-right">Variance (SAR)</th>
+                <th className="px-5 py-2.5 text-end">Budget (BAC)</th>
+                <th className="px-5 py-2.5 text-end">Committed</th>
+                <th className="px-5 py-2.5 text-end">Actual (AC)</th>
+                <th className="px-5 py-2.5 text-end">Forecast (EAC)</th>
+                <th className="px-5 py-2.5 text-end">Remaining / Variance</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {categoryBreakdown.map((row) => (
-                <tr key={row.category} className="hover:bg-slate-50/50">
-                  <td className="px-5 py-2.5 font-bold text-slate-800">{row.category}</td>
-                  <td className="px-5 py-2.5 text-right font-mono text-slate-600">
-                    {isFinancialMasked ? "***" : `SAR ${row.estimated.toLocaleString()}`}
-                  </td>
-                  <td className="px-5 py-2.5 text-right font-mono text-brand-purple font-medium">
-                    {isFinancialMasked ? "***" : `SAR ${row.actual.toLocaleString()}`}
-                  </td>
-                  <td className={`px-5 py-2.5 text-right font-mono font-bold ${row.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                    {isFinancialMasked ? "***" : `${row.diff >= 0 ? "+" : ""}${row.diff.toLocaleString()}`}
-                  </td>
-                </tr>
-              ))}
+              {categoryBreakdown.map((row) => {
+                const denom = Math.max(row.estimated, row.actual + row.committed, 1);
+                const actPct = Math.min(100, (row.actual / denom) * 100);
+                const comPct = Math.min(100 - actPct, (row.committed / denom) * 100);
+                return (
+                  <tr key={row.category} className="hover:bg-slate-50/50">
+                    <td className="px-5 py-2.5">
+                      <div className="font-bold text-slate-800">{row.category}</div>
+                      {!isFinancialMasked && (row.estimated > 0 || row.actual > 0 || row.committed > 0) && (
+                        <div className="w-28 h-1.5 bg-slate-100 rounded-full overflow-hidden flex mt-1">
+                          <div className="bg-brand-purple h-full" style={{ width: `${actPct}%` }} title="Actual" />
+                          <div className="bg-amber-400 h-full" style={{ width: `${comPct}%` }} title="Committed" />
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-5 py-2.5 text-end font-mono text-slate-600">
+                      {isFinancialMasked ? "***" : `SAR ${row.estimated.toLocaleString()}`}
+                    </td>
+                    <td className="px-5 py-2.5 text-end font-mono text-amber-700 font-medium">
+                      {isFinancialMasked ? "***" : `SAR ${row.committed.toLocaleString()}`}
+                    </td>
+                    <td className="px-5 py-2.5 text-end font-mono text-brand-purple font-bold">
+                      {isFinancialMasked ? "***" : `SAR ${row.actual.toLocaleString()}`}
+                    </td>
+                    <td className="px-5 py-2.5 text-end font-mono text-slate-800">
+                      {isFinancialMasked ? "***" : `SAR ${row.eac.toLocaleString()}`}
+                    </td>
+                    <td className={`px-5 py-2.5 text-end font-mono font-bold ${row.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {isFinancialMasked ? "***" : `${row.diff >= 0 ? "+" : ""}${row.diff.toLocaleString()}`}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -572,7 +646,41 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                   : `SAR ${Number(analytics.evm?.projectedMargin || 0).toLocaleString()} (${Number(analytics.evm?.projectedMarginPct || 0).toFixed(1)}%)`}
               </span>
             </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Variance at Completion (VAC)</span>
+              <span className={`text-sm font-black font-mono ${typeof analytics.evm?.vac === "number" && analytics.evm.vac < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                {isFinancialMasked || analytics.evm?.vac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.vac || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Retention Held (Net)</span>
+              <span className="text-sm font-black font-mono text-slate-800">
+                {isFinancialMasked || analytics.evm?.totalRetentionHeld === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.totalRetentionHeld || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Unbilled Earned Value (WIP)</span>
+              <span className="text-sm font-black font-mono text-indigo-700">
+                {isFinancialMasked || analytics.evm?.unbilledEarnedValue === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.unbilledEarnedValue || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Approved VOs Δ</span>
+              <span className="text-sm font-black font-mono text-slate-900">
+                {isFinancialMasked || analytics.evm?.approvedVoDelta === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.approvedVoDelta || 0).toLocaleString()}`}
+              </span>
+            </div>
           </div>
+          {Array.isArray(analytics.bySource) && analytics.bySource.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-[11px]">
+              <span className="font-bold text-slate-500 uppercase text-[10px]">Actual Cost by Source:</span>
+              {analytics.bySource.map((s: any) => (
+                <span key={s.sourceModule} className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+                  {s.sourceModule}: {isFinancialMasked || s.actual === "Restricted" ? "***" : `SAR ${Number(s.actual || 0).toLocaleString()}`} ({s.entries})
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -588,14 +696,16 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
               Formal commercial change orders adjusting active project & contract commitment values (SoD enforced)
             </p>
           </div>
-          <ActionButton
-            type="button"
-            icon={showVoForm ? X : Plus}
-            variant={showVoForm ? "outline" : "primary"}
-            onClick={() => setShowVoForm(!showVoForm)}
-          >
-            {showVoForm ? "Cancel" : "Request Variation Order"}
-          </ActionButton>
+          {canEditCosts && (
+            <ActionButton
+              type="button"
+              icon={showVoForm ? X : Plus}
+              variant={showVoForm ? "outline" : "primary"}
+              onClick={() => setShowVoForm(!showVoForm)}
+            >
+              {showVoForm ? "Cancel" : "Request Variation Order"}
+            </ActionButton>
+          )}
         </div>
 
         {showVoForm && (
@@ -615,7 +725,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Value Change (SAR, +/-)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Contract Value Δ (SAR, +/-)</label>
                 <input
                   type="number"
                   step="0.01"
@@ -627,6 +737,28 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                 />
               </div>
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Cost Budget Δ (SAR, +/-)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="e.g. 85000 (optional)"
+                  value={voForm.budgetChange}
+                  onChange={(e) => setVoForm({ ...voForm, budgetChange: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Schedule Extension (EOT Days)</label>
+                <input
+                  type="number"
+                  step="1"
+                  placeholder="e.g. 30"
+                  value={voForm.timeExtensionDays}
+                  onChange={(e) => setVoForm({ ...voForm, timeExtensionDays: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Effective Date</label>
                 <input
                   type="date"
@@ -634,6 +766,19 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                   onChange={(e) => setVoForm({ ...voForm, effectiveDate: e.target.value })}
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Target Budget Stage (Optional)</label>
+                <select
+                  value={voForm.targetStageId}
+                  onChange={(e) => setVoForm({ ...voForm, targetStageId: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                >
+                  <option value="">-- Project Total Budget Only --</option>
+                  {allStages.map((s: any) => (
+                    <option key={s.id} value={s.id}>{s.milestoneName} — {s.name}</option>
+                  ))}
+                </select>
               </div>
               <div className="md:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1">Variation Description *</label>
@@ -695,8 +840,20 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                       <span className="font-bold text-slate-800">{amd.description}</span>
                       {amd.reason && <div className="text-[11px] text-slate-400 mt-0.5">Ref/Reason: {amd.reason}</div>}
                     </td>
-                    <td className={`px-5 py-3 text-right font-mono font-black ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                      {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
+                    <td className="px-5 py-3 text-end font-mono">
+                      <div className={`font-black ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                        {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
+                      </div>
+                      {!isFinancialMasked && Number(amd.budgetChange || 0) !== 0 && (
+                        <div className="text-[10px] text-slate-500">
+                          Budget Δ: {Number(amd.budgetChange) >= 0 ? "+" : ""}SAR {Number(amd.budgetChange).toLocaleString()}
+                        </div>
+                      )}
+                      {Number(amd.timeExtensionDays || 0) !== 0 && (
+                        <div className="text-[10px] text-indigo-700 font-bold">
+                          EOT: {Number(amd.timeExtensionDays) >= 0 ? "+" : ""}{amd.timeExtensionDays}d
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-3">
                       <StatusBadge
@@ -704,29 +861,39 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                         variant={amd.status === "APPROVED" ? "success" : amd.status === "REJECTED" ? "error" : "warning"}
                       />
                     </td>
-                    <td className="px-5 py-3 text-right">
-                      {amd.status === "PENDING" && canApproveVo ? (
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={voProcessingId === amd.id}
-                            onClick={() => handleRejectVo(amd.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                          >
-                            <XCircle size={12} /> Reject
-                          </button>
-                          <button
-                            type="button"
-                            disabled={voProcessingId === amd.id}
-                            onClick={() => handleApproveVo(amd.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                          >
-                            <Check size={12} /> Approve
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">{amd.approvedBy ? `By ${amd.approvedBy.slice(0, 30)}` : "—"}</span>
-                      )}
+                    <td className="px-5 py-3 text-end">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handlePrintVoPdf(amd.id)}
+                          title="Print Official Bilingual Variation Order PDF"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Printer size={12} /> PDF
+                        </button>
+                        {amd.status === "PENDING" && canApproveVo ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={voProcessingId === amd.id}
+                              onClick={() => handleRejectVo(amd.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              <XCircle size={12} /> Reject
+                            </button>
+                            <button
+                              type="button"
+                              disabled={voProcessingId === amd.id}
+                              onClick={() => handleApproveVo(amd.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              <Check size={12} /> Approve
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">{amd.approvedBy ? `By ${amd.approvedBy.slice(0, 24)}` : "—"}</span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

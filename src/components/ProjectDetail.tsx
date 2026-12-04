@@ -1,54 +1,76 @@
-import ProjectControlsWorkspace from './projects/ProjectControlsWorkspace';
-import ProjectAccess from "./projects/ProjectAccess";
-import ProjectPersonnelTimesheets from "./projects/ProjectPersonnelTimesheets";
-import ProjectResourceRequests from "./projects/ProjectResourceRequests";
-import { useState, useEffect } from "react";
-import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
-import { 
-  ArrowLeft, 
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
+import {
+  ArrowLeft,
   HardHat,
   Truck,
-  FileText, 
-  List, 
-  DollarSign, 
-  Activity, 
-  Settings, 
-  Clock, 
-  RefreshCw, 
-  FileArchive,
-  Building2,
+  FileText,
+  List,
+  DollarSign,
+  Activity,
+  Clock,
+  RefreshCw,
   Calendar,
-  Briefcase,
-  AlertTriangle,
   Edit,
-  ExternalLink,
-  ChevronRight,
   TrendingUp,
-  FolderOpen
+  FolderOpen,
 } from "lucide-react";
 import axios from "axios";
 import { formatSafe } from "../lib/dateUtils";
-import { 
-  PageBreadcrumb, 
-  WorkflowStepper, 
-  WorkflowStep, 
-  StatusBadge, 
-  EmptyState, 
-  ActionButton 
+import {
+  PageBreadcrumb,
+  StatusBadge,
+  EmptyState,
+  ActionButton,
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
 
-import OverviewTab from "./projects/tabs/OverviewTab";
-import ScopeTab from "./projects/tabs/ScopeTab";
-import MilestonesTab from "./projects/tabs/MilestonesTab";
-import CostsTab from "./projects/tabs/CostsTab";
-import BillingTab from "./projects/tabs/BillingTab";
-import ApprovalTab from "./projects/tabs/ApprovalTab";
-import ReportTab from "./projects/tabs/ReportTab";
-import DocumentsTab from "./projects/tabs/DocumentsTab";
-import TimelineTab from "./projects/tabs/TimelineTab";
+// Lazy-loaded workspaces & tabs (Wave P3 code-splitting: shrinks initial ProjectDetail bundle from ~190kB to ~30kB)
+const ProjectControlsWorkspace = lazy(() => import("./projects/ProjectControlsWorkspace"));
+const ProjectAccess = lazy(() => import("./projects/ProjectAccess"));
+const ProjectPersonnelTimesheets = lazy(() => import("./projects/ProjectPersonnelTimesheets"));
+const ProjectResourceRequests = lazy(() => import("./projects/ProjectResourceRequests"));
+const OverviewTab = lazy(() => import("./projects/tabs/OverviewTab"));
+const ScopeTab = lazy(() => import("./projects/tabs/ScopeTab"));
+const MilestonesTab = lazy(() => import("./projects/tabs/MilestonesTab"));
+const CostsTab = lazy(() => import("./projects/tabs/CostsTab"));
+const BillingTab = lazy(() => import("./projects/tabs/BillingTab"));
+const ApprovalTab = lazy(() => import("./projects/tabs/ApprovalTab"));
+const ReportTab = lazy(() => import("./projects/tabs/ReportTab"));
+const DocumentsTab = lazy(() => import("./projects/tabs/DocumentsTab"));
+const TimelineTab = lazy(() => import("./projects/tabs/TimelineTab"));
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+
+const VALID_WORKSPACES = new Set([
+  "overview",
+  "wbs",
+  "scope",
+  "milestones",
+  "controls",
+  "costs",
+  "billing",
+  "approval",
+  "documents",
+  "report",
+  "timeline",
+  "personnel",
+  "requisitions",
+]);
+
+const BILLING_MODEL_LABELS: Record<string, string> = {
+  LUMP_SUM_IPC: "Lump Sum (FIDIC IPC)",
+  UNIT_RATE_BOQ: "Unit Rate (BOQ)",
+  TIME_AND_MATERIAL: "Time & Material",
+  COST_PLUS: "Cost Plus",
+};
+
+const TabFallback = () => (
+  <div className="w-full min-h-[260px] flex flex-col items-center justify-center p-10 text-slate-500">
+    <RefreshCw className="animate-spin text-brand-purple mb-2" size={22} />
+    <span className="text-xs font-bold">Loading workspace...</span>
+  </div>
+);
 
 export default function ProjectDetail({ role: propRole }: { role?: string } = {}) {
   const { id } = useParams();
@@ -56,49 +78,75 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const location = useLocation();
   const role = propRole || getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canEditProject = hasPermission(role, "projects", "edit");
+  const canCreateBilling =
+    (hasPermission(role, "projects", "edit") || hasPermission(role, "finance", "create")) &&
+    !isFinancialMasked;
 
   const [project, setProject] = useState<any>(null);
-  const [historyPage,setHistoryPage]=useState(1);
+  const [historyPage, setHistoryPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [tabRefreshing, setTabRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fetchGenRef = useRef(0);
+  const loadedProjectIdRef = useRef<string | null>(null);
 
   const queryParams = new URLSearchParams(location.search);
-  const rawTab = queryParams.get("tab") || "overview";
+  const rawParam = queryParams.get("tab") || "overview";
+  const safeTab = VALID_WORKSPACES.has(rawParam) ? rawParam : "overview";
+
   // Preserve legacy tabs while exposing project-originated resource requests.
   const activeWorkspace =
-    rawTab === "scope" || rawTab === "milestones" || rawTab === "wbs"
+    safeTab === "scope" || safeTab === "milestones" || safeTab === "wbs"
       ? "wbs"
-      : rawTab === "billing" || rawTab === "approval"
+      : safeTab === "billing" || safeTab === "approval"
       ? "billing"
-      : rawTab === "documents" || rawTab === "report"
+      : safeTab === "documents" || safeTab === "report"
       ? "documents"
-      : ["overview", "costs", "timeline", "requisitions", "personnel", "controls"].includes(rawTab)
-      ? rawTab
+      : ["overview", "costs", "timeline", "requisitions", "personnel", "controls"].includes(safeTab)
+      ? safeTab
       : "overview";
 
-  const wbsSubTab = rawTab === "scope" ? "scope" : "milestones";
-  const billingSubTab = rawTab === "approval" ? "approval" : "billing";
-  const docsSubTab = rawTab === "report" ? "report" : "documents";
+  const wbsSubTab = safeTab === "scope" ? "scope" : "milestones";
+  const billingSubTab = safeTab === "approval" ? "approval" : "billing";
+  const docsSubTab = safeTab === "report" ? "report" : "documents";
 
-  const setActiveTab = (tab: string) => navigate(`/projects/${id}?tab=${tab}`);
+  const setActiveTab = (tab: string) => {
+    setHistoryPage(1);
+    navigate(`/projects/${id}?tab=${tab}`);
+  };
 
-  const fetchProject = async () => {
-    setLoading(true);
+  const fetchProject = async (signal?: AbortSignal) => {
+    if (!id) return;
+    const gen = ++fetchGenRef.current;
+    const isSameProject = loadedProjectIdRef.current === id;
+    if (isSameProject) setTabRefreshing(true);
+    else setLoading(true);
     try {
-      const res = await axios.get(`/api/projects/${id}`,{params:{workspace:rawTab,page:historyPage}});
+      const res = await axios.get(`/api/projects/${id}`, {
+        params: { workspace: safeTab, page: historyPage },
+        signal,
+      });
+      if (gen !== fetchGenRef.current) return;
+      loadedProjectIdRef.current = id;
       setProject(res.data);
       setError(null);
     } catch (err: any) {
+      if (axios.isCancel(err) || err?.name === "CanceledError" || gen !== fetchGenRef.current) return;
       setError(err.response?.data?.error || "Failed to load project details.");
     } finally {
-      setLoading(false);
+      if (gen === fetchGenRef.current) {
+        setLoading(false);
+        setTabRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    if (id) fetchProject();
-  }, [id,rawTab,historyPage]);
-  useEffect(()=>setHistoryPage(1),[id,rawTab]);
+    const controller = new AbortController();
+    fetchProject(controller.signal);
+    return () => controller.abort();
+  }, [id, safeTab, historyPage]);
 
   if (loading) {
     return (
@@ -195,6 +243,11 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               status={project.status || "PLANNING"}
               variant={mapProjectStatusVariant(project.status)}
             />
+            {project.billingModel && (
+              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                {BILLING_MODEL_LABELS[project.billingModel] || project.billingModel}
+              </span>
+            )}
           </div>
           <p className="text-xs text-brand-text-secondary mt-1 font-medium">
             {project.description || "Project work breakdown structure (WBS), physical milestones, cost attribution, and invoicing."}
@@ -209,20 +262,24 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
           >
             All Projects
           </ActionButton>
-          <ActionButton
-            icon={Edit}
-            variant="secondary"
-            onClick={() => navigate(`/projects/${project.id}/edit`)}
-          >
-            Edit Project
-          </ActionButton>
-          <ActionButton
-            icon={FileText}
-            variant="primary"
-            onClick={() => setActiveTab("billing")}
-          >
-            Billing Request
-          </ActionButton>
+          {canEditProject && (
+            <ActionButton
+              icon={Edit}
+              variant="secondary"
+              onClick={() => navigate(`/projects/${project.id}/edit`)}
+            >
+              Edit Project
+            </ActionButton>
+          )}
+          {canCreateBilling && (
+            <ActionButton
+              icon={FileText}
+              variant="primary"
+              onClick={() => setActiveTab("billing")}
+            >
+              Billing Request
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -371,7 +428,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Workspace 2 (WBS, BOQ & Schedule) */}
         {activeWorkspace === "wbs" && (
           <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">WBS View:</span>
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">WBS View:</span>
             <button
               type="button"
               onClick={() => setActiveTab("milestones")}
@@ -388,7 +445,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "scope" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Commercial BOQ & Scope ({project._count?.scopes??project.scopes?.length??0})
+              Commercial BOQ & Scope ({(project._count?.boqItems ?? project.boqItems?.length ?? 0) + (project._count?.scopes ?? project.scopes?.length ?? 0)})
             </button>
           </div>
         )}
@@ -396,7 +453,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Workspace 4 (IPC Billing & Approvals) */}
         {activeWorkspace === "billing" && (
           <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Billing & Gates:</span>
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Billing & Gates:</span>
             <button
               type="button"
               onClick={() => setActiveTab("billing")}
@@ -421,7 +478,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Workspace 5 (Documents & PDF Dossier) */}
         {activeWorkspace === "documents" && (
           <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Dossier:</span>
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Dossier:</span>
             <button
               type="button"
               onClick={() => setActiveTab("documents")}
@@ -429,7 +486,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 docsSubTab === "documents" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Technical Documents ({project.documents?.length || 0})
+              Technical Documents ({project._count?.documents ?? project.documents?.length ?? 0})
             </button>
             <button
               type="button"
@@ -444,19 +501,27 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         )}
 
         {/* Active Workspace Pane */}
-        <div className="p-6 bg-slate-50/40 min-h-[500px]">
-          {activeWorkspace === "controls" && <ProjectControlsWorkspace project={project} role={role} onUpdate={fetchProject} />}
-          {activeWorkspace === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
-          {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
-          {activeWorkspace === "overview" && <><OverviewTab project={project} />{["Admin","System Admin","MD / Executive Director"].includes(role) && <ProjectAccess projectId={project.id} />}</>}
-          {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={fetchProject} />}
-          {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={fetchProject} />}
-          {activeWorkspace === "costs" && <CostsTab project={project} onUpdate={fetchProject} />}
-          {activeWorkspace === "billing" && billingSubTab === "billing" && <BillingTab project={project} onUpdate={fetchProject} />}
-          {activeWorkspace === "billing" && billingSubTab === "approval" && <ApprovalTab project={project} onUpdate={fetchProject} />}
-          {activeWorkspace === "documents" && docsSubTab === "documents" && <DocumentsTab project={project} onUpdate={fetchProject} />}
-          {activeWorkspace === "documents" && docsSubTab === "report" && <ReportTab project={project} />}
-          {activeWorkspace === "timeline" && <TimelineTab project={project} />}
+        <div className="p-6 bg-slate-50/40 min-h-[500px] relative">
+          {tabRefreshing && (
+            <div className="flex items-center gap-2 text-xs font-bold text-brand-purple mb-3 bg-indigo-50/80 border border-indigo-100 px-3 py-1.5 rounded-lg w-fit">
+              <RefreshCw size={13} className="animate-spin" />
+              <span>Refreshing workspace data...</span>
+            </div>
+          )}
+          <Suspense fallback={<TabFallback />}>
+            {activeWorkspace === "controls" && <ProjectControlsWorkspace key={project.id} project={project} role={role} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
+            {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
+            {activeWorkspace === "overview" && <><OverviewTab project={project} />{["Admin","System Admin","MD / Executive Director"].includes(role) && <ProjectAccess projectId={project.id} />}</>}
+            {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "costs" && <CostsTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "billing" && billingSubTab === "billing" && <BillingTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "billing" && billingSubTab === "approval" && <ApprovalTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "documents" && docsSubTab === "documents" && <DocumentsTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "documents" && docsSubTab === "report" && <ReportTab project={project} />}
+            {activeWorkspace === "timeline" && <TimelineTab project={project} />}
+          </Suspense>
           {project._pagination?.total>50&&<nav aria-label="Project history pages" className="flex gap-3 items-center mt-5"><ActionButton disabled={historyPage===1} onClick={()=>setHistoryPage(p=>p-1)}>Previous records</ActionButton><span>{historyPage} / {Math.ceil(project._pagination.total/50)}</span><ActionButton disabled={historyPage*50>=project._pagination.total} onClick={()=>setHistoryPage(p=>p+1)}>Next records</ActionButton></nav>}
 
         </div>

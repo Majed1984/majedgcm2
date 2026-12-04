@@ -1,18 +1,139 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import axios from "axios";
-import { Plus, X, Layers, CheckCircle2, AlertCircle, Trash2 } from "lucide-react";
+import { Plus, X, Layers, CheckCircle2, AlertCircle, Trash2, Ruler, Receipt } from "lucide-react";
 import { ActionButton, EmptyState } from "../../SharedComponents";
-import { shouldMask } from "../../../lib/erp-engines";
+import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canEdit = hasPermission(role, "projects", "edit");
 
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Wave P4: Itemized BOQ & Quantity Measurement state
+  const [boqData, setBoqData] = useState<{ items: any[]; summary: any }>({
+    items: project.boqItems || [],
+    summary: { itemCount: 0, totalContractAmount: 0, totalMeasuredValue: 0, totalCertifiedValue: 0, boqProgressPct: 0 },
+  });
+  const [showBoqForm, setShowBoqForm] = useState(false);
+  const [savingBoq, setSavingBoq] = useState(false);
+  const [measuringItemId, setMeasuringItemId] = useState<string | null>(null);
+  const [measureQtyInput, setMeasureQtyInput] = useState("");
+  const [measureNotes, setMeasureNotes] = useState("");
+  const [boqForm, setBoqForm] = useState({
+    section: "Civil Works",
+    itemNo: "",
+    description: "",
+    unit: "m3",
+    contractQty: "1",
+    unitRate: "0",
+    costCode: "MATERIALS",
+    estimatedUnitCost: "0",
+    stageId: "",
+  });
+
+  const allStages = (project.milestones || []).flatMap((m: any) =>
+    (m.stages || []).map((s: any) => ({ ...s, milestoneName: m.name }))
+  );
+
+  const loadBoq = async () => {
+    if (!project?.id) return;
+    try {
+      const res = await axios.get(`/api/projects/${project.id}/boq`);
+      setBoqData(res.data);
+    } catch {
+      // ignore fallback to project.boqItems
+    }
+  };
+
+  useEffect(() => {
+    loadBoq();
+  }, [project?.id, project?.boqItems?.length]);
+
+  const handleCreateBoq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!boqForm.itemNo.trim() || !boqForm.description.trim()) {
+      setError("BOQ Item No. and description are required.");
+      return;
+    }
+    setSavingBoq(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await axios.post(`/api/projects/${project.id}/boq`, {
+        section: boqForm.section.trim() || "General",
+        itemNo: boqForm.itemNo.trim(),
+        description: boqForm.description.trim(),
+        unit: boqForm.unit.trim() || "LS",
+        contractQty: parseFloat(boqForm.contractQty) || 1,
+        unitRate: parseFloat(boqForm.unitRate) || 0,
+        costCode: boqForm.costCode,
+        estimatedUnitCost: parseFloat(boqForm.estimatedUnitCost) || 0,
+        stageId: boqForm.stageId || null,
+      });
+      setBoqForm({
+        section: boqForm.section,
+        itemNo: "",
+        description: "",
+        unit: "m3",
+        contractQty: "1",
+        unitRate: "0",
+        costCode: "MATERIALS",
+        estimatedUnitCost: "0",
+        stageId: "",
+      });
+      setShowBoqForm(false);
+      setSuccessMsg("BOQ line item added.");
+      await loadBoq();
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to add BOQ item.");
+    } finally {
+      setSavingBoq(false);
+    }
+  };
+
+  const handleMeasureBoq = async (itemId: string) => {
+    const qty = parseFloat(measureQtyInput);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setError("Enter a positive measured quantity to certify.");
+      return;
+    }
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await axios.post(`/api/projects/${project.id}/boq/${itemId}/measure`, {
+        currentQty: qty,
+        status: "CERTIFIED",
+        notes: measureNotes.trim() || undefined,
+      });
+      setMeasuringItemId(null);
+      setMeasureQtyInput("");
+      setMeasureNotes("");
+      setSuccessMsg("BOQ quantity certified and updated.");
+      await loadBoq();
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to record BOQ measurement.");
+    }
+  };
+
+  const handleDeleteBoq = async (itemId: string) => {
+    setError(null);
+    try {
+      await axios.delete(`/api/projects/${project.id}/boq/${itemId}`);
+      await loadBoq();
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to delete BOQ item.");
+    }
+  };
 
   const [form, setForm] = useState({
     title: "",
@@ -74,19 +195,21 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
           <p className="text-xs text-slate-500 mt-0.5">Contract deliverables, trade specifications, and unit valuations</p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="text-right hidden sm:block">
+          <div className="text-end hidden sm:block">
             <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Scope Allocation</span>
             <span className="text-sm font-mono font-bold text-slate-800">
               {isFinancialMasked ? "***" : `SAR ${totalScopeValue.toLocaleString()}`}
             </span>
           </div>
-          <ActionButton
-            icon={showForm ? X : Plus}
-            variant={showForm ? "outline" : "primary"}
-            onClick={() => setShowForm(!showForm)}
-          >
-            {showForm ? "Cancel" : "Add Scope Item"}
-          </ActionButton>
+          {canEdit && (
+            <ActionButton
+              icon={showForm ? X : Plus}
+              variant={showForm ? "outline" : "primary"}
+              onClick={() => setShowForm(!showForm)}
+            >
+              {showForm ? "Cancel" : "Add Scope Item"}
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -271,17 +394,274 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                     <td className="px-5 py-3.5 font-mono font-bold text-slate-900 text-right">
                       {isFinancialMasked ? "***" : `SAR ${(Number(s.contractValue) || 0).toLocaleString()}`}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteScope(s.id)}
-                        title="Delete Scope Item"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                    <td className="px-5 py-3.5 text-end">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteScope(s.id)}
+                          title="Delete Scope Item"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </td>
                   </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Wave P4: Itemized Bill of Quantities (BOQ) & Quantity Measurement Workbench */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-black text-slate-800 flex items-center gap-2">
+              <Ruler size={16} className="text-brand-purple" />
+              <span>Bill of Quantities (BOQ) &amp; Certified Measurement</span>
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Itemized contract quantities, unit rates, and certified field measurements feeding FIDIC IPCs
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="text-end hidden md:block">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Certified BOQ Value</span>
+              <span className="text-xs font-mono font-black text-emerald-700">
+                {isFinancialMasked ? "***" : `SAR ${Number(boqData.summary?.totalCertifiedValue || 0).toLocaleString()} (${boqData.summary?.boqProgressPct ?? 0}%)`}
+              </span>
+            </div>
+            {canEdit && !isFinancialMasked && (
+              <ActionButton
+                type="button"
+                icon={showBoqForm ? X : Plus}
+                variant={showBoqForm ? "outline" : "primary"}
+                onClick={() => setShowBoqForm(!showBoqForm)}
+              >
+                {showBoqForm ? "Cancel" : "Add BOQ Item"}
+              </ActionButton>
+            )}
+          </div>
+        </div>
+
+        {successMsg && (
+          <div className="mx-5 mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-700 flex items-center gap-2">
+            <CheckCircle2 size={14} className="shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+        )}
+
+        {showBoqForm && (
+          <form onSubmit={handleCreateBoq} className="p-5 bg-indigo-50/40 border-b border-indigo-100 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Section / Division</label>
+                <input
+                  type="text"
+                  value={boqForm.section}
+                  onChange={(e) => setBoqForm({ ...boqForm, section: e.target.value })}
+                  placeholder="e.g. Civil Works"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Item No. *</label>
+                <input
+                  type="text"
+                  required
+                  value={boqForm.itemNo}
+                  onChange={(e) => setBoqForm({ ...boqForm, itemNo: e.target.value })}
+                  placeholder="e.g. 03.01.01"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1">BOQ Item Description *</label>
+                <input
+                  type="text"
+                  required
+                  value={boqForm.description}
+                  onChange={(e) => setBoqForm({ ...boqForm, description: e.target.value })}
+                  placeholder="e.g. Reinforced Concrete Footings Grade C40"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Contract Qty *</label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  value={boqForm.contractQty}
+                  onChange={(e) => setBoqForm({ ...boqForm, contractQty: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Unit</label>
+                <input
+                  type="text"
+                  value={boqForm.unit}
+                  onChange={(e) => setBoqForm({ ...boqForm, unit: e.target.value })}
+                  placeholder="m3 / m2 / ton / LS"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Unit Rate (SAR)</label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={boqForm.unitRate}
+                  onChange={(e) => setBoqForm({ ...boqForm, unitRate: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Cost Code &amp; Stage</label>
+                <select
+                  value={boqForm.costCode}
+                  onChange={(e) => setBoqForm({ ...boqForm, costCode: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                >
+                  <option value="MATERIALS">MATERIALS</option>
+                  <option value="MANPOWER">MANPOWER</option>
+                  <option value="EQUIPMENT">EQUIPMENT</option>
+                  <option value="SUBCONTRACTOR">SUBCONTRACTOR</option>
+                  <option value="TRANSPORTATION">TRANSPORTATION</option>
+                  <option value="OVERHEAD">OVERHEAD</option>
+                  <option value="OTHER">OTHER</option>
+                </select>
+              </div>
+              {allStages.length > 0 && (
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Linked WBS Stage (Optional)</label>
+                  <select
+                    value={boqForm.stageId}
+                    onChange={(e) => setBoqForm({ ...boqForm, stageId: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                  >
+                    <option value="">-- Project Level --</option>
+                    {allStages.map((s: any) => (
+                      <option key={s.id} value={s.id}>{s.milestoneName} — {s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <ActionButton type="button" variant="outline" onClick={() => setShowBoqForm(false)}>Cancel</ActionButton>
+              <ActionButton type="submit" variant="primary" icon={CheckCircle2} loading={savingBoq}>
+                {savingBoq ? "Saving..." : "Save BOQ Item"}
+              </ActionButton>
+            </div>
+          </form>
+        )}
+
+        {boqData.items.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            No itemized BOQ lines added yet. Add contract BOQ items to track measured quantities and generate BOQ-valued IPCs.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-start border-collapse text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="px-4 py-3">Item No &amp; Section</th>
+                  <th className="px-4 py-3">Description</th>
+                  <th className="px-4 py-3 text-end">Contract Qty</th>
+                  <th className="px-4 py-3 text-end">Certified Qty</th>
+                  <th className="px-4 py-3 text-end">Unit Rate</th>
+                  <th className="px-4 py-3 text-end">Certified Value</th>
+                  <th className="px-4 py-3 text-end">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {boqData.items.map((it: any) => (
+                  <React.Fragment key={it.id}>
+                    <tr className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <span className="font-mono font-bold text-brand-purple block">{it.itemNo}</span>
+                        <span className="text-[10px] text-slate-400 font-semibold">{it.section} · {it.costCode}</span>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        <div>{it.description}</div>
+                        <div className="w-28 bg-slate-100 h-1.5 rounded-full mt-1 overflow-hidden">
+                          <div className="bg-emerald-500 h-full" style={{ width: `${Math.min(100, Number(it.completionPct || 0))}%` }} />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-end font-mono text-slate-700">{it.contractQty} {it.unit}</td>
+                      <td className="px-4 py-3 text-end font-mono font-bold text-emerald-700">{it.certifiedQty} {it.unit}</td>
+                      <td className="px-4 py-3 text-end font-mono text-slate-600">
+                        {isFinancialMasked || it.unitRate === "Restricted" ? "***" : `SAR ${Number(it.unitRate || 0).toLocaleString()}`}
+                      </td>
+                      <td className="px-4 py-3 text-end font-mono font-bold text-slate-900">
+                        {isFinancialMasked || it.certifiedValue === "Restricted" ? "***" : `SAR ${Number(it.certifiedValue || 0).toLocaleString()}`}
+                      </td>
+                      <td className="px-4 py-3 text-end">
+                        <div className="flex items-center justify-end gap-1">
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setMeasuringItemId(measuringItemId === it.id ? null : it.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-50 text-brand-purple hover:bg-indigo-100 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Receipt size={12} /> Measure
+                            </button>
+                          )}
+                          {canEdit && Number(it.certifiedQty || 0) === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBoq(it.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {measuringItemId === it.id && (
+                      <tr className="bg-indigo-50/40">
+                        <td colSpan={7} className="px-4 py-3">
+                          <div className="flex flex-wrap items-end gap-3">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-600 mb-1">Add Certified Qty ({it.unit})</label>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.01"
+                                value={measureQtyInput}
+                                onChange={(e) => setMeasureQtyInput(e.target.value)}
+                                placeholder="e.g. 25"
+                                className="w-32 px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-mono"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-[200px]">
+                              <label className="block text-[10px] font-bold text-slate-600 mb-1">Measurement Sheet Ref / Notes</label>
+                              <input
+                                type="text"
+                                value={measureNotes}
+                                onChange={(e) => setMeasureNotes(e.target.value)}
+                                placeholder="e.g. Joint Site Measurement Sheet #MS-04"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs"
+                              />
+                            </div>
+                            <ActionButton type="button" variant="primary" onClick={() => handleMeasureBoq(it.id)}>
+                              Certify Measurement
+                            </ActionButton>
+                            <ActionButton type="button" variant="outline" onClick={() => setMeasuringItemId(null)}>
+                              Cancel
+                            </ActionButton>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>

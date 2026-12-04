@@ -20,6 +20,7 @@ model User {
   projectMemberships ProjectMembership[]
   worker Worker?
   projectRequisitions ProjectRequisition[]
+  managedProjects Project[] @relation("ProjectManagerUser")
 }
 
 model Client {
@@ -168,6 +169,8 @@ model Project {
   clientId       String?
   poReference    String?
   projectManager String?
+  projectManagerId String?
+  billingModel   String   @default("TIME_AND_MATERIAL") // LUMP_SUM_IPC, UNIT_RATE_BOQ, TIME_AND_MATERIAL, COST_PLUS
   site           String?
   location       String?
   title          String
@@ -193,6 +196,7 @@ model Project {
   resourceRequisitions     ProjectRequisition[]
   contract                 Contract?                 @relation(fields: [contractId], references: [id])
   client                   Client?                   @relation(fields: [clientId], references: [id])
+  projectManagerUser       User?                     @relation("ProjectManagerUser", fields: [projectManagerId], references: [id], onDelete: SetNull)
   milestones               Milestone[]
   invoiceRequests          InvoiceRequest[]
   ManpowerRequirement      ManpowerRequirement[]
@@ -208,6 +212,10 @@ model Project {
   equipmentFuelLogs        EquipmentFuelLog[]
   projectTimeEntries       ProjectTimeEntry[]
   equipmentTimesheets      EquipmentTimesheet[]
+  boqItems                 BoqItem[]
+  boqMeasurements          BoqMeasurement[]
+
+  @@index([projectManagerId])
 }
 
 model Milestone {
@@ -281,6 +289,7 @@ model Stage {
   costLineItems            StageCostLineItem[]
   siteMaterialRequisitions SiteMaterialRequisition[]
   resourceRequisitions ProjectRequisition[]
+  boqItems                 BoqItem[]
 }
 
 model StageCostLineItem {
@@ -328,6 +337,7 @@ model InvoiceRequest {
 
   project  Project          @relation(fields: [projectId], references: [id])
   invoices FinanceInvoice[]
+  boqMeasurements BoqMeasurement[]
 }
 
 model FinanceInvoice {
@@ -756,6 +766,7 @@ model PurchaseOrder {
   requisitionId String?
   vendorId      String?
   supplierName  String
+  deliveryMode  String   @default("WAREHOUSE_STOCK") // WAREHOUSE_STOCK, DIRECT_SITE
   status        String   @default("DRAFT") // DRAFT, APPROVED, REJECTED, ORDERED, GRN_PENDING, FULLY_RECEIVED, CANCELLED
   totalAmount   Float
   createdAt     DateTime @default(now())
@@ -1819,20 +1830,77 @@ model ProjectCost {
 }
 
 model ProjectAmendment {
-  id            String   @id @default(uuid())
-  code          String   @unique
-  projectId     String
-  type          String // Scope Change, Value Increase, Date Extension, etc.
-  description   String
-  valueChange   Float    @default(0)
-  status        String   @default("PENDING") // PENDING, APPROVED, REJECTED
-  approvedBy    String?
-  effectiveDate String?
-  reason        String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                String   @id @default(uuid())
+  code              String   @unique
+  projectId         String
+  type              String // Scope Change, Value Increase, Date Extension, etc.
+  description       String
+  valueChange       Float    @default(0)
+  budgetChange      Float    @default(0)
+  timeExtensionDays Int      @default(0)
+  targetStageId     String?
+  budgetCategory    String?
+  status            String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  approvedBy        String?
+  effectiveDate     String?
+  reason            String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model BoqItem {
+  id                String   @id @default(uuid())
+  code              String   @unique
+  projectId         String
+  stageId           String?
+  section           String   @default("General")
+  itemNo            String
+  description       String
+  unit              String   @default("LS")
+  contractQty       Float    @default(1)
+  unitRate          Float    @default(0)
+  contractAmount    Float    @default(0)
+  costCode          String   @default("MATERIALS")
+  estimatedUnitCost Float    @default(0)
+  measuredQty       Float    @default(0)
+  certifiedQty      Float    @default(0)
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage        Stage?           @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  measurements BoqMeasurement[]
+
+  @@index([projectId])
+  @@index([stageId])
+}
+
+model BoqMeasurement {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  boqItemId        String
+  projectId        String
+  invoiceRequestId String?
+  measurementDate  DateTime @default(now())
+  previousQty      Float    @default(0)
+  currentQty       Float    @default(0)
+  cumulativeQty    Float    @default(0)
+  measuredAmount   Float    @default(0)
+  status           String   @default("CERTIFIED") // DRAFT, CERTIFIED, INVOICED
+  measuredBy       String
+  notes            String?
+  createdAt        DateTime @default(now())
+
+  boqItem        BoqItem         @relation(fields: [boqItemId], references: [id], onDelete: Cascade)
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invoiceRequest InvoiceRequest? @relation(fields: [invoiceRequestId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([boqItemId])
+  @@index([invoiceRequestId])
 }
 
 model ProjectDocument {

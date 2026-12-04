@@ -1,4 +1,5 @@
 import {projectOperation} from '../services/project-operation';
+import { recalculateCosts } from '../services/project-controls';
 import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import crypto from "crypto";
 import { format } from "date-fns";
@@ -2583,7 +2584,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               },
             });
 
-            if (!existingIr) {
+            const linkedProj = ts.project_id
+              ? await tx.project.findUnique({ where: { id: ts.project_id }, select: { billingModel: true } })
+              : null;
+            const suppressTmBilling =
+              linkedProj && ["LUMP_SUM_IPC", "UNIT_RATE_BOQ", "COST_PLUS"].includes(String(linkedProj.billingModel || "").toUpperCase());
+
+            if (!existingIr && !suppressTmBilling) {
               await tx.invoiceReadyRecord.create({
                 data: {
                   code: generateCollisionSafeCode("INV-RDY"),
@@ -2634,6 +2641,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               sourceModule: "MANPOWER", sourceKey,
               notes: ts.deployment_group?.name ? `Crew: ${ts.deployment_group.name}` : null,
             } });
+            await recalculateCosts(tx, ts.project_id);
           }
         }
 

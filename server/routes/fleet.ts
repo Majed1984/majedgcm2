@@ -1759,7 +1759,9 @@ router.put("/usage/:id", async (req, res) => {
               where: { id: usageBefore.projectId },
               include: { contract: true },
             });
-            if (project && project.contract) {
+            const suppressTmBilling =
+              project && ["LUMP_SUM_IPC", "UNIT_RATE_BOQ", "COST_PLUS"].includes(String((project as any).billingModel || "").toUpperCase());
+            if (project && project.contract && !suppressTmBilling) {
               const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
               const billingAmount = roundHalala(
                 Number((usage as any).billableAmount || 0) > 0
