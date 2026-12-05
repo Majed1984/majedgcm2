@@ -27,7 +27,9 @@ import {
   ThumbsUp,
   ThumbsDown,
   RefreshCw,
-  Lock
+  Lock,
+  ShoppingCart,
+  Package
 } from "lucide-react";
 import axios from "axios";
 import {
@@ -53,6 +55,11 @@ export default function TransactionDetail() {
   const [workflowLoading, setWorkflowLoading] = useState(false);
   const [convertingProposal, setConvertingProposal] = useState(false);
   const [selectedProposalToBind, setSelectedProposalToBind] = useState("");
+  const [materials, setMaterials] = useState<any[]>([]);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [showCreateSoBar, setShowCreateSoBar] = useState(false);
+  const [clientPoNumber, setClientPoNumber] = useState("");
+  const [creatingSalesOrder, setCreatingSalesOrder] = useState(false);
 
   // Inline editing state for BoQ line item
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
@@ -68,6 +75,8 @@ export default function TransactionDetail() {
 
   // New line item draft state
   const [newLineItem, setNewLineItem] = useState({
+    materialId: "",
+    preferredVendorId: "",
     description: "",
     quantity: 1,
     unit: "PCS",
@@ -113,6 +122,14 @@ export default function TransactionDetail() {
         const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
         setProposals(list);
       })
+      .catch(() => {});
+    axios
+      .get("/api/sales/catalogue")
+      .then((res) => setMaterials(Array.isArray(res.data) ? res.data : []))
+      .catch(() => {});
+    axios
+      .get("/api/procurement/suppliers")
+      .then((res) => setSuppliers(Array.isArray(res.data) ? res.data : []))
       .catch(() => {});
   }, [id]);
 
@@ -167,6 +184,8 @@ export default function TransactionDetail() {
     try {
       await axios.post(`/api/transactions/${id}/line-items`, {
         itemNumber: (tx.lineItems?.length || 0) + 1,
+        materialId: newLineItem.materialId || undefined,
+        preferredVendorId: newLineItem.preferredVendorId || undefined,
         description: newLineItem.description,
         quantity: Number(newLineItem.quantity) || 1,
         unit: newLineItem.unit || "PCS",
@@ -175,6 +194,8 @@ export default function TransactionDetail() {
         vatRatePercentage: Number(newLineItem.vatRatePercentage) || 15
       });
       setNewLineItem({
+        materialId: "",
+        preferredVendorId: "",
         description: "",
         quantity: 1,
         unit: "PCS",
@@ -360,6 +381,21 @@ export default function TransactionDetail() {
       setFormError(err.response?.data?.error || "Failed to convert or bind quotation to Proposal.");
     } finally {
       setConvertingProposal(false);
+    }
+  };
+
+  const handleCreateSalesOrderFromQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setCreatingSalesOrder(true);
+    try {
+      const res = await axios.post(`/api/sales/orders/from-quote/${id}`, {
+        clientPoNumber: clientPoNumber.trim() || undefined,
+      });
+      navigate(`/sales?orderId=${res.data.id}`);
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to create Sales Order from Quotation.");
+      setCreatingSalesOrder(false);
     }
   };
 
@@ -558,6 +594,15 @@ export default function TransactionDetail() {
                     Proposal: {tx.proposal.code} ({tx.proposal.status})
                   </Link>
                 )}
+                {Array.isArray(tx.salesOrders) && tx.salesOrders.map((so: any) => (
+                  <Link
+                    key={so.id}
+                    to={`/sales?orderId=${so.id}`}
+                    className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold hover:bg-emerald-100"
+                  >
+                    Sales Order: {so.code} ({so.status})
+                  </Link>
+                ))}
                 <span className="text-[11px] text-slate-400">
                   Created by: <strong className="text-slate-600">{tx.createdBy || "Commercial Desk"}</strong>
                 </span>
@@ -663,8 +708,51 @@ export default function TransactionDetail() {
                 Generate Proposal from Quote →
               </ActionButton>
             )}
+
+            {hasLineItems && ["Approved", "Sent", "Accepted"].includes(tx.status) && (
+              <ActionButton
+                variant="primary"
+                icon={ShoppingCart}
+                onClick={() => setShowCreateSoBar((v) => !v)}
+              >
+                Client Accepted → Create Sales Order
+              </ActionButton>
+            )}
           </div>
         </div>
+
+        {showCreateSoBar && (
+          <form
+            onSubmit={handleCreateSalesOrderFromQuote}
+            className="mt-4 p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-end justify-between gap-3"
+          >
+            <div className="flex-1">
+              <div className="text-xs font-extrabold text-emerald-950">
+                Convert Approved Quote to Itemized Sales Order (Material Supply Chain)
+              </div>
+              <p className="text-[11px] text-emerald-800 mt-0.5">
+                Carries all {tx.lineItems?.length || 0} BoQ items, Material SKUs, Preferred Suppliers, and unit cost baselines directly into Sales Order fulfillment &amp; Back-to-Back PO automation.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={clientPoNumber}
+                onChange={(e) => setClientPoNumber(e.target.value)}
+                placeholder="Client PO # (Optional)"
+                className="px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-mono font-semibold"
+              />
+              <ActionButton
+                type="submit"
+                variant="primary"
+                icon={ShoppingCart}
+                loading={creatingSalesOrder}
+              >
+                Confirm &amp; Open Sales Order →
+              </ActionButton>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* 4-Card Financial Summary Grid */}
@@ -913,7 +1001,21 @@ export default function TransactionDetail() {
                         {li.itemNumber || idx + 1}
                       </td>
                       <td className="px-4 py-3 font-semibold text-brand-text-primary">
-                        {li.description}
+                        <div>{li.description}</div>
+                        {(li.material || li.preferredVendor) && (
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            {li.material && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-mono font-bold">
+                                <Package size={10} /> {li.material.code}
+                              </span>
+                            )}
+                            {li.preferredVendor && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 text-[10px] font-bold">
+                                Vendor: {li.preferredVendor.name}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono">{li.quantity}</td>
                       <td className="px-4 py-3 font-mono text-brand-text-secondary uppercase">
@@ -1014,8 +1116,60 @@ export default function TransactionDetail() {
             </h4>
             <form
               onSubmit={handleAddLineItem}
-              className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+              className="space-y-3"
             >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-brand-text-secondary">
+                    Catalog Material SKU (Optional — Auto-fills Cost &amp; Unit)
+                  </label>
+                  <select
+                    value={newLineItem.materialId}
+                    onChange={(e) => {
+                      const matId = e.target.value;
+                      const mat = materials.find((m) => m.id === matId);
+                      setNewLineItem((prev) => ({
+                        ...prev,
+                        materialId: matId,
+                        description: mat ? mat.name : prev.description,
+                        unit: mat?.unit || prev.unit,
+                        costPricePerUnitExVat: mat ? Number(mat.unitCost || 0) : prev.costPricePerUnitExVat,
+                        sellingPricePerUnitExVat: mat
+                          ? Number(mat.effectiveUnitPrice || mat.sellingPrice || Math.round(Number(mat.unitCost || 0) * 1.25 * 100) / 100)
+                          : prev.sellingPricePerUnitExVat,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  >
+                    <option value="">Custom / Non-Catalog Line Item</option>
+                    {materials.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.code} — {m.name} (Stock: {m.availableQuantity}, Cost: SAR {Number(m.unitCost || 0).toFixed(2)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-brand-text-secondary">
+                    Preferred Supplier (Optional — Used for Back-to-Back POs)
+                  </label>
+                  <select
+                    value={newLineItem.preferredVendorId}
+                    onChange={(e) => setNewLineItem({ ...newLineItem, preferredVendorId: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  >
+                    <option value="">Auto / Select Later in Procurement</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.code} — {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
               <div className="sm:col-span-2 space-y-1">
                 <label className="text-[11px] font-bold text-brand-text-secondary">
                   Description *
@@ -1111,6 +1265,7 @@ export default function TransactionDetail() {
                     Add
                   </ActionButton>
                 </div>
+              </div>
               </div>
             </form>
           </div>

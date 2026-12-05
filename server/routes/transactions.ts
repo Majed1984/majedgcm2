@@ -81,11 +81,21 @@ async function getEnrichedTransactionById(id: string) {
     where: { id },
     include: {
       parties: { orderBy: { createdAt: "asc" } },
-      lineItems: { orderBy: { itemNumber: "asc" } },
+      lineItems: {
+        orderBy: { itemNumber: "asc" },
+        include: {
+          material: { select: { id: true, code: true, name: true, unit: true, unitCost: true, quantity: true } },
+          preferredVendor: { select: { id: true, code: true, name: true } },
+        },
+      },
       financialSummary: true,
       terms: true,
       responsibilities: { orderBy: { createdAt: "asc" } },
       versions: { orderBy: { revisionNumber: "desc" } },
+      salesOrders: {
+        select: { id: true, code: true, status: true, procurementStatus: true, clientPoNumber: true, grossTotal: true },
+        orderBy: { createdAt: "desc" },
+      },
       client: true
     }
   });
@@ -440,7 +450,10 @@ router.post("/:id/line-items", async (req, res) => {
     costPricePerUnitExVat,
     sellingPricePerUnitExVat,
     vatRatePercentage,
-    itemNumber
+    itemNumber,
+    materialId,
+    preferredVendorId,
+    leadTimeDays
   } = req.body;
   const transactionId = req.params.id;
 
@@ -482,6 +495,9 @@ router.post("/:id/line-items", async (req, res) => {
       data: {
         transactionId,
         itemNumber: nextItemNum,
+        materialId: materialId || null,
+        preferredVendorId: preferredVendorId || null,
+        leadTimeDays: leadTimeDays !== undefined && leadTimeDays !== null && leadTimeDays !== "" ? Math.max(0, Math.round(Number(leadTimeDays))) : null,
         description: String(description).trim(),
         quantity: qty,
         unit: unit || "PCS",
@@ -495,7 +511,11 @@ router.post("/:id/line-items", async (req, res) => {
         vatRatePercentage: vatRate,
         vatAmount,
         totalIncVat
-      }
+      },
+      include: {
+        material: { select: { id: true, code: true, name: true, unit: true, unitCost: true, quantity: true } },
+        preferredVendor: { select: { id: true, code: true, name: true } },
+      },
     });
 
     await updateTransactionFinancialSummary(transactionId);
@@ -531,7 +551,10 @@ router.put("/:id/line-items/:lineItemId", async (req, res) => {
     costPricePerUnitExVat,
     sellingPricePerUnitExVat,
     vatRatePercentage,
-    itemNumber
+    itemNumber,
+    materialId,
+    preferredVendorId,
+    leadTimeDays
   } = req.body;
 
   try {
@@ -579,6 +602,11 @@ router.put("/:id/line-items/:lineItemId", async (req, res) => {
       where: { id: lineItemId },
       data: {
         itemNumber: itemNumber !== undefined ? Number(itemNumber) : existingItem.itemNumber,
+        materialId: materialId !== undefined ? (materialId || null) : existingItem.materialId,
+        preferredVendorId: preferredVendorId !== undefined ? (preferredVendorId || null) : existingItem.preferredVendorId,
+        leadTimeDays: leadTimeDays !== undefined
+          ? (leadTimeDays === null || leadTimeDays === "" ? null : Math.max(0, Math.round(Number(leadTimeDays))))
+          : existingItem.leadTimeDays,
         description:
           description !== undefined ? String(description).trim() : existingItem.description,
         quantity: qty,
@@ -593,7 +621,11 @@ router.put("/:id/line-items/:lineItemId", async (req, res) => {
         vatRatePercentage: vatRate,
         vatAmount,
         totalIncVat
-      }
+      },
+      include: {
+        material: { select: { id: true, code: true, name: true, unit: true, unitCost: true, quantity: true } },
+        preferredVendor: { select: { id: true, code: true, name: true } },
+      },
     });
 
     await updateTransactionFinancialSummary(transactionId);

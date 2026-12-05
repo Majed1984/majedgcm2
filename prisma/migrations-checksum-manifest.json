@@ -191,6 +191,11 @@
       "id": "M38",
       "name": "20261221000000_durable_fiscal_documents",
       "sha256": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80"
+    },
+    {
+      "id": "M39",
+      "name": "20261222000000_material_supply_trading_chain",
+      "sha256": "2a3e0823f691d1dd5ffa29dcac25f5acb4a3e63604c3bdbe0668853edad3be31"
     }
   ],
   "historicalMigrationCompatibility": {

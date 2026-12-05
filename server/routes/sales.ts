@@ -9,6 +9,11 @@ import {
   withSerializableTransaction,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import {
+  createSalesOrderFromQuote,
+  generateBackToBackPosFromSalesOrder,
+  getSalesOrderFulfillmentChain,
+} from "../modules/commercial/material-trading.service";
 
 const router = express.Router();
 
@@ -275,10 +280,20 @@ router.get("/orders", async (req, res) => {
     const orders = await prisma.salesOrder.findMany({
       include: {
         client: true,
+        rfq: { select: { id: true, code: true, title: true, enquiryCategory: true } },
+        transaction: { select: { id: true, code: true, subject: true, status: true } },
         proposal: true,
         warehouse: true,
         priceList: true,
-        items: { include: { material: true } },
+        items: {
+          include: {
+            material: true,
+            preferredVendor: { select: { id: true, code: true, name: true } },
+          },
+        },
+        purchaseOrders: {
+          select: { id: true, code: true, status: true, deliveryMode: true, supplierName: true, totalAmount: true },
+        },
         deliveryNotes: true,
         invoices: true,
       },
@@ -300,10 +315,20 @@ router.get("/orders/:id", async (req, res) => {
       where: { id: req.params.id },
       include: {
         client: true,
+        rfq: { select: { id: true, code: true, title: true, enquiryCategory: true } },
+        transaction: { select: { id: true, code: true, subject: true, status: true } },
         proposal: true,
         warehouse: true,
         priceList: true,
-        items: { include: { material: true } },
+        items: {
+          include: {
+            material: true,
+            preferredVendor: { select: { id: true, code: true, name: true } },
+          },
+        },
+        purchaseOrders: {
+          select: { id: true, code: true, status: true, deliveryMode: true, supplierName: true, totalAmount: true },
+        },
         deliveryNotes: { include: { items: true } },
         invoices: true,
       },
@@ -463,7 +488,22 @@ router.post("/orders", async (req, res) => {
   }
 });
 
-// Convert Proposal / Quotation -> Sales Order
+// Convert Commercial Quote / BoQ Costing Sheet -> Itemized Sales Order
+router.post("/orders/from-quote/:transactionId", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "create") && !hasPermission(role, "finance", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const order = await createSalesOrderFromQuote(req.params.transactionId, req.body, user, role);
+    res.status(201).json(maskEntity(order, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to convert commercial quote to Sales Order", code: e.code });
+  }
+});
+
+// Convert Proposal / Quotation -> Sales Order (itemized from linked BoQ quote when available)
 router.post("/orders/from-proposal/:proposalId", async (req, res) => {
   try {
     const user = (req as any).user;
@@ -485,9 +525,68 @@ router.post("/orders/from-proposal/:proposalId", async (req, res) => {
       });
     }
 
+    const linkedQuote = await prisma.transactionHeader.findFirst({
+      where: {
+        OR: [
+          { proposalId: proposal.id },
+          ...(proposal.rfqId ? [{ rfqId: proposal.rfqId }] : []),
+        ],
+      },
+      include: {
+        lineItems: { orderBy: { itemNumber: "asc" }, include: { material: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
     const code = await generateCode("SalesOrder", "sales");
-    const subtotal = roundHalala(proposal.value || 0);
-    const vatTotal = roundHalala(subtotal * 0.15);
+    let subtotal = roundHalala(proposal.value || 0);
+    let vatTotal = roundHalala(subtotal * 0.15);
+    let orderItemsCreate: any[] = [
+      {
+        description: proposal.title,
+        quantity: 1,
+        unitPrice: subtotal,
+        discountPct: 0,
+        discountAmount: 0,
+        taxCategoryCode: "S",
+        vatRate: 0.15,
+        lineTotal: subtotal,
+        vatAmount: vatTotal,
+        grossAmount: roundHalala(subtotal + vatTotal),
+      },
+    ];
+
+    if (linkedQuote && linkedQuote.lineItems.length > 0) {
+      subtotal = 0;
+      vatTotal = 0;
+      orderItemsCreate = linkedQuote.lineItems.map((li) => {
+        const qty = Math.max(0.01, Number(li.quantity));
+        const unitPrice = roundHalala(Number(li.sellingPricePerUnitExVat || 0));
+        const lineTotal = roundHalala(qty * unitPrice);
+        const vatRate = roundHalala(Number(li.vatRatePercentage ?? 15) / 100);
+        const vatAmount = roundHalala(lineTotal * vatRate);
+        const grossAmount = roundHalala(lineTotal + vatAmount);
+        subtotal = roundHalala(subtotal + lineTotal);
+        vatTotal = roundHalala(vatTotal + vatAmount);
+        return {
+          materialId: li.materialId || null,
+          sourceLineItemId: li.id,
+          preferredVendorId: li.preferredVendorId || null,
+          estimatedUnitCost: roundHalala(Number(li.costPricePerUnitExVat || li.material?.unitCost || 0)),
+          description: li.description,
+          quantity: qty,
+          unitPrice,
+          discountPct: 0,
+          discountAmount: 0,
+          taxCategoryCode: vatRate > 0 ? "S" : "Z",
+          vatRate,
+          lineTotal,
+          vatAmount,
+          grossAmount,
+        };
+      });
+    }
+
     const grossTotal = roundHalala(subtotal + vatTotal);
     const commRate = Number(req.body?.commissionRate || 2.5);
     const commAmount = roundHalala(subtotal * (commRate / 100));
@@ -498,7 +597,10 @@ router.post("/orders/from-proposal/:proposalId", async (req, res) => {
         data: {
           code,
           clientId: proposal.clientId,
+          rfqId: proposal.rfqId || linkedQuote?.rfqId || null,
+          transactionId: linkedQuote?.id || null,
           proposalId: proposal.id,
+          clientPoNumber: req.body?.clientPoNumber ? String(req.body.clientPoNumber).trim() : null,
           warehouseId: wh.id,
           salespersonName: req.body?.salespersonName || user?.name || role,
           commissionRate: commRate,
@@ -509,31 +611,16 @@ router.post("/orders/from-proposal/:proposalId", async (req, res) => {
           vatTotal,
           grossTotal,
           notes: `Converted from Quotation/Proposal ${proposal.code}: ${proposal.title}`,
-          items: {
-            create: [
-              {
-                description: proposal.title,
-                quantity: 1,
-                unitPrice: subtotal,
-                discountPct: 0,
-                discountAmount: 0,
-                taxCategoryCode: "S",
-                vatRate: 0.15,
-                lineTotal: subtotal,
-                vatAmount: vatTotal,
-                grossAmount: grossTotal,
-              },
-            ],
-          },
+          items: { create: orderItemsCreate },
         },
-        include: { client: true, items: true, proposal: true },
+        include: { client: true, items: { include: { material: true } }, proposal: true },
       });
 
       await logAudit(
         "CREATE",
         "SalesOrder",
         created.id,
-        `Converted Proposal ${proposal.code} into Sales Order ${created.code} (SAR ${grossTotal.toFixed(2)})`,
+        `Converted Proposal ${proposal.code} into Sales Order ${created.code} (${orderItemsCreate.length} lines, SAR ${grossTotal.toFixed(2)})`,
         user || role,
         tx
       );
@@ -556,6 +643,7 @@ router.put("/orders/:id/confirm", async (req, res) => {
     }
 
     const overrideCreditLimit = Boolean(req.body?.overrideCreditLimit);
+    const allowBackToBack = Boolean(req.body?.allowBackToBack);
 
     const updated = await withSerializableTransaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
@@ -589,6 +677,28 @@ router.put("/orders/:id/confirm", async (req, res) => {
         ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
         : await ensureDefaultWarehouse(tx);
 
+      const shortages: Array<{
+        salesOrderItemId: string;
+        materialId: string | null;
+        materialCode: string | null;
+        description: string;
+        requiredQty: number;
+        reservedQty: number;
+        shortageQty: number;
+      }> = [];
+      const transferSuggestions: Array<{
+        salesOrderItemId: string;
+        materialId: string;
+        materialCode: string;
+        fromWarehouseId: string;
+        fromWarehouseCode: string;
+        fromWarehouseName: string;
+        toWarehouseId: string;
+        availableQty: number;
+        suggestedTransferQty: number;
+      }> = [];
+      let totalReservedAny = 0;
+
       // Reserve warehouse stock for physical PRODUCT items (no phantom cloning across warehouses)
       for (const item of order.items) {
         if (item.materialId && item.material?.itemType === "PRODUCT" && wh) {
@@ -598,41 +708,151 @@ router.put("/orders/:id/confirm", async (req, res) => {
           const otherStocksCount = existingStock ? 1 : await tx.warehouseStock.count({ where: { materialId: item.materialId } });
           const currentQty = existingStock ? existingStock.quantity : (otherStocksCount === 0 ? item.material.quantity : 0);
           const currentReserved = existingStock ? existingStock.reservedQuantity : 0;
-          const available = currentQty - currentReserved;
-          if (available < item.quantity) {
+          const available = Math.max(0, roundHalala(currentQty - currentReserved));
+
+          if (available < item.quantity && !allowBackToBack) {
             const err: any = new Error(
               `Insufficient available stock for ${item.material.code} (${item.material.name}) in ${wh.name}. Available: ${available}, Required: ${item.quantity}.`
             );
             err.httpStatus = 409;
             throw err;
           }
-          await tx.warehouseStock.upsert({
-            where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
-            update: { reservedQuantity: { increment: item.quantity } },
-            create: {
-              warehouseId: wh.id,
+
+          const reserveQty = allowBackToBack ? roundHalala(Math.min(available, item.quantity)) : item.quantity;
+          const shortageQty = roundHalala(Math.max(0, item.quantity - reserveQty));
+
+          if (reserveQty > 0) {
+            totalReservedAny += reserveQty;
+            await tx.warehouseStock.upsert({
+              where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
+              update: { reservedQuantity: { increment: reserveQty } },
+              create: {
+                warehouseId: wh.id,
+                materialId: item.materialId,
+                quantity: currentQty,
+                reservedQuantity: reserveQty,
+                avgUnitCost: item.material.unitCost,
+              },
+            });
+            await tx.salesOrderItem.update({
+              where: { id: item.id },
+              data: { reservedQuantity: reserveQty },
+            });
+          }
+
+          if (shortageQty > 0) {
+            shortages.push({
+              salesOrderItemId: item.id,
               materialId: item.materialId,
-              quantity: currentQty,
-              reservedQuantity: item.quantity,
-              avgUnitCost: item.material.unitCost,
-            },
+              materialCode: item.material.code,
+              description: item.description,
+              requiredQty: item.quantity,
+              reservedQty: reserveQty,
+              shortageQty,
+            });
+            // Look up surplus stock in other active warehouses
+            const otherWhStocks = await tx.warehouseStock.findMany({
+              where: { materialId: item.materialId, warehouseId: { not: wh.id } },
+              include: { warehouse: true },
+            });
+            for (const os of otherWhStocks) {
+              if (!os.warehouse?.isActive) continue;
+              const otherAvail = roundHalala(os.quantity - os.reservedQuantity);
+              if (otherAvail > 0) {
+                transferSuggestions.push({
+                  salesOrderItemId: item.id,
+                  materialId: item.materialId,
+                  materialCode: item.material.code,
+                  fromWarehouseId: os.warehouseId,
+                  fromWarehouseCode: os.warehouse.code,
+                  fromWarehouseName: os.warehouse.name,
+                  toWarehouseId: wh.id,
+                  availableQty: otherAvail,
+                  suggestedTransferQty: roundHalala(Math.min(otherAvail, shortageQty)),
+                });
+              }
+            }
+          }
+        } else if (!item.materialId && allowBackToBack) {
+          // Non-catalog bespoke material line requires back-to-back procurement
+          shortages.push({
+            salesOrderItemId: item.id,
+            materialId: null,
+            materialCode: null,
+            description: item.description,
+            requiredQty: item.quantity,
+            reservedQty: 0,
+            shortageQty: item.quantity,
           });
         }
       }
 
+      const hasShortages = shortages.length > 0;
+      const fulfillmentMode = hasShortages
+        ? (totalReservedAny > 0 ? "MIXED" : "BACK_TO_BACK")
+        : "STOCK_ONLY";
+      const procurementStatus = hasShortages ? "SHORTAGE_DETECTED" : "NONE";
+
       const confirmed = await tx.salesOrder.update({
         where: { id: order.id },
-        data: { status: "CONFIRMED", warehouseId: wh?.id || order.warehouseId },
-        include: { client: true, items: { include: { material: true } }, warehouse: true },
+        data: {
+          status: "CONFIRMED",
+          warehouseId: wh?.id || order.warehouseId,
+          fulfillmentMode,
+          procurementStatus,
+        },
+        include: {
+          client: true,
+          items: { include: { material: true, preferredVendor: { select: { id: true, code: true, name: true } } } },
+          warehouse: true,
+        },
       });
 
-      await logAudit("UPDATE", "SalesOrder", order.id, `Confirmed Sales Order ${order.code} and reserved inventory stock`, user || role, tx);
-      return confirmed;
+      await logAudit(
+        "UPDATE",
+        "SalesOrder",
+        order.id,
+        hasShortages
+          ? `Confirmed Sales Order ${order.code} in ${fulfillmentMode} mode (${shortages.length} line(s) flagged for Back-to-Back PO / Inter-WH Transfer)`
+          : `Confirmed Sales Order ${order.code} and reserved inventory stock`,
+        user || role,
+        tx
+      );
+      return allowBackToBack ? { ...confirmed, shortages, transferSuggestions } : confirmed;
     });
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
     res.status(e.httpStatus || 500).json({ error: e.message || "Failed to confirm Sales Order", code: e.code });
+  }
+});
+
+// Generate Back-to-Back Draft PO(s) from Sales Order Shortages
+router.post("/orders/:id/generate-back-to-back-pos", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "rfqs", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const result = await generateBackToBackPosFromSalesOrder(req.params.id, req.body, user, role);
+    res.status(201).json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to generate Back-to-Back Purchase Orders", code: e.code });
+  }
+});
+
+// Full End-to-End Material Supply Trading Chain & Live Margin View
+router.get("/orders/:id/fulfillment-chain", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view") && !hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const chain = await getSalesOrderFulfillmentChain(req.params.id);
+    res.json(maskEntity(chain, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to fetch Sales Order fulfillment chain", code: e.code });
   }
 });
 
@@ -683,11 +903,19 @@ router.post("/orders/:id/cancel", async (req, res) => {
               where: { warehouseId_materialId: { warehouseId: order.warehouseId, materialId: item.materialId } },
             });
             if (ws) {
-              const releaseQty = Math.max(0, roundHalala(item.quantity - item.deliveredQuantity));
+              const releaseQty = item.reservedQuantity > 0
+                ? roundHalala(item.reservedQuantity)
+                : Math.max(0, roundHalala(item.quantity - item.deliveredQuantity));
               const nextReserved = Math.max(0, roundHalala(ws.reservedQuantity - releaseQty));
               await tx.warehouseStock.update({
                 where: { id: ws.id },
                 data: { reservedQuantity: nextReserved },
+              });
+            }
+            if (item.reservedQuantity > 0) {
+              await tx.salesOrderItem.update({
+                where: { id: item.id },
+                data: { reservedQuantity: 0 },
               });
             }
           }
@@ -930,9 +1158,14 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
       }
 
       if (item.salesOrderItemId) {
+        const soItem = dn.salesOrder.items.find((si) => si.id === item.salesOrderItemId);
+        const nextReserved = soItem ? Math.max(0, roundHalala(Number(soItem.reservedQuantity || 0) - item.quantity)) : 0;
         await tx.salesOrderItem.update({
           where: { id: item.salesOrderItemId },
-          data: { deliveredQuantity: { increment: item.quantity } },
+          data: {
+            deliveredQuantity: { increment: item.quantity },
+            reservedQuantity: nextReserved,
+          },
         });
       }
     }

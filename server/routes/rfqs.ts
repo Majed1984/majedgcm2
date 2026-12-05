@@ -3,6 +3,12 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
+import {
+  listRfqVendorBids,
+  createRfqVendorBid,
+  selectRfqVendorBid,
+  buildQuoteFromSelectedBids,
+} from "../modules/commercial/material-trading.service";
 
 const router = express.Router();
 
@@ -456,10 +462,79 @@ const router = express.Router();
     }
     const rfq = await prisma.rfq.findUnique({
       where: { id: req.params.id },
-      include: { client: true, proposals: true }
+      include: {
+        client: true,
+        proposals: true,
+        vendorBids: {
+          include: {
+            vendor: { select: { id: true, code: true, name: true } },
+            material: { select: { id: true, code: true, name: true, unit: true } },
+          },
+          orderBy: [{ isSelected: "desc" }, { unitCost: "asc" }],
+        },
+        salesOrders: {
+          select: { id: true, code: true, status: true, procurementStatus: true, grossTotal: true },
+        },
+      }
     });
     if (!rfq) return res.status(404).json({ error: "Not found" });
     res.json(maskEntity(rfq, role));
+  });
+
+  // --- Supplier Bids Matrix & Material Supply Quote Builder ---
+  router.get("/:id/vendor-bids", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const bids = await listRfqVendorBids(req.params.id);
+      res.json(maskEntity(bids, role));
+    } catch (e: any) {
+      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to load vendor bids", code: e.code });
+    }
+  });
+
+  router.post("/:id/vendor-bids", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "procurement", "create")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const bid = await createRfqVendorBid(req.params.id, req.body, user, role);
+      res.status(201).json(maskEntity(bid, role));
+    } catch (e: any) {
+      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to record vendor bid", code: e.code });
+    }
+  });
+
+  router.post("/:id/vendor-bids/:bidId/select", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit") && !hasPermission(role, "procurement", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const selected = await selectRfqVendorBid(req.params.id, req.params.bidId, user, role);
+      res.json(maskEntity(selected, role));
+    } catch (e: any) {
+      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to select winning vendor bid", code: e.code });
+    }
+  });
+
+  router.post("/:id/build-quote-from-bids", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "transactions", "create") && !hasPermission(role, "rfqs", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const header = await buildQuoteFromSelectedBids(req.params.id, req.body, user, role);
+      res.status(201).json(maskEntity(header, role));
+    } catch (e: any) {
+      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to build BoQ quote from selected bids", code: e.code });
+    }
   });
   
   // Proposals

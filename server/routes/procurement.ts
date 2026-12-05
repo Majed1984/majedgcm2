@@ -3,11 +3,12 @@ import {projectOperation} from '../services/project-operation';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, roundHalala, withSerializableTransaction } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { ThreeWayMatchingService } from "../modules/procurement/three-way-matching.service";
+import { recomputeSalesOrderProcurementStatus } from "../modules/commercial/material-trading.service";
 
 const router = express.Router();
 
@@ -53,6 +54,10 @@ const router = express.Router();
       include: {
         items: true,
         vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
+        salesOrder: {
+          select: { id: true, code: true, status: true, clientPoNumber: true, client: { select: { id: true, name: true } } },
+        },
+        rfq: { select: { id: true, code: true, title: true } },
       },
       orderBy: { createdAt: "desc" }
     });
@@ -184,10 +189,11 @@ const router = express.Router();
       const generatedCode = await generateCode("PO", "procurement");
       const code = req.body.code ? String(req.body.code).trim() : generatedCode;
 
-      const normalizedDeliveryMode =
-        String(req.body.deliveryMode || "WAREHOUSE_STOCK").trim().toUpperCase() === "DIRECT_SITE"
-          ? "DIRECT_SITE"
-          : "WAREHOUSE_STOCK";
+      const allowedDeliveryModes = ["WAREHOUSE_STOCK", "DIRECT_SITE", "BACK_TO_BACK_SALES", "DROP_SHIP"];
+      const rawDeliveryMode = String(req.body.deliveryMode || "WAREHOUSE_STOCK").trim().toUpperCase();
+      const normalizedDeliveryMode = allowedDeliveryModes.includes(rawDeliveryMode)
+        ? rawDeliveryMode
+        : "WAREHOUSE_STOCK";
 
       const po = await prisma.$transaction(async (tx) => {
         const created = await projectOperation(tx,'purchaseOrder','create',{
@@ -195,6 +201,8 @@ const router = express.Router();
             code,
             projectId: projectId || null,
             requisitionId: requisitionId || null,
+            salesOrderId: req.body.salesOrderId || null,
+            rfqId: req.body.rfqId || null,
             vendorId: resolvedVendorId,
             supplierName,
             deliveryMode: normalizedDeliveryMode,
@@ -208,6 +216,7 @@ const router = express.Router();
             await tx.poItem.create({
               data: {
                 poId: created.id,
+                salesOrderItemId: it.salesOrderItemId || null,
                 materialId: it.materialId || null,
                 description: it.description,
                 quantity: parseFloat(it.quantity),
@@ -258,7 +267,15 @@ const router = express.Router();
     }
     const item = await prisma.purchaseOrder.findUnique({
       where: { id: req.params.id },
-      include: { items: true, grns: true }
+      include: {
+        items: true,
+        grns: true,
+        vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
+        salesOrder: {
+          select: { id: true, code: true, status: true, clientPoNumber: true, client: { select: { id: true, name: true } } },
+        },
+        rfq: { select: { id: true, code: true, title: true } },
+      }
     });
     if (!item) return res.status(404).json({ error: "Purchase Order not found" });
     let project = item.projectId ? await prisma.project.findUnique({ where: { id: item.projectId } }) : null;
@@ -373,9 +390,18 @@ const router = express.Router();
           if (!Number.isFinite(item.unitPrice) || item.unitPrice < 0) fail("Invalid purchase order price.", "GRN_INVALID_PRICE");
         }
         await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+        const isDirectExpenseMode = po.deliveryMode === "DIRECT_SITE" || po.deliveryMode === "DROP_SHIP";
+        const linkedSalesOrder = po.salesOrderId
+          ? await tx.salesOrder.findUnique({
+              where: { id: po.salesOrderId },
+              include: { items: true },
+            })
+          : null;
         let warehouse: any = null;
-        if (po.deliveryMode !== "DIRECT_SITE") {
-          warehouse = body.warehouseId ? await tx.warehouse.findFirst({ where: { id: String(body.warehouseId), isActive: true } })
+        if (!isDirectExpenseMode) {
+          const preferredWhId = body.warehouseId || linkedSalesOrder?.warehouseId || null;
+          warehouse = preferredWhId
+            ? await tx.warehouse.findFirst({ where: { id: String(preferredWhId), isActive: true } })
             : await tx.warehouse.findFirst({ where: { isActive: true }, orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
           if (!warehouse) fail("Select an active warehouse before receiving stock.", "GRN_WAREHOUSE_REQUIRED");
         }
@@ -384,7 +410,7 @@ const router = express.Router();
         // Stable lock order prevents stock lost updates across different POs.
         const mapped: Array<{ item: typeof po.items[number]; materialId: string }> = [];
         for (const item of receipts) {
-          if (po.deliveryMode === "DIRECT_SITE") continue;
+          if (isDirectExpenseMode) continue;
           let materialId = item.materialId || (Array.isArray(body.items) ? body.items.find((line: any) => (line.itemId || line.poItemId || line.id) === item.id)?.materialId : null);
           if (materialId && item.materialId && materialId !== item.materialId) fail("Cannot replace an established SKU at receipt.", "GRN_MATERIAL_MISMATCH");
           if (!materialId) {
@@ -412,20 +438,132 @@ const router = express.Router();
           const previousQty = stock?.quantity ?? (stockCount === 0 ? material.quantity : 0);
           const nextQty = previousQty + qty;
           const avgUnitCost = Math.round(((previousQty * (stock?.avgUnitCost ?? material.unitCost) + qty * item.unitPrice) / nextQty) * 100) / 100;
-          await tx.warehouseStock.upsert({ where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: material.id } },
-            create: { warehouseId: warehouse.id, materialId: material.id, quantity: nextQty, avgUnitCost }, update: { quantity: nextQty, avgUnitCost } });
+
+          // Auto-reserve received stock for Back-to-Back Sales Order fulfillment
+          let allocForSalesOrder = 0;
+          if (linkedSalesOrder && po.deliveryMode === "BACK_TO_BACK_SALES") {
+            const soItem =
+              (item.salesOrderItemId ? linkedSalesOrder.items.find((si) => si.id === item.salesOrderItemId) : null) ||
+              linkedSalesOrder.items.find((si) => si.materialId === material.id);
+            if (soItem) {
+              const remainingNeed = Math.max(
+                0,
+                roundHalala(Number(soItem.quantity) - Number(soItem.deliveredQuantity) - Number(soItem.reservedQuantity))
+              );
+              allocForSalesOrder = roundHalala(Math.min(qty, remainingNeed));
+              soItem.reservedQuantity = roundHalala(Number(soItem.reservedQuantity) + allocForSalesOrder);
+              soItem.procuredQuantity = roundHalala(Number(soItem.procuredQuantity) + qty);
+              await tx.salesOrderItem.update({
+                where: { id: soItem.id },
+                data: {
+                  reservedQuantity: { increment: allocForSalesOrder },
+                  procuredQuantity: { increment: qty },
+                },
+              });
+            }
+          }
+
+          await tx.warehouseStock.upsert({
+            where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: material.id } },
+            create: {
+              warehouseId: warehouse.id,
+              materialId: material.id,
+              quantity: nextQty,
+              reservedQuantity: allocForSalesOrder,
+              avgUnitCost,
+            },
+            update: {
+              quantity: nextQty,
+              avgUnitCost,
+              ...(allocForSalesOrder > 0 ? { reservedQuantity: { increment: allocForSalesOrder } } : {}),
+            },
+          });
           await tx.material.update({ where: { id: material.id }, data: { quantity: { increment: qty }, unitCost: Math.round(((material.quantity * material.unitCost + qty * item.unitPrice) / (material.quantity + qty)) * 100) / 100 } });
           await tx.materialMovement.create({ data: { code: `MM-GRN-${crypto.randomUUID()}`, materialId: material.id, warehouseId: warehouse.id,
-            type: "RECEIVE", quantity: qty, unitCost: item.unitPrice, reference: grn.code, notes: `PO ${po.code}${body.deliveryNote ? ` / DN ${body.deliveryNote}` : ""}`, createdBy: (req as any).user?.name || role } });
+            type: "RECEIVE", quantity: qty, unitCost: item.unitPrice, reference: grn.code, notes: `PO ${po.code}${linkedSalesOrder ? ` / Back-to-Back ${linkedSalesOrder.code}` : ""}${body.deliveryNote ? ` / DN ${body.deliveryNote}` : ""}`, createdBy: (req as any).user?.name || role } });
         }
         const updated = await tx.poItem.findMany({ where: { poId } });
         const poStatus = updated.every(item => item.receivedQuantity >= item.quantity) ? "DELIVERED" : "PARTIALLY_RECEIVED";
         await projectOperation(tx, "purchaseOrder", "update", { where: { id: poId }, data: { status: poStatus } });
         const journalEntry = await AccountingAutomationService.postGrnAccepted({ grnId: grn.id, totalReceivedValue: value, performedByRole: role,
-          debitAccountCode: po.deliveryMode === "DIRECT_SITE" ? "5010" : "1300", creditAccountCode: "2020", txClient: tx });
-        await logAudit("CREATE", "Grn", grn.id, `Logged ${grn.code} for ${po.code}`, (req as any).user || role, tx);
-        return { ...grn, journalEntry, poStatus };
+          debitAccountCode: isDirectExpenseMode ? "5010" : "1300", creditAccountCode: "2020", txClient: tx });
+
+        // Drop-Ship mode: supplier shipped directly to client -> auto-create DELIVERED DeliveryNote & update SO
+        let dropShipDeliveryNote: any = null;
+        if (linkedSalesOrder && po.deliveryMode === "DROP_SHIP") {
+          const dnCode = await generateCode("DeliveryNote", "sales", undefined, tx);
+          const dnItemsData = receipts.map((item) => {
+            const qty = quantities.get(item.id)!;
+            const soItem =
+              (item.salesOrderItemId ? linkedSalesOrder.items.find((si) => si.id === item.salesOrderItemId) : null) ||
+              (item.materialId ? linkedSalesOrder.items.find((si) => si.materialId === item.materialId) : null);
+            return {
+              salesOrderItemId: soItem?.id || null,
+              materialId: item.materialId || soItem?.materialId || null,
+              description: item.description,
+              quantity: qty,
+              unitCost: roundHalala(item.unitPrice),
+              totalCost: roundHalala(qty * item.unitPrice),
+            };
+          });
+          dropShipDeliveryNote = await tx.deliveryNote.create({
+            data: {
+              code: dnCode,
+              salesOrderId: linkedSalesOrder.id,
+              clientId: linkedSalesOrder.clientId,
+              warehouseId: linkedSalesOrder.warehouseId || null,
+              status: "DELIVERED",
+              totalCogs: value,
+              journalEntryId: journalEntry?.id || null,
+              notes: `Auto-recorded Drop-Ship delivery via GRN ${grn.code} (PO ${po.code})`,
+              items: { create: dnItemsData },
+            },
+            include: { items: true },
+          });
+          for (const dnIt of dnItemsData) {
+            if (dnIt.salesOrderItemId) {
+              await tx.salesOrderItem.update({
+                where: { id: dnIt.salesOrderItemId },
+                data: {
+                  deliveredQuantity: { increment: dnIt.quantity },
+                  procuredQuantity: { increment: dnIt.quantity },
+                },
+              });
+            }
+          }
+          if (linkedSalesOrder.status !== "INVOICED") {
+            const refreshedSoItems = await tx.salesOrderItem.findMany({ where: { salesOrderId: linkedSalesOrder.id } });
+            const allDelivered = refreshedSoItems.every((si) => si.deliveredQuantity >= si.quantity - 0.0001);
+            await tx.salesOrder.update({
+              where: { id: linkedSalesOrder.id },
+              data: { status: allDelivered ? "DELIVERED" : "PARTIALLY_DELIVERED" },
+            });
+          }
+        }
+
+        let salesOrderProcurementStatus: string | null = null;
+        if (linkedSalesOrder) {
+          salesOrderProcurementStatus = await recomputeSalesOrderProcurementStatus(linkedSalesOrder.id, tx);
+        }
+
+        await logAudit("CREATE", "Grn", grn.id, `Logged ${grn.code} for ${po.code}${linkedSalesOrder ? ` (linked SO ${linkedSalesOrder.code})` : ""}`, (req as any).user || role, tx);
+        return {
+          ...grn,
+          journalEntry,
+          poStatus,
+          salesOrderId: linkedSalesOrder?.id || null,
+          salesOrderCode: linkedSalesOrder?.code || null,
+          salesOrderProcurementStatus,
+          dropShipDeliveryNote,
+        };
       });
+      if ((result as any).salesOrderCode && !(result as any).idempotent) {
+        await sendNotification(
+          "Sales Manager",
+          `Goods Received for ${(result as any).salesOrderCode}`,
+          `GRN ${result.code} received (${(result as any).salesOrderProcurementStatus || "UPDATED"}) — ready for client dispatch/invoicing.`
+        );
+      }
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {

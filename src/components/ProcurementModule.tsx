@@ -145,7 +145,9 @@ export default function ProcurementModule() {
       (p.supplierName && p.supplierName.toLowerCase().includes(term)) ||
       (p.supplier && p.supplier.toLowerCase().includes(term)) ||
       (p.project?.title && p.project.title.toLowerCase().includes(term)) ||
-      (p.project?.code && p.project.code.toLowerCase().includes(term));
+      (p.project?.code && p.project.code.toLowerCase().includes(term)) ||
+      (p.salesOrder?.code && p.salesOrder.code.toLowerCase().includes(term)) ||
+      (p.salesOrder?.client?.name && p.salesOrder.client.name.toLowerCase().includes(term));
 
     const matchesStatus = statusFilter === "ALL" || p.status === statusFilter;
     return matchesSearch && matchesStatus;
@@ -624,7 +626,19 @@ export default function ProcurementModule() {
                             {p.supplierName || p.supplier}
                           </div>
                           <span className="text-[11px] text-slate-500 font-medium block mt-0.5">
-                            {p.project?.title ? `${p.project.code || 'PRJ'} • ${p.project.title}` : "General Operational Overhead"}
+                            {p.salesOrder ? (
+                              <Link
+                                to={`/sales?orderId=${p.salesOrder.id}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10px] hover:bg-emerald-100"
+                              >
+                                {p.deliveryMode === "DROP_SHIP" ? "Drop-Ship" : "Back-to-Back"}: {p.salesOrder.code}
+                                {p.salesOrder.client?.name ? ` • ${p.salesOrder.client.name}` : ""}
+                              </Link>
+                            ) : p.project?.title ? (
+                              `${p.project.code || 'PRJ'} • ${p.project.title}`
+                            ) : (
+                              "General Operational Overhead"
+                            )}
                           </span>
                         </td>
 

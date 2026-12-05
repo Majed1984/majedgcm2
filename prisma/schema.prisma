@@ -65,6 +65,9 @@ model Client {
   equipmentTimesheets    EquipmentTimesheet[]
   maintenanceVendors     EquipmentMaintenance[]  @relation("MaintenanceVendor")
   manpowerVendorAccruals ManpowerVendorAccrual[] @relation("ManpowerAccrualVendor")
+  vendorQuoteBids        VendorQuoteBid[]        @relation("VendorBidSupplier")
+  preferredQuoteLines    TransactionLineItem[]   @relation("QuoteLinePreferredVendor")
+  preferredSalesOrderItems SalesOrderItem[]      @relation("SalesOrderItemPreferredVendor")
 }
 
 model Contact {
@@ -111,9 +114,40 @@ model Rfq {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
-  client    Client       @relation(fields: [clientId], references: [id])
-  proposals Proposal[]
-  messages  RfqMessage[]
+  client         Client           @relation(fields: [clientId], references: [id])
+  proposals      Proposal[]
+  messages       RfqMessage[]
+  vendorBids     VendorQuoteBid[]
+  salesOrders    SalesOrder[]
+  purchaseOrders PurchaseOrder[]
+}
+
+model VendorQuoteBid {
+  id           String    @id @default(uuid())
+  code         String    @unique
+  rfqId        String
+  materialId   String?
+  description  String
+  quantity     Float
+  unit         String    @default("PCS")
+  vendorId     String
+  unitCost     Float
+  currency     String    @default("SAR")
+  leadTimeDays Int?
+  validUntil   DateTime?
+  isSelected   Boolean   @default(false)
+  notes        String?
+  createdBy    String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  rfq      Rfq       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  material Material? @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  vendor   Client    @relation("VendorBidSupplier", fields: [vendorId], references: [id])
+
+  @@index([rfqId])
+  @@index([vendorId])
+  @@index([materialId])
 }
 
 model Proposal {
@@ -162,6 +196,7 @@ model Contract {
   InvoiceReadyRecord   InvoiceReadyRecord[]
   scopeRoutes          ContractScopeRoute[]
   equipmentAssignments EquipmentAssignment[]
+  salesOrders          SalesOrder[]
 }
 
 model Project {
@@ -778,27 +813,34 @@ model PurchaseOrder {
   code          String   @unique
   projectId     String?
   requisitionId String?
+  salesOrderId  String?
+  rfqId         String?
   vendorId      String?
   supplierName  String
-  deliveryMode  String   @default("WAREHOUSE_STOCK") // WAREHOUSE_STOCK, DIRECT_SITE
+  deliveryMode  String   @default("WAREHOUSE_STOCK") // WAREHOUSE_STOCK, DIRECT_SITE, BACK_TO_BACK_SALES, DROP_SHIP
   status        String   @default("DRAFT") // DRAFT, APPROVED, REJECTED, ORDERED, GRN_PENDING, FULLY_RECEIVED, CANCELLED
   totalAmount   Float
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   requisition SiteMaterialRequisition? @relation(fields: [requisitionId], references: [id])
+  salesOrder  SalesOrder?              @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  rfq         Rfq?                     @relation(fields: [rfqId], references: [id], onDelete: SetNull)
   vendor      Client?                  @relation("PurchaseOrderVendor", fields: [vendorId], references: [id], onDelete: SetNull)
   items       PoItem[]
   grns        Grn[]
   vendorBills VendorBill[]
 
   @@index([vendorId])
+  @@index([salesOrderId])
+  @@index([rfqId])
 }
 
 model PoItem {
   id                String  @id @default(uuid())
   poId              String
   requisitionItemId String?
+  salesOrderItemId  String?
   materialId        String?
   description       String
   quantity          Float
@@ -807,8 +849,11 @@ model PoItem {
 
   po              PurchaseOrder                @relation(fields: [poId], references: [id])
   requisitionItem SiteMaterialRequisitionItem? @relation(fields: [requisitionItemId], references: [id])
+  salesOrderItem  SalesOrderItem?              @relation(fields: [salesOrderItemId], references: [id], onDelete: SetNull)
   material        Material?                    @relation(fields: [materialId], references: [id])
   billItems       VendorBillItem[]
+
+  @@index([salesOrderItemId])
 }
 
 model Grn {
@@ -1052,6 +1097,8 @@ model Material {
   clientOverrides       ClientPriceOverride[]
   posSaleItems          PosSaleItem[]
   maintenancePartIssues MaintenancePartIssue[]
+  vendorQuoteBids       VendorQuoteBid[]
+  transactionLineItems  TransactionLineItem[]
 }
 
 model MaterialMovement {
@@ -1154,6 +1201,7 @@ model TransactionHeader {
   terms            TransactionTerms?
   responsibilities TransactionClientResponsibility[]
   versions         TransactionVersion[]
+  salesOrders      SalesOrder[]
 
   client Client @relation(fields: [clientId], references: [id])
 }
@@ -1178,6 +1226,9 @@ model TransactionLineItem {
   id                       String            @id @default(uuid())
   transactionId            String
   itemNumber               Int
+  materialId               String?
+  preferredVendorId        String?
+  leadTimeDays             Int?
   description              String
   quantity                 Float
   unit                     String
@@ -1194,6 +1245,11 @@ model TransactionLineItem {
   createdAt                DateTime          @default(now())
   updatedAt                DateTime          @updatedAt
   transaction              TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  material                 Material?         @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  preferredVendor          Client?           @relation("QuoteLinePreferredVendor", fields: [preferredVendorId], references: [id], onDelete: SetNull)
+
+  @@index([materialId])
+  @@index([preferredVendorId])
 }
 
 model TransactionFinancialSummary {
@@ -2325,6 +2381,7 @@ model StockTransfer {
   materialId      String
   fromWarehouseId String
   toWarehouseId   String
+  salesOrderId    String?
   quantity        Float
   batchNumber     String?
   serialNumber    String?
@@ -2333,9 +2390,12 @@ model StockTransfer {
   createdBy       String   @default("SYSTEM")
   createdAt       DateTime @default(now())
 
-  material      Material  @relation(fields: [materialId], references: [id])
-  fromWarehouse Warehouse @relation("TransferFromWarehouse", fields: [fromWarehouseId], references: [id])
-  toWarehouse   Warehouse @relation("TransferToWarehouse", fields: [toWarehouseId], references: [id])
+  material      Material    @relation(fields: [materialId], references: [id])
+  fromWarehouse Warehouse   @relation("TransferFromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouse   Warehouse   @relation("TransferToWarehouse", fields: [toWarehouseId], references: [id])
+  salesOrder    SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+
+  @@index([salesOrderId])
 }
 
 model StockAdjustment {
@@ -2430,9 +2490,15 @@ model SalesOrder {
   id                   String    @id @default(uuid())
   code                 String    @unique
   clientId             String
+  rfqId                String?
+  transactionId        String?
   proposalId           String?
+  contractId           String?
+  clientPoNumber       String?
   priceListId          String?
   warehouseId          String?
+  fulfillmentMode      String    @default("STOCK_ONLY") // STOCK_ONLY, BACK_TO_BACK, MIXED, DROP_SHIP
+  procurementStatus    String    @default("NONE") // NONE, SHORTAGE_DETECTED, PO_ISSUED, PARTIALLY_RECEIVED, READY_TO_DISPATCH
   salespersonName      String?
   commissionRate       Float     @default(0)
   commissionAmount     Float     @default(0)
@@ -2448,21 +2514,35 @@ model SalesOrder {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  client        Client           @relation(fields: [clientId], references: [id])
-  proposal      Proposal?        @relation(fields: [proposalId], references: [id])
-  priceList     PriceList?       @relation(fields: [priceListId], references: [id])
-  warehouse     Warehouse?       @relation(fields: [warehouseId], references: [id])
-  items         SalesOrderItem[]
-  deliveryNotes DeliveryNote[]
-  invoices      FinanceInvoice[]
+  client         Client             @relation(fields: [clientId], references: [id])
+  rfq            Rfq?               @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  transaction    TransactionHeader? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  proposal       Proposal?          @relation(fields: [proposalId], references: [id])
+  contract       Contract?          @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  priceList      PriceList?         @relation(fields: [priceListId], references: [id])
+  warehouse      Warehouse?         @relation(fields: [warehouseId], references: [id])
+  items          SalesOrderItem[]
+  deliveryNotes  DeliveryNote[]
+  invoices       FinanceInvoice[]
+  purchaseOrders PurchaseOrder[]
+  stockTransfers StockTransfer[]
+
+  @@index([rfqId])
+  @@index([transactionId])
+  @@index([contractId])
 }
 
 model SalesOrderItem {
   id                     String  @id @default(uuid())
   salesOrderId           String
   materialId             String?
+  sourceLineItemId       String?
+  preferredVendorId      String?
+  estimatedUnitCost      Float   @default(0)
   description            String
   quantity               Float
+  reservedQuantity       Float   @default(0)
+  procuredQuantity       Float   @default(0)
   deliveredQuantity      Float   @default(0)
   invoicedQuantity       Float   @default(0)
   unitPrice              Float
@@ -2478,7 +2558,11 @@ model SalesOrderItem {
 
   salesOrder        SalesOrder         @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   material          Material?          @relation(fields: [materialId], references: [id])
+  preferredVendor   Client?            @relation("SalesOrderItemPreferredVendor", fields: [preferredVendorId], references: [id], onDelete: SetNull)
   deliveryNoteItems DeliveryNoteItem[]
+  poItems           PoItem[]
+
+  @@index([preferredVendorId])
 }
 
 model DeliveryNote {

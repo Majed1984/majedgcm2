@@ -11,6 +11,7 @@ import {
   withSerializableTransaction,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { recomputeSalesOrderProcurementStatus } from "../modules/commercial/material-trading.service";
 
 const router = express.Router();
 
@@ -269,7 +270,7 @@ router.post("/transfers", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes } = req.body;
+    const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes, salesOrderId } = req.body;
     const qty = Number(quantity || 0);
     if (!materialId || !fromWarehouseId || !toWarehouseId || qty <= 0) {
       return res.status(400).json({ error: "materialId, fromWarehouseId, toWarehouseId, and positive quantity are required." });
@@ -305,6 +306,36 @@ router.post("/transfers", async (req, res) => {
         data: { quantity: { decrement: qty } },
       });
 
+      let linkedSo: any = null;
+      let allocForSo = 0;
+      if (salesOrderId) {
+        linkedSo = await tx.salesOrder.findUnique({
+          where: { id: String(salesOrderId) },
+          include: { items: true },
+        });
+        if (!linkedSo) {
+          const err: any = new Error("Linked Sales Order not found.");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (!linkedSo.warehouseId || linkedSo.warehouseId === toWarehouseId) {
+          let remainingToAllocate = qty;
+          for (const soItem of linkedSo.items) {
+            if (soItem.materialId !== materialId || remainingToAllocate <= 0.0001) continue;
+            const need = Math.max(0, roundHalala(soItem.quantity - soItem.deliveredQuantity - soItem.reservedQuantity));
+            const take = roundHalala(Math.min(remainingToAllocate, need));
+            if (take > 0) {
+              allocForSo = roundHalala(allocForSo + take);
+              remainingToAllocate = roundHalala(remainingToAllocate - take);
+              await tx.salesOrderItem.update({
+                where: { id: soItem.id },
+                data: { reservedQuantity: { increment: take } },
+              });
+            }
+          }
+        }
+      }
+
       const destStock = await tx.warehouseStock.findUnique({
         where: { warehouseId_materialId: { warehouseId: toWarehouseId, materialId } },
       });
@@ -315,7 +346,13 @@ router.post("/transfers", async (req, res) => {
           : unitCost;
         await tx.warehouseStock.update({
           where: { id: destStock.id },
-          data: { quantity: newQty, avgUnitCost: newWac, ...(batchNumber ? { batchNumber } : {}), ...(serialNumber ? { serialNumber } : {}) },
+          data: {
+            quantity: newQty,
+            avgUnitCost: newWac,
+            ...(allocForSo > 0 ? { reservedQuantity: { increment: allocForSo } } : {}),
+            ...(batchNumber ? { batchNumber } : {}),
+            ...(serialNumber ? { serialNumber } : {}),
+          },
         });
       } else {
         await tx.warehouseStock.create({
@@ -323,7 +360,7 @@ router.post("/transfers", async (req, res) => {
             warehouseId: toWarehouseId,
             materialId,
             quantity: qty,
-            reservedQuantity: 0,
+            reservedQuantity: allocForSo,
             avgUnitCost: unitCost,
             batchNumber: batchNumber || null,
             serialNumber: serialNumber || null,
@@ -334,6 +371,7 @@ router.post("/transfers", async (req, res) => {
       const created = await tx.stockTransfer.create({
         data: {
           code: transferCode,
+          salesOrderId: linkedSo?.id || null,
           materialId,
           fromWarehouseId,
           toWarehouseId,
@@ -341,11 +379,15 @@ router.post("/transfers", async (req, res) => {
           batchNumber: batchNumber || null,
           serialNumber: serialNumber || null,
           status: "COMPLETED",
-          notes: notes || null,
+          notes: notes || (linkedSo ? `Transfer for Sales Order ${linkedSo.code}` : null),
           createdBy: user?.email || role,
         },
         include: { material: true, fromWarehouse: true, toWarehouse: true },
       });
+
+      if (linkedSo) {
+        await recomputeSalesOrderProcurementStatus(linkedSo.id, tx);
+      }
 
       await tx.materialMovement.createMany({
         data: [
