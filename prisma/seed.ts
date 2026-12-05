@@ -1,3 +1,4 @@
+import {seedEnterpriseWaves} from './seed-enterprise-waves';
 import {gosiFixture,seedPayrollPolicyFixtures} from "../server/lib/test-payroll-policy";
 import { seedRoleWorkflows } from "./seed-role-workflows";
 import fs from 'fs';
@@ -100,6 +101,28 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.campBedAssignment.deleteMany(),
+    prisma.campRoom.deleteMany(),
+    prisma.accommodationCamp.deleteMany(),
+    prisma.finalSettlement.deleteMany(),
+    prisma.gosiRemittance.deleteMany(),
+    prisma.manpowerVendorAccrual.deleteMany(),
+    prisma.projectDlpRecord.deleteMany(),
+    prisma.projectSnagItem.deleteMany(),
+    prisma.projectRfi.deleteMany(),
+    prisma.dailySiteReport.deleteMany(),
+    prisma.projectWipRun.deleteMany(),
+    prisma.subcontractBackcharge.deleteMany(),
+    prisma.subcontractIpc.deleteMany(),
+    prisma.subcontract.deleteMany(),
+    prisma.boqMeasurement.deleteMany(),
+    prisma.boqItem.deleteMany(),
+    prisma.payrollLoanRecovery.deleteMany(),
+    prisma.maintenancePartIssue.deleteMany(),
+    prisma.equipmentDepreciationRun.deleteMany(),
+    prisma.equipmentTimesheet.deleteMany(),
+    prisma.equipmentInspection.deleteMany(),
+    prisma.equipmentPmPlan.deleteMany(),
     prisma.statutoryPayrollClaim.deleteMany(),
     prisma.payrollPolicy.deleteMany(),
     prisma.mfaChallenge.deleteMany(),
@@ -2374,6 +2397,7 @@ async function main() {
 
   console.log("\n================================================================");
   await seedRoleWorkflows(prisma, companyEmployee, users);
+  await prisma.$transaction(tx=>seedEnterpriseWaves(tx,companyEmployee,users),{timeout:30000});
   const controlProject=await prisma.project.findFirst();
   const controlOwner=await prisma.user.findFirst({where:{role:'Project Manager'}});
   if(controlProject&&controlOwner)await prisma.projectControlRecord.create({data:{projectId:controlProject.id,kind:'RISK',title:'Demo site readiness review',description:'Synthetic fixture: review site readiness before mobilization.',createdById:controlOwner.id,ownerId:controlOwner.id}});

@@ -29,12 +29,20 @@ describe('reseeded role fixtures', () => {
     expect(await db.worker.count({ where: { personnelDomain: 'MANPOWER_WORKER' } })).toBeGreaterThan(0);
     const modelCounts: Record<string, number> = {};
     for (const model of Prisma.dmmf.datamodel.models) modelCounts[model.name] = await (db as any)[model.name.charAt(0).toLowerCase() + model.name.slice(1)].count();
-    expect(Object.keys(modelCounts)).toHaveLength(115);
+    expect(Object.keys(modelCounts)).toHaveLength(137);
     expect(Object.keys(modelCounts).filter(name => modelCounts[name] === 0).sort()).toEqual(['ConsumedDownloadToken', 'MfaChallenge', 'MfaCredential', 'PaymentIdempotencyRecord']);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
+    const plantTime=await db.equipmentTimesheet.findUniqueOrThrow({where:{code:'ETS-DEMO-ENTERPRISE'}});
+    expect(plantTime.status).toBe('DRAFT');expect(plantTime.projectCostId).toBeNull();expect(plantTime.journalEntryId).toBeNull();
+    expect((await db.gosiRemittance.findUniqueOrThrow({where:{code:'GOSI-DEMO-ENTERPRISE'}})).status).toBe('DRAFT');
+    const final=await db.finalSettlement.findUniqueOrThrow({where:{code:'FINAL-DEMO-ENTERPRISE'}});
+    expect(final.status).toBe('DRAFT');expect(final.monthlyWageBase).toBe(8600);expect(final.leaveEncashment).toBe(6020);expect(final.journalEntryId).toBeNull();expect(final.netSettlement).toBeCloseTo(final.eosbAward+final.leaveEncashment-final.loanOffset,2);
+    const plantPart=await db.material.findUniqueOrThrow({where:{code:'PART-DEMO-ENTERPRISE'}});expect(plantPart.quantity).toBe(4);
+    expect((await db.warehouseStock.findFirstOrThrow({where:{materialId:plantPart.id}})).quantity).toBe(4);
+
     const source = await db.companyPayrollSource.findFirstOrThrow({ where: { workerId: employee.id }, include: { payrollBatch: { include: { payslips: true } } } });
     expect(source.payrollBatch.status).toBe('DRAFT'); expect(source.payrollBatch.totalAmount).toBe(JSON.parse(source.snapshot).netSalary);
-    for (const code of ['JV-DEMO-REFUND', 'JV-DEMO-FX', 'JV-DEMO-LOAN']) {
+    for (const code of ['JV-DEMO-REFUND', 'JV-DEMO-FX', 'JV-DEMO-LOAN', 'JV-DEMO-EQ-OPEN', 'JV-DEMO-EQ-DEP', 'JV-DEMO-PART-OPEN', 'JV-DEMO-PART-ISSUE', 'JV-DEMO-VENDOR-ACCRUAL']) {
       const journal = await db.journalEntry.findUniqueOrThrow({ where: { code }, include: { lines: true } });
       expect(journal.totalDebit).toBe(journal.totalCredit);
       expect(journal.lines.reduce((sum, line) => sum + line.debit, 0)).toBe(journal.totalDebit);

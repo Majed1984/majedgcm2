@@ -27,7 +27,11 @@ The newer main dependency declarations match the verified review branch, but its
 
 A pre-existing type error in final-settlement leave encashment was corrected by explicitly selecting annual leave when calling the existing calculation. Integration regressions check holiday pay and stage costing, vendor exclusion, lump-sum suppression, and preservation of a reviewer's explicit zero holiday adjustment after return/resubmission.
 
-Local reconciled checks: **31/31 integrity/access/personnel tests pass**. The seven-file cross-module selection has **56 passed and one sandbox-blocked PDF case**; the case reaches Chromium PDF rendering after its camp/roster/Worker 360 checks. TypeScript and production build are checked again after final integration edits. Combined-source CI must pass before the merge into main; prior branch results below are historical evidence only.
+The first combined full suite reached **641/647 passed**. Six failures identified stale inventory expectations (115 models / 27 migrations) and an incorrect assumption that the output-generation alias must win a mixed-route race. Recovery/reseed checks now cover all 137 models, migration rehearsals cover all 37 pinned SQL files, and exactly one mandatory creation audit is required regardless of which alias wins.
+
+The demo seed now covers the 22 added models with linked synthetic Fleet, BOQ, subcontract, field-operations, camp, outsourced-labor and statutory records. Pending actions remain draft; posted demo examples have balanced linked journals. New records are seeded atomically and cleared before their parents on reseed. A second complete reseed checks all models, 17 roles and foreign keys, while also checking unposted drafts, inventory quantities and demo journal balance. No configured application database was reseeded by this merge verification.
+
+Local reconciled checks: **31/31 integrity/access/personnel tests pass**. After the inventory corrections, **39/39 recovery/reseed/multi-process/migration tests pass**, followed by **10/10 final reseed/recovery checks** with explicit draft, stock and journal assertions. The seven-file cross-module selection has **56 passed and one sandbox-blocked PDF case**; the case reaches Chromium PDF rendering after its camp/roster/Worker 360 checks. TypeScript and production build are checked again after final integration edits. Combined-source CI must pass before the merge into main; prior branch results below are historical evidence only.
 
 ## Verification before reconciliation
 

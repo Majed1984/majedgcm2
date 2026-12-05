@@ -1151,7 +1151,7 @@ function registerManpowerOutputSecuritySuite(
         where: { group_timesheet_id: winnerTsId },
       });
       const genAuditCount = await harness.client.auditLog.count({
-        where: { entity: "GroupTimesheet", entityId: winnerTsId, action: "GENERATE_OUTPUTS" },
+        where: { entity: "GroupTimesheet", entityId: winnerTsId, action: { in: ["GENERATE_OUTPUTS", "CREATE"] } },
       });
 
       expect(tsCount).toBe(1);

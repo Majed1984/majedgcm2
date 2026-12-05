@@ -190,13 +190,13 @@ dist/assets/index-RArGyt6W.js                        1,047.53 kB │ gzip: 307.9
 - Using dynamic import() to code-split the application
 - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 4.17s
+✓ built in 4.00s
 
   dist/server.cjs      2.1mb ⚠️
   dist/server.cjs.map  3.7mb
 
-⚡ Done in 43ms
+⚡ Done in 44ms
 
-  dist/seed.cjs  594.9kb
+  dist/seed.cjs  607.2kb
 
-⚡ Done in 21ms
+⚡ Done in 26ms
