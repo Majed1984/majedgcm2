@@ -1,0 +1,13 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/manpower-timesheet-integrity.test.ts server/production-route-integrity.test.ts server/project-personnel-workspace.test.ts server/project-access-security.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+
+ Test Files  4 passed (4)
+      Tests  31 passed (31)
+   Start at  02:50:24
+   Duration  7.83s (transform 650ms, setup 20ms, import 6.09s, tests 1.40s, environment 0ms)

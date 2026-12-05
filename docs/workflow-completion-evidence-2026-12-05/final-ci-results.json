@@ -1,0 +1,128 @@
+{
+  "sourceCommit": "5357806367d7070731f6e5ff33379cd1e030b4c1",
+  "workflows": [
+    {
+      "id": 47530614882,
+      "name": "Native PostgreSQL & Production Container Verification",
+      "status": "completed",
+      "conclusion": "success",
+      "run_number": 29,
+      "jobs_url": "https://api.github.com/repos/Majed1984/majedgcm2/actions/runs/47530614882/jobs",
+      "logs_url": "https://api.github.com/repos/Majed1984/majedgcm2/actions/runs/47530614882/logs",
+      "workflow_id": 432313068
+    },
+    {
+      "id": 47530614842,
+      "name": "Enterprise change verification",
+      "status": "completed",
+      "conclusion": "success",
+      "run_number": 54,
+      "jobs_url": "https://api.github.com/repos/Majed1984/majedgcm2/actions/runs/47530614842/jobs",
+      "logs_url": "https://api.github.com/repos/Majed1984/majedgcm2/actions/runs/47530614842/logs",
+      "workflow_id": 436673281
+    }
+  ],
+  "jobs": [
+    {
+      "id": 145706729762,
+      "name": "Build, security and workflow regression",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 145706729901,
+      "name": "native-postgres-gate1",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 145706730043,
+      "name": "native-postgres-gate2-historical",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 145706730063,
+      "name": "independent-static-and-tests",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 145706730097,
+      "name": "native-postgres-concurrency",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 145709932133,
+      "name": "verification-summary",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ],
+  "excerpts": {
+    "sourceCommit": "5357806367d7070731f6e5ff33379cd1e030b4c1",
+    "nativeWorkflowFullSuite": [
+      "2026-12-05T14:29:16.8103759Z  ✓ server/database-config.test.ts (10 tests) 45200ms",
+      "2026-12-05T14:33:23.0090828Z  ✓ server/workflow-remediation-dec05.test.ts (19 tests) 1483ms",
+      "2026-12-05T14:34:41.8789673Z  ✓ server/rbac-role-matrix.test.ts (2 tests) 78645ms",
+      "2026-12-05T14:34:58.7310822Z  ✓ server/wave5-treasury-fiscal.test.ts (2 tests) 561ms",
+      "2026-12-05T14:36:08.4439151Z  ✓ server/backup-recovery.test.ts (9 tests) 1015ms",
+      "2026-12-05T14:36:20.2448617Z  ✓ server/manpower-review-browser.test.ts (1 test) 2906ms",
+      "2026-12-05T14:36:29.7337571Z  ✓ server/cron.test.ts (8 tests) 741ms",
+      "2026-12-05T14:36:40.8059111Z  ✓ server/workflow-remediation-postgres.test.ts (2 tests) 6584ms",
+      "2026-12-05T14:37:04.8009069Z  ✓ server/seed-role-fixtures.test.ts (1 test) 11334ms",
+      "2026-12-05T14:38:06.7914164Z  Test Files  104 passed (104)",
+      "2026-12-05T14:38:06.7915534Z       Tests  672 passed (672)",
+      "2026-12-05T14:38:06.7917821Z    Duration  576.90s (transform 4.67s, setup 379ms, import 122.22s, tests 441.68s, environment 11ms)"
+    ],
+    "enterpriseFullSuite": [
+      "2026-12-05T14:28:41.5565679Z  ✓ server/manpower-review-browser.test.ts (1 test) 3112ms",
+      "2026-12-05T14:28:54.9762049Z  ✓ server/seed-role-fixtures.test.ts (1 test) 12064ms",
+      "2026-12-05T14:28:58.2291029Z  Test Files  3 passed (3)",
+      "2026-12-05T14:28:58.2291998Z       Tests  9 passed (9)",
+      "2026-12-05T14:28:58.2293846Z    Duration  24.15s (transform 1.13s, setup 30ms, import 8.35s, tests 15.44s, environment 0ms)",
+      "2026-12-05T14:29:08.6574299Z  ✓ server/cron.test.ts (8 tests) 1048ms",
+      "2026-12-05T14:29:08.6600416Z  Test Files  1 passed (1)",
+      "2026-12-05T14:29:08.6601496Z       Tests  8 passed (8)",
+      "2026-12-05T14:29:08.6603752Z    Duration  2.48s (transform 505ms, setup 24ms, import 1.28s, tests 1.05s, environment 0ms)",
+      "2026-12-05T14:29:37.4733774Z  ✓ server/database-config.test.ts (10 tests | 9 skipped) 20535ms",
+      "2026-12-05T14:29:37.4759804Z  Test Files  1 passed (1)",
+      "2026-12-05T14:29:37.4761175Z       Tests  1 passed | 9 skipped (10)",
+      "2026-12-05T14:29:37.4763566Z    Duration  21.00s (transform 1.12s, setup 25ms, import 325ms, tests 20.53s, environment 0ms)",
+      "2026-12-05T14:30:28.7026757Z  ✓ server/database-config.test.ts (10 tests) 42766ms",
+      "2026-12-05T14:34:19.4390369Z  ✓ server/workflow-remediation-dec05.test.ts (19 tests) 1491ms",
+      "2026-12-05T14:35:31.8078699Z  ✓ server/rbac-role-matrix.test.ts (2 tests) 72171ms",
+      "2026-12-05T14:35:47.5106211Z  ✓ server/wave5-treasury-fiscal.test.ts (2 tests) 578ms",
+      "2026-12-05T14:36:53.7539535Z  ✓ server/backup-recovery.test.ts (9 tests) 954ms",
+      "2026-12-05T14:37:05.8162782Z  ✓ server/manpower-review-browser.test.ts (1 test) 3174ms",
+      "2026-12-05T14:37:15.2065535Z  ✓ server/cron.test.ts (8 tests) 672ms",
+      "2026-12-05T14:37:25.6252786Z  ✓ server/workflow-remediation-postgres.test.ts (2 tests) 6177ms",
+      "2026-12-05T14:37:49.6458325Z  ✓ server/seed-role-fixtures.test.ts (1 test) 12035ms",
+      "2026-12-05T14:38:50.2704569Z  Test Files  104 passed (104)",
+      "2026-12-05T14:38:50.2707170Z       Tests  672 passed (672)",
+      "2026-12-05T14:38:50.2710496Z    Duration  544.82s (transform 4.53s, setup 347ms, import 115.33s, tests 417.97s, environment 9ms)"
+    ],
+    "nativeDatabase": [
+      "2026-12-05T14:28:15.1889962Z  Test Files  3 passed (3)",
+      "2026-12-05T14:28:15.1890527Z       Tests  12 passed (12)",
+      "2026-12-05T14:28:18.1512866Z {\"passed\":true,\"provider\":\"native-postgresql\",\"tablesChecked\":140,\"modelDataAndBalancesMatch\":true,\"existingTargetProtected\":true,\"failedRestoreRolledBack\":true,\"rehearsalElapsedMs\":1828,\"documentRecovery\":\"NOT_EVALUATED_DB_ONLY_FIXTURE\",\"productionAcceptance\":false}",
+      "2026-12-05T14:28:37.1161027Z {\"passed\":true,\"fixture\":{\"projects\":250,\"employees\":2000,\"costs\":5000,\"assignedProjects\":125},\"provider\":\"disposable-native-postgresql\",\"durationSecondsPerPhase\":5,\"configuredP95BudgetMs\":5000,\"productionAcceptance\":false,\"phases\":[{\"concurrency\":1,\"requests\":692,\"errors\":0,\"elapsedMs\":5008,\"requestsPerSecond\":138.19,\"p50Ms\":6.05,\"p95Ms\":12.76,\"p99Ms\":14.27,\"peakRssMiB\":332,\"eventLoopP95Ms\":20.77,\"scenarios\":[{\"name\":\"assigned-project-page\",\"requests\":173,\"p95Ms\":8.01},{\"name\":\"employee-search-beyond-first-page\",\"requests\":173,\"p95Ms\":5.33},{\"name\":\"filtered-project-report\",\"requests\":173,\"p95Ms\":6.48},{\"name\":\"unassigned-project-denied\",\"requests\":173,\"p95Ms\":13.9}],\"budgetPassed\":true},{\"concurrency\":8,\"requests\":1778,\"errors\":0,\"elapsedMs\":5016,\"requestsPerSecond\":354.45,\"p50Ms\":21.85,\"p95Ms\":34.82,\"p99Ms\":41.26,\"peakRssMiB\":377,\"eventLoopP95Ms\":22.56,\"scenarios\":[{\"name\":\"assigned-project-page\",\"requests\":445,\"p95Ms\":26},{\"name\":\"employee-search-beyond-first-page\",\"requests\":445,\"p95Ms\":20.97},{\"name\":\"filtered-project-report\",\"requests\":444,\"p95Ms\":32.34},{\"name\":\"unassigned-project-denied\",\"requests\":444,\"p95Ms\":39.93}],\"budgetPassed\":true},{\"concurrency\":16,\"requests\":1849,\"errors\":0,\"elapsedMs\":5034,\"requestsPerSecond\":367.29,\"p50Ms\":43.12,\"p95Ms\":60.8,\"p99Ms\":69.86,\"peakRssMiB\":315,\"eventLoopP95Ms\":22.82,\"scenarios\":[{\"name\":\"assigned-project-page\",\"requests\":463,\"p95Ms\":47.12},{\"name\":\"employee-search-beyond-first-page\",\"requests\":462,\"p95Ms\":42.55},{\"name\":\"filtered-project-report\",\"requests\":462,\"p95Ms\":66.77},{\"name\":\"unassigned-project-denied\",\"requests\":462,\"p95Ms\":60.65}],\"budgetPassed\":true}]}"
+    ],
+    "containerGate1": [
+      "2026-12-05T14:27:44.3459721Z OK: Verified all 38 migration SQL files against prisma/migrations-checksum-manifest.json.",
+      "2026-12-05T14:29:38.9108042Z [8/9] Gate 1 — Verifying invalid migration inventory readiness failure (503) & live recovery (200), DB outage & recovery (503->200), and graceful shutdown...",
+      "2026-12-05T14:29:38.9109546Z OK: Invalid migration inventory caused /ready HTTP 503 (inventoryValid=false, checksum mismatch) and recovered live to HTTP 200 (inventoryValid=true) after correcting inventory.",
+      "2026-12-05T14:29:43.7616715Z OK: Gate 1 PASSED.",
+      "2026-12-05T14:29:43.7622053Z OK: Gate 1 PASSED independently (--gate1-only). Gate 2 remains BLOCKED."
+    ],
+    "historicalGate2": [
+      "2026-12-05T14:29:27.9876027Z No pending migrations to apply.",
+      "2026-12-05T14:29:41.9711989Z No pending migrations to apply.",
+      "2026-12-05T14:29:42.2526271Z OK (m7_to_m10): Historical upgrade rehearsal PASSED with recorded M7 checksum preserved (f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637) and zero duplication on repeat deploy.",
+      "2026-12-05T14:29:48.9340413Z No pending migrations to apply.",
+      "2026-12-05T14:29:49.2070807Z OK (m8_to_m10): Historical upgrade rehearsal PASSED with recorded M7 checksum preserved (f1967b1f35c794b527521e5e1d25bffb141b9a2ec1b115aa5a2f157abbc80637) and zero duplication on repeat deploy.",
+      "2026-12-05T14:29:49.2072180Z OK: Gate 1 and Gate 2 PASSED."
+    ]
+  }
+}

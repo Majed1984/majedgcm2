@@ -1,3 +1,5 @@
+import { getCronHealth } from "../services/cron-health";
+import { handleZatcaQueueSync } from "../services/zatca-queue";
 import {postgresConnection} from "../lib/postgres-connection";
 import {randomUUID, createHash, timingSafeEqual} from "node:crypto";
 import {createSqliteSnapshot} from "../lib/sqlite-snapshot";
@@ -40,7 +42,7 @@ export function verifyCronAuth(req: Request, res: Response, next: NextFunction) 
   const authHeader = req.headers["authorization"] || "";
   const tokenFromBearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   const tokenFromHeader = (req.headers["x-cron-secret"] as string) || "";
-  const token = tokenFromBearer || tokenFromHeader;
+  const token = tokenFromHeader || tokenFromBearer;
 
   const tokenDigest = createHash("sha256").update(token || "").digest();
   const expectedDigest = createHash("sha256").update(expectedSecret).digest();
@@ -64,6 +66,21 @@ function getTimestamp(): string {
 
 // Apply authentication to all cron trigger routes
 router.use(verifyCronAuth);
+router.use(async (req, res, next) => {
+  if (req.method !== "POST") return next();
+  const job = req.path.slice(1), runId = randomUUID(), startedAt = new Date();
+  try {
+    await prisma.auditLog.create({ data: { code: `CRON-${runId}-START`, action: "CRON_JOB_STATE", entity: "CronJob", entityId: job,
+      details: JSON.stringify({ runId, state: "RUNNING", startedAt: startedAt.toISOString() }) } });
+    res.on("finish", () => {
+      void prisma.auditLog.create({ data: { code: `CRON-${runId}-END`, action: "CRON_JOB_STATE", entity: "CronJob", entityId: job,
+        details: JSON.stringify({ runId, state: res.statusCode < 400 && res.statusCode !== 207 ? "SUCCEEDED" : "FAILED", startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), httpStatus: res.statusCode }) } })
+        .catch(error => console.error("Cron completion telemetry could not be persisted", error));
+    });
+    next();
+  } catch { res.status(503).json({ error: "Cannot start job without durable execution telemetry." }); }
+});
+
 
 /**
  * POST /api/cron/daily-backup
@@ -189,225 +206,7 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
  * POST /api/cron/zatca-queue-sync
  * Scans invoices pending ZATCA clearance or reporting and retries transmission
  */
-let zatcaSyncInFlight = false;
-
-export async function runZatcaQueueSync(actor?: { id?: string; email?: string; role?: string }) {
-  if (zatcaSyncInFlight) {
-    return { skipped: true, reason: "ZATCA queue sync already in progress", scanned: 0, cleared: 0, failed: 0, processedCodes: [] as string[] };
-  }
-  zatcaSyncInFlight = true;
-  try {
-    const pendingInvoices = await prisma.financeInvoice.findMany({
-      where: {
-        OR: [
-          {
-            isIssued: true,
-            OR: [{ zatcaClearanceStatus: null }, { zatcaClearanceStatus: "PENDING" }],
-          },
-          {
-            isIssued: false,
-            issuanceStatus: { in: ["SUBMITTED_ACCEPTED", "FAILED_RETRYABLE"] },
-          },
-        ],
-      },
-      include: {
-        client: true,
-        lines: { orderBy: { lineNumber: "asc" } },
-      },
-      take: 25,
-      orderBy: { createdAt: "asc" },
-    });
-
-    const settings = await getSystemSettings();
-    let clearedCount = 0;
-    let failedCount = 0;
-    const processedCodes: string[] = [];
-
-    for (const inv of pendingInvoices) {
-      try {
-        // Delegate unissued / recovery-pending invoices to the durable issuance coordinator so
-        // CLAIMED locking, SUBMITTED_ACCEPTED artifact recovery, GL posting, and UNPAID status sync stay atomic.
-        if (!inv.isIssued) {
-          const outcome = await executeDurableInvoiceIssuance({
-            invoiceId: inv.id,
-            user: actor || { id: "cron-zatca-sync", email: "cron@gcm.sa", role: "System Admin" },
-            role: actor?.role || "System Admin",
-            alreadyIssuedStatusCode: 200,
-          });
-          if (outcome.ok) {
-            clearedCount++;
-          } else {
-            failedCount++;
-          }
-          processedCodes.push(inv.code);
-          continue;
-        }
-
-        // Already-issued invoice (e.g. POS B2C offline-queued sale): ensure GL exists before reporting!
-        const existingGl = await prisma.journalEntry.findFirst({
-          where: { referenceType: { in: ["INVOICE", "POS_SALE", "POS_REFUND"] }, referenceId: inv.id },
-          select: { id: true },
-        });
-        if (!existingGl) {
-          const outcome = await executeDurableInvoiceIssuance({
-            invoiceId: inv.id,
-            user: actor || { id: "cron-zatca-sync", email: "cron@gcm.sa", role: "System Admin" },
-            role: actor?.role || "System Admin",
-            alreadyIssuedStatusCode: 200,
-          });
-          if (outcome.ok) clearedCount++;
-          else failedCount++;
-          processedCodes.push(inv.code);
-          continue;
-        }
-
-        const vatRate = Number(settings.vatRate ?? 0.15);
-        const baseAmount = roundHalala(inv.amount);
-        const vatAmount = inv.vatAmount !== null && inv.vatAmount !== undefined ? roundHalala(inv.vatAmount) : roundHalala(baseAmount * vatRate);
-        const grossAmount = inv.grossAmount !== null && inv.grossAmount !== undefined ? roundHalala(inv.grossAmount) : roundHalala(baseAmount + vatAmount);
-
-        const isB2cSimplified = String(inv.invoiceSubtype || "0100000") === "0200000";
-        const prevInv = await prisma.financeInvoice.findFirst({
-          where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: inv.id } },
-          orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
-          select: { zatcaInvoiceHash: true },
-        });
-        const rawTypeCode = String(inv.invoiceTypeCode || "388");
-        const safeTypeCode: "388" | "381" | "383" = rawTypeCode === "381" ? "381" : rawTypeCode === "383" ? "383" : "388";
-        const safeSubtype: "0100000" | "0200000" = isB2cSimplified ? "0200000" : "0100000";
-        const commonPayload = {
-          id: inv.id,
-          code: inv.code,
-          uuid: inv.zatcaUuid || undefined,
-          icv: inv.icv || undefined,
-          previousInvoiceHash: inv.zatcaPreviousInvoiceHash || prevInv?.zatcaInvoiceHash || undefined,
-          invoiceTypeCode: safeTypeCode,
-          invoiceSubtype: safeSubtype,
-          adjustmentReason: inv.adjustmentReason || undefined,
-          clientId: inv.clientId,
-          amount: baseAmount,
-          vatAmount,
-          sellerName: settings.companyName,
-          vatRegistrationNumber: settings.vatRegistrationNumber || settings.vatNumber,
-          sellerCrNumber: settings.crNumber,
-          sellerStreet: settings.street || settings.address,
-          sellerBuildingNumber: settings.buildingNumber,
-          sellerCity: settings.city,
-          sellerPostalZone: settings.postalZone || settings.postalCode,
-          clientName: inv.client?.name || "",
-          clientVatNumber: inv.client?.vatNumber || "",
-          clientStreet: inv.client?.street || "",
-          clientBuildingNumber: inv.client?.buildingNumber || "",
-          clientCity: inv.client?.city || "",
-          clientPostalZone: inv.client?.postalZone || "",
-          lines: inv.lines.map((l) => ({
-            id: String(l.lineNumber),
-            name: l.name,
-            quantity: l.quantity,
-            unitCode: l.unitCode,
-            unitPrice: l.unitPrice,
-            taxCategoryCode: l.taxCategoryCode,
-            vatRate: l.vatRate,
-            exemptionReasonCode: l.taxExemptionReasonCode || undefined,
-            exemptionReasonText: l.taxExemptionReason || undefined,
-          })),
-        };
-        const result = isB2cSimplified
-          ? await zatcaProvider.submitInvoiceForReporting({ ...commonPayload, strictValidation: false })
-          : await zatcaProvider.submitInvoiceForClearance(commonPayload);
-
-        if (result.status === "CLEARED" || result.status === "REPORTED") {
-          await prisma.financeInvoice.update({
-            where: { id: inv.id },
-            data: {
-              vatAmount,
-              grossAmount,
-              zatcaClearanceStatus: result.status,
-              zatcaComplianceStatus: result.complianceStatus,
-              zatcaQrCode: result.qrCode,
-              zatcaUuid: result.uuid,
-              zatcaInvoiceHash: result.invoiceHash,
-              zatcaPreviousInvoiceHash: result.previousInvoiceHash,
-              zatcaSignedXml: result.clearedInvoiceXml || null,
-              zatcaSubmittedAt: new Date(),
-              zatcaXmlUrl: result.xmlUrl,
-            },
-          });
-          clearedCount++;
-        } else {
-          await prisma.financeInvoice.update({
-            where: { id: inv.id },
-            data: {
-              zatcaClearanceStatus: "REJECTED",
-              zatcaSubmittedAt: new Date(),
-            },
-          });
-          failedCount++;
-        }
-        processedCodes.push(inv.code);
-      } catch (invoiceErr) {
-        failedCount++;
-        console.warn(`[CRON ZATCA] Failed clearance for ${inv.code}:`, invoiceErr);
-      }
-    }
-
-    const auditCode = `AUD-CRON-ZATCA-${Date.now().toString().slice(-6)}-${randomUUID().slice(0, 6)}`;
-    await prisma.auditLog.create({
-      data: {
-        code: auditCode,
-        action: "CRON_ZATCA_SYNC",
-        entity: "FinanceInvoice",
-        entityId: `${pendingInvoices.length}_invoices`,
-        details: `ZATCA queue sync executed. Scanned: ${pendingInvoices.length}, Cleared: ${clearedCount}, Failed: ${failedCount}. Codes: ${processedCodes.join(", ") || "None"}`,
-      },
-    });
-
-    return { skipped: false, scanned: pendingInvoices.length, cleared: clearedCount, failed: failedCount, processedCodes };
-  } finally {
-    zatcaSyncInFlight = false;
-  }
-}
-
-router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
-  const startTime = Date.now();
-
-  try {
-    const syncResult = await runZatcaQueueSync();
-    if (syncResult.skipped) {
-      return res.status(409).json({
-        success: false,
-        task: "zatca-queue-sync",
-        error: syncResult.reason,
-      });
-    }
-    const pendingInvoices = { length: syncResult.scanned };
-    const clearedCount = syncResult.cleared;
-    const failedCount = syncResult.failed;
-    const processedCodes = syncResult.processedCodes;
-
-    return res.status(200).json({
-      success: true,
-      timestamp: new Date().toISOString(),
-      task: "zatca-queue-sync",
-      durationMs: Date.now() - startTime,
-      details: {
-        scannedCount: pendingInvoices.length,
-        clearedCount,
-        failedCount,
-        processedInvoices: processedCodes,
-        auditCode,
-      },
-    });
-  } catch (err: any) {
-    console.error("[CRON ERROR] ZATCA queue sync failed:", err);
-    return res.status(500).json({
-      success: false,
-      timestamp: new Date().toISOString(),
-      task: "zatca-queue-sync",
-      error: err.message || "Failed to synchronize ZATCA invoice queue",
-    });
-  }
-});
+router.post("/zatca-queue-sync", handleZatcaQueueSync);
 
 /**
  * POST /api/cron/fleet-maintenance-check
@@ -543,27 +342,7 @@ router.post("/cleanup-consumed-tokens", async (_req: Request, res: Response) => 
  */
 router.get("/status", async (req: Request, res: Response) => {
   try {
-    const recentCronLogs = await prisma.auditLog.findMany({
-      where: {
-        action: {
-          in: ["CRON_DAILY_BACKUP", "CRON_ZATCA_SYNC", "CRON_FLEET_MAINTENANCE"],
-        },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-    });
-
-    return res.status(200).json({
-      status: "HEALTHY",
-      timestamp: new Date().toISOString(),
-      activeTasks: [
-        { name: "daily-backup", schedule: "0 2 * * * (02:00 Asia/Riyadh)", status: "SCHEDULED" },
-        { name: "zatca-queue-sync", schedule: "*/15 * * * * (Every 15 mins)", status: "SCHEDULED" },
-        { name: "fleet-maintenance-check", schedule: "0 6 * * * (06:00 Asia/Riyadh)", status: "SCHEDULED" },
-        { name: "cleanup-consumed-tokens", schedule: "*/5 * * * * (Every 5 mins)", status: "SCHEDULED" },
-      ],
-      recentExecutions: recentCronLogs,
-    });
+    return res.status(200).json(await getCronHealth());
   } catch (err: any) {
     return res.status(500).json({ error: "Failed to retrieve cron status" });
   }

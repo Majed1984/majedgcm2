@@ -187,6 +187,7 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
     const vendor = await supRes.json();
     cleanup.vendorId = vendor.id;
 
+    await prisma.material.create({data:{code:`C5-PIPE-${suffix}`,name:"HDPE Pipe 200mm",unit:"M",quantity:0,unitCost:400}});
     // 2. Create PO passing vendorId FK
     const poRes = await fetch(`${baseUrl}/procurement/pos`, {
       method: "POST",

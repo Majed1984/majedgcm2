@@ -1,0 +1,610 @@
+diff --git a/server/routes/manpower.ts b/server/routes/manpower.ts
+index 85bc105..26d0d11 100644
+--- a/server/routes/manpower.ts
++++ b/server/routes/manpower.ts
+@@ -1,3 +1,5 @@
++import {createManpowerTimesheet, assertUnclaimedManpowerWork, lockManpowerWork} from '../services/manpower-timesheets';
++import {recalculateCosts, lockProject} from '../services/project-controls';
+ import {projectOperation} from '../services/project-operation';
+ import { effectiveProjectTimeWhere } from "../services/project-time-state";
+ import crypto from "crypto";
+@@ -5,7 +7,7 @@ import { format } from "date-fns";
+ import express from "express";
+ import bcrypt from "bcryptjs";
+ import jwt from "jsonwebtoken";
+-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser } from "../utils";
++import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser, isSameActor } from "../utils";
+ import { generatePdfFromHtml } from "../lib/pdfGenerator";
+ import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
+ 
+@@ -152,20 +154,6 @@ function generateCollisionSafeCode(prefix: string): string {
+   return `${prefix}-${stamp}-${suffix}`;
+ }
+ 
+-function buildDeploymentPeriodTimesheetCode(
+-  deploymentGroupId: string,
+-  periodStart: Date,
+-  periodEnd: Date
+-): string {
+-  const hash = crypto
+-    .createHash("sha256")
+-    .update(`${deploymentGroupId}:${periodStart.toISOString()}:${periodEnd.toISOString()}`)
+-    .digest("hex")
+-    .slice(0, 12)
+-    .toUpperCase();
+-  return `TS-DG-${hash}`;
+-}
+-
+ function parseNonNegativeFiniteHour(val: unknown): number | null {
+   if (val === null || val === undefined || val === "") return null;
+   const num = typeof val === "number" ? val : Number(val);
+@@ -2109,6 +2097,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+         end_date: record.period_end,
+         lines,
+         linkedProjectCost,
++        canApprove:hasPermission(role,'manpower','approve')&&!isSameActor(record.submitted_by,(req as any).user,role),
++        reviewBlocker:isSameActor(record.submitted_by,(req as any).user,role)?'A different authorized reviewer must approve submitted time.':null,
+       };
+       res.json(maskEntity(mapped, role));
+     } catch (e: any) {
+@@ -2118,110 +2108,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+   };
+ 
+   const handleCreateTimesheet = async (req: any, res: any) => {
+-
+-    const role = (req as any).user?.role as string;
+-    if (!hasPermission(role, "manpower", "create")) {
+-      return res.status(403).json({ error: "Access denied" });
+-    }
++    const actor = (req as any).user;
++    if(!hasPermission(actor?.role,'manpower','create'))return res.status(403).json({error:'Access denied'});
+     try {
+-      const { deployment_group_id, start_date, end_date, period_start, period_end, workers_attendance, notes } = req.body;
+-      const targetGroupId = deployment_group_id;
+-      const targetStart = start_date || period_start;
+-      const targetEnd = end_date || period_end;
+-
+-      if (!targetGroupId || !targetStart || !targetEnd) {
+-        return res.status(400).json({ error: "Missing required timesheet fields" });
+-      }
+-
+-      const dg = await prisma.deploymentGroup.findUnique({
+-        where: { id: targetGroupId },
+-        include: { workers: { include: { worker: true } } }
+-      });
+-      if (!dg) return res.status(404).json({ error: "Deployment group not found" });
+-
+-      const count = await prisma.groupTimesheet.count();
+-      const code = `TS-${String(count + 1).padStart(4, '0')}`;
+-
+-      const sDate = new Date(targetStart);
+-      const eDate = new Date(targetEnd);
+-      if (isNaN(sDate.getTime()) || isNaN(eDate.getTime())) {
+-        return res.status(400).json({ error: "Invalid date format provided" });
+-      }
+-      sDate.setHours(0, 0, 0, 0);
+-      eDate.setHours(23, 59, 59, 999);
+-
+-      // Fetch all attendance records for this deployment group in the date range
+-      const attendanceRecords = await prisma.attendance.findMany({
+-        where: {
+-          deployment_group_id: targetGroupId,
+-          work_date: {
+-            gte: sDate,
+-            lte: eDate
+-          }
+-        }
+-      });
+-
+-      // Calculate total aggregated hours
+-      let total_regular_hours = 0;
+-      let total_overtime_hours = 0;
+-
+-      const itemsToCreate = dg.workers.map(dgw => {
+-        const workerAttendances = attendanceRecords.filter(att => att.worker_id === dgw.worker_id);
+-        const regular_hours = workerAttendances.reduce((sum, att) => sum + (att.regular_hours || 0), 0);
+-        const overtime_hours = workerAttendances.reduce((sum, att) => sum + (att.overtime_hours || 0), 0);
+-        total_regular_hours += regular_hours;
+-        total_overtime_hours += overtime_hours;
+-
+-        return {
+-          worker_id: dgw.worker_id,
+-          deployment_group_worker_id: dgw.id,
+-          regular_hours,
+-          overtime_hours
+-        };
+-      });
+-
+-      // Create GroupTimesheet
+-      const timesheet = await projectOperation(prisma,'groupTimesheet','create',{
+-        data: {
+-          code,
+-          manpower_requirement_id: dg.manpower_requirement_id,
+-          deployment_group_id: dg.id,
+-          client_id: dg.client_id,
+-          contract_id: dg.contract_id,
+-          project_id: dg.project_id,
+-          period_start: new Date(targetStart),
+-          period_end: new Date(targetEnd),
+-          status: "PENDING_VERIFICATION",
+-          worker_count: dg.workers.length,
+-          total_regular_hours,
+-          total_overtime_hours,
+-          total_approved_regular_hours: total_regular_hours,
+-          total_approved_overtime_hours: total_overtime_hours,
+-          send_back_comment: notes || ""
+-        }
+-      });
+-
+-      // Save workers logs
+-      for (const w of itemsToCreate) {
+-        await prisma.groupTimesheetWorker.create({
+-          data: {
+-            group_timesheet_id: timesheet.id,
+-            deployment_group_worker_id: w.deployment_group_worker_id,
+-            worker_id: w.worker_id,
+-            regular_hours: w.regular_hours,
+-            overtime_hours: w.overtime_hours,
+-            approved_regular_hours: w.regular_hours,
+-            approved_overtime_hours: w.overtime_hours,
+-            notes: "Aggregated from attendance logs"
+-          }
+-        });
+-      }
+-
+-      res.status(201).json(timesheet);
+-    } catch (e: any) {
+-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+-      res.status(500).json({ error: "Failed to generate timesheet" });
+-    }
++      const result=await createManpowerTimesheet({groupId:req.body.deployment_group_id,periodStart:req.body.start_date??req.body.period_start,periodEnd:req.body.end_date??req.body.period_end,workerAttendance:req.body.workers_attendance,notes:req.body.notes},getAuthenticatedActor(req));
++      res.status(result.statusCode).json(maskEntity({...result.timesheet,idempotent:result.idempotent},actor.role));
++    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to generate timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'});}
+   };
+ 
+   const handleUpdateTimesheet = async (req: any, res: any) => {
+@@ -2259,9 +2151,11 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+ 
+       const vatRate = Number((await getSystemSettings()).vatRate ?? 0.15);
+       const txResult = await withSerializableTransaction(async (tx) => {
+-        if (isPostgresUrl()) {
+-          await projectOperation(tx,'groupTimesheet','updateMany',{where:{id:tsId},data:{id:tsId}});
+-        }
++        const source = await tx.groupTimesheet.findUnique({where:{id:tsId},include:{workers:{select:{worker_id:true}}}});
++        if(!source)throw makeHttpError(404,'Timesheet not found','TIMESHEET_NOT_FOUND');
++        if(source.project_id)await lockProject(tx,source.project_id);
++        await lockManpowerWork(tx,source.workers.map((w:any)=>w.worker_id));
++        await projectOperation(tx,'groupTimesheet','updateMany',{where:{id:tsId},data:{id:tsId}});
+ 
+         const ts = await tx.groupTimesheet.findUnique({
+           where: { id: tsId },
+@@ -2308,6 +2202,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+         }
+ 
+         const targetStatus = rawStatus || ts.status;
++        if(isPrivilegedDecision && isSameActor(ts.submitted_by,actor,role))throw makeHttpError(403,'A different authorized reviewer must approve or reject submitted time.','TIMESHEET_SELF_REVIEW');
++        if(targetStatus==='APPROVED')await assertUnclaimedManpowerWork(tx,ts);
++
+         if (targetStatus === 'APPROVED') {
+           const projectDayStart = new Date(ts.period_start); projectDayStart.setUTCHours(0, 0, 0, 0);
+           const projectDayEnd = new Date(ts.period_end); projectDayEnd.setUTCHours(23, 59, 59, 999);
+@@ -2531,7 +2428,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+               },
+             });
+ 
+-            if (!existingPr) {
++            if (!existingPr && workerObj.payroll_eligibility !== false) {
+               await tx.payrollReadyRecord.create({
+                 data: {
+                   code: generateCollisionSafeCode("PR"),
+@@ -2583,7 +2480,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+               },
+             });
+ 
+-            if (!existingIr) {
++            if (!existingIr && workerObj.billing_eligibility !== false) {
+               await tx.invoiceReadyRecord.create({
+                 data: {
+                   code: generateCollisionSafeCode("INV-RDY"),
+@@ -2637,6 +2534,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+           }
+         }
+ 
++        if(targetStatus==='APPROVED' && ts.project_id)await recalculateCosts(tx,ts.project_id);
++
+         const auditAction =
+           targetStatus === "APPROVED"
+             ? "APPROVE"
+@@ -3299,124 +3198,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+   });
+ 
+ 
+-  router.post("/requirements/:id/timesheets", async (req, res) => {
+-    const role = (req as any).user?.role as string;
+-    if (!hasPermission(role, "manpower", "create") && !hasPermission(role, "manpower", "edit")) {
+-      return res.status(403).json({ error: "Access denied" });
+-    }
+-    try {
+-      const { id } = req.params;
+-      const { period_start, period_end, deployment_group_id, notes, workers_attendance } = req.body;
+-
+-      if (!period_start || !period_end) {
+-        return res.status(400).json({ error: "Missing required timesheet fields" });
+-      }
+-
+-      const requirement = await prisma.manpowerRequirement.findUnique({
+-        where: { id },
+-        include: {
+-          deployment_groups: {
+-            include: { workers: { where: { status: "ACTIVE" }, include: { worker: true } } },
+-            orderBy: { created_at: "desc" }
+-          },
+-          assignments: {
+-            where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } },
+-            include: { worker: true }
+-          }
+-        }
+-      });
+-
+-      if (!requirement) return res.status(404).json({ error: "Requirement not found" });
+-
+-      const targetGroup = deployment_group_id
+-        ? requirement.deployment_groups.find(g => g.id === deployment_group_id)
+-        : requirement.deployment_groups[0];
+-
+-      const sDate = new Date(period_start);
+-      const eDate = new Date(period_end);
+-      if (isNaN(sDate.getTime()) || isNaN(eDate.getTime())) {
+-        return res.status(400).json({ error: "Invalid date format provided" });
+-      }
+-      sDate.setHours(0, 0, 0, 0);
+-      eDate.setHours(23, 59, 59, 999);
+-
+-      // Load real attendance records for the period to avoid fabricating 176h when attendance exists
+-      const attendanceRecords = await prisma.attendance.findMany({
+-        where: {
+-          ...(targetGroup ? { deployment_group_id: targetGroup.id } : { manpower_requirement_id: id }),
+-          work_date: { gte: sDate, lte: eDate }
+-        }
+-      });
+-
+-      const rosterSource = targetGroup && targetGroup.workers.length > 0
+-        ? targetGroup.workers.map(dgw => ({ worker_id: dgw.worker_id, deployment_group_worker_id: dgw.id }))
+-        : requirement.assignments.map(asg => ({ worker_id: asg.worker_id, deployment_group_worker_id: null as string | null }));
+-
+-      if (rosterSource.length === 0) {
+-        return res.status(400).json({ error: "No active deployed workers found on this requirement to compile a timesheet." });
+-      }
+-
+-      const code = `TS-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+-
+-      let total_regular_hours = 0;
+-      let total_overtime_hours = 0;
+-
+-      const itemsToCreate = rosterSource.map(entry => {
+-        const explicit = Array.isArray(workers_attendance)
+-          ? workers_attendance.find((w: any) => w.worker_id === entry.worker_id)
+-          : null;
+-        const workerAtts = attendanceRecords.filter(a => a.worker_id === entry.worker_id);
+-        const attReg = workerAtts.reduce((sum, a) => sum + Number(a.regular_hours || 0), 0);
+-        const attOt = workerAtts.reduce((sum, a) => sum + Number(a.overtime_hours || 0), 0);
+-
+-        const regular_hours = explicit?.regular_hours !== undefined ? Number(explicit.regular_hours) : attReg;
+-        const overtime_hours = explicit?.overtime_hours !== undefined ? Number(explicit.overtime_hours) : attOt;
+-
+-        total_regular_hours = roundHalala(total_regular_hours + regular_hours);
+-        total_overtime_hours = roundHalala(total_overtime_hours + overtime_hours);
+-
+-        return {
+-          worker_id: entry.worker_id,
+-          deployment_group_worker_id: entry.deployment_group_worker_id,
+-          regular_hours,
+-          overtime_hours,
+-          holiday_hours: explicit?.holiday_hours ? Number(explicit.holiday_hours) : 0,
+-          absence_hours: explicit?.absence_hours ? Number(explicit.absence_hours) : 0,
+-          leave_hours: explicit?.leave_hours ? Number(explicit.leave_hours) : 0,
+-          approved_regular_hours: regular_hours,
+-          approved_overtime_hours: overtime_hours
+-        };
+-      });
+-
+-      const timesheet = await projectOperation(prisma,'groupTimesheet','create',{
+-        data: {
+-          code,
+-          manpower_requirement_id: id,
+-          deployment_group_id: targetGroup?.id || null,
+-          client_id: requirement.client_id,
+-          contract_id: requirement.contract_id || "NONE",
+-          project_id: requirement.project_id,
+-          period_start: sDate,
+-          period_end: eDate,
+-          status: "PENDING_VERIFICATION",
+-          worker_count: itemsToCreate.length,
+-          total_regular_hours,
+-          total_overtime_hours,
+-          total_approved_regular_hours: total_regular_hours,
+-          total_approved_overtime_hours: total_overtime_hours,
+-          send_back_comment: notes || null,
+-          workers: {
+-            create: itemsToCreate
+-          }
+-        },
+-        include: { workers: true, deployment_group: true }
+-      });
+-
+-      res.status(201).json(maskEntity({ message: "Timesheet created successfully", timesheet }, role));
+-    } catch (error) {
+-      console.error(error);
+-      res.status(500).json({ error: "Failed to create timesheet" });
+-    }
++  router.post('/requirements/:id/timesheets',async(req,res)=>{
++    const actor=(req as any).user;
++    if(!hasPermission(actor?.role,'manpower','create')&&!hasPermission(actor?.role,'manpower','edit'))return res.status(403).json({error:'Access denied'});
++    try{
++      const result=await createManpowerTimesheet({requirementId:req.params.id,groupId:req.body.deployment_group_id,periodStart:req.body.period_start,periodEnd:req.body.period_end,workerAttendance:req.body.workers_attendance,notes:req.body.notes},getAuthenticatedActor(req));
++      res.status(result.statusCode).json(maskEntity({message:result.idempotent?'Existing timesheet returned':'Timesheet created successfully',timesheet:result.timesheet,idempotent:result.idempotent},actor.role));
++    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to create timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'});}
+   });
+   router.get("/requirements/:id/timesheets", async (req, res) => {
+     const role = (req as any).user?.role as string;
+@@ -4367,253 +4155,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any
+     }
+   });
+ 
+-  router.post("/deployment-groups/:id/generate-outputs", async (req, res) => {
+-    const role = (req as any).user?.role as string;
+-    // Operational generation requires manpower.edit; generation alone NEVER grants approval
+-    if (!hasPermission(role, "manpower", "edit")) {
+-      return res.status(403).json({
+-        error: "Access denied: manpower.edit permission is required to generate timesheet outputs",
+-        code: "FORBIDDEN_OUTPUT_GENERATION",
+-      });
+-    }
+-
+-    const dgId = req.params.id;
+-    const actor = getAuthenticatedActor(req);
+-    const actorLabel = formatAuditUser(actor);
+-    let deterministicCodeForRecovery: string | null = null;
+-
+-    try {
+-      const result = await withSerializableTransaction(async (tx) => {
+-        if (isPostgresUrl()) {
+-          await tx.deploymentGroup.updateMany({where:{id:dgId},data:{id:dgId}});
+-        }
+-
+-        const dg = await tx.deploymentGroup.findUnique({
+-          where: { id: dgId },
+-          include: {
+-            workers: { include: { worker: true } },
+-            manpower_requirement: { include: { lines: true } },
+-          },
+-        });
+-        if (!dg) {
+-          throw makeHttpError(404, "Deployment group not found", "DEPLOYMENT_GROUP_NOT_FOUND");
+-        }
+-
+-        const requestedStart = req.body?.period_start ? new Date(req.body.period_start) : null;
+-        const requestedEnd = req.body?.period_end ? new Date(req.body.period_end) : null;
+-        if ((requestedStart && !Number.isFinite(requestedStart.getTime())) ||
+-            (requestedEnd && !Number.isFinite(requestedEnd.getTime())) ||
+-            (requestedStart && requestedEnd && requestedStart > requestedEnd)) {
+-          throw makeHttpError(400, "Invalid attendance period", "INVALID_ATTENDANCE_PERIOD");
+-        }
+-        if (requestedEnd) requestedEnd.setUTCHours(23, 59, 59, 999);
+-        const attendances = await tx.attendance.findMany({ where: {
+-          deployment_group_id: dgId,
+-          ...((requestedStart || requestedEnd) ? { work_date: {
+-            ...(requestedStart ? { gte: requestedStart } : {}),
+-            ...(requestedEnd ? { lte: requestedEnd } : {}),
+-          } } : {}),
+-        } });
+-        if (attendances.length === 0) {
+-          throw makeHttpError(
+-            400,
+-            "No attendance records found for this deployment group",
+-            "NO_ATTENDANCE_RECORDS"
+-          );
+-        }
+-
+-        await requireManpowerWorkers(attendances.map(att => att.worker_id), tx);
+-        for (const att of attendances) {
+-          const reg = parseNonNegativeFiniteHour(att.regular_hours);
+-          const ot = parseNonNegativeFiniteHour(att.overtime_hours);
+-          if (reg === null || ot === null) {
+-            throw makeHttpError(
+-              400,
+-              `Attendance record ${att.code || att.id} contains invalid hours`,
+-              "INVALID_TIMESHEET_HOURS"
+-            );
+-          }
+-        }
+-
+-        const period_start = new Date(
+-          Math.min(...attendances.map((a: any) => new Date(a.work_date).getTime()))
+-        );
+-        const period_end = new Date(
+-          Math.max(...attendances.map((a: any) => new Date(a.work_date).getTime()))
+-        );
+-        const deterministicCode = buildDeploymentPeriodTimesheetCode(dg.id, period_start, period_end);
+-        deterministicCodeForRecovery = deterministicCode;
+-
+-        // 1. Check for existing timesheet for this deployment group & attendance period (idempotent, never downgrades or duplicates)
+-        const existingTimesheet = await tx.groupTimesheet.findFirst({
+-          where: {
+-            OR: [
+-              { deployment_group_id: dg.id, period_start, period_end },
+-              { code: deterministicCode },
+-            ],
+-          },
+-          orderBy: { created_at: "asc" },
+-          include: {
+-            workers: { include: { worker: true, deployment_group_worker: true } },
+-            payroll_records: { include: { worker: true } },
+-            invoice_records: { include: { client: true, worker: true } },
+-            payroll_batch_source: true,
+-          },
+-        });
+-
+-        if (existingTimesheet) {
+-          return {
+-            statusCode: 200,
+-            payload: {
+-              timesheet: existingTimesheet,
+-              payrollRecords: existingTimesheet.payroll_records,
+-              invoiceRecords: existingTimesheet.invoice_records,
+-              idempotent: true,
+-            },
+-          };
+-        }
+-
+-        const overlap = await tx.groupTimesheet.findFirst({ where: {
+-          deployment_group_id: dg.id, status: { not: "REJECTED" },
+-          period_start: { lte: period_end }, period_end: { gte: period_start },
+-        } });
+-        if (overlap) {
+-          throw makeHttpError(409, "Attendance overlaps an existing timesheet; reuse or review that source instead of generating duplicate work", "OVERLAPPING_TIMESHEET_OUTPUTS");
+-        }
+-
+-        let total_regular_hours = 0;
+-        let total_overtime_hours = 0;
+-
+-        const workerHourSummaries = dg.workers.map((dgw: any) => {
+-          const workerAtts = attendances.filter((a: any) => a.worker_id === dgw.worker_id);
+-          const reg = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.regular_hours) || 0), 0);
+-          const ot = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.overtime_hours) || 0), 0);
+-          total_regular_hours += reg;
+-          total_overtime_hours += ot;
+-          return {
+-            dgw,
+-            worker: dgw.worker,
+-            regular_hours: reg,
+-            overtime_hours: ot,
+-          };
+-        });
+-
+-        const now = new Date();
+-
+-        // Create timesheet in unapproved review state (PENDING_VERIFICATION) with real submitter identity.
+-        // Financial eligibility (PayrollReadyRecord / InvoiceReadyRecord) is strictly deferred until authorized approval.
+-        const timesheet = await projectOperation(tx,'groupTimesheet','create',{
+-          data: {
+-            code: deterministicCode,
+-            manpower_requirement_id: dg.manpower_requirement_id,
+-            deployment_group_id: dg.id,
+-            client_id: dg.client_id,
+-            contract_id: dg.contract_id,
+-            project_id: dg.project_id,
+-            period_start,
+-            period_end,
+-            status: "PENDING_VERIFICATION",
+-            submitted_by: actorLabel,
+-            submitted_at: now,
+-            reviewed_by: null,
+-            reviewed_at: null,
+-            approved_by: null,
+-            approved_at: null,
+-            worker_count: dg.workers.length,
+-            total_regular_hours,
+-            total_overtime_hours,
+-            total_approved_regular_hours: 0,
+-            total_approved_overtime_hours: 0,
+-            send_back_comment: null,
+-          },
+-        });
+-
+-        for (const item of workerHourSummaries) {
+-          await tx.groupTimesheetWorker.create({
+-            data: {
+-              group_timesheet_id: timesheet.id,
+-              deployment_group_worker_id: item.dgw.id,
+-              worker_id: item.worker.id,
+-              regular_hours: item.regular_hours,
+-              overtime_hours: item.overtime_hours,
+-              approved_regular_hours: 0,
+-              approved_overtime_hours: 0,
+-              notes: "Aggregated from attendance logs; awaiting review and approval",
+-            },
+-          });
+-        }
+-
+-        await logAudit(
+-          "GENERATE_OUTPUTS",
+-          "GroupTimesheet",
+-          timesheet.id,
+-          JSON.stringify({
+-            code: timesheet.code,
+-            deployment_group_id: dg.id,
+-            status: "PENDING_VERIFICATION",
+-            submitted_by: actorLabel,
+-            worker_count: dg.workers.length,
+-            total_regular_hours,
+-            total_overtime_hours,
+-            payroll_records_created: 0,
+-            invoice_records_created: 0,
+-          }),
+-          actor,
+-          tx
+-        );
+-
+-        const createdWithWorkers = await tx.groupTimesheet.findUnique({
+-          where: { id: timesheet.id },
+-          include: {
+-            workers: { include: { worker: true, deployment_group_worker: true } },
+-            payroll_records: { include: { worker: true } },
+-            invoice_records: { include: { client: true, worker: true } },
+-          },
+-        });
+-
+-        return {
+-          statusCode: 201,
+-          payload: {
+-            timesheet: createdWithWorkers,
+-            payrollRecords: [],
+-            invoiceRecords: [],
+-            idempotent: false,
+-          },
+-        };
+-      });
+-
+-      return res.status(result.statusCode).json(maskEntity(result.payload, role));
+-    } catch (e: any) {
+-      if (e?.httpStatus) {
+-        return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...(e.extra || {}) });
+-      }
+-      if (isUniqueConstraintViolation(e) && deterministicCodeForRecovery) {
+-        const existing = await prisma.groupTimesheet.findUnique({
+-          where: { code: deterministicCodeForRecovery },
+-          include: {
+-            workers: { include: { worker: true, deployment_group_worker: true } },
+-            payroll_records: { include: { worker: true } },
+-            invoice_records: { include: { client: true, worker: true } },
+-            payroll_batch_source: true,
+-          },
+-        });
+-        if (existing) {
+-          return res.status(200).json(
+-            maskEntity(
+-              {
+-                timesheet: existing,
+-                payrollRecords: existing.payroll_records,
+-                invoiceRecords: existing.invoice_records,
+-                idempotent: true,
+-              },
+-              role
+-            )
+-          );
+-        }
+-      }
+-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+-      return res.status(500).json({ error: "Failed to generate outputs", code: "OUTPUT_GENERATION_FAILED" });
+-    }
++  router.post('/deployment-groups/:id/generate-outputs',async(req,res)=>{
++    const actor=(req as any).user;
++    if(!hasPermission(actor?.role,'manpower','edit'))return res.status(403).json({error:'Access denied: manpower.edit permission is required to generate timesheet outputs',code:'FORBIDDEN_OUTPUT_GENERATION'});
++    try{
++      const result=await createManpowerTimesheet({groupId:req.params.id,periodStart:req.body?.period_start,periodEnd:req.body?.period_end,workerAttendance:req.body?.workers_attendance,fromOutputs:true},getAuthenticatedActor(req));
++      res.status(result.statusCode).json(maskEntity({timesheet:result.timesheet,payrollRecords:result.timesheet.payroll_records||[],invoiceRecords:result.timesheet.invoice_records||[],idempotent:result.idempotent},actor.role));
++    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to generate outputs',code:error.code||'OUTPUT_GENERATION_FAILED'});}
+   });
+ 
+   // --- OUTPUT READY TABLES ---

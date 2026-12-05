@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import express from "express";
 import {
   prisma,
@@ -8,7 +9,8 @@ import {
   roundHalala,
   getSystemSettings,
   sendNotification,
-  validateApprover
+  validateApprover,
+  withSerializableTransaction
 } from "../utils";
 
 const router = express.Router();
@@ -93,13 +95,13 @@ async function getEnrichedTransactionById(id: string) {
   return enriched;
 }
 
-export async function updateTransactionFinancialSummary(transactionId: string) {
-  const lineItems = await prisma.transactionLineItem.findMany({
+export async function updateTransactionFinancialSummary(transactionId: string, db: any = prisma) {
+  const lineItems = await db.transactionLineItem.findMany({
     where: { transactionId },
     orderBy: { itemNumber: "asc" }
   });
 
-  const transaction = await prisma.transactionHeader.findUnique({
+  const transaction = await db.transactionHeader.findUnique({
     where: { id: transactionId }
   });
 
@@ -125,7 +127,7 @@ export async function updateTransactionFinancialSummary(transactionId: string) {
 
   const vatRatePercentage = lineItems.length > 0 ? lineItems[0].vatRatePercentage : 15;
 
-  await prisma.transactionFinancialSummary.upsert({
+  await db.transactionFinancialSummary.upsert({
     where: { transactionId },
     update: {
       totalCostExVat,
@@ -153,14 +155,15 @@ export async function updateTransactionFinancialSummary(transactionId: string) {
 
   if (transaction.proposalId) {
     try {
-      const linkedProp = await prisma.proposal.findUnique({ where: { id: transaction.proposalId } });
+      const linkedProp = await db.proposal.findUnique({ where: { id: transaction.proposalId } });
       if (linkedProp && ["DRAFT", "COSTING", "REVISION", "REVISION_STAGE"].includes(linkedProp.status)) {
-        await prisma.proposal.update({
+        await db.proposal.update({
           where: { id: transaction.proposalId },
           data: { value: totalRevenueExVat }
         });
       }
     } catch (e) {
+      if(db !== prisma) throw e;
       console.warn(`Failed to sync proposal value for ${transaction.proposalId}`, e);
     }
   }
@@ -913,6 +916,9 @@ router.post("/:id/workflow", async (req, res) => {
   const { action, comments } = req.body;
 
   try {
+    await withSerializableTransaction(async db => {
+    const prisma = db;
+    await prisma.transactionHeader.updateMany({where:{id:transactionId},data:{id:transactionId}});
     const txHeader = await prisma.transactionHeader.findUnique({
       where: { id: transactionId },
       include: {
@@ -923,7 +929,7 @@ router.post("/:id/workflow", async (req, res) => {
     });
 
     if (!txHeader) {
-      return res.status(404).json({ error: "Quotation not found" });
+      throw Object.assign(new Error("Quotation not found"),{httpStatus:404});
     }
 
     const actorStr = user?.email || user?.name || role || "SYSTEM";
@@ -931,20 +937,16 @@ router.post("/:id/workflow", async (req, res) => {
 
     if (normalizedAction === "SUBMIT") {
       if (!hasPermission(role, "transactions", "edit")) {
-        return res.status(403).json({ error: "Access denied" });
+        throw Object.assign(new Error("Access denied"),{httpStatus:403});
       }
       if (!["Draft", "Revision", "Rejected"].includes(txHeader.status)) {
-        return res.status(400).json({
-          error: `Cannot submit quotation from '${txHeader.status}' status.`
-        });
+        throw Object.assign(new Error(`Cannot submit quotation from '${txHeader.status}' status.`),{httpStatus:400});
       }
       if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
-        return res.status(400).json({
-          error: "Cannot submit quotation for approval without at least one BoQ line item."
-        });
+        throw Object.assign(new Error("Cannot submit quotation for approval without at least one BoQ line item."),{httpStatus:400});
       }
 
-      await updateTransactionFinancialSummary(transactionId);
+      await updateTransactionFinancialSummary(transactionId, prisma);
 
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
@@ -975,37 +977,27 @@ router.post("/:id/workflow", async (req, res) => {
         "TransactionHeader",
         transactionId,
         `Submitted quotation ${txHeader.code} (Rev ${txHeader.revisionCount}) for commercial approval. ${comments ? `Notes: ${comments}` : ""}`,
-        user || role
+        user || role, prisma
       );
-      await sendNotification(
-        "Sales Manager",
-        "Quotation Pending Approval",
-        `Commercial quote ${txHeader.code} (${txHeader.subject}) is awaiting approval.`
-      );
+      await prisma.notification.create({data:{code:'NOTIF-QUOTE-'+crypto.randomUUID(),role:'Sales Manager',title:'Quotation Pending Approval',message:`Commercial quote ${txHeader.code} (${txHeader.subject}) is awaiting approval.`}});
     } else if (normalizedAction === "APPROVE") {
       if (!hasPermission(role, "transactions", "approve")) {
-        return res.status(403).json({ error: "Access denied: approval authority required" });
+        throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
       }
       if (txHeader.status !== "Pending Approval") {
-        return res.status(400).json({
-          error: `Quotation must be in 'Pending Approval' status before approval (current status: '${txHeader.status}').`
-        });
+        throw Object.assign(new Error(`Quotation must be in 'Pending Approval' status before approval (current status: '${txHeader.status}').`),{httpStatus:400});
       }
       if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
-        return res.status(400).json({
-          error: "Cannot approve quotation with zero BoQ line items."
-        });
+        throw Object.assign(new Error("Cannot approve quotation with zero BoQ line items."),{httpStatus:400});
       }
 
       const isExecutiveOverride =
         role === "Admin" || role === "System Admin" || role === "MD / Executive Director";
       if (!isExecutiveOverride && !validateApprover(txHeader.createdBy, user?.email || role)) {
-        return res.status(403).json({
-          error: "Separation of Duties violation: Creator cannot approve their own quotation."
-        });
+        throw Object.assign(new Error("Separation of Duties violation: Creator cannot approve their own quotation."),{httpStatus:403});
       }
 
-      await updateTransactionFinancialSummary(transactionId);
+      await updateTransactionFinancialSummary(transactionId, prisma);
 
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
@@ -1036,13 +1028,14 @@ router.post("/:id/workflow", async (req, res) => {
         "TransactionHeader",
         transactionId,
         `Approved Commercial Quotation ${txHeader.code} (Rev ${txHeader.revisionCount}). ${comments ? `Comments: ${comments}` : ""}`,
-        user || role
+        user || role, prisma
       );
     } else if (normalizedAction === "REJECT") {
       if (!hasPermission(role, "transactions", "approve")) {
-        return res.status(403).json({ error: "Access denied: approval authority required" });
+        throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
       }
 
+      if (txHeader.status !== "Pending Approval") throw Object.assign(new Error("Only a pending quotation can be rejected."), {httpStatus:409});
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
         await prisma.transactionVersion.update({
@@ -1061,13 +1054,14 @@ router.post("/:id/workflow", async (req, res) => {
         "TransactionHeader",
         transactionId,
         `Rejected Commercial Quotation ${txHeader.code}. Reason: ${comments || "Cost/margin adjustment required"}`,
-        user || role
+        user || role, prisma
       );
     } else if (normalizedAction === "REVISE") {
       if (!hasPermission(role, "transactions", "edit")) {
-        return res.status(403).json({ error: "Access denied" });
+        throw Object.assign(new Error("Access denied"),{httpStatus:403});
       }
 
+      if (["Converted", "Pending Approval"].includes(txHeader.status)) throw Object.assign(new Error("Complete or return the active approval before revising; converted quotations are immutable."), {httpStatus:409});
       const nextRev = (txHeader.revisionCount || 0) + 1;
 
       await prisma.transactionVersion.updateMany({
@@ -1099,11 +1093,12 @@ router.post("/:id/workflow", async (req, res) => {
         "TransactionHeader",
         transactionId,
         `Opened Revision ${nextRev} (${txHeader.code}-REV${nextRev}) for commercial re-estimation. ${comments ? `Reason: ${comments}` : ""}`,
-        user || role
+        user || role, prisma
       );
     } else if (normalizedAction === "EXPIRE") {
+      if (["Converted", "Expired"].includes(txHeader.status)) throw Object.assign(new Error("Quotation cannot expire from its current state."), {httpStatus:409});
       if (!hasPermission(role, "transactions", "edit")) {
-        return res.status(403).json({ error: "Access denied" });
+        throw Object.assign(new Error("Access denied"),{httpStatus:403});
       }
 
       await prisma.transactionHeader.update({
@@ -1116,19 +1111,20 @@ router.post("/:id/workflow", async (req, res) => {
         "TransactionHeader",
         transactionId,
         `Marked Commercial Quotation ${txHeader.code} as Expired`,
-        user || role
+        user || role, prisma
       );
     } else {
-      return res.status(400).json({ error: `Unsupported workflow action: ${action}` });
+      throw Object.assign(new Error(`Unsupported workflow action: ${action}`),{httpStatus:400});
     }
 
+    });
     const updated = await getEnrichedTransactionById(transactionId);
     res.json(maskEntity(updated, role));
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to execute quotation workflow transition" });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to execute quotation workflow transition" });
   }
 });
 

@@ -1,3 +1,4 @@
+import {useLanguage} from '../../lib/i18n';
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -37,6 +38,7 @@ import {
 } from "../SharedComponents";
 
 export default function TimesheetDetail() {
+  const {language}=useLanguage();
   const { id } = useParams();
   const navigate = useNavigate();
   const [ts, setTs] = useState<any>(null);
@@ -46,7 +48,7 @@ export default function TimesheetDetail() {
   const [successMessage, setSuccessMessage] = useState("");
 
   const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
-  const canApproveOrEdit = hasPermission(activeRole, "manpower", "approve");
+  const canApproveOrEdit = hasPermission(activeRole, "manpower", "approve") && ts?.canApprove !== false;
 
   const handlePrintSignOffPdf = async () => {
     try {
@@ -91,8 +93,10 @@ export default function TimesheetDetail() {
               trade: l.trade || l.worker?.trade,
               regular_hours: l.regular_hours || 0,
               overtime_hours: l.overtime_hours || 0,
-              approved_regular_hours: l.approved_regular_hours !== undefined ? l.approved_regular_hours : l.regular_hours,
-              approved_overtime_hours: l.approved_overtime_hours !== undefined ? l.approved_overtime_hours : l.overtime_hours,
+              approved_regular_hours: !data.reviewed_by ? l.regular_hours : l.approved_regular_hours ?? l.regular_hours,
+              approved_overtime_hours: !data.reviewed_by ? l.overtime_hours : l.approved_overtime_hours ?? l.overtime_hours,
+              holiday_hours: l.holiday_hours || 0,
+              approved_holiday_hours: !data.reviewed_by ? l.holiday_hours || 0 : l.approved_holiday_hours ?? l.holiday_hours ?? 0,
               notes: l.notes || ""
             }))
           );
@@ -121,8 +125,10 @@ export default function TimesheetDetail() {
           trade: l.trade || l.worker?.trade,
           regular_hours: l.regular_hours || 0,
           overtime_hours: l.overtime_hours || 0,
-          approved_regular_hours: l.approved_regular_hours !== undefined ? l.approved_regular_hours : l.regular_hours,
-          approved_overtime_hours: l.approved_overtime_hours !== undefined ? l.approved_overtime_hours : l.overtime_hours,
+          approved_regular_hours: !ts.reviewed_by ? l.regular_hours : l.approved_regular_hours ?? l.regular_hours,
+          approved_overtime_hours: !ts.reviewed_by ? l.overtime_hours : l.approved_overtime_hours ?? l.overtime_hours,
+          holiday_hours: l.holiday_hours || 0,
+          approved_holiday_hours: !ts.reviewed_by ? l.holiday_hours || 0 : l.approved_holiday_hours ?? l.holiday_hours ?? 0,
           notes: l.notes || ""
         }))
       );
@@ -183,8 +189,8 @@ export default function TimesheetDetail() {
         approved_by: activeRole
       })
     })
-      .then((res) => {
-        if (!res.ok) throw new Error("Approval handshake failed");
+      .then(async (res) => {
+        if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || "Approval handshake failed"); }
         return res.json();
       })
       .then(() => {
@@ -332,7 +338,8 @@ export default function TimesheetDetail() {
   const status = String(ts.status || "DRAFT").toUpperCase();
   const regHours = Number(ts.total_regular_hours || ts.regular_hours || 0);
   const otHours = Number(ts.total_overtime_hours || ts.overtime_hours || 0);
-  const totHours = regHours + otHours;
+  const holidayHours = Number(ts.total_holiday_hours || 0);
+  const totHours = regHours + otHours + holidayHours;
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
@@ -373,6 +380,7 @@ export default function TimesheetDetail() {
             </p>
           </div>
 
+          {ts.reviewBlocker && <p role="status" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-3">{language==='ar'?'يجب أن يراجع الساعات ويعتمدها شخص مخول آخر.':ts.reviewBlocker}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/manpower/group-timesheets"
@@ -631,6 +639,7 @@ export default function TimesheetDetail() {
                 <th className="py-3 px-4">Trade Scope</th>
                 <th className="py-3 px-4 text-center">Regular Hours</th>
                 <th className="py-3 px-4 text-center">Overtime Hours</th>
+                <th className="py-3 px-4 text-center">Holiday Hours</th>
                 <th className="py-3 px-4 text-center">Total Hours</th>
                 <th className="py-3 px-4">Supervisor Notes</th>
               </tr>
@@ -638,7 +647,7 @@ export default function TimesheetDetail() {
             <tbody className="divide-y divide-slate-200 bg-white">
               {lines.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12">
+                  <td colSpan={7} className="py-12">
                     <EmptyState
                       title="No line items recorded"
                       description="This timesheet currently has no individual worker line items."
@@ -649,9 +658,10 @@ export default function TimesheetDetail() {
                 (isEditing ? editableLines : lines).map((line: any, idx: number) => {
                   const workerName = line.worker?.full_name || line.full_name || "Tradesperson";
                   const workerCode = line.worker?.code || line.code || `WRK-${line.worker_id?.substring(0, 6)}`;
-                  const reg = Number(isEditing ? line.approved_regular_hours : (line.approved_regular_hours ?? line.regular_hours ?? 0));
-                  const ot = Number(isEditing ? line.approved_overtime_hours : (line.approved_overtime_hours ?? line.overtime_hours ?? 0));
-                  const tot = reg + ot;
+                  const reg = Number(isEditing ? line.approved_regular_hours : (!ts.reviewed_by ? line.regular_hours ?? 0 : line.approved_regular_hours ?? line.regular_hours ?? 0));
+                  const ot = Number(isEditing ? line.approved_overtime_hours : (!ts.reviewed_by ? line.overtime_hours ?? 0 : line.approved_overtime_hours ?? line.overtime_hours ?? 0));
+                  const hol = Number(isEditing ? line.approved_holiday_hours : (!ts.reviewed_by ? line.holiday_hours ?? 0 : line.approved_holiday_hours ?? line.holiday_hours ?? 0));
+                  const tot = reg + ot + hol;
 
                   return (
                     <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
@@ -691,6 +701,9 @@ export default function TimesheetDetail() {
                         ) : (
                           <span className="font-medium text-amber-700">{ot.toFixed(1)} hrs</span>
                         )}
+                      </td>
+                      <td className="py-3 px-4 text-center font-mono">
+                        {isEditing ? <input type="number" step="0.5" min="0" aria-label={`Holiday hours for ${workerName}`} value={line.approved_holiday_hours} onChange={e=>handleHoursChange(idx,"approved_holiday_hours",e.target.value)} className="w-18 p-1 text-xs border border-purple-300 rounded text-center"/> : <span>{hol.toFixed(1)} hrs</span>}
                       </td>
                       <td className="py-3 px-4 text-center font-mono font-bold text-purple-700">
                         {tot.toFixed(1)} hrs

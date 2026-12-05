@@ -1,0 +1,79 @@
+{
+  "date": "2026-12-05",
+  "sourceCommit": "8441d9b9949fa3d5d787f39247c8a0be2861998f",
+  "workflows": [
+    {
+      "id": 47540064510,
+      "jobs": [
+        {
+          "id": 145736097648,
+          "name": "Build, security and workflow regression",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "url": "https://github.com/Majed1984/majedgcm2/actions/runs/47540064510"
+    },
+    {
+      "id": 47540064494,
+      "jobs": [
+        {
+          "id": 145736097529,
+          "name": "independent-static-and-tests",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 145736097750,
+          "name": "native-postgres-concurrency",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 145736097785,
+          "name": "native-postgres-gate2-historical",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 145736097806,
+          "name": "native-postgres-gate1",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 145738588373,
+          "name": "verification-summary",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "url": "https://github.com/Majed1984/majedgcm2/actions/runs/47540064494"
+    }
+  ],
+  "fullSuite": {
+    "runs": 2,
+    "testFiles": 106,
+    "passedTests": 686
+  },
+  "nativeConcurrency": {
+    "provider": "PostgreSQL 16.16",
+    "files": 3,
+    "passedTests": 13
+  },
+  "migrationManifest": {
+    "count": 38,
+    "status": "passed"
+  },
+  "nativeRecovery": {
+    "tables": 140,
+    "modelDataAndBalancesMatch": true,
+    "existingTargetProtected": true,
+    "failedRestoreRolledBack": true,
+    "documentRecovery": "NOT_EVALUATED_DB_ONLY_FIXTURE"
+  },
+  "productionRelease": "NO-GO",
+  "openSourceFollowups": "See Source follow-ups retained as open work in HISTORICAL-BRANCH-RECONCILIATION-2026-12-05.md",
+  "archiveTagsPublishedAndTipVerified": true,
+  "historicalBranchRetirement": "Verified separately in publication record"
+}

@@ -33,10 +33,20 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261208000000_project_access_and_mfa",
     "20261209000000_effective_payroll_policies",
     "20261210000000_project_workflow_controls",
+    "20261211000000_fleet_wave_f3_rates_operators_compliance_telemetry",
+    "20261212000000_fleet_wave_f4_timesheets_parts_pm_gl",
+    "20261213000000_project_wave_p3_billing_model_pm_fk_gl",
+    "20261214000000_project_wave_p4_boq_3d_vo_cost_control",
+    "20261215000000_project_wave_p5_subcontracts_wip_gl",
+    "20261216000000_project_wave_p6_field_ops_snags_dlp",
+    "20261217000000_manpower_wave_m4_security_payroll_gl_integrity",
+    "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux",
+    "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad",
+    "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar",
+    "20261221000000_durable_fiscal_documents"
+];
 
-  ];
-
-  it("1. Tests a fresh PostgreSQL installation applying all 27 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 38 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -946,6 +956,18 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
     // 1. Verify exact immutable SHA-256 checksums of repository migrations M1–M22
     const expectedChecksums: Record<string, string> = {
+      "20261211000000_fleet_wave_f3_rates_operators_compliance_telemetry": "db0ce1854abb3418e511964678affd1d293ac5b79c30a66ea3733e7a0595d706",
+      "20261212000000_fleet_wave_f4_timesheets_parts_pm_gl": "6b3e6f66e8467ee4ec1e9a91aceae83ceafb4e68d50144c6f378eff83f0485f7",
+      "20261213000000_project_wave_p3_billing_model_pm_fk_gl": "3ad308206f57ddf53b390a18d2b077a4f98c61494120d6e55908337f28cdbda7",
+      "20261214000000_project_wave_p4_boq_3d_vo_cost_control": "eefb6195be73ca569a4d848e165e27682027105de9e197f476a936f7769163ef",
+      "20261215000000_project_wave_p5_subcontracts_wip_gl": "a8e2693e8b5208e65b96cf03378a552c5023de3eb14c240ef3471cca5d39a2dc",
+      "20261216000000_project_wave_p6_field_ops_snags_dlp": "60a3f6e144e04bb998a84182a5062b1ec809c749ec042a53eda834fe3370fa58",
+      "20261217000000_manpower_wave_m4_security_payroll_gl_integrity": "daeae2a1af0baf311464e0c13b8a7ff290ae1d0d82573b2c4cb539eefb141f41",
+      "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux": "85981ea701a4173033efdf323bd0d0e7dc4fc10befe8f3761cb474a5cb8afeb3",
+      "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad": "7d8416c52b0a499397936539e0a8838cf6eaeaae4ddfc9589e33548510c2ff36",
+      "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar": "7617eba24bad8fdb87502fb8193df328da9f9127ae7b95b2a93b7df0ebfe2ba4",
+      "20261221000000_durable_fiscal_documents": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80",
+
       "20261210000000_project_workflow_controls": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e",
       "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",
       "20261207000000_posted_only_discrepancy_balances": "13fcb7f18b10d685e041ceb7e7ec20216eab64a508aedca3748b6416dff8f3b5",
@@ -1010,7 +1032,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     try {
       await seedPrismaMigrationsHistory(upgM3Server.pg, migrationDirs.slice(0, 3));
       const deployM3 = await runPrismaMigrateDeploy(upgM3Server.databaseUrl);
-      expect(deployM3.stdout).toContain("27 migrations found in prisma/migrations");
+      expect(deployM3.stdout).toContain(`${migrationDirs.length} migrations found in prisma/migrations`);
       expect(deployM3.stdout).toContain("Applying migration `20261101010000_automated_data_repair_and_reconciliation`");
       expect(deployM3.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployM3.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
@@ -1046,7 +1068,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       expect(Number(preTableCheck.rows[0].c)).toBe(0);
 
       const deployFromM8 = await runPrismaMigrateDeploy(upgAbsentTokenServer.databaseUrl);
-      expect(deployFromM8.stdout).toContain("27 migrations found in prisma/migrations");
+      expect(deployFromM8.stdout).toContain(`${migrationDirs.length} migrations found in prisma/migrations`);
       expect(deployFromM8.stdout).toContain("Applying migration `20261112000000_consumed_download_token_forward_fix`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261113000000_enforce_consumed_download_token_uniqueness`");
       expect(deployFromM8.stdout).toContain("Applying migration `20261114000000_payroll_batch_source_provenance`");

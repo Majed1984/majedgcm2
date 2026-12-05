@@ -29,3 +29,24 @@ groups:
           severity: critical
         annotations:
           summary: ERP metrics target is missing from service discovery
+      - alert: ErpBackgroundJobAttention
+        expr: max by (job, task) (erp_cron_observed_health{job="gcm-erp"}) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ERP background job lacks a recent successful observed execution
+      - alert: ErpBackgroundTelemetryUnavailable
+        expr: max by (job) (erp_background_telemetry_available{job="gcm-erp"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ERP cannot read durable background execution evidence
+      - alert: ErpFiscalQueueAge
+        expr: max by (job) (erp_fiscal_queue_oldest_age_seconds{job="gcm-erp"}) > 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ERP fiscal queue contains work older than the provisional one-hour threshold

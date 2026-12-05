@@ -1,0 +1,14 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/company-monthly-postgres.test.ts server/project-controls-postgres.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+
+ Test Files  2 passed (2)
+      Tests  10 passed (10)
+   Start at  02:14:42
+   Duration  7.85s (transform 112ms, setup 17ms, import 228ms, tests 7.43s, environment 0ms)
+

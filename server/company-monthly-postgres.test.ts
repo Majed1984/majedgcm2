@@ -22,7 +22,9 @@ beforeAll(async () => {
     pg = { databaseUrl: nativeUrl, close: async () => {} };
   } else pg = await createDisposablePostgresServer();
   const migration = await runPrismaMigrateDeploy(pg.databaseUrl);
-  expect(migration.stdout).toContain("All migrations have been successfully applied");
+  // Native suites share an explicitly disposable database; another suite may have
+  // already deployed the immutable migrations. Both Prisma success states are valid.
+  expect(migration.stdout).toMatch(/All migrations have been successfully applied|No pending migrations/);
   const require = createRequire(import.meta.url);
   const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres"));
   db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
@@ -111,7 +113,9 @@ describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and pr
     expect((await request("Finance Manager", `/batches/${next.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(200);
     expect((await db.payrollBatch.findUnique({ where: { id: next.id } })).paymentJournalEntryId).toBeTruthy();
     expect(await db.companyPayrollSource.count({ where: { workerId: worker.id } })).toBe(2);
-    expect(await db.groupTimesheet.count()).toBe(0);
+    // Prove HR salary never created operational time for this company employee;
+    // other native suites legitimately retain their own Manpower fixtures.
+    expect(await db.groupTimesheet.count({where:{workers:{some:{worker_id:worker.id}}}})).toBe(0);
   }, 60000);
 
   it("serializes competing material approvals against the same stage without posting commitments as expenses", async () => {

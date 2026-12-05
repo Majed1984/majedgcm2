@@ -1,3 +1,4 @@
+import { loadOptions } from "../../lib/loadOptions";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -49,23 +50,18 @@ export default function MatchWorkers() {
       apiFetch(`/api/manpower/requirements/${id}`, {
         headers: { "x-user-role": activeRole }
       }).then((res) => (res.ok ? res.json() : null)),
-      apiFetch("/api/manpower/workers?pageSize=500", {
-        headers: { "x-user-role": activeRole }
-      }).then((res) => (res.ok ? res.json() : [])),
+      loadOptions("/api/manpower/workers"),
     ])
       .then(([reqData, workersData]) => {
         setReq(reqData);
-        const workerList = Array.isArray(workersData)
-          ? workersData
-          : Array.isArray(workersData?.items)
-          ? workersData.items
-          : [];
+        const workerList = workersData;
         setWorkers(workerList);
         setGroupName(`Crew for ${reqData?.code || "Requisition"} - ${reqData?.request_title || ""}`.slice(0, 50));
         setLoading(false);
       })
       .catch((err) => {
         console.error("Failed to load matching engine resources", err);
+        setFormError("Could not load all matching resources. Please retry.");
         setLoading(false);
       });
   }, [id, activeRole]);

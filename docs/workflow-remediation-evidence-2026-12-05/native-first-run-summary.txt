@@ -1,0 +1,9 @@
+Initial native PostgreSQL run at commit 39e55b4c69d6606ba99b15a32abbc1a81d5f65da.
+Run: https://github.com/Majed1984/majedgcm2/actions/runs/47444834265
+The project-control suite passed; the subsequent salary-suite setup incorrectly required fresh migrations on the already migrated disposable database.
+2026-12-04T23:13:20.4833469Z  ✓ server/project-controls-postgres.test.ts (5 tests) 3279ms
+2026-12-04T23:13:21.8860282Z  ❯ server/company-monthly-postgres.test.ts (5 tests | 5 skipped) 609ms
+2026-12-04T23:13:21.8913280Z + No pending migrations to apply.
+2026-12-04T23:13:21.9023266Z  Test Files  1 failed | 1 passed (2)
+2026-12-04T23:13:21.9024240Z       Tests  5 passed | 5 skipped (10)
++ No pending migrations to apply.

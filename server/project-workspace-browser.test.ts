@@ -13,6 +13,7 @@ import type { Page } from 'puppeteer';
 import { prisma, authenticateToken, notificationsRouter } from './utils';
 import auth from './routes/auth';
 import projects from './routes/projects';
+import api from './routes/api';
 import dashboard from './routes/dashboard';
 let server: Server, base: string, project: any, worker: any, plannedProject:any;
 const password = 'ProjectBrowserPassword#2026';
@@ -49,7 +50,7 @@ beforeAll(async () => {
   await prisma.workerAssignment.create({ data: { code: 'BROWSER-ASSIGNMENT', worker_id: worker.id, projectId: project.id, project_id: project.id, start_date: new Date('2026-01-01'), status: 'ACTIVE' } });
   const app = express(); app.use(express.json());
   app.use('/api/auth', auth); app.use('/api', authenticateToken); app.use('/api/notifications', notificationsRouter);
-  app.use('/api/projects', projects); app.use('/api/dashboard', dashboard);
+  app.use('/api', api); app.use('/api/projects', projects); app.use('/api/dashboard', dashboard);
   const dist = path.resolve('dist'); app.use(express.static(dist)); app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
   server = await new Promise<Server>(resolve => { const value = app.listen(0, '127.0.0.1', () => resolve(value)); }); base = `http://127.0.0.1:${(server.address() as any).port}`;
 }, 60000);

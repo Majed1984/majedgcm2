@@ -1,0 +1,41 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/production-route-integrity.test.ts server/manpower-timesheet-integrity.test.ts server/manpower-wave-m4-m5.test.ts server/manpower-wave-m6-m7.test.ts server/project-controls-postgres.test.ts server/manpower-output-security.test.ts tests/procurement-zatca-flow.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+stderr | server/manpower-wave-m6-m7.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/manpower-wave-m6-m7.test.ts (3 tests | 1 failed) 1071ms
+     × 3. Manages Labor Camps & Bed Roster Capacity, allocates Camp Cost to ProjectCost, aggregates Worker 360° & renders Bilingual Field PDFs 824ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/manpower-wave-m6-m7.test.ts > Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOSI Remittance, EOSB Final Settlement, DSR Sync, Labor Camps, Worker 360 & Bilingual PDFs > 3. Manages Labor Camps & Bed Roster Capacity, allocates Camp Cost to ProjectCost, aggregates Worker 360° & renders Bilingual Field PDFs
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/manpower-wave-m6-m7.test.ts:530:26
+    528|       headers: { Authorization: adminAuth },
+    529|     });
+    530|     expect(gpRes.status).toBe(200);
+       |                          ^
+    531|     expect(gpRes.headers.get("content-type")).toContain("application/p…
+    532|     const gpBuf = Buffer.from(await gpRes.arrayBuffer());
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 6 passed (7)
+      Tests  1 failed | 56 passed (57)
+   Start at  02:48:42
+   Duration  28.30s (transform 865ms, setup 30ms, import 7.51s, tests 20.06s, environment 0ms)

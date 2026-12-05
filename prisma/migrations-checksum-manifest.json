@@ -186,6 +186,11 @@
       "id": "M37",
       "name": "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar",
       "sha256": "7617eba24bad8fdb87502fb8193df328da9f9127ae7b95b2a93b7df0ebfe2ba4"
+    },
+    {
+      "id": "M38",
+      "name": "20261221000000_durable_fiscal_documents",
+      "sha256": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80"
     }
   ],
   "historicalMigrationCompatibility": {

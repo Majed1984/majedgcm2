@@ -1,0 +1,645 @@
+{
+  "date": "2026-12-05",
+  "timezone": "Asia/Riyadh",
+  "repositoryRoot": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2",
+  "branch": "codex/manpower-timesheet-integrity",
+  "baseCommit": "f73a8e839904e6dfcdab48868bb55345015e1a36",
+  "target": "working tree including unfinished Manpower changes",
+  "disposition": "NO-GO for current working tree",
+  "coverage": {
+    "routeFiles": 39,
+    "backendRouteRegistrations": 458,
+    "uiRouteDeclarations": 117,
+    "prismaModels": 115,
+    "directMountExpandedEndpoints": 405,
+    "overlappingDirectMountPatterns": 1
+  },
+  "verification": {
+    "typescript": "passed",
+    "productionBuild": "passed",
+    "migrationChecksums": {
+      "passed": 27,
+      "total": 27
+    },
+    "existingSuite": {
+      "tests": 601,
+      "passed": 582,
+      "failed": 19,
+      "files": 92,
+      "environmentalBrowserPdfFailures": 16,
+      "primaryManpowerFailures": 2,
+      "dependentManpowerInvoiceFailure": 1
+    },
+    "diagnosticCases": {
+      "reproduced": 12,
+      "notAcceptancePasses": true
+    },
+    "newNativeDockerAudit": false,
+    "newSuccessfulBrowserAudit": false,
+    "externalGateway": "mocked; no live submission"
+  },
+  "severityCounts": {
+    "High": 11,
+    "Medium": 7
+  },
+  "workflows": [
+    {
+      "id": "W01",
+      "name": "Sign-in, MFA and authoritative session"
+    },
+    {
+      "id": "W02",
+      "name": "Enquiry capture, review, assignment and sourcing"
+    },
+    {
+      "id": "W03",
+      "name": "Quotation BoQ, financial summary, submission and conversion"
+    },
+    {
+      "id": "W04",
+      "name": "Proposal revision, dual approval, customer award and contract creation"
+    },
+    {
+      "id": "W05",
+      "name": "Contract scope routing and department/project handoff"
+    },
+    {
+      "id": "W06",
+      "name": "Project planning, baseline, execution and closeout"
+    },
+    {
+      "id": "W07",
+      "name": "Project resource demand through departmental or independent fulfilment"
+    },
+    {
+      "id": "W08",
+      "name": "Project personnel time and native Manpower routing"
+    },
+    {
+      "id": "W09",
+      "name": "Manpower allocation, attendance and certification"
+    },
+    {
+      "id": "W10",
+      "name": "Company employee administration and self-service"
+    },
+    {
+      "id": "W11",
+      "name": "Company monthly salary and hourly payroll"
+    },
+    {
+      "id": "W12",
+      "name": "Fleet dispatch, usage, expense and billing source"
+    },
+    {
+      "id": "W13",
+      "name": "Material demand, PO, receipt, vendor match and settlement"
+    },
+    {
+      "id": "W14",
+      "name": "Warehouse movements and sales fulfilment"
+    },
+    {
+      "id": "W15",
+      "name": "POS sale, refund and B2C retry"
+    },
+    {
+      "id": "W16",
+      "name": "Project/Manpower billing, invoice issue, collection and reversal"
+    },
+    {
+      "id": "W17",
+      "name": "Bank reconciliation, PDC/COD, FX and fiscal governance"
+    },
+    {
+      "id": "W18",
+      "name": "Document bytes, metadata, authorization and deletion"
+    },
+    {
+      "id": "W19",
+      "name": "Background jobs, notifications, backup and recovery"
+    },
+    {
+      "id": "W20",
+      "name": "AI, reports, dashboards and operating controls"
+    }
+  ],
+  "findings": [
+    {
+      "id": "F01",
+      "severity": "High",
+      "title": "production IPC route shadows the canonical claim engine",
+      "evidence": [
+        "A09"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server.ts",
+          "line": 651
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/api/index.ts",
+          "line": 492
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/projects.ts",
+          "line": 784
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/projects/tabs/BillingTab.tsx",
+          "line": 119
+        }
+      ]
+    },
+    {
+      "id": "F02",
+      "severity": "High",
+      "title": "invoice finalization can post to a locked accounting period",
+      "evidence": [
+        "A06"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 131
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 195
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/services/accounting-automation.service.ts",
+          "line": 255
+        }
+      ]
+    },
+    {
+      "id": "F03",
+      "severity": "High",
+      "title": "acceptance can be lost before durable persistence and retried with a new identity",
+      "evidence": [
+        "A07"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 460
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 502
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 571
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/lib/zatcaProvider.ts",
+          "line": 590
+        }
+      ]
+    },
+    {
+      "id": "F04",
+      "severity": "High",
+      "title": "counter/hash allocation is not serialized across different invoices",
+      "evidence": [
+        "A08"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 440
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/finance.ts",
+          "line": 458
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/pos.ts",
+          "line": 1104
+        }
+      ]
+    },
+    {
+      "id": "F05",
+      "severity": "High",
+      "title": "goods receipt can succeed without its accounting posting",
+      "evidence": [
+        "A11"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/procurement.ts",
+          "line": 314
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/procurement.ts",
+          "line": 422
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/procurement.ts",
+          "line": 619
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/services/accounting-automation.service.ts",
+          "line": 356
+        }
+      ]
+    },
+    {
+      "id": "F06",
+      "severity": "High",
+      "title": "GRN intake follows description rather than the linked material SKU",
+      "evidence": [
+        "A11"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/ProcurementModule.tsx",
+          "line": 1406
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/procurement.ts",
+          "line": 425
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/procurement.ts",
+          "line": 510
+        }
+      ]
+    },
+    {
+      "id": "F07",
+      "severity": "High",
+      "title": "quotation submission partially changes version/header state on failure",
+      "evidence": [
+        "A02"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/transactions.ts",
+          "line": 909
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/transactions.ts",
+          "line": 950
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/transactions.ts",
+          "line": 970
+        }
+      ]
+    },
+    {
+      "id": "F08",
+      "severity": "High",
+      "title": "reconciliation can be “RECONCILED” without proving its lines or eliminating the difference",
+      "evidence": [
+        "A05"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/treasury.ts",
+          "line": 247
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/treasury.ts",
+          "line": 304
+        }
+      ]
+    },
+    {
+      "id": "F09",
+      "severity": "High",
+      "title": "replenishment stores total cost in a field interpreted downstream as unit cost",
+      "evidence": [
+        "A03"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/inventory.ts",
+          "line": 105
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/inventory.ts",
+          "line": 134
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/modules/procurement/site-requisition.service.ts",
+          "line": 150
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/modules/procurement/site-requisition.service.ts",
+          "line": 340
+        }
+      ]
+    },
+    {
+      "id": "F10",
+      "severity": "High",
+      "title": "direct Manpower assignment still permits duplicate active commitments",
+      "evidence": [
+        "A10"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/manpower.ts",
+          "line": 1553
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/manpower.ts",
+          "line": 1577
+        }
+      ]
+    },
+    {
+      "id": "F11",
+      "severity": "Medium",
+      "title": "reconciliation-line update ignores the URL parent and accepts a nonexistent journal",
+      "evidence": [
+        "A04"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/treasury.ts",
+          "line": 226
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/prisma/schema.prisma",
+          "line": 2177
+        }
+      ]
+    },
+    {
+      "id": "F12",
+      "severity": "Medium",
+      "title": "replenishment bypasses the completed-project operational guard",
+      "evidence": [
+        "A03"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/inventory.ts",
+          "line": 109
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/modules/procurement/site-requisition.service.ts",
+          "line": 79
+        }
+      ]
+    },
+    {
+      "id": "F13",
+      "severity": "Medium",
+      "title": "RFQ creation can report success with missing audit evidence",
+      "evidence": [
+        "A01"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/rfqs.ts",
+          "line": 102
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/rfqs.ts",
+          "line": 120
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/lib/erp-engines.ts",
+          "line": 473
+        }
+      ]
+    },
+    {
+      "id": "F14",
+      "severity": "Medium",
+      "title": "Admin queue-sync button targets a secret-only cron endpoint",
+      "evidence": [
+        "A12"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/AdminModule.tsx",
+          "line": 374
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server.ts",
+          "line": 634
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/cron.ts",
+          "line": 29
+        }
+      ]
+    },
+    {
+      "id": "F15",
+      "severity": "Medium",
+      "title": "assignment edit route renders a create-only form",
+      "evidence": [],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/ManpowerModule.tsx",
+          "line": 273
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/manpower/AssignmentForm.tsx",
+          "line": 27
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/manpower/AssignmentForm.tsx",
+          "line": 112
+        }
+      ]
+    },
+    {
+      "id": "F16",
+      "severity": "High",
+      "title": "unfinished Manpower policy/UI/test integration",
+      "evidence": [
+        "full-suite"
+      ],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/manpower.ts",
+          "line": 2119
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/manpower.ts",
+          "line": 2205
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/manpower.ts",
+          "line": 2100
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/manpower/TimesheetDetail.tsx",
+          "line": 385
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/manpower-workflow-m1-m2.test.ts",
+          "line": 385
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/manpower-workflow-m3.test.ts",
+          "line": 387
+        }
+      ]
+    },
+    {
+      "id": "F17",
+      "severity": "Medium",
+      "title": "cron health reports declared schedules as active health",
+      "evidence": [],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/cron.ts",
+          "line": 500
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/scripts/setup-cloud-scheduler.sh",
+          "line": 60
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server.ts",
+          "line": 406
+        }
+      ]
+    },
+    {
+      "id": "F18",
+      "severity": "Medium",
+      "title": "selector/report completeness and query budgets are inconsistent",
+      "evidence": [],
+      "sourceReferences": [
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/manpower/MatchWorkers.tsx",
+          "line": 51
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/manpower/DeploymentGroupDetail.tsx",
+          "line": 64
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/server/routes/manpower.ts",
+          "line": 1124
+        },
+        {
+          "path": "/Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/src/components/manpower/ManpowerAnalyticsHub.tsx",
+          "line": 209
+        }
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "A01",
+      "response": 200,
+      "rfqPersisted": true,
+      "auditCount": 0
+    },
+    {
+      "id": "A02",
+      "response": 500,
+      "status": "Draft",
+      "versionStatus": "Pending Approval",
+      "versionLocked": true
+    },
+    {
+      "id": "A03",
+      "response": 201,
+      "projectStatus": "COMPLETED",
+      "quantity": 3,
+      "materialUnitCost": 10,
+      "storedUnitEstimate": 30,
+      "downstreamQuantityTimesEstimate": 90,
+      "intendedExtendedCost": 30
+    },
+    {
+      "id": "A04",
+      "response": 200,
+      "changedForeignLine": true,
+      "journalReference": "not-an-existing-journal"
+    },
+    {
+      "id": "A05",
+      "response": 200,
+      "status": "RECONCILED",
+      "remainingDifference": 50,
+      "unmatchedLineAutomaticallyMatched": true,
+      "journalReference": null
+    },
+    {
+      "id": "A06",
+      "response": 200,
+      "lockedPeriod": true,
+      "postedJournals": 1,
+      "externalProvider": "mock accepted fixture; no external request"
+    },
+    {
+      "id": "A07",
+      "firstResponse": 500,
+      "stateAfterAcceptedPersistenceFailure": "CLAIMED",
+      "persistedUuid": null,
+      "retryResponse": 200,
+      "acceptedProviderCalls": 2,
+      "identitiesChanged": true,
+      "externalProvider": "mock accepted fixture; no external request"
+    },
+    {
+      "id": "A08",
+      "responses": [
+        200,
+        200
+      ],
+      "invoiceCounters": [
+        3,
+        3
+      ],
+      "previousHashes": [
+        "hash-1396916e-0f2d-41ea-87ee-3371b837c070",
+        "hash-1396916e-0f2d-41ea-87ee-3371b837c070"
+      ],
+      "externalProvider": "mock synchronized fixture; no external request"
+    },
+    {
+      "id": "A09",
+      "canonicalAboveCeilingResponse": 400,
+      "mountedAboveCeilingResponse": 201,
+      "contractValue": 100,
+      "createdCumulativeValue": 150,
+      "mountedCompletedProjectResponse": 201,
+      "zeroNetStoredAmount": 100,
+      "zeroNetStoredNetPayable": 0,
+      "requestType": "PROGRESS",
+      "requestedById": null
+    },
+    {
+      "id": "A10",
+      "responses": [
+        201,
+        201
+      ],
+      "activeAssignmentsForOneWorker": 2
+    },
+    {
+      "id": "A11",
+      "createdDifferentSku": true,
+      "intakeSkuQuantity": 1,
+      "intakeUnit": "BAGS",
+      "response": 201,
+      "receivedQuantity": 1,
+      "journalEntries": 0,
+      "stockQuantity": 0,
+      "journalResponse": null
+    },
+    {
+      "id": "A12",
+      "response": 401,
+      "code": "CRON_AUTH_REQUIRED",
+      "adminJwtAccepted": false,
+      "cronSecretSent": false
+    }
+  ]
+}

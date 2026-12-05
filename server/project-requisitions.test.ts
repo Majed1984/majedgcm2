@@ -39,6 +39,8 @@ async function submit(projectId: string, kind: string, stageId?: string) {
 async function accept(id: string) { const r = await request("Fleet Manager", `/fleet/requisitions/${id}/review`, { decision: "ACCEPTED", note: "Asset available for requested period" }, "POST"); expect(r.status).toBe(200); }
 beforeAll(async () => {
   await AccountingAutomationService.ensureChartOfAccounts();
+  await prisma.warehouse.create({data:{code:"REQ-WH",name:"Requisition fixture warehouse",isDefault:true}});
+  await prisma.material.create({data:{code:"REQ-REBAR",name:"Rebar 12mm",unit:"TON",quantity:0,unitCost:200}});
   for (const role of ["Project Manager", "Fleet Manager", "Manpower Manager", "Procurement Manager", "Finance Manager", "Viewer", "Admin"]) users[role] = await prisma.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@requisition.invalid`, name: role, passwordHash: "not-a-password", isActive: true } });
   const app = express(); app.use(express.json()); app.use(authenticateToken); app.use("/projects", projectsRouter); app.use("/fleet", fleetRouter); app.use("/manpower", manpowerRouter); app.use("/procurement", procurementRouter); app.use(apiRouter);
   server = await new Promise<Server>(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); }); url = `http://127.0.0.1:${(server.address() as any).port}`;

@@ -209,6 +209,8 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
 
   it("P0-5: 3-Way Match clears GRN accrual 2020 (no double liability) AND retains PAID bills in cumulative history to block duplicate billing", async () => {
     // Create PO -> Accept GRN (posts Dr 1300 / Cr 2020) -> Submit 3-Way Match Bill -> Pay Bill -> Reject 2nd Duplicate Bill
+    await prisma.warehouse.create({data:{code:`P0-WH-${suffix}`,name:"Receipt fixture warehouse",isDefault:true}});
+    await prisma.material.create({data:{code:`P0-PIPE-${suffix}`,name:`Steel Pipe ${suffix}`,unit:"PCS",quantity:0,unitCost:100}});
     const poRes = await fetch(`${baseUrl}/procurement/pos`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },

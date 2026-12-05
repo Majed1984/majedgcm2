@@ -1,0 +1,103 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/fleet-wave-f3.test.ts server/fleet-wave-f4.test.ts server/project-wave-p3-p4.test.ts server/project-wave-p5-p6.test.ts server/company-monthly-postgres.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+stderr | server/project-wave-p3-p4.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/project-wave-p3-p4.test.ts (5 tests | 1 failed) 914ms
+     × 5. Approves 3-Dimensional Variation Order (Contract + Budget + EOT), generates VO PDF, and returns 4-Column Cost Control Analytics 674ms
+stderr | server/fleet-wave-f3.test.ts > Fleet Wave F3 — Dual Rates, KSA Compliance & Operator Gates, Site Transfer, Telemetry & True Asset P&L > 3. Locks asset status while active assignment exists & generates Gate Pass PDF with inspection
+Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+    at ChildProcess.onClose (file:///Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/node_modules/@puppeteer/browsers/lib/launch.js:346:24)
+    at ChildProcess.emit (node:events:520:35)
+    at Process.ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+stderr | server/fleet-wave-f3.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/fleet-wave-f3.test.ts (5 tests | 1 failed) 556ms
+     × 3. Locks asset status while active assignment exists & generates Gate Pass PDF with inspection 383ms
+stderr | server/project-wave-p5-p6.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/project-wave-p5-p6.test.ts (3 tests | 1 failed) 450ms
+     × 3. Logs Daily Site Reports, RFIs, gates PAC/FAC Handover on QA Snag closure, and renders bilingual PAC & FAC PDFs 347ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/fleet-wave-f3.test.ts > Fleet Wave F3 — Dual Rates, KSA Compliance & Operator Gates, Site Transfer, Telemetry & True Asset P&L > 3. Locks asset status while active assignment exists & generates Gate Pass PDF with inspection
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/fleet-wave-f3.test.ts:422:27
+    420|     // 3c. Bilingual Dispatch Gate Pass PDF renders cleanly
+    421|     const pdfRes = await api("GET", `/fleet/assignments/${ids.assigAId…
+    422|     expect(pdfRes.status).toBe(200);
+       |                           ^
+    423|     expect(pdfRes.contentType).toContain("application/pdf");
+    424|     const header = Buffer.from(pdfRes.data as ArrayBuffer).subarray(0,…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  server/project-wave-p3-p4.test.ts > Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL, BOQ, 3D VOs & 4-Column Cost Control > 5. Approves 3-Dimensional Variation Order (Contract + Budget + EOT), generates VO PDF, and returns 4-Column Cost Control Analytics
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/project-wave-p3-p4.test.ts:589:27
+    587|       headers: { Authorization: adminToken },
+    588|     });
+    589|     expect(pdfRes.status).toBe(200);
+       |                           ^
+    590|     expect(pdfRes.headers.get("content-type")).toContain("application/…
+    591|     const pdfBytes = Buffer.from(await pdfRes.arrayBuffer());
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  server/project-wave-p5-p6.test.ts > Projects Waves P5 & P6 (Migrations M32-M33): Subcontracts, Backcharges, IFRS 15 WIP, Daily Reports, RFIs, Snag Gates & PAC/FAC PDFs > 3. Logs Daily Site Reports, RFIs, gates PAC/FAC Handover on QA Snag closure, and renders bilingual PAC & FAC PDFs
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/project-wave-p5-p6.test.ts:340:27
+    338|
+    339|     const pacPdf = await fetch(`${baseUrl}/projects/${project.id}/dlp/…
+    340|     expect(pacPdf.status).toBe(200);
+       |                           ^
+    341|     expect(Buffer.from(await pacPdf.arrayBuffer()).subarray(0, 5).toSt…
+    342|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  3 failed | 2 passed (5)
+      Tests  3 failed | 20 passed (23)
+   Start at  02:51:35
+   Duration  10.46s (transform 522ms, setup 21ms, import 4.07s, tests 5.95s, environment 0ms)

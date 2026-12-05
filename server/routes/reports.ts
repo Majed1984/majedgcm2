@@ -1,3 +1,4 @@
+import { createReportReader } from "../services/report-budget";
 import express from "express";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit, canAccessExecutiveDashboard } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -5,6 +6,7 @@ import { generateReportHtml, ReportPdfTemplateData } from "../lib/templates/repo
 import { sanitizeAuditLogsForRole } from "./audit";
 
 const router = express.Router();
+const reportRows = createReportReader();
 
 // Helper to format currency values or mask them
 function formatCurrency(val: number | null | undefined, masked: boolean): string {
@@ -20,7 +22,7 @@ router.get("/export-history", async (req, res) => {
     if (!hasPermission(role, "reports", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const logs = await prisma.auditLog.findMany({
+    const logs = await reportRows("auditLog", {
       where: { action: "export_report" },
       orderBy: { createdAt: "desc" },
       take: 100,
@@ -61,7 +63,7 @@ async function getProjectsReportData(role: string, filters: any = {}) {
     const [costs,audits,milestones]=await Promise.all([prisma.projectCost.count({where:{projectId:filters.projectId}}),prisma.projectAudit.count({where:{projectId:filters.projectId}}),prisma.milestone.count({where:{projectId:filters.projectId}})]);
     if(Math.max(costs,audits,milestones)>5000)throw Object.assign(new Error('This project exceeds the 5,000-row interactive detail export limit. Use an approved paged archive export.'),{httpStatus:413});
   }
-  const projects = await prisma.project.findMany({
+  const projects = await reportRows("project", {
     where: whereClause,
     include: {
       client: true,
@@ -220,6 +222,7 @@ router.get("/projects", async (req, res) => {
 // 3. Generalized GET /:reportType
 router.get("/:reportType", async (req, res) => {
   try {
+    const reportRows = createReportReader(req.query);
     const role = (req as any).user?.role as string;
     const reportType = req.params.reportType;
 
@@ -289,8 +292,8 @@ router.get("/:reportType", async (req, res) => {
 
     if (reportType === "commercial" || reportType === "contracts" || reportType === "crm") {
       const [proposals, contracts] = await Promise.all([
-        prisma.proposal.findMany({ include: { client: true, rfq: true } }),
-        prisma.contract.findMany({ include: { client: true } })
+        reportRows("proposal", { include: { client: true, rfq: true } }),
+        reportRows("contract", { include: { client: true } })
       ]);
       reportData = {
         proposals: proposals.map(p => ({
@@ -314,7 +317,7 @@ router.get("/:reportType", async (req, res) => {
         }))
       };
     } else if (reportType === "finance" || reportType === "financial") {
-      const invoices = await prisma.financeInvoice.findMany({ include: { client: true } });
+      const invoices = await reportRows("financeInvoice", { include: { client: true } });
       reportData = invoices.map((inv) => ({
         id: inv.id,
         code: inv.code,
@@ -324,7 +327,7 @@ router.get("/:reportType", async (req, res) => {
         date: inv.createdAt,
       }));
     } else if (reportType === "payroll") {
-      const slips = await prisma.payslip.findMany({ include: { worker: true } });
+      const slips = await reportRows("payslip", { include: { worker: true } });
       reportData = slips.map((s) => ({
         id: s.id,
         code: s.code,
@@ -335,7 +338,7 @@ router.get("/:reportType", async (req, res) => {
         date: s.createdAt,
       }));
     } else if (reportType === "procurement") {
-      const pos = await prisma.purchaseOrder.findMany();
+      const pos = await reportRows("purchaseOrder", );
       reportData = pos.map((p) => ({
         id: p.id,
         code: p.code,
@@ -345,7 +348,7 @@ router.get("/:reportType", async (req, res) => {
         date: p.createdAt,
       }));
     } else if (reportType === "materials") {
-      const items = await prisma.material.findMany();
+      const items = await reportRows("material", );
       reportData = items.map((m) => ({
         id: m.id,
         code: m.code,
@@ -356,7 +359,7 @@ router.get("/:reportType", async (req, res) => {
         status: m.status,
       }));
     } else if (reportType === "fleet") {
-      const eq = await prisma.equipment.findMany();
+      const eq = await reportRows("equipment", );
       reportData = eq.map((e) => ({
         id: e.id,
         code: e.code,
@@ -366,15 +369,15 @@ router.get("/:reportType", async (req, res) => {
         status: e.status,
       }));
     } else if (reportType === "manpower") {
-      const workers = await prisma.worker.findMany({ where: { personnelDomain: "MANPOWER_WORKER" } });
-      const requirements = await prisma.manpowerRequirement.findMany({
+      const workers = await reportRows("worker", { where: { personnelDomain: "MANPOWER_WORKER" } });
+      const requirements = await reportRows("manpowerRequirement", {
         include: { client: true, project: true, lines: true },
       });
-      const assignments = await prisma.workerAssignment.findMany({
+      const assignments = await reportRows("workerAssignment", {
         where: { worker: { personnelDomain: "MANPOWER_WORKER" } },
         include: { worker: true },
       });
-      const timesheets = await prisma.groupTimesheet.findMany();
+      const timesheets = await reportRows("groupTimesheet", );
 
       reportData = {
         workers: workers.map((w) => ({
@@ -418,13 +421,13 @@ router.get("/:reportType", async (req, res) => {
         })),
       };
     } else if (reportType === "audit") {
-      const rawAuditLogs = await prisma.auditLog.findMany({ take: 50, orderBy: { createdAt: "desc" } });
+      const rawAuditLogs = await reportRows("auditLog", { take: 50, orderBy: { createdAt: "desc" } });
       reportData = sanitizeAuditLogsForRole(rawAuditLogs, role);
     } else {
       return res.status(400).json({ error: `Unknown report type: ${reportType}` });
     }
 
-    res.json({ reportType, generatedAt: new Date(), data: reportData });
+    res.json({ reportType, generatedAt: new Date(), scope: { recordDateFrom: req.query.startDate || null, recordDateTo: req.query.endDate || null, maxRowsPerDataset: 2000, completeness: "COMPLETE_WITHIN_FILTER" }, data: reportData });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
     res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to generate report" });
@@ -434,6 +437,7 @@ router.get("/:reportType", async (req, res) => {
 // 4. Real PDF Export Engine
 router.post(["/generate", "/:reportType/export"], async (req, res) => {
   try {
+    const reportRows = createReportReader(req.body.filters || {});
     const role = (req as any).user?.role as string;
     const userEmail = (req as any).user?.email || role || "System User";
     const reportType = req.params.reportType || req.body.type || req.body.reportType || "financial";
@@ -672,7 +676,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         };
       }
     } else if (reportType === "finance" || reportType === "financial") {
-      const invoices = await prisma.financeInvoice.findMany({
+      const invoices = await reportRows("financeInvoice", {
         where: { status: { notIn: ["DRAFT", "CANCELLED"] } },
         include: { client: true }
       });
@@ -703,7 +707,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         })),
       };
     } else if (reportType === "payroll") {
-      const slips = await prisma.payslip.findMany({ include: { worker: true } });
+      const slips = await reportRows("payslip", { include: { worker: true } });
       const totalNet = slips.reduce((s, p) => s + (p.netSalary || 0), 0);
       templateData = {
         title: customTitle || "Workforce Payroll Disbursement Report",
@@ -729,7 +733,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         })),
       };
     } else if (reportType === "procurement") {
-      const pos = await prisma.purchaseOrder.findMany();
+      const pos = await reportRows("purchaseOrder", );
       const poTotal = pos.reduce((s, p) => s + (p.totalAmount || 0), 0);
       templateData = {
         title: customTitle || "Procurement & Purchase Order Report",
@@ -759,7 +763,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         return res.status(403).json({ error: "Access denied: Fleet permission required." });
       }
       const maskFleetRates = shouldMask(role, "fleet_rates");
-      const eq = await prisma.equipment.findMany();
+      const eq = await reportRows("equipment", );
       templateData = {
         title: customTitle || "Fleet & Heavy Machinery Asset Inventory",
         reportType: "Fleet",
@@ -785,7 +789,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         })),
       };
     } else if (reportType === "commercial" || reportType === "contracts") {
-      const contracts = await prisma.contract.findMany({ include: { client: true } });
+      const contracts = await reportRows("contract", { include: { client: true } });
       const totalVal = contracts.reduce((s, c) => s + (c.value || 0), 0);
       templateData = {
         title: customTitle || "Commercial Contracts & Portfolio Value Report",
@@ -818,7 +822,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         return res.status(403).json({ error: "Access denied: Materials permission required." });
       }
       const maskProcurement = shouldMask(role, "procurement_costs");
-      const mats = await prisma.material.findMany({ orderBy: { code: "asc" } });
+      const mats = await reportRows("material", { orderBy: { code: "asc" } });
       const totalVal = mats.reduce((s, m) => s + Number(m.quantity || 0) * Number(m.unitCost || 0), 0);
       const lowStock = mats.filter((m) => Number(m.quantity || 0) <= Number(m.minStock || 0)).length;
       templateData = {
@@ -859,8 +863,8 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         prisma.project.count(),
         prisma.worker.count({ where: { status: "ACTIVE" } }),
         prisma.equipment.count(),
-        prisma.financeInvoice.findMany({ where: { isIssued: true, status: { not: "CANCELLED" } } }),
-        prisma.purchaseOrder.findMany({ where: { status: { notIn: ["CANCELLED", "REJECTED"] } } }),
+        reportRows("financeInvoice", { where: { isIssued: true, status: { not: "CANCELLED" } } }),
+        reportRows("purchaseOrder", { where: { status: { notIn: ["CANCELLED", "REJECTED"] } } }),
       ]);
       const invoicedTotal = invoices.reduce((s, i) => s + Number(i.amount || 0), 0);
       const poTotal = pos.reduce((s, p) => s + Number(p.totalAmount || 0), 0);

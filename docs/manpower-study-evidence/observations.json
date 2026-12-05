@@ -1,0 +1,90 @@
+[
+  {
+    "id": "MP01",
+    "dedicated": 403,
+    "generic": 200,
+    "status": "APPROVED",
+    "approvedBy": null
+  },
+  {
+    "id": "MP02",
+    "response": 500,
+    "headerRetained": true,
+    "linesRetained": 1
+  },
+  {
+    "id": "MP03",
+    "directActiveAssignments": 2,
+    "duplicateRosterMemberships": 2,
+    "requiredQuantity": 1
+  },
+  {
+    "id": "MP04",
+    "reservedQuantity": 2,
+    "requiredQuantity": 1,
+    "missingRequirementResponse": 200,
+    "reservationAssignments": 0
+  },
+  {
+    "id": "MP05",
+    "response": 200,
+    "groupStatus": "ACTIVE",
+    "projectStatus": "COMPLETED",
+    "workerStatus": "TERMINATED",
+    "expiredIdentity": true,
+    "mobilizationClearances": 0
+  },
+  {
+    "id": "MP06",
+    "response": 201,
+    "hours": -2,
+    "attendanceGroup": "7360468e-04c9-4e77-8739-d78c9543510b",
+    "assignmentGroup": "f4fd5ca5-08dd-4a6c-baa5-4808d278d924",
+    "linksDifferentGroups": true
+  },
+  {
+    "id": "MP07",
+    "generated": "4d3cdaca-119f-481f-9d35-db6edfd7db28",
+    "submitter": "Manpower Manager <ManpowerManager@manpower-study.invalid> [id:4af07878-a5fa-44a5-a418-5540d3f5b71b] (role:Manpower Manager)",
+    "selfApprovalResponse": 200,
+    "duplicateTimesheetResponse": 201,
+    "sourceHours": 8,
+    "payrollReadyAmount": 320,
+    "payrollReadyRecords": 2
+  },
+  {
+    "id": "MP08",
+    "editedAttendanceHours": 12,
+    "approvedTimesheetHours": 8,
+    "sourceCost": 160,
+    "projectActualCost": 0
+  },
+  {
+    "id": "MP09",
+    "approvedSourcePay": 160,
+    "analyticsCostBefore": 160,
+    "analyticsCostAfterWorkerRateChange": 320,
+    "explicitApprovedZeroReportedHours": 8
+  },
+  {
+    "id": "MP10",
+    "payrollEligible": false,
+    "billingEligible": false,
+    "payrollReadyRecords": 1,
+    "invoiceReadyRecords": 1
+  },
+  {
+    "id": "MP11",
+    "response": 201,
+    "clientMatchesContract": false,
+    "projectMatchesContract": false
+  },
+  {
+    "id": "MP12",
+    "response": 200,
+    "mobilizationStatus": "COMPLETED",
+    "assignmentStatus": "ACTIVE",
+    "projectStatus": "COMPLETED",
+    "clearanceStatus": "PENDING"
+  }
+]

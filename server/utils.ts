@@ -210,10 +210,18 @@ export function startConsumedTokenCleanupScheduler(
     clearInterval(cleanupIntervalHandle);
   }
   cleanupIntervalHandle = setInterval(async () => {
+    const runId = crypto.randomUUID(), startedAt = new Date().toISOString();
+    const record = async (state: string) => {
+      // Lightweight injected clients remain usable in deterministic scheduler tests.
+      if (customPrisma !== prisma) return;
+      await customPrisma.auditLog.create({data:{code:`CRON-CLEANUP-${runId}-${state}`,action:"CRON_JOB_STATE",entity:"CronJob",entityId:"cleanup-consumed-tokens",details:JSON.stringify({runId,state,startedAt,...(state !== "RUNNING" ? {finishedAt:new Date().toISOString()} : {})})}});
+    };
     try {
+      await record("RUNNING");
       await cleanupExpiredConsumedTokens(customPrisma);
+      await record("SUCCEEDED");
     } catch (_err) {
-      // Ignore transient DB errors during background cleanup tick
+      await record("FAILED").catch(()=>{});
     }
   }, intervalMs);
   if (typeof cleanupIntervalHandle.unref === "function") {

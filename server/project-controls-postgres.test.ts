@@ -17,12 +17,13 @@ beforeAll(async () => {
   if(nativeUrl) { const t = new URL(nativeUrl); if(t.protocol !== 'postgresql:' || !['127.0.0.1', 'localhost'].includes(t.hostname) || !t.pathname.startsWith('/gcm_native_concurrency_')) throw new Error('Explicit disposable native loopback database required.'); pg = { databaseUrl: nativeUrl, close: async () => { } }; } else pg = await createDisposablePostgresServer();
   expect((await runPrismaMigrateDeploy(pg.databaseUrl)).stdout).toMatch(/All migrations have been successfully applied|No pending migrations/);
   const require = createRequire(import.meta.url); const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres")); db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
-  for(const role of ["Project Manager", "Admin", "Finance Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@controlpg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  for(const role of ["Project Manager", "Admin", "Finance Manager", "Manpower Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@controlpg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
+    const {default:api}=await import('./server/routes/api/index.ts');const {default:manpower}=await import('./server/routes/manpower.ts');
     const {default:projects}=await import('./server/routes/projects.ts');
     const {default:stages}=await import('./server/routes/stages.ts');const {default:fleet}=await import('./server/routes/fleet.ts');
-    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use('/projects',projects); app.use('/stages',stages);app.use('/fleet',fleet);
+    const app=express(); app.use(express.json()); app.use(authenticateToken); app.use(api); app.use('/manpower',manpower); app.use('/projects',projects); app.use('/stages',stages);app.use('/fleet',fleet);
     const server=app.listen(0,'127.0.0.1',()=>console.log('REQUEST_URL=http://127.0.0.1:'+server.address().port));
     process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   let logs = "";
@@ -68,4 +69,34 @@ describe(process.env.NATIVE_TEST_POSTGRES_URL ? 'Native PostgreSQL project contr
     expect(await db.equipmentAssignment.count({ where: { projectId: p.id } })).toBe(0); expect((await db.equipment.findUnique({ where: { id: equipment.id } })).status).toBe('AVAILABLE');
   });
 
+});
+
+async function manpowerFixture(tag:string){
+ const client=await db.client.create({data:{code:tag+'-CLI',name:'Provider fixture'}});
+ const contract=await db.contract.create({data:{code:tag+'-CON',title:'Hourly source',clientId:client.id,status:'ACTIVE',value:10000}});
+ const project=await db.project.create({data:{code:tag+'-P',title:'Manpower provider',status:'ACTIVE',clientId:client.id,contractId:contract.id,estimatedCost:5000}});
+ const requirement=await db.manpowerRequirement.create({data:{code:tag+'-R',client_id:client.id,contract_id:contract.id,project_id:project.id,request_title:'Provider demand',request_date:new Date('2026-11-01'),required_start_date:new Date('2026-11-01'),requested_by:'Fixture',status:'ACTIVE'}});
+ const line=await db.manpowerRequirementLine.create({data:{code:tag+'-L',manpower_requirement_id:requirement.id,trade:'Electrician',required_quantity:1,start_date:new Date('2026-11-01')}});
+ const group=await db.deploymentGroup.create({data:{code:tag+'-G',name:'Provider crew',manpower_requirement_id:requirement.id,client_id:client.id,contract_id:contract.id,project_id:project.id,start_date:new Date('2026-11-01'),status:'ACTIVE',created_by:'Fixture'}});
+ const worker=await db.worker.create({data:{code:tag+'-W',first_name:'Provider',last_name:'Worker',full_name:'Provider Worker',personnelDomain:'MANPOWER_WORKER',employmentType:'FREELANCER',hourly_rate:20,overtime_rate:30,allowanceEligible:false}});
+ const assignment=await db.workerAssignment.create({data:{code:tag+'-AS',worker_id:worker.id,manpower_requirement_id:requirement.id,manpower_requirement_line_id:line.id,deployment_group_id:group.id,projectId:project.id,project_id:project.id,status:'ACTIVE',start_date:new Date('2026-11-01')}});
+ await db.deploymentGroupWorker.create({data:{code:tag+'-MEM',worker_id:worker.id,worker_assignment_id:assignment.id,manpower_requirement_id:requirement.id,manpower_requirement_line_id:line.id,deployment_group_id:group.id,trade:'Electrician',start_date:new Date('2026-11-01'),status:'ACTIVE',client_regular_rate:30,client_overtime_rate:45,added_by:'Fixture'}});
+ await db.attendance.create({data:{code:tag+'-ATT',manpower_requirement_id:requirement.id,deployment_group_id:group.id,worker_assignment_id:assignment.id,worker_id:worker.id,work_date:new Date('2026-11-10'),regular_hours:8,overtime_hours:0,created_by:'Fixture'}});
+ return {project,requirement,group,worker};
+}
+it('serializes mixed Manpower aliases and independently approves exactly one projected source on PostgreSQL',async()=>{
+ const f=await manpowerFixture('TIME-PG-RACE');const range={period_start:'2026-11-10',period_end:'2026-11-10'};
+ const results=await Promise.all([request('Manpower Manager','/manpower/group-timesheets',{deployment_group_id:f.group.id,...range}),request('Manpower Manager','/manpower/requirements/'+f.requirement.id+'/timesheets',{deployment_group_id:f.group.id,...range}),request('Manpower Manager','/manpower/deployment-groups/'+f.group.id+'/generate-outputs',range)]);
+ expect(results.map(r=>r.status).sort()).toEqual([200,200,201]);const bodies=await Promise.all(results.map(r=>r.json()));const ids=bodies.map((b:any)=>b.timesheet?.id||b.id);expect(new Set(ids).size).toBe(1);const id=ids[0];
+ expect((await request('Manpower Manager','/manpower/group-timesheets/'+id+'/approve',{},'PUT')).status).toBe(403);
+ expect((await request('Admin','/manpower/group-timesheets/'+id+'/approve',{},'PUT')).status).toBe(200);
+ expect(await db.payrollReadyRecord.count({where:{group_timesheet_id:id}})).toBe(1);expect(await db.invoiceReadyRecord.count({where:{group_timesheet_id:id}})).toBe(1);expect((await db.project.findUniqueOrThrow({where:{id:f.project.id}})).actualCost).toBe(160);expect((await db.project.findUniqueOrThrow({where:{id:f.project.id}})).estimatedCost).toBe(5000);
+ const overlap=await request('Manpower Manager','/manpower/requirements/'+f.requirement.id+'/timesheets',{deployment_group_id:f.group.id,period_start:'2026-11-01',period_end:'2026-11-30'});expect(overlap.status).toBe(409);
+});
+it('rolls back Manpower financial outputs when its PostgreSQL project projection fails',async()=>{
+ const f=await manpowerFixture('TIME-PG-ROLLBACK');const gen=await request('Manpower Manager','/manpower/deployment-groups/'+f.group.id+'/generate-outputs',{period_start:'2026-11-10',period_end:'2026-11-10'});expect(gen.status).toBe(201);const body:any=await gen.json();const id=body.timesheet.id;
+ await db.$executeRawUnsafe(`CREATE FUNCTION time_projection_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."actualCost" IS DISTINCT FROM OLD."actualCost" THEN RAISE EXCEPTION 'forced time projection failure'; END IF; RETURN NEW; END $$`);
+ await db.$executeRawUnsafe(`CREATE TRIGGER time_projection_failure BEFORE UPDATE ON "Project" FOR EACH ROW EXECUTE FUNCTION time_projection_failure()`);
+ try{expect((await request('Admin','/manpower/group-timesheets/'+id+'/approve',{},'PUT')).status).toBe(500);expect((await db.groupTimesheet.findUniqueOrThrow({where:{id}})).status).toBe('PENDING_VERIFICATION');expect(await db.payrollReadyRecord.count({where:{group_timesheet_id:id}})).toBe(0);expect(await db.invoiceReadyRecord.count({where:{group_timesheet_id:id}})).toBe(0);expect(await db.projectCost.count({where:{sourceKey:'MP-TS-'+id}})).toBe(0);}finally{await db.$executeRawUnsafe('DROP TRIGGER time_projection_failure ON "Project"');await db.$executeRawUnsafe('DROP FUNCTION time_projection_failure()');}
+ expect((await request('Admin','/manpower/group-timesheets/'+id+'/approve',{},'PUT')).status).toBe(200);
 });

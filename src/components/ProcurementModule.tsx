@@ -1,3 +1,4 @@
+import { loadOptions } from "../lib/loadOptions";
 import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
@@ -1349,10 +1350,13 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
 // Subcomponent D: Goods Received Note (GRN) Intake View
 // ==========================================
 function LogGrnView({ id, onDone }: any) {
+  const [materials, setMaterials] = useState<any[]>([]);
+  const [materialMapping, setMaterialMapping] = useState<Record<string, string>>({});
   const [po, setPo] = useState<any>(null);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [warehouseId, setWarehouseId] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  const [receiptCode] = useState(() => `GRN-${crypto.randomUUID()}`);
   const [grnQuantities, setGrnQuantities] = useState<Record<string, number>>({});
   const [warehouseLocation, setWarehouseLocation] = useState("Yanbu Central Stores");
   const [waybillRef, setWaybillRef] = useState("");
@@ -1365,12 +1369,14 @@ function LogGrnView({ id, onDone }: any) {
   useEffect(() => {
     Promise.all([
       axios.get(`/api/procurement/pos`),
-      axios.get(`/api/inventory/warehouses`).catch(() => ({ data: [] })),
-    ]).then(([res, whRes]) => {
+      axios.get(`/api/inventory/warehouses`),
+      loadOptions("/api/procurement/material-options").then(items=>({data:items})),
+    ]).then(([res, whRes, matRes]) => {
+      setMaterials(matRes.data);
       const list = Array.isArray(res.data) ? res.data : [];
       const found = list.find((x: any) => x.id === id);
       setPo(found);
-      const whList = Array.isArray(whRes.data) ? whRes.data : [];
+      const whList = (Array.isArray(whRes.data) ? whRes.data : []).filter((warehouse: any) => warehouse.isActive);
       setWarehouses(whList);
       if (whList.length > 0) {
         setWarehouseId(whList[0].id);
@@ -1405,7 +1411,7 @@ function LogGrnView({ id, onDone }: any) {
 
     const itemsPayload = Object.entries(grnQuantities).map(([itemId, receivedQty]) => ({
       itemId,
-      receivedQuantity: receivedQty
+      receivedQuantity: receivedQty, materialId: materialMapping[itemId] || undefined
     }));
 
     const totalReceivingNow = itemsPayload.reduce((sum, it) => sum + (it.receivedQuantity || 0), 0);
@@ -1417,10 +1423,11 @@ function LogGrnView({ id, onDone }: any) {
     setSubmitting(true);
     try {
       await axios.post(`/api/procurement/pos/${id}/grn`, {
+        code: receiptCode,
         receivedBy: receiverName,
         warehouseId: warehouseId || undefined,
         warehouseLocation,
-        waybillRef,
+        deliveryNote: waybillRef,
         notes: remarks,
         inspectionPassed,
         items: itemsPayload
@@ -1550,16 +1557,7 @@ function LogGrnView({ id, onDone }: any) {
                   ))}
                 </select>
               ) : (
-                <select
-                  value={warehouseLocation}
-                  onChange={e => setWarehouseLocation(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
-                >
-                  <option value="Yanbu Central Stores">Yanbu Central Stores</option>
-                  <option value="Jubail Project Yard">Jubail Project Yard</option>
-                  <option value="Jeddah Depot Warehouse">Jeddah Depot Warehouse</option>
-                  <option value="Riyadh Site Staging Area">Riyadh Site Staging Area</option>
-                </select>
+                <p role="alert" className="text-sm text-amber-800">{po.deliveryMode === "DIRECT_SITE" ? "Direct to site: central stock is not updated." : "Create an active warehouse in Materials before receiving stock."}</p>
               )}
             </div>
 
@@ -1598,7 +1596,11 @@ function LogGrnView({ id, onDone }: any) {
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/50">
-                      <td className="px-4 py-3 font-semibold text-slate-800">{item.description}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-800">{item.description}
+                      {po.deliveryMode !== "DIRECT_SITE" && !item.materialId && <select aria-label={`Material SKU for ${item.description}`} value={materialMapping[item.id] || ""} onChange={e => setMaterialMapping(prev => ({...prev,[item.id]:e.target.value}))} className="block border rounded p-2 mt-2">
+                        <option value="">Select the received SKU (if no exact match exists)</option>
+                        {materials.map(material => <option key={material.id} value={material.id}>{material.code} — {material.name} ({material.unit})</option>)}
+                      </select>}</td>
                       <td className="px-4 py-3 text-center font-mono text-slate-600">{item.quantity}</td>
                       <td className="px-4 py-3 text-center font-mono font-bold text-brand-purple">
                         {item.receivedQuantity || 0}
@@ -1686,6 +1688,7 @@ function LogGrnView({ id, onDone }: any) {
             type="submit"
             variant="primary"
             loading={submitting}
+            disabled={po.deliveryMode !== "DIRECT_SITE" && !warehouseId}
             icon={Check}
           >
             Generate Goods Received Note (GRN)

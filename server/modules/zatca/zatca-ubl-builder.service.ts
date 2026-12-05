@@ -660,26 +660,24 @@ export class ZatcaUblBuilderService {
           },
         ];
 
-    const computedNetFromLines = roundHalala(
-      lines.reduce((sum, l) => {
-        const lineExt =
-          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
-            ? roundHalala(l.lineExtensionAmount)
-            : roundHalala(l.quantity * l.unitPrice);
-        return roundHalala(sum + lineExt);
-      }, 0)
-    );
-    const computedVatFromLines = roundHalala(
-      lines.reduce((sum, l) => {
-        const lineExt =
-          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
-            ? roundHalala(l.lineExtensionAmount)
-            : roundHalala(l.quantity * l.unitPrice);
-        const cat = String(l.taxCategoryCode || "S").toUpperCase();
-        const rate = cat !== "S" ? 0 : (l.vatRate ?? 0.15);
-        return roundHalala(sum + roundHalala(lineExt * rate));
-      }, 0)
-    );
+    // Use exactly the same authoritative net/tax amounts in headers and lines.
+    // Persisted discounted lines must not be validated against the gross price.
+    const lineAmounts = lines.map((line) => {
+      const net = roundHalala(line.lineExtensionAmount ?? (line.quantity * line.unitPrice));
+      const category = String(line.taxCategoryCode || ((line.vatRate ?? 0.15) === 0 ? "Z" : "S")).toUpperCase();
+      const rate = ["Z", "E", "O"].includes(category) ? 0 : (line.vatRate ?? 0.15);
+      const expectedTax = roundHalala(net * rate);
+      const tax = roundHalala(line.taxAmount ?? expectedTax);
+      if (![line.quantity, line.unitPrice, line.lineExtensionAmount ?? 0, line.taxAmount ?? 0].every(Number.isFinite)) {
+        throw new Error("ZATCA Compliance Error: Invoice line amounts must be finite numbers.");
+      }
+      if (!Number.isFinite(rate) || Math.abs(tax - expectedTax) > 0.01) {
+        throw new Error("ZATCA Compliance Error: Invoice line tax does not match its net amount and VAT rate.");
+      }
+      return { net, tax, adjustment: roundHalala(line.quantity * line.unitPrice - net) };
+    });
+    const computedNetFromLines = roundHalala(lineAmounts.reduce((sum, line) => sum + line.net, 0));
+    const computedVatFromLines = roundHalala(lineAmounts.reduce((sum, line) => sum + line.tax, 0));
 
     if (baseAmount === undefined) {
       baseAmount = computedNetFromLines;
@@ -786,8 +784,13 @@ export class ZatcaUblBuilderService {
         const validCat = ["S", "Z", "E", "O"].includes(cat) ? cat : "S";
         const rate = validCat === "S" ? (line.vatRate ?? 0.15) : 0;
         const unitCode = escapeXmlText(line.unitCode || "PCE");
-        const lineExt = line.lineExtensionAmount !== undefined ? roundHalala(line.lineExtensionAmount) : roundHalala(line.quantity * line.unitPrice);
-        const lineTax = line.taxAmount !== undefined ? roundHalala(line.taxAmount) : roundHalala(lineExt * rate);
+        const { net: lineExt, tax: lineTax, adjustment } = lineAmounts[idx];
+        const allowanceXml = adjustment === 0 ? "" : `
+        <cac:AllowanceCharge>
+            <cbc:ChargeIndicator>${adjustment < 0}</cbc:ChargeIndicator>
+            <cbc:AllowanceChargeReason>${adjustment > 0 ? "Line discount" : "Line charge"}</cbc:AllowanceChargeReason>
+            <cbc:Amount currencyID="SAR">${Math.abs(adjustment).toFixed(2)}</cbc:Amount>
+        </cac:AllowanceCharge>`;
         const lineRounding = roundHalala(lineExt + lineTax);
 
         const grpKey = `${validCat}|${(rate * 100).toFixed(2)}|${line.taxExemptionReasonCode || ""}`;
@@ -810,7 +813,7 @@ export class ZatcaUblBuilderService {
     <cac:InvoiceLine>
         <cbc:ID>${escapeXmlText(String(line.id || idx + 1))}</cbc:ID>
         <cbc:InvoicedQuantity unitCode="${unitCode}">${line.quantity.toFixed(2)}</cbc:InvoicedQuantity>
-        <cbc:LineExtensionAmount currencyID="SAR">${lineExt.toFixed(2)}</cbc:LineExtensionAmount>
+        <cbc:LineExtensionAmount currencyID="SAR">${lineExt.toFixed(2)}</cbc:LineExtensionAmount>${allowanceXml}
         <cac:TaxTotal>
             <cbc:TaxAmount currencyID="SAR">${lineTax.toFixed(2)}</cbc:TaxAmount>
             <cbc:RoundingAmount currencyID="SAR">${lineRounding.toFixed(2)}</cbc:RoundingAmount>

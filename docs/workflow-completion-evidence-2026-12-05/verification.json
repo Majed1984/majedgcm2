@@ -1,0 +1,154 @@
+{
+  "date": "2026-12-05",
+  "baseCommit": "c89657cfc4998c17c150283896b4df8ecfebe363",
+  "branch": "codex/complete-workflow-remediation-dec05",
+  "focused": {
+    "files": 9,
+    "passed": 62,
+    "failed": 0,
+    "log": "focused-verification.txt"
+  },
+  "apiJourney": {
+    "passed": 1,
+    "skippedByNameFilter": 9,
+    "failed": 0,
+    "log": "api-journey.txt"
+  },
+  "build": {
+    "exitCode": 0,
+    "log": "build.txt"
+  },
+  "migrationInventory": {
+    "count": 38,
+    "prior37SqlFilesUnchanged": true
+  },
+  "fixtureModels": 139,
+  "linuxBrowserNativeVerification": "PASS",
+  "productionRelease": "NO-GO",
+  "externalGates": [
+    "Live ZATCA and WPS/bank acceptance",
+    "Production scheduler and backup/object-store recovery acceptance",
+    "Formal Financial Controller acceptance of implemented Option B for R12",
+    "Authentic legacy fiscal-stream baseline review before production cutover"
+  ],
+  "reviewSupplement": {
+    "files": 5,
+    "passed": 60,
+    "failed": 0,
+    "log": "finance-review.txt",
+    "includes": "Diagnostic dry-run immutability, fiscal/receipt PostgreSQL, POS, procurement signing alias and report masking"
+  },
+  "initialCandidateNative": {
+    "commit": "47bbad89917fb36d5e8331649729f6b5f1506a6e",
+    "runId": 47462838125,
+    "jobId": 145492301586,
+    "testsPassed": 12,
+    "filesPassed": 3,
+    "postgresVersion": "16.16",
+    "tablesChecked": 140,
+    "modelDataAndBalancesMatch": true,
+    "existingTargetProtected": true,
+    "failedRestoreRolledBack": true,
+    "objectRecovery": "NOT_EVALUATED_DB_ONLY_FIXTURE",
+    "productionAcceptance": false,
+    "note": "Final-source candidate must pass its own CI; these results certify the stated commit."
+  },
+  "fullSuiteCandidate": {
+    "commit": "6ea4d4fbc43153819dd498521d9abc096890d3ae",
+    "runs": [
+      47463583569,
+      47463583627
+    ],
+    "passed": 669,
+    "failed": 2,
+    "files": 104,
+    "failures": [
+      "Browser fixture omitted the production inventory-router mount and explicit active warehouse prerequisite",
+      "Cron test inherited unrelated pending invoices; queue correctly returned partial-failure HTTP 207"
+    ],
+    "nativeGates": "PASS: production container, historical M7, concurrency and DB restore",
+    "remediation": "Mount the inventory router in the browser fixture; provision an active warehouse; isolate the cron database and assert both success and partial-failure paths"
+  },
+  "fixtureFixVerification": {
+    "passed": 27,
+    "failed": 0,
+    "files": 2,
+    "log": "ci-fixture-fixes.txt"
+  },
+  "verifiedSourceCommit": "5357806367d7070731f6e5ff33379cd1e030b4c1",
+  "findingsRemediated": [
+    "F01",
+    "F02",
+    "F03",
+    "F04",
+    "F05",
+    "F06",
+    "F07",
+    "F08",
+    "F09",
+    "F10",
+    "F11",
+    "F12",
+    "F13",
+    "F14",
+    "F15",
+    "F16",
+    "F17",
+    "F18"
+  ],
+  "finalVerification": {
+    "fullSuite": {
+      "passed": 672,
+      "failed": 0,
+      "skipped": 0,
+      "files": 104,
+      "repeatedInTwoWorkflows": true
+    },
+    "nativePostgreSQL": {
+      "version": "16.16",
+      "files": 3,
+      "passed": 12,
+      "tablesRestored": 140,
+      "balancesAndDataMatch": true,
+      "existingTargetProtected": true,
+      "failedRestoreRolledBack": true
+    },
+    "migrations": {
+      "verified": 38,
+      "previous37SqlFilesUnchanged": true
+    },
+    "browserRoleMatrix": {
+      "roles": 17,
+      "englishLtr": true,
+      "arabicRtl": true,
+      "sidebars": true,
+      "landingDashboards": true,
+      "deniedDirectRoutes": true
+    },
+    "sourceChecks": [
+      "TypeScript",
+      "Production build",
+      "Production dependency audit",
+      "Prometheus rules",
+      "Synthetic SQLite and native PostgreSQL read budgets"
+    ],
+    "workflows": [
+      {
+        "id": 47530614842,
+        "conclusion": "success"
+      },
+      {
+        "id": 47530614882,
+        "conclusion": "success"
+      }
+    ],
+    "evidence": "final-ci-results.json"
+  },
+  "integration": {
+    "main": "c89657cfc4998c17c150283896b4df8ecfebe363",
+    "reviewBranch": "codex/complete-workflow-remediation-dec05",
+    "merged": false,
+    "productionDeploymentPerformed": false,
+    "documentationOnlyPublicationFollowsVerifiedSource": true
+  }
+}

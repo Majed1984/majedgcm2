@@ -5,6 +5,7 @@ import http from "http";
 import jwt from "jsonwebtoken";
 import { prisma, authenticateToken } from "../server/utils";
 import apiRouter from "../server/routes/api/index";
+import projectsRouter from "../server/routes/projects";
 import { ThreeWayMatchingService } from "../server/modules/procurement/three-way-matching.service";
 import { materialBudget } from "../server/services/material-budget";
 import { SiteRequisitionService } from "../server/modules/procurement/site-requisition.service";
@@ -18,6 +19,7 @@ import { AccountingAutomationService } from "../server/services/accounting-autom
 let server: http.Server;
 let baseUrl: string;
 let authToken: string;
+let reviewerToken: string;
 
 let testProjectId: string;
 let testStageId: string;
@@ -36,6 +38,7 @@ beforeAll(async () => {
     authenticateToken(req, res, next);
   });
   app.use("/api", apiRouter);
+  app.use("/api/projects", projectsRouter);
 
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => {
@@ -63,6 +66,8 @@ beforeAll(async () => {
     { id: adminUser.id, username: "admin", role: "Admin", email: adminUser.email },
     process.env.JWT_SECRET || TEST_JWT_SECRET
   );
+  const reviewer = await prisma.user.create({data:{email:'ipc-reviewer@procurement.fixture.invalid',name:'Independent claim reviewer',role:'Finance Manager',passwordHash:'fixture',isActive:true}});
+  reviewerToken = jwt.sign({id:reviewer.id,email:reviewer.email,role:reviewer.role},process.env.JWT_SECRET || TEST_JWT_SECRET);
 
   // Setup test Client, Project, Milestone, and Stage with material budget
   const client = await prisma.client.create({
@@ -90,6 +95,8 @@ beforeAll(async () => {
     },
   });
   testProjectId = project.id;
+  // Explicit pre-existing approved advance: IPC recovery cannot invent available funds.
+  await prisma.invoiceRequest.create({data:{code:'PROCUREMENT-IPC-APPROVED-ADVANCE',projectId:project.id,requestType:'ADVANCE_PAYMENT',amount:25000,status:'APPROVED',description:'Synthetic approved advance fixture'}});
 
   const milestone = await prisma.milestone.create({
     data: {
@@ -488,14 +495,19 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
 
       expect(res.status).toBe(201);
       const body = await res.json();
-      expect(body.success).toBe(true);
-      expect(body.ipcCalculation.cumulativeWorkVal).toBe(200000);
-      expect(body.ipcCalculation.previousWorkVal).toBe(0);
-      expect(body.ipcCalculation.currentWorkVal).toBe(200000);
-      expect(body.ipcCalculation.retentionDeducted).toBe(20000);
-      expect(body.ipcCalculation.advanceDeducted).toBe(10000);
-      expect(body.ipcCalculation.netPayable).toBe(170000);
-      expect(body.invoiceRequest.amount).toBe(170000);
+
+      expect(body.cumulativeWorkVal).toBe(200000);
+      expect(body.previousWorkVal).toBe(0);
+      expect(body.currentWorkVal).toBe(200000);
+      expect(body.retentionDeducted).toBe(20000);
+      expect(body.advanceDeducted).toBe(10000);
+      expect(body.netPayable).toBe(170000);
+      expect(body.amount).toBe(170000);
+      // A successor certificate requires review of the pending predecessor.
+      const selfReview = await fetch(`${baseUrl}/projects/${testProjectId}/billing/${body.id}/approve`, {method:'POST',headers:{Authorization:`Bearer ${authToken}`}});
+      expect(selfReview.status).toBe(403);
+      const review = await fetch(`${baseUrl}/projects/${testProjectId}/billing/${body.id}/approve`, {method:'POST',headers:{Authorization:`Bearer ${reviewerToken}`}});
+      expect(review.status).toBe(200);
     });
 
     it("computes IPC #2 automatically chaining from IPC #1's cumulative value", async () => {
@@ -521,13 +533,13 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
 
       expect(res.status).toBe(201);
       const body = await res.json();
-      expect(body.ipcCalculation.cumulativeWorkVal).toBe(500000);
-      expect(body.ipcCalculation.previousWorkVal).toBe(200000);
-      expect(body.ipcCalculation.currentWorkVal).toBe(300000);
-      expect(body.ipcCalculation.retentionDeducted).toBe(30000);
-      expect(body.ipcCalculation.advanceDeducted).toBe(15000);
-      expect(body.ipcCalculation.netPayable).toBe(255000);
-      expect(body.invoiceRequest.amount).toBe(255000);
+      expect(body.cumulativeWorkVal).toBe(500000);
+      expect(body.previousWorkVal).toBe(200000);
+      expect(body.currentWorkVal).toBe(300000);
+      expect(body.retentionDeducted).toBe(30000);
+      expect(body.advanceDeducted).toBe(15000);
+      expect(body.netPayable).toBe(255000);
+      expect(body.amount).toBe(255000);
     });
   });
 

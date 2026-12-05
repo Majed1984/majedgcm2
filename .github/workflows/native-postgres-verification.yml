@@ -250,13 +250,13 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Verify salary and material concurrency on native PostgreSQL
+      - name: Verify payroll, project, fiscal and receipt concurrency on native PostgreSQL
         env:
           NATIVE_TEST_POSTGRES_URL: postgresql://gcm:ci-disposable-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/gcm_native_concurrency_ci
         run: |
           set -euo pipefail
           mkdir -p verification-artifacts
-          env -u RUST_LOG npx vitest run --no-file-parallelism server/company-monthly-postgres.test.ts server/project-controls-postgres.test.ts 2>&1 | tee verification-artifacts/native-concurrency.log
+          env -u RUST_LOG npx vitest run --no-file-parallelism server/company-monthly-postgres.test.ts server/project-controls-postgres.test.ts server/workflow-remediation-postgres.test.ts 2>&1 | tee verification-artifacts/native-concurrency.log
       - name: Prepare PostgreSQL 16 recovery client tools
         run: |
           if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then

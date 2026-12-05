@@ -484,7 +484,7 @@ export async function createFinalSettlement(body: any, actor: any) {
 
     const unusedLeaveDays =
       body.unusedLeaveDays !== undefined ? Math.max(0, Number(body.unusedLeaveDays)) : Math.max(0, Number(worker.annualLeaveBalance || 0));
-    const leaveEncashment = calculateLeaveSalary(monthlyWageBase, unusedLeaveDays);
+    const leaveEncashment = calculateLeaveSalary(monthlyWageBase, unusedLeaveDays, "ANNUAL");
     const pendingWages = roundHalala(Math.max(0, Number(body.pendingWages || 0)));
     const otherDeductions = roundHalala(Math.max(0, Number(body.otherDeductions || 0)));
 

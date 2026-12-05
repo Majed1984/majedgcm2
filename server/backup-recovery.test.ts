@@ -26,7 +26,7 @@ it('restores only into a new file and rejects live aliases, symlinks and non-rec
  const sql=path.join(root,'unrestored.sql');fs.writeFileSync(sql,'-- PostgreSQL database dump\nCREATE TABLE sample(id TEXT);');await expect(restoreBackup(sql,'postgresql://operator:private@localhost/app')).rejects.toThrow('ISOLATED_RESTORE');await expect(verifyBackup(sql)).rejects.toThrow('NATIVE_RESTORE_REQUIRED');
 });
 it('verifies all actual tables and copied document bytes against a signed snapshot inventory after originals disappear',async()=>{
- expect(fs.existsSync(original)).toBe(false);expect(Object.keys(sourceInventory.tables)).toHaveLength(115);
+ expect(fs.existsSync(original)).toBe(false);expect(Object.keys(sourceInventory.tables)).toHaveLength(139);
  await expect(verifyBackup(archive,{documentRoot:restored,inventoryFile,manifestKey:key})).resolves.toBe(true);
  await expect(verifyBackup(archive)).rejects.toThrow('RESTORED_DOCUMENTS_REQUIRED');
  const tampered=JSON.parse(fs.readFileSync(inventoryFile,'utf8'));tampered.inventory.tables.Account.rows++;expect(()=>openInventory(tampered,key)).toThrow('authentication');

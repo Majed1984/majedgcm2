@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Plus, 
   Search, 
@@ -39,12 +39,14 @@ export default function DeploymentGroupList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const pageSize = 15;
+  const [searchParams] = useSearchParams();
+  const requirementId = searchParams.get("manpower_requirement_id") || "";
   const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
 
   const fetchGroups = () => {
     setLoading(true);
     const statusParam = statusFilter !== "ALL" ? `&status=${encodeURIComponent(statusFilter)}` : "";
-    apiFetch(`/api/manpower/deployment-groups?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${statusParam}`, {
+    apiFetch(`/api/manpower/deployment-groups?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${statusParam}&manpower_requirement_id=${encodeURIComponent(requirementId)}`, {
       headers: { "x-user-role": activeRole }
     })
       .then((res) => res.json())
@@ -73,7 +75,7 @@ export default function DeploymentGroupList() {
       fetchGroups();
     }, 250);
     return () => clearTimeout(timer);
-  }, [currentPage, searchTerm, statusFilter, activeRole]);
+  }, [currentPage, searchTerm, statusFilter, activeRole, requirementId]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -89,7 +91,7 @@ export default function DeploymentGroupList() {
       ['DRAFT', 'SCHEDULED', 'PENDING_MOBILIZATION', 'FORMING'].includes(String(g.status || '').toUpperCase())
     ).length;
     const totalWorkers = groups.reduce((acc, g) => {
-      const count = g.workerCount || (Array.isArray(g.workers) ? g.workers.length : (Array.isArray(g.roster) ? g.roster.length : (g.totalWorkers || 0)));
+      const count = g.workerCount ?? (Array.isArray(g.workers) ? g.workers.length : (Array.isArray(g.roster) ? g.roster.length : (g.totalWorkers || 0)));
       return acc + (Number(count) || 0);
     }, 0);
 
@@ -262,7 +264,7 @@ export default function DeploymentGroupList() {
                   const activeWorkersList = Array.isArray(group.workers)
                     ? group.workers.filter((w: any) => !w.status || w.status === "ACTIVE")
                     : [];
-                  const workerCount = group.workerCount || activeWorkersList.length || (Array.isArray(group.roster) ? group.roster.length : (group.totalWorkers || 0));
+                  const workerCount = group.workerCount ?? (activeWorkersList.length || (Array.isArray(group.roster) ? group.roster.length : (group.totalWorkers || 0)));
                   const code = group.groupCode || group.code || `DG-${group.id?.substring?.(0, 6) || group.id}`;
                   const groupId = group.id;
                   const supervisorDisplay = group.supervisorName || group.supervisor_id || group.supervisor || "Unassigned";

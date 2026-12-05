@@ -1,12 +1,13 @@
+import {createManpowerTimesheet, assertUnclaimedManpowerWork, lockManpowerWork} from '../services/manpower-timesheets';
+import {recalculateCosts, lockProject} from '../services/project-controls';
 import {projectOperation} from '../services/project-operation';
-import { recalculateCosts } from '../services/project-controls';
 import { effectiveProjectTimeWhere } from "../services/project-time-state";
 import crypto from "crypto";
 import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser, isSameActor } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 import { computeKsaWorkerRates, computeTimesheetWorkerBurdenedCost } from "../modules/manpower/manpower-economics.service";
@@ -180,20 +181,6 @@ function generateCollisionSafeCode(prefix: string): string {
   const stamp = format(new Date(), "yyyyMMdd");
   const suffix = crypto.randomBytes(4).toString("hex").toUpperCase();
   return `${prefix}-${stamp}-${suffix}`;
-}
-
-function buildDeploymentPeriodTimesheetCode(
-  deploymentGroupId: string,
-  periodStart: Date,
-  periodEnd: Date
-): string {
-  const hash = crypto
-    .createHash("sha256")
-    .update(`${deploymentGroupId}:${periodStart.toISOString()}:${periodEnd.toISOString()}`)
-    .digest("hex")
-    .slice(0, 12)
-    .toUpperCase();
-  return `TS-DG-${hash}`;
 }
 
 function parseNonNegativeFiniteHour(val: unknown): number | null {
@@ -423,7 +410,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         recentAssignments: maskEntity(await prisma.workerAssignment.findMany({
           where: { worker: { personnelDomain: MANPOWER_DOMAIN } },
           take: 5,
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           include: { worker: true, deployment_group: true }
         }), role)
       });
@@ -636,8 +623,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       
       const trade = req.query.trade as string || "ALL";
@@ -1214,8 +1201,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1278,6 +1265,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           project: true,
           lines: true,
           assignments: {
+            take: 100, orderBy: { id: "asc" },
             include: { worker: true, deployment_group: true }
           },
           attendances: {
@@ -1286,12 +1274,20 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             take: 100
           },
           deployment_groups: {
-            include: { workers: { include: { worker: true } } }
+            take: 100, orderBy: { id: "asc" },
+            include: { workers: { take: 100, orderBy: { id: "asc" }, include: { worker: true } }, _count: { select: { workers: true } } }
           }
         }
       });
       if (!record) return res.status(404).json({ error: "Requirement not found" });
-      res.json(maskEntity(record, role));
+      const [assignments, crews, attendance, activeAssignments, activeCrewWorkers] = await Promise.all([
+        prisma.workerAssignment.count({where:{manpower_requirement_id:reqId}}),
+        prisma.deploymentGroup.count({where:{manpower_requirement_id:reqId}}),
+        prisma.attendance.count({where:{manpower_requirement_id:reqId}}),
+        prisma.workerAssignment.count({where:{manpower_requirement_id:reqId,status:{in:["RESERVED","ACTIVE","MOBILIZED","DEPLOYED"]}}}),
+        prisma.deploymentGroupWorker.count({where:{manpower_requirement_id:reqId,status:"ACTIVE"}}),
+      ]);
+      res.json(maskEntity({...record,detailWindow:{limit:100,assignments,crews,attendance,activeAssignments,activeCrewWorkers}}, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch requirement details" });
@@ -1479,8 +1475,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const requirementId = (req.query.manpower_requirement_id as string || "").trim();
@@ -1506,17 +1502,18 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const [records, total] = await Promise.all([
         prisma.deploymentGroup.findMany({
           where,
-          orderBy: { created_at: 'desc' },
+          orderBy: [{ created_at: 'desc' },{id:'desc'}],
           include: {
             manpower_requirement: { include: { client: true } },
-            workers: { include: { worker: true } }
+            workers: { take: 10, orderBy:{id:"asc"}, include: { worker: true } },
+            _count:{select:{workers:{where:{status:"ACTIVE"}}}}
           },
           skip: (page - 1) * pageSize,
           take: pageSize
         }),
         prisma.deploymentGroup.count({ where })
       ]);
-      res.json({ items: maskEntity(records, role), total, page, pageSize });
+      res.json({ items: maskEntity(records.map(record=>({...record,workerCount:record._count.workers,rosterPreviewLimit:10})), role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch deployment groups" });
@@ -1531,16 +1528,18 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const rosterPage = Math.max(1, Number.parseInt(String(req.query.rosterPage || 1)) || 1);
       const record = await prisma.deploymentGroup.findUnique({
         where: { id: req.params.id },
         include: {
           manpower_requirement: { include: { client: true, contract: true, project: true } },
-          workers: { include: { worker: true } },
-          worker_assignments: { include: { worker: true } }
+          workers: { take: 100, skip: (rosterPage-1)*100, orderBy:{id:"asc"}, include: { worker: true } },
+          worker_assignments: { take:100, orderBy:{id:"asc"}, include: { worker: true } },
+          _count:{select:{workers:true,worker_assignments:true}}
         }
       });
       if (!record) return res.status(404).json({ error: "Deployment group not found" });
-      res.json(maskEntity(record, role));
+      res.json(maskEntity({...record,rosterWindow:{page:rosterPage,pageSize:100,total:record._count.workers,assignmentPreviewLimit:100}}, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch deployment group details" });
@@ -1633,8 +1632,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1654,12 +1653,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (status && status !== "ALL") {
         conditions.push({ status });
       }
+      if (req.query.manpower_requirement_id) conditions.push({ manpower_requirement_id: String(req.query.manpower_requirement_id) });
       const where: any = conditions.length > 0 ? { AND: conditions } : {};
 
       const [records, total] = await Promise.all([
         prisma.workerAssignment.findMany({
           where,
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           include: {
             worker: true,
             deployment_group: { include: { manpower_requirement: { include: { client: true } } } },
@@ -1702,6 +1702,28 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
   });
 
 
+  router.put("/assignments/:id", async (req, res) => {
+    const actor = (req as any).user;
+    if (!hasPermission(actor?.role, "manpower", "edit")) return res.status(403).json({ error: "Access denied" });
+    try {
+      if (Object.keys(req.body).some(key => key !== "notes") || typeof req.body.notes !== "string" || req.body.notes.length > 5000) {
+        return res.status(400).json({ error: "Only assignment notes may be edited. Use release/transfer to change placement." });
+      }
+      const result = await withSerializableTransaction(async tx => {
+        await tx.workerAssignment.updateMany({ where: { id: req.params.id }, data: { id: req.params.id } });
+        const assignment = await tx.workerAssignment.findUnique({ where: { id: req.params.id } });
+        if (!assignment) throw makeHttpError(404, "Assignment not found", "ASSIGNMENT_NOT_FOUND");
+        await requireManpowerWorkers([assignment.worker_id], tx);
+        if (!["ACTIVE", "MOBILIZED"].includes(assignment.status)) throw makeHttpError(409, "Closed assignments are immutable.", "ASSIGNMENT_CLOSED");
+        if (assignment.projectId || assignment.project_id) await lockProject(tx, assignment.projectId || assignment.project_id!);
+        const updated = await projectOperation(tx, "workerAssignment", "update", { where: { id: assignment.id }, data: { notes: req.body.notes.trim() } });
+        await logAudit("UPDATE", "WorkerAssignment", assignment.id, "Updated operational placement notes", actor, tx);
+        return updated;
+      });
+      res.json(maskEntity(result, actor.role));
+    } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message, code: e.code }); }
+  });
+
   router.post("/assignments", async (req, res) => {
 
     const role = (req as any).user?.role as string;
@@ -1714,33 +1736,37 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         return res.status(400).json({ error: "Invalid deployment group, project, or worker list." });
       }
 
+      const assignments = await withSerializableTransaction(async tx => {
+      const prisma = tx;
+      const workerIds = [...new Set(worker_ids.map(String))].sort();
+      if (workerIds.length !== worker_ids.length || workerIds.length > 100) throw makeHttpError(400, "Select 1–100 unique workers.", "INVALID_WORKERS");
+      const start = start_date ? new Date(start_date) : new Date();
+      if (!Number.isFinite(start.getTime())) throw makeHttpError(400, "Invalid start date.", "INVALID_DATE");
+      for (const workerId of workerIds) await tx.worker.updateMany({ where: { id: workerId }, data: { id: workerId } });
+      await requireManpowerWorkers(workerIds, tx);
       let dg = null;
       if (deployment_group_id) {
         dg = await prisma.deploymentGroup.findUnique({
           where: { id: deployment_group_id },
           include: { manpower_requirement: { include: { lines: true } } }
         });
-        if (!dg) return res.status(404).json({ error: "Deployment group not found" });
+        if (!dg) throw makeHttpError(404, "Deployment group not found", "GROUP_NOT_FOUND");
+        if (project_id && dg.project_id && project_id !== dg.project_id) throw makeHttpError(400, "Project must match the deployment group.", "PROJECT_MISMATCH");
+        if (["CLOSED", "CANCELLED", "COMPLETED", "RELEASED"].includes(dg.status)) throw makeHttpError(409, "Deployment group is closed.", "GROUP_CLOSED");
       }
 
-      // Double-booking prevention: ensure none of the selected workers are already actively deployed in another crew
-      const conflictingActive = await prisma.deploymentGroupWorker.findMany({
-        where: { worker_id: { in: worker_ids }, status: "ACTIVE" },
-        include: { worker: { select: { code: true, full_name: true } }, deployment_group: { select: { code: true, name: true } } }
-      });
-      if (conflictingActive.length > 0) {
-        const details = conflictingActive
-          .map(c => `${c.worker?.full_name || c.worker_id} (active in ${c.deployment_group?.code || "crew"})`)
-          .join(", ");
-        return res.status(409).json({
-          error: `Double-booking blocked: ${details}. Release or transfer the worker first.`,
-          code: "WORKER_ALREADY_DEPLOYED"
-        });
+      const projectId = project_id || dg?.project_id;
+      if (projectId) await lockProject(tx, projectId);
+      for (const workerId of workerIds) {
+        const availability = await checkWorkerCrossModuleAvailability(tx, workerId, { startDate: start });
+        if (!availability.available) throw makeHttpError(409, "Worker is unavailable. Release or transfer the existing commitment first.", "WORKER_ALREADY_DEPLOYED");
+        const existing = await tx.workerAssignment.findFirst({ where: { worker_id: workerId, status: { in: ["RESERVED", "ACTIVE", "MOBILIZED", "DEPLOYED"] } }, select: { id: true } });
+        if (existing) throw makeHttpError(409, "Worker already has an active assignment.", "WORKER_ALREADY_DEPLOYED");
       }
 
       const actorName = (req as any).user?.name || (req as any).user?.email || role;
       const createdAssignments = [];
-      for (const workerId of worker_ids) {
+      for (const workerId of workerIds) {
         const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
         const code = `ASG-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -1770,7 +1796,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             projectId: resolvedProjectId,
             worker_id: workerId,
             status: "ACTIVE",
-            start_date: start_date ? new Date(start_date) : new Date(),
+            start_date: start,
             notes: notes || "Assigned via bulk selector"
           }
         });
@@ -1789,7 +1815,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               job_title: worker?.job_title || worker?.trade || "Labourer",
               client_regular_rate: matchedLine.client_regular_rate || 0,
               client_overtime_rate: matchedLine.client_overtime_rate || 0,
-              start_date: start_date ? new Date(start_date) : new Date(),
+              start_date: start,
               status: "ACTIVE",
               added_by: actorName
             }
@@ -1810,7 +1836,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               safety_induction_status: "PENDING",
               medical_clearance_status: "PENDING",
               ppe_issue_status: "PENDING",
-              planned_mobilization_date: start_date ? new Date(start_date) : new Date(),
+              planned_mobilization_date: start,
               status: "PENDING",
               notes: "Onboarding initiated automatically upon assignment"
             }
@@ -1822,10 +1848,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         createdAssignments.push(asg);
       }
 
-      res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments: createdAssignments }, role));
+      await logAudit("CREATE", "WorkerAssignment", createdAssignments[0].id, `Created ${createdAssignments.length} placements atomically`, (req as any).user, tx);
+      await syncWorkerDeploymentStatus(workerIds, tx);
+      return createdAssignments;
+      });
+      res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create assignments" });
+      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to create assignments", code: e.code });
     }
   });
 
@@ -1837,8 +1867,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "ALL").trim();
 
@@ -1992,8 +2022,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const deploymentGroupId = (req.query.deployment_group_id as string || "").trim();
@@ -2241,8 +2271,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -2329,6 +2359,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           worker: w.worker,
           regular_hours: w.regular_hours,
           overtime_hours: w.overtime_hours,
+          holiday_hours: w.holiday_hours,
+          approved_holiday_hours: w.approved_holiday_hours,
           approved_regular_hours: w.approved_regular_hours,
           approved_overtime_hours: w.approved_overtime_hours,
           notes: w.notes ?? null,
@@ -2344,6 +2376,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         end_date: record.period_end,
         lines,
         linkedProjectCost,
+        canApprove:hasPermission(role,'manpower','approve')&&record.submittedByUserId!==(req as any).user.id&&!isSameActor(record.submitted_by,(req as any).user,role),
+        reviewBlocker:(record.submittedByUserId===(req as any).user.id||isSameActor(record.submitted_by,(req as any).user,role))?'A different authorized reviewer must approve submitted time.':null,
       };
       res.json(maskEntity(mapped, role));
     } catch (e: any) {
@@ -2353,142 +2387,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
   };
 
   const handleCreateTimesheet = async (req: any, res: any) => {
-
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "manpower", "create")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
+    const actor = (req as any).user;
+    if(!hasPermission(actor?.role,'manpower','create'))return res.status(403).json({error:'Access denied'});
     try {
-      const { deployment_group_id, start_date, end_date, period_start, period_end, workers_attendance, notes } = req.body;
-      const targetGroupId = deployment_group_id;
-      const targetStart = start_date || period_start;
-      const targetEnd = end_date || period_end;
-
-      if (!targetGroupId || !targetStart || !targetEnd) {
-        return res.status(400).json({ error: "Missing required timesheet fields" });
-      }
-
-      const dg = await prisma.deploymentGroup.findUnique({
-        where: { id: targetGroupId },
-        include: { workers: { include: { worker: true } } }
-      });
-      if (!dg) return res.status(404).json({ error: "Deployment group not found" });
-
-      const startIso = String(targetStart).slice(0, 10);
-      const endIso = String(targetEnd).slice(0, 10);
-      const sDate = new Date(`${startIso}T00:00:00.000Z`);
-      const eDate = new Date(`${endIso}T23:59:59.999Z`);
-      if (isNaN(sDate.getTime()) || isNaN(eDate.getTime()) || sDate > eDate) {
-        return res.status(400).json({ error: "Invalid date format or range provided" });
-      }
-
-      // Wave M4 (P0-6): Overlap check prevents duplicate timesheets for the same crew & period
-      const overlappingTs = await prisma.groupTimesheet.findFirst({
-        where: {
-          deployment_group_id: targetGroupId,
-          status: { not: "REJECTED" },
-          period_start: { lte: eDate },
-          period_end: { gte: sDate },
-        },
-        select: { id: true, code: true, status: true },
-      });
-      if (overlappingTs) {
-        return res.status(409).json({
-          error: `An overlapping non-rejected timesheet (${overlappingTs.code}, status: ${overlappingTs.status}) already covers this crew period.`,
-          code: "OVERLAPPING_TIMESHEET",
-          existingTimesheetId: overlappingTs.id,
-          existingTimesheetCode: overlappingTs.code,
-        });
-      }
-
-      const code = generateCollisionSafeCode("TS");
-      const submitActor = getAuthenticatedActor(req);
-
-      // Fetch all attendance records for this deployment group in the UTC date range
-      const attendanceRecords = await prisma.attendance.findMany({
-        where: {
-          deployment_group_id: targetGroupId,
-          work_date: {
-            gte: sDate,
-            lte: eDate
-          }
-        }
-      });
-
-      // Calculate total aggregated hours (including official KSA holiday hours)
-      let total_regular_hours = 0;
-      let total_overtime_hours = 0;
-      let total_holiday_hours = 0;
-
-      const itemsToCreate = dg.workers.map(dgw => {
-        const workerAttendances = attendanceRecords.filter(att => att.worker_id === dgw.worker_id);
-        const regular_hours = workerAttendances.reduce((sum, att) => sum + (att.regular_hours || 0), 0);
-        const overtime_hours = workerAttendances.reduce((sum, att) => sum + (att.overtime_hours || 0), 0);
-        const holiday_hours = workerAttendances.reduce((sum, att) => sum + (att.holiday_hours || 0), 0);
-        total_regular_hours += regular_hours;
-        total_overtime_hours += overtime_hours;
-        total_holiday_hours += holiday_hours;
-
-        return {
-          worker_id: dgw.worker_id,
-          deployment_group_worker_id: dgw.id,
-          regular_hours,
-          overtime_hours,
-          holiday_hours,
-        };
-      });
-
-      // Create GroupTimesheet
-      const timesheet = await projectOperation(prisma,'groupTimesheet','create',{
-        data: {
-          code,
-          manpower_requirement_id: dg.manpower_requirement_id,
-          deployment_group_id: dg.id,
-          client_id: dg.client_id,
-          contract_id: dg.contract_id,
-          project_id: dg.project_id,
-          stageId: (dg as any).stageId || null,
-          period_start: sDate,
-          period_end: eDate,
-          status: "PENDING_VERIFICATION",
-          payrollStatus: "PENDING",
-          billingStatus: "PENDING",
-          submitted_by: formatAuditUser(submitActor),
-          submittedByUserId: submitActor?.id || null,
-          submitted_at: new Date(),
-          worker_count: dg.workers.length,
-          total_regular_hours,
-          total_overtime_hours,
-          total_holiday_hours,
-          total_approved_regular_hours: total_regular_hours,
-          total_approved_overtime_hours: total_overtime_hours,
-          send_back_comment: notes || ""
-        }
-      });
-
-      // Save workers logs
-      for (const w of itemsToCreate) {
-        await prisma.groupTimesheetWorker.create({
-          data: {
-            group_timesheet_id: timesheet.id,
-            deployment_group_worker_id: w.deployment_group_worker_id,
-            worker_id: w.worker_id,
-            regular_hours: w.regular_hours,
-            overtime_hours: w.overtime_hours,
-            holiday_hours: w.holiday_hours,
-            approved_regular_hours: w.regular_hours,
-            approved_overtime_hours: w.overtime_hours,
-            approved_holiday_hours: w.holiday_hours,
-            notes: "Aggregated from attendance logs"
-          }
-        });
-      }
-
-      res.status(201).json(maskEntity(timesheet, role));
-    } catch (e: any) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to generate timesheet" });
-    }
+      const result=await createManpowerTimesheet({groupId:req.body.deployment_group_id,periodStart:req.body.start_date??req.body.period_start,periodEnd:req.body.end_date??req.body.period_end,workerAttendance:req.body.workers_attendance,notes:req.body.notes},getAuthenticatedActor(req));
+      res.status(result.statusCode).json(maskEntity({...result.timesheet,idempotent:result.idempotent},actor.role));
+    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to generate timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'});}
   };
 
   const handleUpdateTimesheet = async (req: any, res: any) => {
@@ -2526,9 +2430,11 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       const vatRate = Number((await getSystemSettings()).vatRate ?? 0.15);
       const txResult = await withSerializableTransaction(async (tx) => {
-        if (isPostgresUrl()) {
-          await projectOperation(tx,'groupTimesheet','updateMany',{where:{id:tsId},data:{id:tsId}});
-        }
+        const source = await tx.groupTimesheet.findUnique({where:{id:tsId},include:{workers:{select:{worker_id:true}}}});
+        if(!source)throw makeHttpError(404,'Timesheet not found','TIMESHEET_NOT_FOUND');
+        if(source.project_id)await lockProject(tx,source.project_id);
+        await lockManpowerWork(tx,source.workers.map((w:any)=>w.worker_id));
+        await projectOperation(tx,'groupTimesheet','updateMany',{where:{id:tsId},data:{id:tsId}});
 
         const ts = await tx.groupTimesheet.findUnique({
           where: { id: tsId },
@@ -2575,15 +2481,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
 
         const targetStatus = rawStatus || ts.status;
-        if (targetStatus === "APPROVED") {
-          // Wave M4 (P0-7): Segregation of Duties — timesheet submitter cannot self-approve financial outputs
-          if ((ts as any).submittedByUserId && actor?.id && (ts as any).submittedByUserId === actor.id) {
-            throw makeHttpError(
-              403,
-              "Segregation of Duties violation: the user who submitted this timesheet cannot self-approve it.",
-              "SELF_APPROVAL_DENIED"
-            );
-          }
+        if(isPrivilegedDecision && (ts.submittedByUserId===actor.id || isSameActor(ts.submitted_by,actor,role)))throw makeHttpError(403,'A different authorized reviewer must approve or reject submitted time.','TIMESHEET_SELF_REVIEW');
+        if(targetStatus==='APPROVED')await assertUnclaimedManpowerWork(tx,ts);
+
+        if (targetStatus === 'APPROVED') {
           const projectDayStart = new Date(ts.period_start); projectDayStart.setUTCHours(0, 0, 0, 0);
           const projectDayEnd = new Date(ts.period_end); projectDayEnd.setUTCHours(23, 59, 59, 999);
           const conflictingProjectTime = await tx.projectTimeEntry.findFirst({ where: {
@@ -2642,7 +2543,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             throw makeHttpError(400, "workers must be an array", "INVALID_TIMESHEET_HOURS");
           }
           workerHoursExplicitlyAdjusted = workers.length > 0;
-          const updatedHoursById = new Map<string, { reg: number; ot: number; notes?: string }>();
+          const updatedHoursById = new Map<string, { reg: number; ot: number; hol: number; notes?: string }>();
 
           for (const w of workers) {
             if (!w?.id || !workerMap.has(w.id)) {
@@ -2654,7 +2555,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             }
             const regHrs = parseNonNegativeFiniteHour(w.approved_regular_hours);
             const otHrs = parseNonNegativeFiniteHour(w.approved_overtime_hours);
-            if (regHrs === null || otHrs === null) {
+            const holHrs = w.approved_holiday_hours === undefined ? Number(ts.reviewed_by ? workerMap.get(w.id).approved_holiday_hours || 0 : workerMap.get(w.id).holiday_hours || 0) : parseNonNegativeFiniteHour(w.approved_holiday_hours);
+            if (regHrs === null || otHrs === null || holHrs === null) {
               throw makeHttpError(
                 400,
                 `Approved hours must be finite non-negative numbers for worker line ${w.id}`,
@@ -2664,6 +2566,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             updatedHoursById.set(w.id, {
               reg: regHrs,
               ot: otHrs,
+              hol: holHrs,
               notes: typeof w.notes === "string" ? w.notes : undefined,
             });
           }
@@ -2678,6 +2581,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 data: {
                   approved_regular_hours: adj.reg,
                   approved_overtime_hours: adj.ot,
+                  approved_holiday_hours: adj.hol,
                   notes: adj.notes ?? "Adjusted during review",
                 },
               });
@@ -2705,7 +2609,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             for (const existingLine of ts.workers) {
               const regHrs = parseNonNegativeFiniteHour(existingLine.regular_hours);
               const otHrs = parseNonNegativeFiniteHour(existingLine.overtime_hours);
-              if (regHrs === null || otHrs === null) {
+              const holHrs = parseNonNegativeFiniteHour(existingLine.holiday_hours ?? 0);
+              if (regHrs === null || otHrs === null || holHrs === null) {
                 throw makeHttpError(
                   400,
                   `Recorded attendance hours are invalid for worker line ${existingLine.id}`,
@@ -2717,6 +2622,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 data: {
                   approved_regular_hours: regHrs,
                   approved_overtime_hours: otHrs,
+                  approved_holiday_hours: holHrs,
                 },
               });
               total_reg += regHrs;
@@ -2758,8 +2664,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           updateData.approved_by = null;
           updateData.approvedByUserId = null;
           updateData.approved_at = null;
-          updateData.reviewed_by = actorLabel;
-          updateData.reviewed_at = now;
+          // A rejection decision does not certify the initial zero approved hours.
+          // Decision attribution remains in the mandatory audit; preserve actual hour reviews.
+          if (workerHoursExplicitlyAdjusted) {
+            updateData.reviewed_by = actorLabel;
+            updateData.reviewed_at = now;
+          }
         } else {
           updateData.approved_by = null;
           updateData.approvedByUserId = null;
@@ -2836,7 +2746,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               },
             });
 
-            if (!existingPr && (workerObj as any)?.sponsorshipType !== "VENDOR_SUBCONTRACTED") {
+            if (!existingPr && workerObj.payroll_eligibility !== false && workerObj.sponsorshipType !== "VENDOR_SUBCONTRACTED") {
               await tx.payrollReadyRecord.create({
                 data: {
                   code: generateCollisionSafeCode("PR"),
@@ -2888,7 +2798,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               },
             });
 
-            if (!existingIr && !suppressTmBilling) {
+            if (!existingIr && workerObj.billing_eligibility !== false && !suppressTmBilling) {
               await tx.invoiceReadyRecord.create({
                 data: {
                   code: generateCollisionSafeCode("INV-RDY"),
@@ -2960,6 +2870,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             await recalculateCosts(tx, ts.project_id);
           }
         }
+
+        if(targetStatus==='APPROVED' && ts.project_id)await recalculateCosts(tx,ts.project_id);
 
         const auditAction =
           targetStatus === "APPROVED"
@@ -3642,157 +3554,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
   });
 
 
-  router.post("/requirements/:id/timesheets", async (req, res) => {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "manpower", "create") && !hasPermission(role, "manpower", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
-    try {
-      const { id } = req.params;
-      const { period_start, period_end, deployment_group_id, notes, workers_attendance } = req.body;
-
-      if (!period_start || !period_end) {
-        return res.status(400).json({ error: "Missing required timesheet fields" });
-      }
-
-      const requirement = await prisma.manpowerRequirement.findUnique({
-        where: { id },
-        include: {
-          deployment_groups: {
-            include: { workers: { where: { status: "ACTIVE" }, include: { worker: true } } },
-            orderBy: { created_at: "desc" }
-          },
-          assignments: {
-            where: { status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } },
-            include: { worker: true }
-          }
-        }
-      });
-
-      if (!requirement) return res.status(404).json({ error: "Requirement not found" });
-
-      const targetGroup = deployment_group_id
-        ? requirement.deployment_groups.find(g => g.id === deployment_group_id)
-        : requirement.deployment_groups[0];
-
-      const startIso = String(period_start).slice(0, 10);
-      const endIso = String(period_end).slice(0, 10);
-      const sDate = new Date(`${startIso}T00:00:00.000Z`);
-      const eDate = new Date(`${endIso}T23:59:59.999Z`);
-      if (isNaN(sDate.getTime()) || isNaN(eDate.getTime()) || sDate > eDate) {
-        return res.status(400).json({ error: "Invalid date format provided" });
-      }
-
-      // Wave M4 (P0-6): Overlap check prevents duplicate non-rejected timesheets for same group/requirement period
-      const existingOverlap = await prisma.groupTimesheet.findFirst({
-        where: {
-          ...(targetGroup ? { deployment_group_id: targetGroup.id } : { manpower_requirement_id: id }),
-          status: { not: "REJECTED" },
-          period_start: { lte: eDate },
-          period_end: { gte: sDate },
-        },
-        select: { id: true, code: true, status: true },
-      });
-      if (existingOverlap) {
-        return res.status(409).json({
-          error: `An overlapping non-rejected timesheet (${existingOverlap.code}, status: ${existingOverlap.status}) already covers this period.`,
-          code: "OVERLAPPING_TIMESHEET",
-          existingTimesheetId: existingOverlap.id,
-          existingTimesheetCode: existingOverlap.code,
-        });
-      }
-
-      const submitActor = getAuthenticatedActor(req);
-
-      // Load real attendance records for the period to avoid fabricating 176h when attendance exists
-      const attendanceRecords = await prisma.attendance.findMany({
-        where: {
-          ...(targetGroup ? { deployment_group_id: targetGroup.id } : { manpower_requirement_id: id }),
-          work_date: { gte: sDate, lte: eDate }
-        }
-      });
-
-      const rosterSource = targetGroup && targetGroup.workers.length > 0
-        ? targetGroup.workers.map(dgw => ({ worker_id: dgw.worker_id, deployment_group_worker_id: dgw.id }))
-        : requirement.assignments.map(asg => ({ worker_id: asg.worker_id, deployment_group_worker_id: null as string | null }));
-
-      if (rosterSource.length === 0) {
-        return res.status(400).json({ error: "No active deployed workers found on this requirement to compile a timesheet." });
-      }
-
-      const code = generateCollisionSafeCode("TS");
-
-      let total_regular_hours = 0;
-      let total_overtime_hours = 0;
-      let total_holiday_hours = 0;
-
-      const itemsToCreate = rosterSource.map(entry => {
-        const explicit = Array.isArray(workers_attendance)
-          ? workers_attendance.find((w: any) => w.worker_id === entry.worker_id)
-          : null;
-        const workerAtts = attendanceRecords.filter(a => a.worker_id === entry.worker_id);
-        const attReg = workerAtts.reduce((sum, a) => sum + Number(a.regular_hours || 0), 0);
-        const attOt = workerAtts.reduce((sum, a) => sum + Number(a.overtime_hours || 0), 0);
-        const attHol = workerAtts.reduce((sum, a) => sum + Number(a.holiday_hours || 0), 0);
-
-        const regular_hours = explicit?.regular_hours !== undefined ? Number(explicit.regular_hours) : attReg;
-        const overtime_hours = explicit?.overtime_hours !== undefined ? Number(explicit.overtime_hours) : attOt;
-        const holiday_hours = explicit?.holiday_hours !== undefined ? Number(explicit.holiday_hours) : attHol;
-
-        total_regular_hours = roundHalala(total_regular_hours + regular_hours);
-        total_overtime_hours = roundHalala(total_overtime_hours + overtime_hours);
-        total_holiday_hours = roundHalala(total_holiday_hours + holiday_hours);
-
-        return {
-          worker_id: entry.worker_id,
-          deployment_group_worker_id: entry.deployment_group_worker_id,
-          regular_hours,
-          overtime_hours,
-          holiday_hours,
-          absence_hours: explicit?.absence_hours ? Number(explicit.absence_hours) : 0,
-          leave_hours: explicit?.leave_hours ? Number(explicit.leave_hours) : 0,
-          approved_regular_hours: regular_hours,
-          approved_overtime_hours: overtime_hours,
-          approved_holiday_hours: holiday_hours,
-        };
-      });
-
-      const timesheet = await projectOperation(prisma,'groupTimesheet','create',{
-        data: {
-          code,
-          manpower_requirement_id: id,
-          deployment_group_id: targetGroup?.id || null,
-          client_id: requirement.client_id,
-          contract_id: requirement.contract_id || "NONE",
-          project_id: requirement.project_id,
-          stageId: (targetGroup as any)?.stageId || null,
-          period_start: sDate,
-          period_end: eDate,
-          status: "PENDING_VERIFICATION",
-          payrollStatus: "PENDING",
-          billingStatus: "PENDING",
-          submitted_by: formatAuditUser(submitActor),
-          submittedByUserId: submitActor?.id || null,
-          submitted_at: new Date(),
-          worker_count: itemsToCreate.length,
-          total_regular_hours,
-          total_overtime_hours,
-          total_holiday_hours,
-          total_approved_regular_hours: total_regular_hours,
-          total_approved_overtime_hours: total_overtime_hours,
-          send_back_comment: notes || null,
-          workers: {
-            create: itemsToCreate
-          }
-        },
-        include: { workers: true, deployment_group: true }
-      });
-
-      res.status(201).json(maskEntity({ message: "Timesheet created successfully", timesheet }, role));
-    } catch (error) {
-      console.error(error);
-      res.status(500).json({ error: "Failed to create timesheet" });
-    }
+  router.post('/requirements/:id/timesheets',async(req,res)=>{
+    const actor=(req as any).user;
+    if(!hasPermission(actor?.role,'manpower','create')&&!hasPermission(actor?.role,'manpower','edit'))return res.status(403).json({error:'Access denied'});
+    try{
+      const result=await createManpowerTimesheet({requirementId:req.params.id,groupId:req.body.deployment_group_id,periodStart:req.body.period_start,periodEnd:req.body.period_end,workerAttendance:req.body.workers_attendance,notes:req.body.notes},getAuthenticatedActor(req));
+      res.status(result.statusCode).json(maskEntity({message:result.idempotent?'Existing timesheet returned':'Timesheet created successfully',timesheet:result.timesheet,idempotent:result.idempotent},actor.role));
+    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to create timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'});}
   });
   router.get("/requirements/:id/timesheets", async (req, res) => {
     const role = (req as any).user?.role as string;
@@ -4787,263 +4555,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     }
   });
 
-  router.post("/deployment-groups/:id/generate-outputs", async (req, res) => {
-    const role = (req as any).user?.role as string;
-    // Operational generation requires manpower.edit; generation alone NEVER grants approval
-    if (!hasPermission(role, "manpower", "edit")) {
-      return res.status(403).json({
-        error: "Access denied: manpower.edit permission is required to generate timesheet outputs",
-        code: "FORBIDDEN_OUTPUT_GENERATION",
-      });
-    }
-
-    const dgId = req.params.id;
-    const actor = getAuthenticatedActor(req);
-    const actorLabel = formatAuditUser(actor);
-    let deterministicCodeForRecovery: string | null = null;
-
-    try {
-      const result = await withSerializableTransaction(async (tx) => {
-        if (isPostgresUrl()) {
-          await tx.deploymentGroup.updateMany({where:{id:dgId},data:{id:dgId}});
-        }
-
-        const dg = await tx.deploymentGroup.findUnique({
-          where: { id: dgId },
-          include: {
-            workers: { include: { worker: true } },
-            manpower_requirement: { include: { lines: true } },
-          },
-        });
-        if (!dg) {
-          throw makeHttpError(404, "Deployment group not found", "DEPLOYMENT_GROUP_NOT_FOUND");
-        }
-
-        const requestedStart = req.body?.period_start ? new Date(req.body.period_start) : null;
-        const requestedEnd = req.body?.period_end ? new Date(req.body.period_end) : null;
-        if ((requestedStart && !Number.isFinite(requestedStart.getTime())) ||
-            (requestedEnd && !Number.isFinite(requestedEnd.getTime())) ||
-            (requestedStart && requestedEnd && requestedStart > requestedEnd)) {
-          throw makeHttpError(400, "Invalid attendance period", "INVALID_ATTENDANCE_PERIOD");
-        }
-        if (requestedEnd) requestedEnd.setUTCHours(23, 59, 59, 999);
-        const attendances = await tx.attendance.findMany({ where: {
-          deployment_group_id: dgId,
-          ...((requestedStart || requestedEnd) ? { work_date: {
-            ...(requestedStart ? { gte: requestedStart } : {}),
-            ...(requestedEnd ? { lte: requestedEnd } : {}),
-          } } : {}),
-        } });
-        if (attendances.length === 0) {
-          throw makeHttpError(
-            400,
-            "No attendance records found for this deployment group",
-            "NO_ATTENDANCE_RECORDS"
-          );
-        }
-
-        await requireManpowerWorkers(attendances.map(att => att.worker_id), tx);
-        for (const att of attendances) {
-          const reg = parseNonNegativeFiniteHour(att.regular_hours);
-          const ot = parseNonNegativeFiniteHour(att.overtime_hours);
-          if (reg === null || ot === null) {
-            throw makeHttpError(
-              400,
-              `Attendance record ${att.code || att.id} contains invalid hours`,
-              "INVALID_TIMESHEET_HOURS"
-            );
-          }
-        }
-
-        const period_start = new Date(
-          Math.min(...attendances.map((a: any) => new Date(a.work_date).getTime()))
-        );
-        const period_end = new Date(
-          Math.max(...attendances.map((a: any) => new Date(a.work_date).getTime()))
-        );
-        const deterministicCode = buildDeploymentPeriodTimesheetCode(dg.id, period_start, period_end);
-        deterministicCodeForRecovery = deterministicCode;
-
-        // 1. Check for existing timesheet for this deployment group & attendance period (idempotent, never downgrades or duplicates)
-        const existingTimesheet = await tx.groupTimesheet.findFirst({
-          where: {
-            OR: [
-              { deployment_group_id: dg.id, period_start, period_end },
-              { code: deterministicCode },
-            ],
-          },
-          orderBy: { created_at: "asc" },
-          include: {
-            workers: { include: { worker: true, deployment_group_worker: true } },
-            payroll_records: { include: { worker: true } },
-            invoice_records: { include: { client: true, worker: true } },
-            payroll_batch_source: true,
-          },
-        });
-
-        if (existingTimesheet) {
-          return {
-            statusCode: 200,
-            payload: {
-              timesheet: existingTimesheet,
-              payrollRecords: existingTimesheet.payroll_records,
-              invoiceRecords: existingTimesheet.invoice_records,
-              idempotent: true,
-            },
-          };
-        }
-
-        const overlap = await tx.groupTimesheet.findFirst({ where: {
-          deployment_group_id: dg.id, status: { not: "REJECTED" },
-          period_start: { lte: period_end }, period_end: { gte: period_start },
-        } });
-        if (overlap) {
-          throw makeHttpError(409, "Attendance overlaps an existing timesheet; reuse or review that source instead of generating duplicate work", "OVERLAPPING_TIMESHEET_OUTPUTS");
-        }
-
-        let total_regular_hours = 0;
-        let total_overtime_hours = 0;
-        let total_holiday_hours = 0;
-
-        const workerHourSummaries = dg.workers.map((dgw: any) => {
-          const workerAtts = attendances.filter((a: any) => a.worker_id === dgw.worker_id);
-          const reg = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.regular_hours) || 0), 0);
-          const ot = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.overtime_hours) || 0), 0);
-          const hol = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.holiday_hours) || 0), 0);
-          total_regular_hours += reg;
-          total_overtime_hours += ot;
-          total_holiday_hours += hol;
-          return {
-            dgw,
-            worker: dgw.worker,
-            regular_hours: reg,
-            overtime_hours: ot,
-            holiday_hours: hol,
-          };
-        });
-
-        const now = new Date();
-
-        // Create timesheet in unapproved review state (PENDING_VERIFICATION) with real submitter identity.
-        // Financial eligibility (PayrollReadyRecord / InvoiceReadyRecord) is strictly deferred until authorized approval.
-        const timesheet = await projectOperation(tx,'groupTimesheet','create',{
-          data: {
-            code: deterministicCode,
-            manpower_requirement_id: dg.manpower_requirement_id,
-            deployment_group_id: dg.id,
-            client_id: dg.client_id,
-            contract_id: dg.contract_id,
-            project_id: dg.project_id,
-            period_start,
-            period_end,
-            status: "PENDING_VERIFICATION",
-            payrollStatus: "PENDING",
-            billingStatus: "PENDING",
-            stageId: (dg as any).stageId || null,
-            submitted_by: actorLabel,
-            submittedByUserId: actor?.id || null,
-            submitted_at: now,
-            reviewed_by: null,
-            reviewed_at: null,
-            approved_by: null,
-            approved_at: null,
-            worker_count: dg.workers.length,
-            total_regular_hours,
-            total_overtime_hours,
-            total_holiday_hours,
-            total_approved_regular_hours: 0,
-            total_approved_overtime_hours: 0,
-            send_back_comment: null,
-          },
-        });
-
-        for (const item of workerHourSummaries) {
-          await tx.groupTimesheetWorker.create({
-            data: {
-              group_timesheet_id: timesheet.id,
-              deployment_group_worker_id: item.dgw.id,
-              worker_id: item.worker.id,
-              regular_hours: item.regular_hours,
-              overtime_hours: item.overtime_hours,
-              holiday_hours: item.holiday_hours,
-              approved_regular_hours: 0,
-              approved_overtime_hours: 0,
-              notes: "Aggregated from attendance logs; awaiting review and approval",
-            },
-          });
-        }
-
-        await logAudit(
-          "GENERATE_OUTPUTS",
-          "GroupTimesheet",
-          timesheet.id,
-          JSON.stringify({
-            code: timesheet.code,
-            deployment_group_id: dg.id,
-            status: "PENDING_VERIFICATION",
-            submitted_by: actorLabel,
-            worker_count: dg.workers.length,
-            total_regular_hours,
-            total_overtime_hours,
-            payroll_records_created: 0,
-            invoice_records_created: 0,
-          }),
-          actor,
-          tx
-        );
-
-        const createdWithWorkers = await tx.groupTimesheet.findUnique({
-          where: { id: timesheet.id },
-          include: {
-            workers: { include: { worker: true, deployment_group_worker: true } },
-            payroll_records: { include: { worker: true } },
-            invoice_records: { include: { client: true, worker: true } },
-          },
-        });
-
-        return {
-          statusCode: 201,
-          payload: {
-            timesheet: createdWithWorkers,
-            payrollRecords: [],
-            invoiceRecords: [],
-            idempotent: false,
-          },
-        };
-      });
-
-      return res.status(result.statusCode).json(maskEntity(result.payload, role));
-    } catch (e: any) {
-      if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...(e.extra || {}) });
-      }
-      if (isUniqueConstraintViolation(e) && deterministicCodeForRecovery) {
-        const existing = await prisma.groupTimesheet.findUnique({
-          where: { code: deterministicCodeForRecovery },
-          include: {
-            workers: { include: { worker: true, deployment_group_worker: true } },
-            payroll_records: { include: { worker: true } },
-            invoice_records: { include: { client: true, worker: true } },
-            payroll_batch_source: true,
-          },
-        });
-        if (existing) {
-          return res.status(200).json(
-            maskEntity(
-              {
-                timesheet: existing,
-                payrollRecords: existing.payroll_records,
-                invoiceRecords: existing.invoice_records,
-                idempotent: true,
-              },
-              role
-            )
-          );
-        }
-      }
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      return res.status(500).json({ error: "Failed to generate outputs", code: "OUTPUT_GENERATION_FAILED" });
-    }
+  router.post('/deployment-groups/:id/generate-outputs',async(req,res)=>{
+    const actor=(req as any).user;
+    if(!hasPermission(actor?.role,'manpower','edit'))return res.status(403).json({error:'Access denied: manpower.edit permission is required to generate timesheet outputs',code:'FORBIDDEN_OUTPUT_GENERATION'});
+    try{
+      const result=await createManpowerTimesheet({groupId:req.params.id,periodStart:req.body?.period_start,periodEnd:req.body?.period_end,workerAttendance:req.body?.workers_attendance,fromOutputs:true},getAuthenticatedActor(req));
+      res.status(result.statusCode).json(maskEntity({timesheet:result.timesheet,payrollRecords:result.timesheet.payroll_records||[],invoiceRecords:result.timesheet.invoice_records||[],idempotent:result.idempotent},actor.role));
+    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to generate outputs',code:error.code||'OUTPUT_GENERATION_FAILED'});}
   });
 
   // --- OUTPUT READY TABLES ---
@@ -5054,8 +4572,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
 
       const where: any = search ? {
@@ -5114,8 +4632,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
 
       const baseWhere = {

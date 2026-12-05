@@ -1,0 +1,14 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/manpower-study-diagnostic.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+
+ Test Files  1 passed (1)
+      Tests  12 passed (12)
+   Start at  05:06:44
+   Duration  1.95s (transform 237ms, setup 17ms, import 1.56s, tests 293ms, environment 0ms)
+

@@ -1,3 +1,4 @@
+import { hasPermission } from "../lib/erp-engines";
 import React, { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import {
@@ -38,12 +39,18 @@ const formatSAR = (val: unknown) => {
 };
 
 export default function TreasuryGovernanceModule() {
+  const role = localStorage.getItem("gcm_user_role") || "Viewer";
+  const canEditReconciliation = hasPermission(role, "finance", "edit");
+  const canApproveReconciliation = hasPermission(role, "finance", "approve");
   const [activeTab, setActiveTab] = useState<TabId>("BANKS");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const [banks, setBanks] = useState<any[]>([]);
+  const [statementLines, setStatementLines] = useState<Array<{description: string; amount: string; reference: string}>>([{description: "", amount: "", reference: ""}]);
+  const [bankAdjustments, setBankAdjustments] = useState<Record<string, {category: string; evidenceReference: string}>>({});
+  const [matchCodes, setMatchCodes] = useState<Record<string, string>>({});
   const [recons, setRecons] = useState<any[]>([]);
   const [pdcs, setPdcs] = useState<any[]>([]);
   const [cods, setCods] = useState<any[]>([]);
@@ -265,6 +272,7 @@ export default function TreasuryGovernanceModule() {
                       const res = await axios.post("/api/treasury/reconciliations", {
                         ...reconForm,
                         statementBalance: Number(reconForm.statementBalance),
+                        lines: statementLines.map(line => ({...line, amount: Number(line.amount), transactionDate: reconForm.statementDate})),
                       });
                       return `Opened Bank Reconciliation ${res.data.code} (Variance: ${formatSAR(res.data.difference)}).`;
                     });
@@ -277,8 +285,16 @@ export default function TreasuryGovernanceModule() {
                   </select>
                   <input type="date" value={reconForm.statementDate} onChange={(e) => setReconForm({ ...reconForm, statementDate: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
                   <input type="number" step="0.01" placeholder="Statement Ending Balance" value={reconForm.statementBalance} onChange={(e) => setReconForm({ ...reconForm, statementBalance: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <div className="col-span-2">
-                    <ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">Start Bank Reconciliation</ActionButton>
+                  <div className="col-span-2 space-y-2">
+                    <p>Enter signed statement movements: deposits positive, withdrawals negative. Every line must match a posted bank journal.</p>
+                    {statementLines.map((line, index) => <div className="flex gap-2" key={index}>
+                      <input required aria-label={`Statement description ${index+1}`} placeholder="Statement description" value={line.description} onChange={e=>setStatementLines(prev=>prev.map((row,i)=>i===index?{...row,description:e.target.value}:row))} className="min-w-0 flex-1 border rounded p-2" />
+                      <input required type="number" step="0.01" aria-label={`Statement amount ${index+1}`} placeholder="Signed amount" value={line.amount} onChange={e=>setStatementLines(prev=>prev.map((row,i)=>i===index?{...row,amount:e.target.value}:row))} className="w-28 border rounded p-2" />
+                      <input aria-label={`Statement reference ${index+1}`} placeholder="Reference" value={line.reference} onChange={e=>setStatementLines(prev=>prev.map((row,i)=>i===index?{...row,reference:e.target.value}:row))} className="min-w-0 flex-1 border rounded p-2" />
+                      <button type="button" aria-label={`Remove statement line ${index+1}`} disabled={statementLines.length===1} onClick={()=>setStatementLines(prev=>prev.filter((_,i)=>i!==index))}>Remove</button>
+                    </div>)}
+                    <button type="button" onClick={()=>setStatementLines(prev=>[...prev,{description:"",amount:"",reference:""}])}>Add statement line</button>
+                    <ActionButton type="submit" disabled={!canEditReconciliation} variant="primary" className="w-full justify-center text-xs">Start Bank Reconciliation</ActionButton>
                   </div>
                 </form>
 
@@ -290,16 +306,34 @@ export default function TreasuryGovernanceModule() {
                         <div className="text-[11px] text-slate-600">
                           Stmt: {formatSAR(r.statementBalance)} | Book: {formatSAR(r.bookBalance)} | Diff: <strong>{formatSAR(r.difference)}</strong>
                         </div>
+                        {r.status === "OPEN" && <p className="text-slate-600 my-2">Unexplained differences remain open. Record approved bank adjustments through Finance; finalization never creates a balancing entry.</p>}
+                        {(r.lines || []).map((line: any) => <div key={line.id} className="flex flex-wrap items-center gap-2 my-2">
+                          <span>{line.description} · {formatSAR(line.amount)} · {line.isMatched ? "Matched" : "Unmatched"}</span>
+                          {r.status === "OPEN" && <>
+                            {!line.isMatched && <input aria-label={`Posted journal code for ${line.description}`} placeholder="Posted journal code" value={matchCodes[line.id] || ""} onChange={e=>setMatchCodes(prev=>({...prev,[line.id]:e.target.value}))} className="border rounded p-2" />}
+                            <button type="button" disabled={!canEditReconciliation} onClick={()=>handleAction(async()=>{await axios.put(`/api/treasury/reconciliations/${r.id}/match-line`,{lineId:line.id,isMatched:!line.isMatched,journalEntryCode:matchCodes[line.id]});return line.isMatched ? "Statement line unmatched." : "Statement line matched to posted bank evidence.";})} className="border rounded p-2">{line.isMatched ? "Unmatch" : "Match journal"}</button>
+                            {!line.isMatched && <div className="flex flex-wrap gap-2">
+                              <select aria-label={`Bank adjustment category for ${line.description}`} value={bankAdjustments[line.id]?.category || ""} onChange={e=>setBankAdjustments(prev=>({...prev,[line.id]:{category:e.target.value,evidenceReference:prev[line.id]?.evidenceReference || ""}}))} className="border rounded p-2">
+                                <option value="">Optional evidenced adjustment...</option><option value="BANK_FEE">Verified bank fee</option><option value="BANK_INTEREST">Verified bank interest</option>
+                              </select>
+                              <input aria-label={`Bank evidence for ${line.description}`} placeholder="Statement / verification reference" value={bankAdjustments[line.id]?.evidenceReference || ""} onChange={e=>setBankAdjustments(prev=>({...prev,[line.id]:{category:prev[line.id]?.category || "",evidenceReference:e.target.value}}))} className="border rounded p-2" />
+                              <button type="button" disabled={!canApproveReconciliation || !bankAdjustments[line.id]?.category || (bankAdjustments[line.id]?.evidenceReference.length || 0)<10} onClick={()=>handleAction(async()=>{const response=await axios.post(`/api/treasury/reconciliations/${r.id}/adjustments`,{lineId:line.id,...bankAdjustments[line.id]});return `Finance adjustment posted: ${response.data.journalEntry.code}`;})} className="border rounded p-2">Approve & Post Adjustment</button>
+                            </div>}
+
+                          </>}
+                        </div>)}
                       </div>
                       {r.status === "OPEN" ? (
                         <button
+                          disabled={!canApproveReconciliation}
+                          title={canApproveReconciliation ? "" : "Finance approval permission required"}
                           onClick={() => handleAction(async () => {
-                            const res = await axios.post(`/api/treasury/reconciliations/${r.id}/finalize`, { postAdjustmentGl: true });
+                            const res = await axios.post(`/api/treasury/reconciliations/${r.id}/finalize`, {});
                             return `Finalized ${r.code}${res.data.journalEntry ? ` with GL ${res.data.journalEntry.code}` : ""}.`;
                           })}
                           className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-bold hover:bg-emerald-700 cursor-pointer shrink-0"
                         >
-                          Finalize & Post Diff GL
+                          Finalize Verified Reconciliation
                         </button>
                       ) : (
                         <StatusBadge status="RECONCILED" variant="success" />

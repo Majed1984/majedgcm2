@@ -1,0 +1,13 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/workflow-remediation-dec05.test.ts server/workflow-remediation-postgres.test.ts server/wave5-treasury-fiscal.test.ts server/pass-a-p0-regressions.test.ts server/cron.test.ts server/http-runtime.test.ts server/postgresql-migration-reconciliation.test.ts server/native-pg-harness.test.ts src/lib/loadOptions.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+
+ Test Files  9 passed (9)
+      Tests  62 passed (62)
+   Start at  04:31:55
+   Duration  41.19s (transform 703ms, setup 30ms, import 4.47s, tests 35.98s, environment 0ms)

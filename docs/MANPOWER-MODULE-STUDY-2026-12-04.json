@@ -1,0 +1,356 @@
+{
+  "studyDate": "2026-12-04",
+  "timezone": "Asia/Riyadh",
+  "sourceCommit": "f73a8e839904e6dfcdab48868bb55345015e1a36",
+  "sourceBranch": "main",
+  "scope": "Manpower module source/workflow study; no runtime implementation",
+  "summary": {
+    "high": 7,
+    "medium": 5,
+    "dynamicallySupportedFindings": 11,
+    "staticFindings": 1
+  },
+  "verification": {
+    "existingFocusedTests": {
+      "passed": 67,
+      "files": 7,
+      "failed": 0
+    },
+    "diagnostics": {
+      "casesReproducingCurrentDefects": 12,
+      "acceptanceTests": false,
+      "provider": "isolated SQLite"
+    },
+    "newNativeDockerRun": false,
+    "newBrowserRun": false,
+    "liveFinancialActions": false
+  },
+  "findings": [
+    {
+      "id": "MW01",
+      "severity": "High",
+      "title": "Legacy timesheet creation bypasses work-period deduplication",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP07"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 2120
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 3302
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 4437
+        }
+      ]
+    },
+    {
+      "id": "MW02",
+      "severity": "High",
+      "title": "Approval rules differ between generic and dedicated routes",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP01",
+        "MP07"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1252
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 2227
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 2989
+        }
+      ]
+    },
+    {
+      "id": "MW03",
+      "severity": "High",
+      "title": "Allocation does not enforce one coherent worker commitment",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP03"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1565
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 3443
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 3813
+        }
+      ]
+    },
+    {
+      "id": "MW04",
+      "severity": "High",
+      "title": "Mobilization and crew lifecycle bypass readiness or partially succeed",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP05",
+        "MP12"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1461
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1748
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 4243
+        }
+      ]
+    },
+    {
+      "id": "MW05",
+      "severity": "High",
+      "title": "Attendance can attach to the wrong assignment and alter approved work evidence",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP06",
+        "MP08"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1857
+        }
+      ]
+    },
+    {
+      "id": "MW06",
+      "severity": "High",
+      "title": "Approved manpower costs do not refresh project cost projections",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP08"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 2624
+        }
+      ]
+    },
+    {
+      "id": "MW07",
+      "severity": "High",
+      "title": "Output generation ignores worker payroll and billing eligibility",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP10"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 2504
+        }
+      ]
+    },
+    {
+      "id": "MW08",
+      "severity": "Medium",
+      "title": "Requirement header and lines are not atomic",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP02"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1174
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1252
+        }
+      ]
+    },
+    {
+      "id": "MW09",
+      "severity": "Medium",
+      "title": "Reservations are counters rather than durable commitments",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP04"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 3676
+        }
+      ]
+    },
+    {
+      "id": "MW10",
+      "severity": "Medium",
+      "title": "Historical planning analytics use current rates and zero-hour fallback",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP09"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 4753
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 4809
+        }
+      ]
+    },
+    {
+      "id": "MW11",
+      "severity": "Medium",
+      "title": "Related commercial references are not validated as one chain",
+      "evidenceType": "reproduced",
+      "diagnosticProbes": [
+        "MP11"
+      ],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1174
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1252
+        }
+      ]
+    },
+    {
+      "id": "MW12",
+      "severity": "Medium",
+      "title": "Workspace cues, role handoffs and selectors need an operational redesign",
+      "evidenceType": "code-inspection",
+      "diagnosticProbes": [],
+      "sourceReferences": [
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1136
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 1336
+        },
+        {
+          "path": "server/routes/manpower.ts",
+          "line": 4660
+        }
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "MP01",
+      "dedicated": 403,
+      "generic": 200,
+      "status": "APPROVED",
+      "approvedBy": null
+    },
+    {
+      "id": "MP02",
+      "response": 500,
+      "headerRetained": true,
+      "linesRetained": 1
+    },
+    {
+      "id": "MP03",
+      "directActiveAssignments": 2,
+      "duplicateRosterMemberships": 2,
+      "requiredQuantity": 1
+    },
+    {
+      "id": "MP04",
+      "reservedQuantity": 2,
+      "requiredQuantity": 1,
+      "missingRequirementResponse": 200,
+      "reservationAssignments": 0
+    },
+    {
+      "id": "MP05",
+      "response": 200,
+      "groupStatus": "ACTIVE",
+      "projectStatus": "COMPLETED",
+      "workerStatus": "TERMINATED",
+      "expiredIdentity": true,
+      "mobilizationClearances": 0
+    },
+    {
+      "id": "MP06",
+      "response": 201,
+      "hours": -2,
+      "attendanceGroup": "7360468e-04c9-4e77-8739-d78c9543510b",
+      "assignmentGroup": "f4fd5ca5-08dd-4a6c-baa5-4808d278d924",
+      "linksDifferentGroups": true
+    },
+    {
+      "id": "MP07",
+      "generated": "4d3cdaca-119f-481f-9d35-db6edfd7db28",
+      "submitter": "Manpower Manager <ManpowerManager@manpower-study.invalid> [id:4af07878-a5fa-44a5-a418-5540d3f5b71b] (role:Manpower Manager)",
+      "selfApprovalResponse": 200,
+      "duplicateTimesheetResponse": 201,
+      "sourceHours": 8,
+      "payrollReadyAmount": 320,
+      "payrollReadyRecords": 2
+    },
+    {
+      "id": "MP08",
+      "editedAttendanceHours": 12,
+      "approvedTimesheetHours": 8,
+      "sourceCost": 160,
+      "projectActualCost": 0
+    },
+    {
+      "id": "MP09",
+      "approvedSourcePay": 160,
+      "analyticsCostBefore": 160,
+      "analyticsCostAfterWorkerRateChange": 320,
+      "explicitApprovedZeroReportedHours": 8
+    },
+    {
+      "id": "MP10",
+      "payrollEligible": false,
+      "billingEligible": false,
+      "payrollReadyRecords": 1,
+      "invoiceReadyRecords": 1
+    },
+    {
+      "id": "MP11",
+      "response": 201,
+      "clientMatchesContract": false,
+      "projectMatchesContract": false
+    },
+    {
+      "id": "MP12",
+      "response": 200,
+      "mobilizationStatus": "COMPLETED",
+      "assignmentStatus": "ACTIVE",
+      "projectStatus": "COMPLETED",
+      "clearanceStatus": "PENDING"
+    }
+  ],
+  "firstDevelopmentSlice": "Canonical work-source claims and one timesheet service across all aliases, with source-preserving corrections",
+  "runtimeFilesChanged": false,
+  "independentAgentsExecuted": false
+}

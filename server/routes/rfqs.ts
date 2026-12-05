@@ -2,7 +2,7 @@ import { classificationError, enquiryCategorySchema, projectDisciplineSchema } f
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
 
 const router = express.Router();
 
@@ -95,9 +95,10 @@ const router = express.Router();
       if (req.body.status && req.body.status !== "Pending Review") {
         return res.status(400).json({ error: `New RFQs must be initialized in 'Pending Review' status.` });
       }
-      const code = bodyCode || (await generateCode("Rfq", "rfqs"));
+      const rfq = await withSerializableTransaction(async tx => {
+      const code = bodyCode || (await generateCode("Rfq", "rfqs", undefined, tx));
       
-      const rfq = await prisma.rfq.create({
+      const rfq = await tx.rfq.create({
         data: {
           code,
           clientId,
@@ -122,9 +123,11 @@ const router = express.Router();
         "Rfq",
         rfq.id,
         `Created RFQ ${rfq.title} (${code})`,
-        user || role
+        user || role, tx
       );
       
+        return rfq;
+      });
       res.json(maskEntity(rfq, role));
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

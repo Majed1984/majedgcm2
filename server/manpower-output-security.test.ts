@@ -1105,25 +1105,24 @@ function registerManpowerOutputSecuritySuite(
       }
     }, 45000);
 
-    it("Scenario F: Multi-process concurrent generate-outputs (6 simultaneous requests across 2 OS processes) and concurrent approval create zero duplicates", async () => {
+    it("Scenario F: Mixed creation aliases across 2 OS processes and concurrent approval create zero duplicates", async () => {
       const fix = await seedDeploymentGroupFixture(
         harness.client,
         "F-CONCURRENT",
         harness.users["Admin"].id
       );
 
-      // Fire 6 simultaneous generate-outputs requests across worker1 and worker2
+      // Race all creation aliases across separate API processes, not merely one handler.
       const genResponses = await Promise.all(
         Array.from({ length: 6 }, (_, i) => {
           const worker = i % 2 === 0 ? harness.worker1 : harness.worker2;
           const actor = i % 2 === 0 ? harness.users["Supervisor"] : harness.users["Manpower Manager"];
-          return fetch(
-            `${worker.apiBaseUrl}/manpower/deployment-groups/${fix.dgId}/generate-outputs`,
-            {
-              method: "POST",
-              headers: { Authorization: actor.authHeader },
-            }
-          ).then(async (r) => ({ status: r.status, body: await r.json() }));
+          const route = i % 3 === 0 ? `/manpower/deployment-groups/${fix.dgId}/generate-outputs`
+            : i % 3 === 1 ? '/manpower/group-timesheets' : `/manpower/requirements/${fix.mprId}/timesheets`;
+          return fetch(`${worker.apiBaseUrl}${route}`, {
+            method: 'POST', headers: { Authorization: actor.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deployment_group_id: fix.dgId, period_start: '2026-11-10', period_end: '2026-11-10' }),
+          }).then(async r => { const body: any = await r.json(); return { status: r.status, body: body.timesheet ? body : { timesheet: body } }; });
         })
       );
 
@@ -1152,7 +1151,7 @@ function registerManpowerOutputSecuritySuite(
         where: { group_timesheet_id: winnerTsId },
       });
       const genAuditCount = await harness.client.auditLog.count({
-        where: { entity: "GroupTimesheet", entityId: winnerTsId, action: "GENERATE_OUTPUTS" },
+        where: { entity: "GroupTimesheet", entityId: winnerTsId, action: { in: ["GENERATE_OUTPUTS", "CREATE"] } },
       });
 
       expect(tsCount).toBe(1);
@@ -1161,11 +1160,12 @@ function registerManpowerOutputSecuritySuite(
       expect(irCountBefore).toBe(0);
       expect(genAuditCount).toBe(1);
 
-      // Fire 6 simultaneous approval requests across worker1 and worker2
+      // Both reviewers must differ from either possible submitter (Supervisor/Manpower Manager).
+      // Keep this race independent of which creation alias acquired the source lock first.
       const appResponses = await Promise.all(
         Array.from({ length: 6 }, (_, i) => {
           const worker = i % 2 === 0 ? harness.worker1 : harness.worker2;
-          const actor = i % 2 === 0 ? harness.users["Manpower Manager"] : harness.users["Admin"];
+          const actor = i % 2 === 0 ? harness.users["System Admin"] : harness.users["Admin"];
           return fetch(
             `${worker.apiBaseUrl}/manpower/group-timesheets/${winnerTsId}/approve`,
             {

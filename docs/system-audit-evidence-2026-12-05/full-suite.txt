@@ -1,0 +1,280 @@
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+(node:23180) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ❯ server/admin-bootstrap-preview.test.ts (16 tests | 1 failed) 32577ms
+       × verifies disabled-by-default notice, authorized bootstrap with wrong/valid credentials, EN/AR RTL UI, ephemeral preview banner, and absence of setup credential in built dist/ assets and server logs 1348ms
+ ❯ server/login-email-identity.test.ts (6 tests | 2 failed) 15443ms
+       × verifies mixed-case account browser login, expired & malformed gcm_token recovery, public request reachability, session replacement, and clear EN/AR error messages 2176ms
+       × protects newer authenticated sessions across all five controlled browser regression scenarios 1908ms
+ ❯ server/database-config.test.ts (10 tests | 2 failed) 8102ms
+     × drives the actual browser UI in headless Chromium across login, role restrictions, enquiry-to-contract, procurement receipt/vendor billing, ZATCA invoice issuance/payment collection, and Arabic RTL layouts with zero console errors 1115ms
+     × supports complete customer selection beyond 100 clients on the invoice form (preselected older clientId, real statutory details, Load More pagination, server-side search, and 404/403 fail-closed errors) 380ms
+stderr | server/rbac-role-matrix.test.ts > 17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/rbac-role-matrix.test.ts (2 tests | 1 failed) 4271ms
+     × verifies sidebars, dashboards, direct URL denial, and EN LTR / AR RTL layouts in Chromium across all 17 roles 305ms
+stderr | server/project-workspace-browser.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/project-workspace-browser.test.ts (2 tests | 2 failed) 807ms
+     × submits company project time, approves independent partial fulfilment, and reviews time as a different approver 313ms
+     × proposes and independently approves a baseline, activates it, finds an older portfolio record and displays Arabic mobile controls 323ms
+stdout | server/wave4-payroll-hr-portal.test.ts > Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalties, 2-Stage Accrual->Payment GL) & Employee Self-Service Portal > 2. Runs full Wave 4 HR & Payroll lifecycle: Loan GL -> Penalty/Bonus -> Leave Approval -> Portal Provisioning -> Payroll Compilation (GOSI/EOSB/Freelancer/Loan Recovery) -> Stage 1 Accrual GL -> Stage 2 Payment Clearing 2060 -> Self-Service Payslip PDF
+{"event":"notification_created","role":"Viewer"}
+
+stderr | server/wave4-payroll-hr-portal.test.ts > Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalties, 2-Stage Accrual->Payment GL) & Employee Self-Service Portal > 2. Runs full Wave 4 HR & Payroll lifecycle: Loan GL -> Penalty/Bonus -> Leave Approval -> Portal Provisioning -> Payroll Compilation (GOSI/EOSB/Freelancer/Loan Recovery) -> Stage 1 Accrual GL -> Stage 2 Payment Clearing 2060 -> Self-Service Payslip PDF
+Failed to generate payslip PDF: Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+    at ChildProcess.onClose (file:///Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/node_modules/@puppeteer/browsers/lib/launch.js:346:24)
+    at ChildProcess.emit (node:events:520:35)
+    at Process.ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+stderr | server/wave4-payroll-hr-portal.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/wave4-payroll-hr-portal.test.ts (2 tests | 1 failed) 625ms
+     × 2. Runs full Wave 4 HR & Payroll lifecycle: Loan GL -> Penalty/Bonus -> Leave Approval -> Portal Provisioning -> Payroll Compilation (GOSI/EOSB/Freelancer/Loan Recovery) -> Stage 1 Accrual GL -> Stage 2 Payment Clearing 2060 -> Self-Service Payslip PDF 577ms
+stderr | server/projects-workflow-p1-p2.test.ts > Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Orders, EVM, Audit & PDF > P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF
+Failed to generate IPC PDF: Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+    at ChildProcess.onClose (file:///Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/node_modules/@puppeteer/browsers/lib/launch.js:346:24)
+    at ChildProcess.emit (node:events:520:35)
+    at Process.ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+stderr | server/projects-workflow-p1-p2.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/projects-workflow-p1-p2.test.ts (4 tests | 1 failed) 514ms
+     × P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF 353ms
+stderr | server/fleet-workflow-f1-f2.test.ts > Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real PM, Analytics & Gate Pass PDF > F2.2 Generates printable Bilingual Equipment Dispatch Gate Pass PDF
+Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+    at ChildProcess.onClose (file:///Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2/node_modules/@puppeteer/browsers/lib/launch.js:346:24)
+    at ChildProcess.emit (node:events:520:35)
+    at Process.ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+stderr | server/fleet-workflow-f1-f2.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/fleet-workflow-f1-f2.test.ts (7 tests | 1 failed) 483ms
+     × F2.2 Generates printable Bilingual Equipment Dispatch Gate Pass PDF 329ms
+stderr | server/hr-compensation-browser.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/hr-compensation-browser.test.ts (1 test | 1 failed) 403ms
+     × reconciles contract pay, resolves duplicate paid leave, and previews the reviewed salary source 307ms
+stderr | server/manpower-workflow-m1-m2.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/manpower-workflow-m1-m2.test.ts (4 tests | 1 failed) 145ms
+     × M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF 34ms
+stderr | server/payroll-policy-browser.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/payroll-policy-browser.test.ts (1 test | 1 failed) 493ms
+   × lets HR draft and a separate Finance user approve a policy in the production bundle, with a usable narrow viewport 329ms
+ ❯ server/error-boundary-recovery.test.ts (6 tests | 1 failed) 382ms
+     × 6. Headless Chromium verifies built ErrorBoundary bundle persists finite recovery budget across reloads and leaves manual controls usable 366ms
+stderr | server/proposal-approval-browser.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/proposal-approval-browser.test.ts (1 test | 1 failed) 401ms
+   × rejects stale browser approval and permits a fresh review without approving both slots 307ms
+stderr | server/mfa-browser.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/mfa-browser.test.ts (1 test | 1 failed) 414ms
+   × enrolls and signs in with MFA using the production bundle under CSP, including a recovery code 321ms
+(node:25522) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25609) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25815) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | server/manpower-workflow-m3.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ server/manpower-workflow-m3.test.ts (4 tests | 2 failed) 125ms
+     × M3.3 Automatically posts Manpower -> ProjectCost on Group Timesheet approval and exposes linkedProjectCost 29ms
+     × M3.4 Generates 1-Click Consolidated ZATCA Invoice from Approved Group Timesheet with trade-grouped HUR lines & idempotency 4ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 19 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/admin-bootstrap-preview.test.ts > Secure Initial Admin Provisioning & Explicit Preview Mode Regressions > 14: Headless Chromium Browser Setup & Preview Mode Verification (English LTR & Arabic RTL) > verifies disabled-by-default notice, authorized bootstrap with wrong/valid credentials, EN/AR RTL UI, ephemeral preview banner, and absence of setup credential in built dist/ assets and server logs
+ FAIL  server/database-config.test.ts > Database Configuration & Production Pre-Flight Audit > drives the actual browser UI in headless Chromium across login, role restrictions, enquiry-to-contract, procurement receipt/vendor billing, ZATCA invoice issuance/payment collection, and Arabic RTL layouts with zero console errors
+ FAIL  server/database-config.test.ts > Database Configuration & Production Pre-Flight Audit > supports complete customer selection beyond 100 clients on the invoice form (preselected older clientId, real statutory details, Load More pagination, server-side search, and 404/403 fail-closed errors)
+ FAIL  server/error-boundary-recovery.test.ts > ErrorBoundary — Bounded Automatic Error Recovery Regressions > 6. Headless Chromium verifies built ErrorBoundary bundle persists finite recovery budget across reloads and leaves manual controls usable
+ FAIL  server/hr-compensation-browser.test.ts > HR compensation review in the production browser bundle > reconciles contract pay, resolves duplicate paid leave, and previews the reviewed salary source
+ FAIL  server/login-email-identity.test.ts > Backward-Compatible Email Identity & Login Compatibility Regressions > Headless Chromium Browser Login Compatibility & Stale-Token Recovery (EN/AR) > verifies mixed-case account browser login, expired & malformed gcm_token recovery, public request reachability, session replacement, and clear EN/AR error messages
+ FAIL  server/login-email-identity.test.ts > Backward-Compatible Email Identity & Login Compatibility Regressions > Headless Chromium Browser Login Compatibility & Stale-Token Recovery (EN/AR) > protects newer authenticated sessions across all five controlled browser regression scenarios
+ FAIL  server/mfa-browser.test.ts > enrolls and signs in with MFA using the production bundle under CSP, including a recovery code
+ FAIL  server/payroll-policy-browser.test.ts > lets HR draft and a separate Finance user approve a policy in the production bundle, with a usable narrow viewport
+ FAIL  server/project-workspace-browser.test.ts > Project workspace browser acceptance > submits company project time, approves independent partial fulfilment, and reviews time as a different approver
+ FAIL  server/project-workspace-browser.test.ts > Project workspace browser acceptance > proposes and independently approves a baseline, activates it, finds an older portfolio record and displays Arabic mobile controls
+ FAIL  server/proposal-approval-browser.test.ts > rejects stale browser approval and permits a fresh review without approving both slots
+ FAIL  server/rbac-role-matrix.test.ts > 17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix > verifies sidebars, dashboards, direct URL denial, and EN LTR / AR RTL layouts in Chromium across all 17 roles
+Error: Failed to launch the browser process:  Code: null
+
+stderr:
+
+
+TROUBLESHOOTING: https://pptr.dev/troubleshooting
+
+ ❯ ChildProcess.onClose node_modules/@puppeteer/browsers/src/launch.ts:556:10
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/19]⎯
+
+ FAIL  server/fleet-workflow-f1-f2.test.ts > Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real PM, Analytics & Gate Pass PDF > F2.2 Generates printable Bilingual Equipment Dispatch Gate Pass PDF
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/fleet-workflow-f1-f2.test.ts:514:27
+    512|       headers: { Authorization: adminAuth },
+    513|     });
+    514|     expect(pdfRes.status).toBe(200);
+       |                           ^
+    515|     expect(pdfRes.headers.get("content-type")).toContain("application/…
+    516|     const buf = Buffer.from(await pdfRes.arrayBuffer());
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/19]⎯
+
+ FAIL  server/manpower-workflow-m1-m2.test.ts > Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster, Margin & PDF > M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF
+AssertionError: expected 403 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 403
+
+ ❯ server/manpower-workflow-m1-m2.test.ts:385:40
+    383|       body: JSON.stringify({ status: "REJECTED", rejection_reason: "Ch…
+    384|     });
+    385|     expect(rejectViaApproveRes.status).toBe(200);
+       |                                        ^
+    386|     const rejectedTs = await rejectViaApproveRes.json();
+    387|     expect(rejectedTs.status).toBe("REJECTED");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/19]⎯
+
+ FAIL  server/manpower-workflow-m3.test.ts > Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertification, ProjectCost & 1-Click Consolidated ZATCA Invoice > M3.3 Automatically posts Manpower -> ProjectCost on Group Timesheet approval and exposes linkedProjectCost
+AssertionError: expected 403 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 403
+
+ ❯ server/manpower-workflow-m3.test.ts:387:27
+    385|       body: JSON.stringify({ status: "APPROVED" }),
+    386|     });
+    387|     expect(appRes.status).toBe(200);
+       |                           ^
+    388|
+    389|     // Verify automatic Manpower -> ProjectCost posting
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/19]⎯
+
+ FAIL  server/manpower-workflow-m3.test.ts > Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertification, ProjectCost & 1-Click Consolidated ZATCA Invoice > M3.4 Generates 1-Click Consolidated ZATCA Invoice from Approved Group Timesheet with trade-grouped HUR lines & idempotency
+AssertionError: expected 400 to be 201 // Object.is equality
+
+- Expected
++ Received
+
+- 201
++ 400
+
+ ❯ server/manpower-workflow-m3.test.ts:413:27
+    411|       headers: { Authorization: financeMgrAuth, "Content-Type": "appli…
+    412|     });
+    413|     expect(invRes.status).toBe(201);
+       |                           ^
+    414|     const inv = await invRes.json();
+    415|     ids.invoiceId = inv.id;
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/19]⎯
+
+ FAIL  server/projects-workflow-p1-p2.test.ts > Projects Phase P1 & P2 — FIDIC IPC, Single Cost Ledger, Variation Orders, EVM, Audit & PDF > P1-3: FIDIC Cumulative IPC engine computes deductions, enforces ceiling, supports reject & SoD approval, and renders PDF
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/projects-workflow-p1-p2.test.ts:316:27
+    314|       headers: { Authorization: financeMgrAuth },
+    315|     });
+    316|     expect(pdfRes.status).toBe(200);
+       |                           ^
+    317|     expect(pdfRes.headers.get("content-type")).toContain("application/…
+    318|     const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/19]⎯
+
+ FAIL  server/wave4-payroll-hr-portal.test.ts > Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalties, 2-Stage Accrual->Payment GL) & Employee Self-Service Portal > 2. Runs full Wave 4 HR & Payroll lifecycle: Loan GL -> Penalty/Bonus -> Leave Approval -> Portal Provisioning -> Payroll Compilation (GOSI/EOSB/Freelancer/Loan Recovery) -> Stage 1 Accrual GL -> Stage 2 Payment Clearing 2060 -> Self-Service Payslip PDF
+AssertionError: expected 500 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 500
+
+ ❯ server/wave4-payroll-hr-portal.test.ts:456:30
+    454|       headers: { Authorization: employeeAuth },
+    455|     });
+    456|     expect(ownPdfRes.status).toBe(200);
+       |                              ^
+    457|     expect(ownPdfRes.headers.get("content-type")).toContain("applicati…
+    458|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/19]⎯
+
+
+ Test Files  15 failed | 77 passed (92)
+      Tests  19 failed | 582 passed (601)
+   Start at  01:34:39
+   Duration  221.45s (transform 1.98s, setup 196ms, import 48.38s, tests 165.53s, environment 5ms)
+

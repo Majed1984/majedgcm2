@@ -822,6 +822,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       expect(poDetails.totalAmount).toBe(30000);
       const poItemId = poDetails.items[0].id;
 
+      await prisma.material.create({data:{code:`DBCFG-PIPE-${suffix}`,name:`Carbon Steel Pipe Spool 24-inch ${suffix}`,unit:"PCS",quantity:0,unitCost:1500}});
       // Record GRN for all 20 units (30,000 SAR)
       const grnRes = await fetch(`${baseUrl}/procurement/pos/${po.id}/grn`, {
         method: "POST",
@@ -1110,6 +1111,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
     const contractsRouter = (await import("./routes/contracts")).default;
     const projectsRouter = (await import("./routes/projects")).default;
     const procurementRouter = (await import("./routes/procurement")).default;
+    const inventoryRouter = (await import("./routes/inventory")).default;
     const invoiceRequestsRouter = (await import("./routes/invoice_requests")).default;
     const invoiceReadyRouter = (await import("./routes/invoice_ready")).default;
     const financeRouter = (await import("./routes/finance")).default;
@@ -1149,6 +1151,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
     app.use("/api/contracts", contractsRouter);
     app.use("/api/projects", projectsRouter);
     app.use("/api/procurement", procurementRouter);
+    app.use("/api/inventory", inventoryRouter);
     app.use("/api/invoice-requests", invoiceRequestsRouter);
     app.use("/api/finance", financeRouter);
     app.use("/api/dashboard", dashboardRouter);
@@ -1638,6 +1641,8 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       expect(createdPo).toBeTruthy();
       poId = createdPo!.id;
 
+      await prisma.warehouse.upsert({where:{code:"BROWSER-RECEIPT-WH"},create:{code:"BROWSER-RECEIPT-WH",name:"Browser receipt fixture warehouse",isDefault:true},update:{isActive:true}});
+      await prisma.material.create({data:{code:`BROWSER-PIPE-${suffix}`,name:itemDesc,unit:"PCS",quantity:0,unitCost:1500}});
       // Navigate to PO Dossier -> Dispatch / Log GRN -> 3-Way Match & Vendor Invoice Approval
       await prisma.purchaseOrder.update({
         where: { id: poId },

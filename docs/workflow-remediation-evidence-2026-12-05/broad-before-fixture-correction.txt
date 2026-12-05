@@ -1,0 +1,69 @@
+Local API/unit regression selection: 79 files. Browser/PDF suites reserved for Linux CI.
+
+> gcm-smart-erp3@3.0.0 test
+> tsx scripts/run-tests.ts server/accounting-equivalence.test.ts server/all-role-workspaces.test.ts server/auth-security.test.ts server/auto-heal-dry-run.test.ts server/backup-recovery.test.ts server/built-document-storage.test.ts server/ci-test-evidence.test.ts server/company-monthly-payroll.test.ts server/company-monthly-postgres.test.ts server/contracts-scope-routing.test.ts server/core-erp-4pillars-c1-c4.test.ts server/cron-backup-safety.test.ts server/cron.test.ts server/dashboard-workflow-integrity.test.ts server/deployment-readiness-mode.test.ts server/document-storage-api.test.ts server/document-storage-migration.test.ts server/document-storage.test.ts server/end-to-end-hardening.test.ts server/enquiry-classification.test.ts server/fleet-daily-capacity.test.ts server/governance-dashboard-feedback.test.ts server/hr-module-isolation.test.ts server/http-runtime.test.ts server/journal-entries.test.ts server/jwt-secret.test.ts server/manpower-output-security.test.ts server/manpower-timesheet-integrity.test.ts server/manpower-workflow-m3.test.ts server/material-cost-separation.test.ts server/mfa-security.test.ts server/modules/zatca/zatca-ubl-builder.test.ts server/multi-process-tokens.test.ts server/native-pg-harness.test.ts server/paged-workspaces.test.ts server/pass-a-p0-regressions.test.ts server/pass-b-p1-regressions.test.ts server/payroll-authorization.test.ts server/payroll-compilation-sources.test.ts server/payroll-payment-atomicity.test.ts server/payroll-policy.test.ts server/pdf-templates.test.ts server/personnel-documents-isolation.test.ts server/personnel-domain-migration.test.ts server/personnel-manpower-isolation.test.ts server/postgresql-migration-reconciliation.test.ts server/procurement-user-workflow.test.ts server/production-audit-remediation.test.ts server/production-route-integrity.test.ts server/project-access-security.test.ts server/project-controls-postgres.test.ts server/project-cost-controls.test.ts server/project-development-controls.test.ts server/project-personnel-workspace.test.ts server/project-request-progress.test.ts server/project-requisitions-postgres.test.ts server/project-requisitions.test.ts server/proposal-approval-review.test.ts server/proposal-source-integrity.test.ts server/remediation-audit-regressions.test.ts server/report-aggregate-clearance.test.ts server/report-capacity.test.ts server/reports-masking.test.ts server/resource-governance.test.ts server/schema-provider.test.ts server/security-boundaries.test.ts server/seed-role-fixtures.test.ts server/utils.test.ts server/wave-c5-structural-fks-fleet-compliance.test.ts server/wave2-sales-inventory-billing.test.ts server/wave3-pos-b2c.test.ts server/wave5-treasury-fiscal.test.ts server/wps-export.test.ts src/lib/commercialFormData.test.ts src/lib/dashboardLoaders.test.ts src/lib/hrWorkspace.test.ts src/lib/localizedText.test.ts src/lib/navigation.test.ts tests/procurement-zatca-flow.test.ts
+
+Regression tests use a disposable seeded database; configured application databases are excluded.
+
+ RUN  v4.1.12 /Users/mac/Documents/Codex/2026-11-08/referenced-chatgpt-conversation-this-is-an/majedgcm2
+
+(node:28782) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:28958) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:29115) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | tests/procurement-zatca-flow.test.ts
+API key should be set when using the Gemini API.
+API key should be set when using the Gemini API.
+
+ ❯ tests/procurement-zatca-flow.test.ts (13 tests | 2 failed) 169ms
+       × computes IPC #1 mathematics correctly ((Cumulative - Previous) - Retention - Advance) 6ms
+       × computes IPC #2 automatically chaining from IPC #1's cumulative value 3ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/procurement-zatca-flow.test.ts > GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Flow > Cumulative IPC Progress Billing Engine > computes IPC #1 mathematics correctly ((Cumulative - Previous) - Retention - Advance)
+AssertionError: expected 400 to be 201 // Object.is equality
+
+- Expected
++ Received
+
+- 201
++ 400
+
+ ❯ tests/procurement-zatca-flow.test.ts:489:26
+    487|       });
+    488|
+    489|       expect(res.status).toBe(201);
+       |                          ^
+    490|       const body = await res.json();
+    491|       expect(body.success).toBe(true);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/procurement-zatca-flow.test.ts > GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Flow > Cumulative IPC Progress Billing Engine > computes IPC #2 automatically chaining from IPC #1's cumulative value
+AssertionError: expected 400 to be 201 // Object.is equality
+
+- Expected
++ Received
+
+- 201
++ 400
+
+ ❯ tests/procurement-zatca-flow.test.ts:522:26
+    520|       });
+    521|
+    522|       expect(res.status).toBe(201);
+       |                          ^
+    523|       const body = await res.json();
+    524|       expect(body.ipcCalculation.cumulativeWorkVal).toBe(500000);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed | 78 passed (79)
+      Tests  2 failed | 552 passed (554)
+   Start at  02:09:00
+   Duration  150.89s (transform 1.68s, setup 173ms, import 41.02s, tests 103.49s, environment 4ms)
+

@@ -363,7 +363,7 @@ export async function approveVariationOrder3D(projectId: string, amdId: string, 
       where: { entity: "ProjectAmendment", entityId: amendment.id, action: "CREATE" },
       orderBy: { createdAt: "asc" },
     });
-    if (creationAudit && isSameActor(creationAudit.details, actor)) {
+    if (creationAudit && isSameActor(creationAudit.details, actor, typeof actor === "string" ? actor : String(actor?.role || ""))) {
       throw projectFault(
         "Segregation of Duties violation: The submitter of a Variation Order cannot self-approve it.",
         403
