@@ -2061,6 +2061,11 @@ router.post("/invoices/:id/payments", async (req, res) => {
         err.httpStatus = 400;
         throw err;
       }
+      if (inv.invoiceTypeCode === "381") {
+        throw Object.assign(new Error("Cannot record customer payments directly against a Credit Note (Type 381)."), {
+          httpStatus: 400, code: "CANNOT_PAY_CREDIT_NOTE",
+        });
+      }
       if (!inv.isIssued) {
         const err: any = new Error("Cannot record payments on a draft invoice. Please issue the invoice first.");
         err.httpStatus = 400;
@@ -2506,26 +2511,36 @@ router.put("/accounts/:id", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const existing = await prisma.account.findUnique({ where: { id: req.params.id } });
-    if (!existing) {
-      return res.status(404).json({ error: "GL Account not found" });
-    }
-
     const { name, nameAr, category, isActive } = req.body;
-    const updated = await prisma.account.update({
-      where: { id: existing.id },
-      data: {
-        ...(name !== undefined ? { name: String(name).trim() } : {}),
-        ...(nameAr !== undefined && String(nameAr).trim() ? { nameAr: String(nameAr).trim() } : {}),
-        ...(category !== undefined ? { category: String(category).trim().toUpperCase() } : {}),
-        ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
-      },
+    if (isActive !== undefined && typeof isActive !== "boolean") {
+      return res.status(400).json({ error: "isActive must be a boolean." });
+    }
+    const updated = await withSerializableTransaction(async (tx) => {
+      // Serialize balance validation with ledger postings to this account.
+      const locked = await tx.account.updateMany({ where: { id: req.params.id }, data: { balance: { increment: 0 } } });
+      if (!locked.count) throw Object.assign(new Error("GL Account not found"), { httpStatus: 404 });
+      const existing = await tx.account.findUniqueOrThrow({ where: { id: req.params.id } });
+      const controlAccounts = new Set(["1010", "1200", "2010", "2050", "4010", "5010"]);
+      if (isActive === false && controlAccounts.has(existing.code) && Math.abs(roundHalala(existing.balance)) > 0) {
+        throw Object.assign(new Error(`Cannot deactivate control account ${existing.code} while it carries a non-zero balance.`), {
+          httpStatus: 400, code: "CORE_ACCOUNT_NONZERO_BALANCE",
+        });
+      }
+      const account = await tx.account.update({
+        where: { id: existing.id },
+        data: {
+          ...(name !== undefined ? { name: String(name).trim() } : {}),
+          ...(nameAr !== undefined && String(nameAr).trim() ? { nameAr: String(nameAr).trim() } : {}),
+          ...(category !== undefined ? { category: String(category).trim().toUpperCase() } : {}),
+          ...(isActive !== undefined ? { isActive } : {}),
+        },
+      });
+      await logAudit("UPDATE", "Account", account.id, `Updated GL Account ${account.code} - ${account.name} (active=${account.isActive})`, user || role, tx);
+      return account;
     });
-
-    await logAudit("UPDATE", "Account", updated.id, `Updated GL Account ${updated.code} - ${updated.name} (active=${updated.isActive})`, user || role);
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to update GL Account", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: "Failed to update GL Account", message: e.message, ...(e.code ? { code: e.code } : {}) });
   }
 });
 

@@ -1378,11 +1378,32 @@ router.post("/contract-billing", async (req, res) => {
     const rate = vatRate !== undefined ? Number(vatRate) : type === "RETENTION_RELEASE" ? 0 : 0.15;
     const vatAmt = roundHalala(baseAmt * rate);
     const grossAmt = roundHalala(baseAmt + vatAmt);
-    const retPct = type === "IPC_PROGRESS" ? Math.max(0, Math.min(50, Number(retentionPct || 10))) : 0;
+    const rawRetPct = Number(retentionPct ?? 10);
+    if (!Number.isFinite(rawRetPct) || rawRetPct < 0 || rawRetPct > 50) {
+      return res.status(400).json({ error: "retentionPct must be a number between 0 and 50." });
+    }
+    const retPct = type === "IPC_PROGRESS" ? rawRetPct : 0;
     const retentionHeld = type === "IPC_PROGRESS" ? roundHalala(baseAmt * (retPct / 100)) : 0;
 
     const code = await generateCode(type === "ADVANCE_PAYMENT" ? "ADV" : type === "IPC_PROGRESS" ? "IPC" : "RET", "treasury");
     const result = await withSerializableTransaction(async (tx) => {
+      // Every billing entry locks the same parent, including concurrent releases.
+      const locked = await tx.contract.updateMany({ where: { id: String(contractId) }, data: { updatedAt: new Date() } });
+      if (!locked.count) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+      if (type === "RETENTION_RELEASE") {
+        const entries = await tx.contractBillingLedger.findMany({
+          where: { contractId: String(contractId), status: { in: ["POSTED", "RELEASED"] } },
+          select: { entryType: true, retentionHeld: true, amount: true },
+        });
+        const available = roundHalala(entries.reduce((sum, entry) => sum + (
+          entry.entryType === "IPC_PROGRESS" ? entry.retentionHeld : entry.entryType === "RETENTION_RELEASE" ? -entry.amount : 0
+        ), 0));
+        if (baseAmt > available + 0.005) {
+          throw Object.assign(new Error("Retention release exceeds the contract's available held retention."), {
+            httpStatus: 400, code: "RETENTION_RELEASE_EXCEEDS_HELD",
+          });
+        }
+      }
       const rec = await tx.contractBillingLedger.create({
         data: {
           code,

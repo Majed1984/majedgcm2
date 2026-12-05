@@ -31,6 +31,8 @@ import {
   ZatcaQrTlvService,
   generateEphemeralCryptoStamp,
   extractCertCryptoDetails,
+  encodeTlvTag,
+  decodeZatcaPhase2Tlv,
 } from "../modules/zatca/zatca-qr-tlv.service";
 
 export interface ZatcaClearanceResult {
@@ -103,18 +105,7 @@ export interface ZatcaProvider {
  * Standard ZATCA TLV (Tag-Length-Value) Helper
  */
 export function encodeZatcaTlvTag(tagNumber: number, value: string | Buffer): Buffer {
-  const valueBuffer = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf-8");
-  const len = valueBuffer.length;
-  let lengthBuffer: Buffer;
-  if (len < 128) {
-    lengthBuffer = Buffer.from([len]);
-  } else if (len <= 255) {
-    lengthBuffer = Buffer.from([0x81, len]);
-  } else {
-    lengthBuffer = Buffer.from([0x82, (len >> 8) & 0xff, len & 0xff]);
-  }
-  const tagBuffer = Buffer.from([tagNumber]);
-  return Buffer.concat([tagBuffer, lengthBuffer, valueBuffer]);
+  return encodeTlvTag(tagNumber, value);
 }
 
 export function generateZatcaTlvQrCode(params: {
@@ -135,26 +126,13 @@ export function generateZatcaTlvQrCode(params: {
 }
 
 /**
- * Decodes a Base64-encoded ZATCA TLV QR code into individual Tag values (supports BER multi-byte lengths)
+ * Decodes a Base64-encoded ZATCA TLV QR code into individual Tag values (unsigned one-byte lengths)
  */
 export function decodeZatcaTlvQrCode(base64Tlv: string): Record<number, string> {
-  const buf = Buffer.from(base64Tlv, "base64");
   const tags: Record<number, string> = {};
-  let i = 0;
-  while (i < buf.length) {
-    const tag = buf[i];
-    let len = buf[i + 1];
-    let offset = 2;
-    if (len === 0x81) {
-      len = buf[i + 2];
-      offset = 3;
-    } else if (len === 0x82) {
-      len = (buf[i + 2] << 8) | buf[i + 3];
-      offset = 4;
-    }
-    const valBuf = buf.subarray(i + offset, i + offset + len);
-    tags[tag] = tag <= 5 ? valBuf.toString("utf-8") : valBuf.toString("base64");
-    i += offset + len;
+  for (const [tagNumber, value] of Object.entries(decodeZatcaPhase2Tlv(base64Tlv))) {
+    const tag = Number(tagNumber);
+    tags[tag] = value.toString(tag <= 5 ? "utf-8" : "base64");
   }
   return tags;
 }

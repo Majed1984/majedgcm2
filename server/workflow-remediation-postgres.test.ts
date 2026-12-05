@@ -18,9 +18,9 @@ beforeAll(async()=>{
  const {authenticateToken}=await import('./server/utils.ts');
  const {zatcaProvider}=await import('./server/lib/zatcaProvider.ts');
  zatcaProvider.submitInvoiceForClearance=async p=>{const r={uuid:p.uuid,invoiceHash:'pg-hash-'+p.uuid,previousInvoiceHash:p.previousInvoiceHash,qrCode:'fixture-qr',status:'CLEARED',simulationMode:true,complianceStatus:'SIMULATED_SANDBOX',clearedAt:new Date().toISOString(),clearedInvoiceXml:'<Invoice>native concurrency fixture</Invoice>'};await p.onPrepared({uuid:p.uuid,invoiceHash:r.invoiceHash,previousInvoiceHash:r.previousInvoiceHash,qrCode:r.qrCode,signedXml:r.clearedInvoiceXml});return r;};
- const {default:finance}=await import('./server/routes/finance.ts');const {default:procurement}=await import('./server/routes/procurement.ts');
+ const {default:finance}=await import('./server/routes/finance.ts');const {default:procurement}=await import('./server/routes/procurement.ts');const {default:treasury}=await import('./server/routes/treasury.ts');
  const {AccountingAutomationService}=await import('./server/services/accounting-automation.service.ts');await AccountingAutomationService.ensureChartOfAccounts();
- const app=express();app.use(express.json());app.use(authenticateToken);app.use('/finance',finance);app.use('/procurement',procurement);
+ const app=express();app.use(express.json());app.use(authenticateToken);app.use('/finance',finance);app.use('/procurement',procurement);app.use('/treasury',treasury);
  const server=app.listen(0,'127.0.0.1',()=>console.log('FIXTURE_URL=http://127.0.0.1:'+server.address().port));process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
  // Initialize chart once before the second process starts; the workflows themselves then race.
  for(let i=0;i<2;i++){
@@ -52,4 +52,14 @@ it('PostgreSQL receipts replay one identity and roll stock back on journal failu
  await db.$executeRawUnsafe('CREATE TRIGGER wf_grn_failure BEFORE INSERT ON "JournalEntry" FOR EACH ROW EXECUTE FUNCTION wf_grn_failure()');
  try{const failed=await request(0,'/procurement/pos/'+po.id+'/grn',{...body,code:'WF-PG-FAIL'});expect(failed.status).toBe(500);expect((await db.material.findUniqueOrThrow({where:{id:material.id}})).quantity).toBe(1);expect(await db.grn.count({where:{poId:po.id}})).toBe(1);expect((await db.poItem.findUniqueOrThrow({where:{id:po.items[0].id}})).receivedQuantity).toBe(1);}
  finally{await db.$executeRawUnsafe('DROP TRIGGER wf_grn_failure ON "JournalEntry"');await db.$executeRawUnsafe('DROP FUNCTION wf_grn_failure()');}
+});
+
+it(`${process.env.NATIVE_TEST_POSTGRES_URL?'Native':'Embedded (not native)'} PostgreSQL prevents concurrent retention over-release across two OS processes`,async()=>{
+ const client=await db.client.create({data:{code:'RECON-PG-C',name:'Retention fixture'}});
+ const contract=await db.contract.create({data:{code:'RECON-PG-CON',title:'Retention fixture',clientId:client.id,value:10000,status:'ACTIVE'}});
+ const held=await request(0,'/treasury/contract-billing',{contractId:contract.id,entryType:'IPC_PROGRESS',amount:1000,retentionPct:10});expect(held.status,JSON.stringify(held)).toBe(201);
+ const releases=await Promise.all([0,1].map(i=>request(i,'/treasury/contract-billing',{contractId:contract.id,entryType:'RETENTION_RELEASE',amount:75})));
+ expect(releases.map(r=>r.status).sort(),JSON.stringify(releases)).toEqual([201,400]);
+ expect(releases.find(r=>r.status===400)?.data.code).toBe('RETENTION_RELEASE_EXCEEDS_HELD');
+ const total=await db.contractBillingLedger.aggregate({where:{contractId:contract.id,entryType:'RETENTION_RELEASE'},_sum:{amount:true}});expect(total._sum.amount).toBe(75);
 });
