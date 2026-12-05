@@ -1376,7 +1376,7 @@ function LogGrnView({ id, onDone }: any) {
       const list = Array.isArray(res.data) ? res.data : [];
       const found = list.find((x: any) => x.id === id);
       setPo(found);
-      const whList = Array.isArray(whRes.data) ? whRes.data : [];
+      const whList = (Array.isArray(whRes.data) ? whRes.data : []).filter((warehouse: any) => warehouse.isActive);
       setWarehouses(whList);
       if (whList.length > 0) {
         setWarehouseId(whList[0].id);

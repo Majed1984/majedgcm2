@@ -52,5 +52,27 @@
     "objectRecovery": "NOT_EVALUATED_DB_ONLY_FIXTURE",
     "productionAcceptance": false,
     "note": "Final-source candidate must pass its own CI; these results certify the stated commit."
+  },
+  "fullSuiteCandidate": {
+    "commit": "6ea4d4fbc43153819dd498521d9abc096890d3ae",
+    "runs": [
+      47463583569,
+      47463583627
+    ],
+    "passed": 669,
+    "failed": 2,
+    "files": 104,
+    "failures": [
+      "Browser fixture omitted the production inventory-router mount and explicit active warehouse prerequisite",
+      "Cron test inherited unrelated pending invoices; queue correctly returned partial-failure HTTP 207"
+    ],
+    "nativeGates": "PASS: production container, historical M7, concurrency and DB restore",
+    "remediation": "Mount the inventory router in the browser fixture; provision an active warehouse; isolate the cron database and assert both success and partial-failure paths"
+  },
+  "fixtureFixVerification": {
+    "passed": 27,
+    "failed": 0,
+    "files": 2,
+    "log": "ci-fixture-fixes.txt"
   }
 }

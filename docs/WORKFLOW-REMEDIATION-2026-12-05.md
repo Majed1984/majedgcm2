@@ -56,6 +56,8 @@ Evidence: [workflow-completion-evidence-2026-12-05](workflow-completion-evidence
 
 Candidate `47bbad8` passes native production-container Gate 1, authentic historical-M7 Gate 2, and **12/12 PostgreSQL 16.16 concurrency tests**. Its guarded backup/restore checks **140 tables** with matching model data/balances, protected existing targets and demonstrated failed-restore rollback; object recovery is explicitly outside that DB-only fixture. [Native run](https://github.com/Majed1984/majedgcm2/actions/runs/47462838125). The final follow-up candidate must pass its own Linux browser/PDF, native and full-suite checks. Earlier green runs below certify their historical commits only. Local Chromium/PDF launch limitations remain; blocked cases are not counted as passes.
 
+Final-candidate CI `6ea4d4f` passes **669/671 tests** and all native database/container/historical gates. Two acceptance-fixture failures are addressed: the browser app now mounts the production inventory router and provisions an active warehouse; the cron suite owns its own disposable database and separately verifies successful submission and honest HTTP 207 partial failure. Local verification of these cron/fiscal cases passes **27/27**. The receipt screen also filters inactive warehouses. The next commit's complete CI result is required before marking the matrix verified.
+
 ## Release gates that source changes cannot fabricate
 
 1. Actual WPS/bank acceptance and live ZATCA acceptance in approved environments.

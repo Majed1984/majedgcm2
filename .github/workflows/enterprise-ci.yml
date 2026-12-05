@@ -41,6 +41,10 @@ jobs:
         run: npm audit --omit=dev
       - name: Verify IPC, independent review and complete demo reseed
         run: npm test -- server/production-route-integrity.test.ts server/manpower-review-browser.test.ts server/seed-role-fixtures.test.ts
+      - name: Verify isolated cron outcomes and the complete receipt browser journey
+        run: |
+          npm test -- server/cron.test.ts
+          npm test -- server/database-config.test.ts -t 'drives the actual browser UI'
       - name: Run complete suite against disposable fixtures
         run: |
           mkdir -p verification-artifacts

@@ -1,10 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+const isolatedFixture = await vi.hoisted(async () => {
+  const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
+  return createIsolatedTestDatabase("cron-workflows");
+});
 import express from "express";
 import http from "http";
 
 let server: http.Server;
 let baseUrl: string;
 let prisma: any;
+let clientId: string;
+let pendingInvoiceId: string;
 const CRON_SECRET = "gcm-cron-production-token-2026-auth";
 
 beforeAll(async () => {
@@ -15,6 +21,12 @@ beforeAll(async () => {
   const dbModule = await import("./db");
   prisma = dbModule.prisma;
 
+  const { AccountingAutomationService } = await import("./services/accounting-automation.service");
+  await AccountingAutomationService.ensureChartOfAccounts();
+  const client = await prisma.client.create({data:{code:"CRON-OWNED-CLI",name:"Cron reporting fixture"}});
+  clientId = client.id;
+  const pending = await prisma.financeInvoice.create({data:{code:"CRON-OWNED-INV",clientId,amount:100,vatAmount:15,grossAmount:115,invoiceSubtype:"0200000",issuanceStatus:"FAILED_RETRYABLE"}});
+  pendingInvoiceId = pending.id;
   const cronRouter = (await import("./routes/cron")).default;
 
   const app = express();
@@ -34,6 +46,9 @@ afterAll(async () => {
   if (server) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+  vi.restoreAllMocks();
+  if (prisma) await prisma.$disconnect();
+  isolatedFixture.cleanup();
 });
 
 describe("Scheduled Cloud Background Workers & Cron Endpoints", () => {
@@ -128,6 +143,10 @@ describe("Scheduled Cloud Background Workers & Cron Endpoints", () => {
     expect(body.success).toBe(true);
     expect(body.task).toBe("zatca-queue-sync");
     expect(body.details).toBeDefined();
+    expect(body.details.scannedCount).toBe(1);
+    expect(body.details.clearedCount).toBe(1);
+    expect(body.details.failedCount).toBe(0);
+    expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:pendingInvoiceId}})).isIssued).toBe(true);
 
     // Verify AuditLog entry was recorded
     const auditRecord = await prisma.auditLog.findFirst({
@@ -136,6 +155,18 @@ describe("Scheduled Cloud Background Workers & Cron Endpoints", () => {
     });
     expect(auditRecord).toBeDefined();
     expect(auditRecord?.entity).toBe("FinanceInvoice");
+  });
+
+  it("returns an explicit partial-failure result when one owned invoice cannot be submitted", async () => {
+    const { zatcaProvider } = await import("./lib/zatcaProvider");
+    const failed = await prisma.financeInvoice.create({data:{code:"CRON-OWNED-FAILED",clientId,amount:100,vatAmount:15,grossAmount:115,invoiceSubtype:"0200000",issuanceStatus:"FAILED_RETRYABLE"}});
+    const provider = vi.spyOn(zatcaProvider,"submitInvoiceForReporting").mockRejectedValue(new Error("Injected pre-transmission provider failure"));
+    try {
+      const response = await fetch(`${baseUrl}/zatca-queue-sync`,{method:"POST",headers:{"x-cron-secret":CRON_SECRET}});
+      const body = await response.json();
+      expect(response.status).toBe(207);expect(body.details.scannedCount).toBe(1);expect(body.details.failedCount).toBe(1);expect(body.details.clearedCount).toBe(0);
+      expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:failed.id}})).isIssued).toBe(false);
+    } finally { provider.mockRestore(); }
   });
 
   it("executes /api/cron/daily-backup with retention pruning", async () => {
