@@ -1,3 +1,4 @@
+import { loadOptions } from "../../lib/loadOptions";
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { 
@@ -61,10 +62,7 @@ export default function DeploymentGroupDetail() {
   const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
 
   useEffect(() => {
-    apiFetch("/api/manpower/deployment-groups?pageSize=100", { headers: { "x-user-role": activeRole } })
-      .then(r => r.ok ? r.json() : { items: [] })
-      .then(d => setAllGroups(d.items || []))
-      .catch(() => {});
+    loadOptions("/api/manpower/deployment-groups").then(setAllGroups).catch(error => setErrorMessage(error.message));
   }, [activeRole]);
 
   const handleAddWorkerToCrew = async () => {
@@ -147,20 +145,11 @@ export default function DeploymentGroupDetail() {
         if (!res.ok) throw new Error("Deployment group not found");
         return res.json();
       }),
-      apiFetch("/api/manpower/workers?pageSize=500", {
-        headers: { "x-user-role": activeRole }
-      }).then((res) => {
-        if (!res.ok) return [];
-        return res.json();
-      })
+      loadOptions("/api/manpower/workers")
     ])
       .then(([groupData, workersData]) => {
         setGroup(groupData);
-        const workerList = Array.isArray(workersData)
-          ? workersData
-          : Array.isArray(workersData?.items)
-          ? workersData.items
-          : [];
+        const workerList = workersData;
         setAllWorkers(workerList);
         setLoading(false);
       })
@@ -315,6 +304,16 @@ export default function DeploymentGroupDetail() {
 
   const code = group.groupCode || group.code || `DG-${group.id?.substring?.(0, 6) || group.id}`;
   const workerList = group.workers || [];
+  const loadMoreRoster = async () => {
+    setActionLoading(true);
+    try {
+      const page=(group.rosterWindow?.page || 1)+1;
+      const response=await apiFetch(`/api/manpower/deployment-groups/${id}?rosterPage=${page}`);
+      if(!response.ok)throw new Error("Could not load the next roster page.");
+      const next=await response.json();
+      setGroup((current: any)=>({...current,workers:[...new Map([...current.workers,...next.workers].map((member:any)=>[member.id,member])).values()],rosterWindow:next.rosterWindow}));
+    } catch (error:any){setErrorMessage(error.message);} finally {setActionLoading(false);}
+  };
   const groupStatus = String(group.status || 'DRAFT').toUpperCase();
   const isDispatched = ['ACTIVE', 'DISPATCHED', 'ON_SITE', 'MOBILIZED'].includes(groupStatus);
   const isDemobilized = ['COMPLETED', 'DEMOBILIZED', 'RELEASED'].includes(groupStatus);
@@ -544,7 +543,7 @@ export default function DeploymentGroupDetail() {
       <SummaryCardGrid>
         <SummaryCard
           title="Assigned Roster"
-          value={workerList.length}
+          value={group.rosterWindow?.total ?? workerList.length}
           icon={Users}
           color="purple"
         />
@@ -664,7 +663,7 @@ export default function DeploymentGroupDetail() {
           <div className="flex items-center gap-2">
             <Users className="w-5 h-5 text-purple-700" />
             <h2 className="font-bold text-slate-900 text-sm">
-              Crew Roster ({workerList.length} Personnel)
+              Crew Roster ({workerList.length} shown / {group.rosterWindow?.total ?? workerList.length} Personnel)
             </h2>
           </div>
           <span className="text-xs text-slate-400">
@@ -804,6 +803,7 @@ export default function DeploymentGroupDetail() {
             </tbody>
           </table>
         </div>
+        {workerList.length < (group.rosterWindow?.total || 0) && <button type="button" disabled={actionLoading} onClick={loadMoreRoster} className="m-4 border rounded p-2">Load more crew members</button>}
       </div>
     </div>
   );

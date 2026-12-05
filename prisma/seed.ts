@@ -156,6 +156,8 @@ async function main() {
     prisma.salesOrderItem.deleteMany(),
     prisma.financeInvoiceLine.deleteMany(),
     prisma.payment.deleteMany(),
+    prisma.fiscalDocument.deleteMany(),
+    prisma.fiscalSequence.deleteMany(),
     prisma.financeInvoice.deleteMany(),
     prisma.deliveryNote.deleteMany(),
     prisma.salesOrder.deleteMany(),

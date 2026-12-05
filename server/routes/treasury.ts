@@ -127,6 +127,7 @@ router.post("/banks", async (req, res) => {
     }
 
     const code = await generateCode("BankAccount", "treasury");
+    if (!Number.isFinite(Number(openingBalance || 0))) return res.status(400).json({error:"Opening balance must be finite."});
     const openBal = roundHalala(Number(openingBalance || 0));
     const defaultGl = glAccountId
       ? await prisma.account.findUnique({ where: { id: String(glAccountId) } })
@@ -182,13 +183,17 @@ router.post("/reconciliations", async (req, res) => {
     if (!bankAccountId || !statementDate || statementBalance === undefined) {
       return res.status(400).json({ error: "bankAccountId, statementDate, and statementBalance are required." });
     }
+    const recon = await withSerializableTransaction(async tx => {
+    const prisma = tx;
+    await tx.bankAccount.updateMany({ where: { id: String(bankAccountId) }, data: { id: String(bankAccountId) } });
     const bank = await prisma.bankAccount.findUnique({ where: { id: String(bankAccountId) } });
-    if (!bank) return res.status(404).json({ error: "Bank account not found." });
+    if (!bank) throw Object.assign(new Error("Bank account not found."), { httpStatus: 404 });
 
+    if (!Number.isFinite(Number(statementBalance)) || !Number.isFinite(new Date(statementDate).getTime()) || (Array.isArray(lines) && lines.some((line: any) => !Number.isFinite(Number(line.amount)) || !Number.isFinite(new Date(line.transactionDate || statementDate).getTime())))) throw Object.assign(new Error("Finite balances, line amounts, and valid dates are required."), { httpStatus: 400 });
     const stmtBal = roundHalala(Number(statementBalance));
     const bookBal = roundHalala(Number(bank.currentBalance || 0));
     const diff = roundHalala(stmtBal - bookBal);
-    const code = await generateCode("BankRecon", "treasury");
+    const code = await generateCode("BankRecon", "treasury", undefined, tx);
 
     const parsedLines = Array.isArray(lines)
       ? lines.map((l: any) => ({
@@ -196,8 +201,8 @@ router.post("/reconciliations", async (req, res) => {
           description: String(l.description || "Statement Line").trim(),
           reference: l.reference ? String(l.reference).trim() : null,
           amount: roundHalala(Number(l.amount || 0)),
-          isMatched: Boolean(l.isMatched),
-          journalEntryId: l.journalEntryId ? String(l.journalEntryId) : null,
+          isMatched: false,
+          journalEntryId: null,
         }))
       : [];
 
@@ -216,116 +221,132 @@ router.post("/reconciliations", async (req, res) => {
       include: { bankAccount: true, lines: true },
     });
 
-    await logAudit("CREATE", "BankReconciliation", recon.id, `Opened Bank Reconciliation ${recon.code} for ${bank.bankName} (Stmt: ${stmtBal}, Book: ${bookBal}, Diff: ${diff})`, actor || role);
+    await logAudit("CREATE", "BankReconciliation", recon.id, `Opened Bank Reconciliation ${recon.code} for ${bank.bankName} (Stmt: ${stmtBal}, Book: ${bookBal}, Diff: ${diff})`, actor || role, tx);
+    return recon;
+    });
     res.status(201).json(maskEntity(recon, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create bank reconciliation", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to create bank reconciliation" });
   }
 });
 
+function reconciliationError(message: string, status = 409) {
+  return Object.assign(new Error(message), { httpStatus: status });
+}
+
+async function validateReconciliationMatch(tx: any, recon: any, line: any, journalEntryId: string) {
+  if (!Number.isFinite(line.amount) || line.amount === 0) throw reconciliationError("A finite, non-zero statement movement is required.",400);
+  if (!recon.bankAccount.glAccountId) throw reconciliationError("Configure the bank's GL account before matching.");
+  const journal = await tx.journalEntry.findUnique({ where: { id: journalEntryId }, include: { lines: true } });
+  if (!journal || journal.status !== "POSTED") throw reconciliationError("A posted journal entry is required.", 400);
+  const cutoff = new Date(recon.statementDate); cutoff.setUTCHours(23,59,59,999);
+  if (journal.entryDate > cutoff) throw reconciliationError("The journal is dated after this bank statement.",400);
+  if (journal.referenceType === "BANK_RECON_LINE") {
+    const source = await tx.bankReconciliationLine.findUnique({where:{id:journal.referenceId},include:{reconciliation:true}});
+    if (!source || source.reconciliation.bankAccountId !== recon.bankAccountId) throw reconciliationError("Adjustment belongs to another bank account.",400);
+  } else if (await tx.bankAccount.count({where:{glAccountId:recon.bankAccount.glAccountId,isActive:true}})>1) {
+    const payment = journal.referenceType === "PAYMENT" ? await tx.payment.findUnique({where:{id:journal.referenceId}}) : null;
+    if (payment?.bankAccountId !== recon.bankAccountId) throw reconciliationError("A shared GL requires journal evidence linked to this specific bank account. Use a dedicated bank GL for general journal matches.",400);
+  }
+  const amount = roundHalala(journal.lines.filter((l: any) => l.accountId === recon.bankAccount.glAccountId)
+    .reduce((sum: number, l: any) => sum + l.debit - l.credit, 0));
+  if (Math.abs(amount - line.amount) >= 0.01 || amount === 0) throw reconciliationError("Journal bank movement does not match the signed statement amount.", 400);
+  const duplicate = await tx.bankReconciliationLine.findFirst({ where: { id: { not: line.id }, journalEntryId, isMatched: true,
+    reconciliation: { bankAccountId: recon.bankAccountId } } });
+  if (duplicate) throw reconciliationError("This journal bank movement is already matched.");
+}
+
 router.put("/reconciliations/:id/match-line", async (req, res) => {
   try {
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "finance", "edit")) return res.status(403).json({ error: "Access denied" });
-
-    const { lineId, isMatched, journalEntryId } = req.body;
-    if (!lineId) return res.status(400).json({ error: "lineId is required." });
-
-    const updated = await prisma.bankReconciliationLine.update({
-      where: { id: String(lineId) },
-      data: {
-        isMatched: isMatched !== undefined ? Boolean(isMatched) : true,
-        ...(journalEntryId !== undefined ? { journalEntryId: journalEntryId || null } : {}),
-      },
+    const actor = (req as any).user;
+    if (!hasPermission(actor?.role, "finance", "edit")) return res.status(403).json({ error: "Access denied" });
+    const { lineId } = req.body;
+    if (!lineId || (req.body.isMatched !== undefined && typeof req.body.isMatched !== "boolean")) return res.status(400).json({ error: "A line ID and boolean match state are required." });
+    const updated = await withSerializableTransaction(async tx => {
+      await tx.bankReconciliation.updateMany({ where: { id: req.params.id }, data: { id: req.params.id } });
+      const recon = await tx.bankReconciliation.findUnique({ where: { id: req.params.id }, include: { bankAccount: true } });
+      if (!recon) throw reconciliationError("Reconciliation not found.", 404);
+      if (recon.status !== "OPEN") throw reconciliationError("Only open reconciliations may be edited.");
+      const line = await tx.bankReconciliationLine.findFirst({ where: { id: String(lineId), reconciliationId: recon.id } });
+      if (!line) throw reconciliationError("Line not found in this reconciliation.", 404);
+      const matched = req.body.isMatched !== false;
+      const journalEntryId = req.body.journalEntryId || (req.body.journalEntryCode ? (await tx.journalEntry.findUnique({ where: { code: String(req.body.journalEntryCode).trim() }, select: { id: true } }))?.id : null);
+      if (matched) {
+        if (!journalEntryId) throw reconciliationError("A journal reference is required.", 400);
+        // Lock the journal as well to serialize matches across separate reconciliation headers.
+        await tx.journalEntry.updateMany({ where: { id: String(journalEntryId) }, data: { id: String(journalEntryId) } });
+        await validateReconciliationMatch(tx, recon, line, String(journalEntryId));
+      }
+      const result = await tx.bankReconciliationLine.update({ where: { id: line.id }, data: { isMatched: matched, journalEntryId: matched ? String(journalEntryId) : null } });
+      await logAudit("UPDATE", "BankReconciliation", recon.id, `${matched ? "Matched" : "Unmatched"} statement line ${line.id}`, actor, tx);
+      return result;
     });
     res.json(updated);
-  } catch (e: any) {
-    res.status(500).json({ error: "Failed to match reconciliation line", message: e.message });
-  }
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message }); }
+});
+
+// Explicit Finance-approved bank charges/interest are separate from reconciliation finalization.
+router.post("/reconciliations/:id/adjustments", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    if (!hasPermission(actor?.role, "finance", "approve")) return res.status(403).json({ error: "Finance approval permission is required." });
+    const { lineId, category, evidenceReference } = req.body;
+    if (!lineId || !["BANK_FEE", "BANK_INTEREST"].includes(category) || typeof evidenceReference !== "string" || evidenceReference.trim().length < 10) return res.status(400).json({ error: "Select a statement line and category, and provide the verified statement/evidence reference (at least 10 characters)." });
+    const result = await withSerializableTransaction(async tx => {
+      await tx.bankReconciliation.updateMany({where:{id:req.params.id},data:{id:req.params.id}});
+      const recon = await tx.bankReconciliation.findUnique({where:{id:req.params.id},include:{bankAccount:{include:{glAccount:true}}}});
+      if (!recon) throw reconciliationError("Reconciliation not found.",404);
+      if (recon.status !== "OPEN") throw reconciliationError("Only open reconciliations allow adjustments.");
+      const line = await tx.bankReconciliationLine.findFirst({where:{id:String(lineId),reconciliationId:recon.id}});
+      if (!line) throw reconciliationError("Statement line not found.",404);
+      const existing = await tx.journalEntry.findUnique({where:{referenceType_referenceId:{referenceType:"BANK_RECON_LINE",referenceId:line.id}},include:{lines:{include:{account:true}}}});
+      if (existing) return {journalEntry:existing,idempotent:true};
+      if (line.isMatched || line.journalEntryId) throw reconciliationError("This line already has matching evidence.");
+      if (!Number.isFinite(line.amount) || line.amount === 0) throw reconciliationError("A finite non-zero statement movement is required.",400);
+      if ((category === "BANK_FEE" && line.amount >= 0) || (category === "BANK_INTEREST" && line.amount <= 0)) throw reconciliationError("Adjustment category does not match the signed statement movement.",400);
+      const account = recon.bankAccount.glAccount;
+      if (!account?.isActive || account.type !== "ASSET") throw reconciliationError("An active bank asset GL account is required.");
+      await tx.bankAccount.updateMany({where:{id:recon.bankAccountId},data:{id:recon.bankAccountId}});
+      const amount = Math.abs(line.amount);
+      const journalEntry = await postBalancedGlInTx({tx,jvPrefix:"JV-BANK",entryDate:line.transactionDate,
+        description:`${category}: ${line.description}; evidence ${evidenceReference.trim()}`,referenceType:"BANK_RECON_LINE",referenceId:line.id,
+        lines:category === "BANK_FEE" ? [{accountCode:"6050",debit:amount,credit:0,description:"Verified bank fee"},{accountCode:account.code,debit:0,credit:amount,description:"Bank fee payment"}]
+          : [{accountCode:account.code,debit:amount,credit:0,description:"Verified bank interest"},{accountCode:"4090",debit:0,credit:amount,description:"Bank interest income"}],actor});
+      await tx.financialAdjustment.create({data:{code:`BANK-${line.id}`,adjustmentType:category,partyName:recon.bankAccount.bankName,bankAccountId:recon.bankAccountId,amount,reason:evidenceReference.trim(),status:"POSTED",createdBy:actor.id,journalEntryId:journalEntry.id}});
+      await tx.bankAccount.update({where:{id:recon.bankAccountId},data:{currentBalance:{increment:line.amount}}});
+      await validateReconciliationMatch(tx,recon,line,journalEntry.id);
+      await tx.bankReconciliationLine.update({where:{id:line.id},data:{isMatched:true,journalEntryId:journalEntry.id}});
+      await logAudit("BANK_ADJUSTMENT_APPROVED","BankReconciliation",recon.id,JSON.stringify({lineId:line.id,category,evidenceReference:evidenceReference.trim(),journalEntryId:journalEntry.id}),actor,tx);
+      return {journalEntry,idempotent:false};
+    });
+    res.json(maskEntity(result,actor.role));
+  } catch (error: any) {res.status(error.httpStatus || 500).json({error:error.message});}
 });
 
 router.post("/reconciliations/:id/finalize", async (req, res) => {
   try {
     const actor = (req as any).user;
     const role = actor?.role as string;
-    if (!hasPermission(role, "finance", "approve") && !hasPermission(role, "finance", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
-
-    const postAdjustmentGl = req.body?.postAdjustmentGl !== false;
-    const result = await withSerializableTransaction(async (tx) => {
-      const recon = await tx.bankReconciliation.findUnique({
-        where: { id: req.params.id },
-        include: { bankAccount: true, lines: true },
-      });
-      if (!recon) {
-        const err: any = new Error("Bank reconciliation not found.");
-        err.httpStatus = 404;
-        throw err;
-      }
-      if (recon.status === "RECONCILED") {
-        const err: any = new Error(`Bank reconciliation ${recon.code} is already RECONCILED.`);
-        err.httpStatus = 409;
-        throw err;
-      }
-
-      const diff = roundHalala(recon.statementBalance - recon.bookBalance);
-      let adjustmentJv: any = null;
-      if (postAdjustmentGl && Math.abs(diff) >= 0.01) {
-        const absDiff = Math.abs(diff);
-        // Negative difference (bank < book) => Bank charges (Dr 6050 / Cr 1010)
-        // Positive difference (bank > book) => Interest / Other income (Dr 1010 / Cr 4010)
-        adjustmentJv = await postBalancedGlInTx({
-          tx,
-          jvPrefix: "JV-BR",
-          entryDate: recon.statementDate,
-          description: `Bank Reconciliation Adjustment (${recon.code}) for ${recon.bankAccount.bankName}`,
-          referenceType: "BANK_RECON",
-          referenceId: recon.id,
-          lines:
-            diff < 0
-              ? [
-                  { accountCode: "6050", debit: absDiff, credit: 0, description: `Bank Charges & Fees (${recon.code})` },
-                  { accountCode: "1010", debit: 0, credit: absDiff, description: `Bank Balance Reduction (${recon.code})` },
-                ]
-              : [
-                  { accountCode: "1010", debit: absDiff, credit: 0, description: `Bank Credit / Interest (${recon.code})` },
-                  { accountCode: "4010", debit: 0, credit: absDiff, description: `Bank Credit Adjustment (${recon.code})` },
-                ],
-          actor: actor || role,
-        });
-
-        await tx.bankAccount.update({
-          where: { id: recon.bankAccountId },
-          data: { currentBalance: recon.statementBalance },
-        });
-      }
-
-      await tx.bankReconciliationLine.updateMany({
-        where: { reconciliationId: recon.id },
-        data: { isMatched: true },
-      });
-
-      const finalized = await tx.bankReconciliation.update({
-        where: { id: recon.id },
-        data: {
-          bookBalance: postAdjustmentGl ? recon.statementBalance : recon.bookBalance,
-          difference: postAdjustmentGl ? 0 : diff,
-          status: "RECONCILED",
-          reconciledBy: actor?.name || actor?.email || role,
-          reconciledAt: new Date(),
-        },
-        include: { bankAccount: true, lines: true },
-      });
-
-      await logAudit("UPDATE", "BankReconciliation", recon.id, `Finalized Bank Reconciliation ${recon.code}${adjustmentJv ? ` with GL ${adjustmentJv.code}` : ""}`, actor || role, tx);
-      return { reconciliation: finalized, journalEntry: adjustmentJv };
+    if (!hasPermission(role, "finance", "approve")) return res.status(403).json({ error: "Finance approval permission is required." });
+    const result = await withSerializableTransaction(async tx => {
+      await tx.bankReconciliation.updateMany({ where: { id: req.params.id }, data: { id: req.params.id } });
+      const recon = await tx.bankReconciliation.findUnique({ where: { id: req.params.id }, include: { bankAccount: true, lines: true } });
+      if (!recon) throw reconciliationError("Reconciliation not found.", 404);
+      if (recon.status !== "OPEN") throw reconciliationError("Reconciliation is already finalized.");
+      if (!recon.lines.length || recon.lines.some(line => !line.isMatched || !line.journalEntryId)) throw reconciliationError("Match every statement line to posted bank evidence before finalizing.");
+      for (const line of recon.lines) await validateReconciliationMatch(tx, recon, line, line.journalEntryId!);
+      await tx.bankAccount.updateMany({ where: { id: recon.bankAccountId }, data: { id: recon.bankAccountId } });
+      const bank = await tx.bankAccount.findUniqueOrThrow({ where: { id: recon.bankAccountId } });
+      if (![recon.statementBalance, bank.currentBalance].every(Number.isFinite)) throw reconciliationError("Bank and statement balances must be finite.");
+      const difference = roundHalala(recon.statementBalance - bank.currentBalance);
+      if (Math.abs(difference) >= 0.01) throw reconciliationError("Unexplained difference remains. Post an approved, evidenced bank adjustment through Finance, then reconcile. Automatic balancing is prohibited.");
+      const reconciliation = await tx.bankReconciliation.update({ where: { id: recon.id }, data: { bookBalance: bank.currentBalance,
+        difference: 0, status: "RECONCILED", reconciledBy: actor?.name || actor?.email || role, reconciledAt: new Date() }, include: { bankAccount: true, lines: true } });
+      await logAudit("UPDATE", "BankReconciliation", recon.id, `Finalized ${recon.code} against individually verified posted bank movements; no automatic adjustment`, actor, tx);
+      return { reconciliation, journalEntry: null };
     });
-
     res.json(maskEntity(result, role));
-  } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to finalize bank reconciliation", ...(e.code ? { code: e.code } : {}) });
-  }
+  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message }); }
 });
 
 // ============================================================================

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Plus, 
   Search, 
@@ -34,6 +34,8 @@ export default function AssignmentList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const pageSize = 15;
+  const [searchParams] = useSearchParams();
+  const requirementId = searchParams.get("manpower_requirement_id") || "";
   const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
   const maskRates = shouldMask(activeRole, "payroll_salaries");
 
@@ -41,7 +43,7 @@ export default function AssignmentList() {
     const timer = setTimeout(() => {
       setLoading(true);
       const statusParam = statusFilter !== "ALL" ? `&status=${encodeURIComponent(statusFilter)}` : "";
-      apiFetch(`/api/manpower/assignments?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${statusParam}`, {
+      apiFetch(`/api/manpower/assignments?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchTerm)}${statusParam}&manpower_requirement_id=${encodeURIComponent(requirementId)}`, {
         headers: { "x-user-role": activeRole }
       })
         .then(res => res.json())
@@ -65,7 +67,7 @@ export default function AssignmentList() {
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [currentPage, searchTerm, statusFilter, activeRole]);
+  }, [currentPage, searchTerm, statusFilter, activeRole, requirementId]);
 
   useEffect(() => {
     setCurrentPage(1);

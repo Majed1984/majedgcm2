@@ -42,10 +42,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261217000000_manpower_wave_m4_security_payroll_gl_integrity",
     "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux",
     "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad",
-    "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar"
+    "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar",
+    "20261221000000_durable_fiscal_documents"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 37 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 38 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -965,6 +966,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux": "85981ea701a4173033efdf323bd0d0e7dc4fc10befe8f3761cb474a5cb8afeb3",
       "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad": "7d8416c52b0a499397936539e0a8838cf6eaeaae4ddfc9589e33548510c2ff36",
       "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar": "7617eba24bad8fdb87502fb8193df328da9f9127ae7b95b2a93b7df0ebfe2ba4",
+      "20261221000000_durable_fiscal_documents": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80",
 
       "20261210000000_project_workflow_controls": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e",
       "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",

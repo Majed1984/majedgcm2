@@ -3,6 +3,7 @@ import { prisma, logAudit, roundHalala, getSystemSettings } from "../utils";
 import type { AuditUserActor } from "../../src/lib/erp-engines";
 
 export interface GrnPostingParams {
+  txClient?: any;
   grnId: string;
   totalReceivedValue?: number;
   description?: string;
@@ -355,6 +356,8 @@ export class AccountingAutomationService {
    * - Credit Account 2020 / 2010 (GRN Accrual / AP GRNI Clearing)
    */
   public static async postGrnAccepted(params: GrnPostingParams) {
+    if (!params.txClient) return prisma.$transaction(tx => this.postGrnAccepted({ ...params, txClient: tx }));
+    const db = params.txClient;
     const {
       grnId,
       performedByRole = "Storekeeper",
@@ -362,7 +365,7 @@ export class AccountingAutomationService {
       creditAccountCode = "2010",
     } = params;
 
-    const existingJv = await prisma.journalEntry.findUnique({
+    const existingJv = await db.journalEntry.findUnique({
       where: {
         referenceType_referenceId: {
           referenceType: "GRN",
@@ -375,7 +378,7 @@ export class AccountingAutomationService {
       return existingJv;
     }
 
-    const grn = await prisma.grn.findUnique({
+    const grn = await db.grn.findUnique({
       where: { id: grnId },
       include: {
         po: {
@@ -391,7 +394,7 @@ export class AccountingAutomationService {
     }
 
     let amount = params.totalReceivedValue;
-    if (amount === undefined || amount <= 0) {
+    if (amount === undefined) {
       if (grn.po && grn.po.items.length > 0) {
         amount = grn.po.items.reduce((sum, item) => {
           const qty = item.receivedQuantity > 0 ? item.receivedQuantity : item.quantity;
@@ -447,14 +450,14 @@ export class AccountingAutomationService {
         };
 
     const [debitAccount, creditAccount] = await Promise.all([
-      this.getOrCreateAccount(debitAccountMeta),
-      this.getOrCreateAccount(creditAccountMeta),
+      this.getOrCreateAccount(debitAccountMeta, db),
+      this.getOrCreateAccount(creditAccountMeta, db),
     ]);
 
-    const jvCode = await this.generateJvCode("JV-GRN");
+    const jvCode = await this.generateJvCode("JV-GRN", db);
     const entryDate = new Date();
 
-    const journalEntry = await prisma.$transaction(async (tx) => {
+    const post = async (tx: any) => {
       await this.assertAccountingPeriodOpen(entryDate, tx);
       const entry = await tx.journalEntry.create({
         data: {
@@ -496,14 +499,15 @@ export class AccountingAutomationService {
       });
 
       return entry;
-    });
+    };
+    const journalEntry = await post(db);
 
     await logAudit(
       "CREATE",
       "JournalEntry",
       journalEntry.id,
       `Posted automated GL journal ${journalEntry.code} for GRN ${grn.code}: SAR ${postingAmount.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
-      performedByRole
+      performedByRole, db
     );
 
     return journalEntry;

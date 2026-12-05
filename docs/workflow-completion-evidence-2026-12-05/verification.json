@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-05",
+  "baseCommit": "c89657cfc4998c17c150283896b4df8ecfebe363",
+  "branch": "codex/complete-workflow-remediation-dec05",
+  "focused": {
+    "files": 9,
+    "passed": 62,
+    "failed": 0,
+    "log": "focused-verification.txt"
+  },
+  "apiJourney": {
+    "passed": 1,
+    "skippedByNameFilter": 9,
+    "failed": 0,
+    "log": "api-journey.txt"
+  },
+  "build": {
+    "exitCode": 0,
+    "log": "build.txt"
+  },
+  "migrationInventory": {
+    "count": 38,
+    "prior37SqlFilesUnchanged": true
+  },
+  "fixtureModels": 139,
+  "linuxBrowserNativeVerification": "PENDING_CURRENT_COMMIT",
+  "productionRelease": "NO-GO",
+  "externalGates": [
+    "Live ZATCA and WPS/bank acceptance",
+    "Production scheduler and recovery acceptance",
+    "Financial Controller R12 decision with approver/reference",
+    "Reviewed authentic legacy fiscal-chain baseline before cutover"
+  ]
+}

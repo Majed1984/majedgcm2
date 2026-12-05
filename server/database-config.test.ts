@@ -822,6 +822,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       expect(poDetails.totalAmount).toBe(30000);
       const poItemId = poDetails.items[0].id;
 
+      await prisma.material.create({data:{code:`DBCFG-PIPE-${suffix}`,name:`Carbon Steel Pipe Spool 24-inch ${suffix}`,unit:"PCS",quantity:0,unitCost:1500}});
       // Record GRN for all 20 units (30,000 SAR)
       const grnRes = await fetch(`${baseUrl}/procurement/pos/${po.id}/grn`, {
         method: "POST",
@@ -1638,6 +1639,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       expect(createdPo).toBeTruthy();
       poId = createdPo!.id;
 
+      await prisma.material.create({data:{code:`BROWSER-PIPE-${suffix}`,name:itemDesc,unit:"PCS",quantity:0,unitCost:1500}});
       // Navigate to PO Dossier -> Dispatch / Log GRN -> 3-Way Match & Vendor Invoice Approval
       await prisma.purchaseOrder.update({
         where: { id: poId },

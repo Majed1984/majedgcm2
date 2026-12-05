@@ -195,13 +195,13 @@ export default function RequirementDetail() {
     activeTab === "DOCUMENTS" ? "documents" : "overview";
 
   const totalHeadcountRequired = (req.lines || []).reduce((sum: number, l: any) => sum + (Number(l.required_quantity ?? l.required_headcount ?? 0)), 0);
-  const activeCrewWorkers = (req.deployment_groups || []).reduce(
+  const activeCrewWorkers = req.detailWindow?.activeCrewWorkers ?? (req.deployment_groups || []).reduce(
     (sum: number, g: any) => sum + ((g.workers || []).filter((w: any) => w.status === "ACTIVE").length),
     0
   );
-  const activeAssignments = Array.isArray(req.assignments)
+  const activeAssignments = req.detailWindow?.activeAssignments ?? (Array.isArray(req.assignments)
     ? req.assignments.filter((a: any) => ["RESERVED", "ACTIVE", "MOBILIZED", "DEPLOYED"].includes(a.status)).length
-    : 0;
+    : 0);
   const lineAssigned = (req.lines || []).reduce((sum: number, l: any) => sum + Number(l.assigned_quantity || 0), 0);
   const totalHeadcountMobilized = Math.max(activeAssignments, activeCrewWorkers, lineAssigned, Number(fulfilment?.totalActive || 0));
   const fulfillmentPercentage = totalHeadcountRequired > 0 
@@ -212,6 +212,11 @@ export default function RequirementDetail() {
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
+      {req.detailWindow && (req.detailWindow.assignments>100 || req.detailWindow.crews>100 || req.detailWindow.attendance>100 || req.deployment_groups?.some((group: any)=>group._count?.workers>100)) && <div className="p-3 rounded border bg-amber-50 text-sm">
+        Detail previews show up to 100 records per section. Headcount totals cover all records.
+        <Link className="underline ml-2" to={`/manpower/assignments?manpower_requirement_id=${id}`}>Open assignment register</Link>
+        <Link className="underline ml-2" to={`/manpower/deployment-groups?manpower_requirement_id=${id}`}>Open crew register</Link>
+      </div>}
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>

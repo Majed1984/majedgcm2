@@ -1,3 +1,4 @@
+import { submitFiscalDocument } from "../services/fiscal-documents";
 import express from "express";
 import crypto from "crypto";
 import {
@@ -63,7 +64,7 @@ export async function executeDurableInvoiceIssuance(params: {
     simulatePostGatewayDbFailure = false,
   } = params;
 
-  const inv = await prisma.financeInvoice.findUnique({
+  let inv = await prisma.financeInvoice.findUnique({
     where: { id: invoiceId },
     include: {
       client: true,
@@ -88,6 +89,16 @@ export async function executeDurableInvoiceIssuance(params: {
     };
   }
 
+  // The private outbox is authoritative even if writing the invoice projection failed after acceptance.
+  const acceptedDocument = await prisma.fiscalDocument.findFirst({ where: { invoiceId, state: "ACCEPTED" }, orderBy: { counter: "desc" } });
+  if (acceptedDocument?.responseJson && inv.issuanceStatus !== "ISSUED") {
+    const accepted = JSON.parse(acceptedDocument.responseJson);
+    await prisma.financeInvoice.update({ where: { id: invoiceId }, data: { issuanceStatus: "SUBMITTED_ACCEPTED", zatcaUuid: acceptedDocument.id,
+      icv: acceptedDocument.counter, zatcaInvoiceHash: accepted.invoiceHash, zatcaPreviousInvoiceHash: accepted.previousInvoiceHash,
+      zatcaQrCode: accepted.qrCode, zatcaSignedXml: accepted.clearedInvoiceXml, zatcaClearanceStatus: accepted.status,
+      zatcaComplianceStatus: accepted.complianceStatus, zatcaGatewayResponse: acceptedDocument.responseJson } });
+    inv = (await prisma.financeInvoice.findUnique({ where: { id: invoiceId }, include: { client: true, request: { include: { project: true } }, lines: { orderBy: { lineNumber: "asc" } } } }))!;
+  }
   // 1. Check if already fully issued
   if (
     inv.isIssued &&
@@ -142,6 +153,9 @@ export async function executeDurableInvoiceIssuance(params: {
       // Re-read under the write lock so only one request finalizes and audits issuance.
       const current = await tx.financeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
       if(current.isIssued || current.issuanceStatus === 'ISSUED') return { alreadyIssued: true as const };
+      const fiscalDocument = await tx.fiscalDocument.findUnique({where:{id:acceptedArtifacts.uuid},select:{issuedAt:true}});
+      const postingDate = fiscalDocument?.issuedAt || new Date(acceptedArtifacts.clearedAt || Date.now());
+      await AccountingAutomationService.assertAccountingPeriodOpen(postingDate, tx);
 
       const arAccount = await tx.account.findUnique({ where: { code: "1200" } });
       const revAccount = await tx.account.findUnique({ where: { code: "4010" } });
@@ -192,7 +206,7 @@ export async function executeDurableInvoiceIssuance(params: {
         jv = await tx.journalEntry.create({
           data: {
             code: jvCode,
-            entryDate: new Date(),
+            entryDate: postingDate,
             description: isCreditNote
               ? `ZATCA Credit Note (381) revenue & VAT reversal for ${inv.code}`
               : isDebitNote
@@ -332,6 +346,7 @@ export async function executeDurableInvoiceIssuance(params: {
   const staleClaimCutoff = new Date(Date.now() - 60_000);
 
   const claimUpdate = await withSerializableTransaction(async (tx) => {
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
     return await tx.financeInvoice.updateMany({
       where: {
         id: inv.id,
@@ -434,30 +449,9 @@ export async function executeDurableInvoiceIssuance(params: {
   const vatAmount = computedVat;
   const grossAmount = roundHalala(baseAmount + vatAmount);
 
-  // Look up previous issued invoice's zatcaInvoiceHash using submission order (not updatedAt, which payments mutate)
-  const [previousInvoice, issuedCount, origInv] = await Promise.all([
-    prisma.financeInvoice.findFirst({
-      where: {
-        isIssued: true,
-        zatcaInvoiceHash: { not: null },
-        id: { not: inv.id },
-      },
-      orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
-    }),
-    prisma.financeInvoice.count({
-      where: {
-        isIssued: true,
-        id: { not: inv.id },
-      },
-    }),
-    inv.originalInvoiceId
-      ? prisma.financeInvoice.findUnique({ where: { id: inv.originalInvoiceId }, select: { code: true } })
-      : Promise.resolve(null),
-  ]);
-  const previousInvoiceHash = previousInvoice?.zatcaInvoiceHash || null;
-  const icv = inv.icv ?? issuedCount + 1;
-
-  const submissionUuid = inv.zatcaUuid || crypto.randomUUID();
+  const origInv = inv.originalInvoiceId ? await prisma.financeInvoice.findUnique({ where: { id: inv.originalInvoiceId }, select: { code: true } }) : null;
+  // UUID, counter, timestamp and previous hash are reserved by the shared fiscal outbox.
+  let icv: number;
   const isSimplifiedB2C = inv.invoiceSubtype === "0200000";
   const invoiceTypeCode = (["388", "381", "383"].includes(inv.invoiceTypeCode || "") ? inv.invoiceTypeCode : "388") as "388" | "381" | "383";
   const invoiceSubtype = (isSimplifiedB2C ? "0200000" : "0100000") as "0100000" | "0200000";
@@ -468,8 +462,6 @@ export async function executeDurableInvoiceIssuance(params: {
     const providerPayload = {
       id: inv.id,
       code: inv.code,
-      uuid: submissionUuid,
-      icv,
       invoiceTypeCode,
       invoiceSubtype,
       billingReferenceId: origInv?.code,
@@ -478,7 +470,6 @@ export async function executeDurableInvoiceIssuance(params: {
       amount: baseAmount,
       vatAmount,
       issueDate: new Date(),
-      previousInvoiceHash,
       sellerName: settings.companyName,
       vatRegistrationNumber: settings.vatRegistrationNumber || settings.vatNumber,
       sellerCrNumber: settings.crNumber,
@@ -496,16 +487,15 @@ export async function executeDurableInvoiceIssuance(params: {
       strictValidation: !isSimplifiedB2C,
     };
 
-    clearanceResult = isSimplifiedB2C
-      ? await zatcaProvider.submitInvoiceForReporting(providerPayload)
-      : await zatcaProvider.submitInvoiceForClearance(providerPayload);
+    clearanceResult = await submitFiscalDocument(providerPayload, isSimplifiedB2C);
+    icv = (await prisma.fiscalDocument.findUniqueOrThrow({ where: { id: clearanceResult.uuid } })).counter ?? 0;
   } catch (zatcaErr: any) {
     await prisma.financeInvoice.update({
       where: { id: inv.id },
       data: {
         isIssued: false,
         status: "DRAFT",
-        issuanceStatus: "FAILED_RETRYABLE",
+        issuanceStatus: ["FISCAL_OUTCOME_UNCERTAIN", "FISCAL_ARTIFACT_MISMATCH"].includes(zatcaErr.code) ? "RECOVERY_REQUIRED" : "FAILED_RETRYABLE",
         issuanceClaimToken: null,
         zatcaSubmittedAt: new Date(),
       },
@@ -518,11 +508,11 @@ export async function executeDurableInvoiceIssuance(params: {
       user || role
     );
     return {
-      httpStatus: 502,
+      httpStatus: zatcaErr.httpStatus || 502,
       ok: false,
       errorBody: {
-        error: "ZATCA clearance provider error. Invoice was NOT issued.",
-        code: "ZATCA_PROVIDER_FAILURE",
+        error: "Fiscal submission did not complete locally. Inspect the durable document before retrying an uncertain gateway outcome.",
+        code: zatcaErr.code || "ZATCA_PROVIDER_FAILURE",
         details: zatcaErr.message,
       },
     };
@@ -1590,7 +1580,7 @@ router.post("/invoices/:id/cancel", async (req, res) => {
     }
     if (
       inv.isIssued ||
-      ["ISSUED", "CLAIMED", "SUBMITTED_ACCEPTED"].includes(inv.issuanceStatus || "") ||
+      ["ISSUED", "CLAIMED", "SUBMITTED_ACCEPTED", "RECOVERY_REQUIRED"].includes(inv.issuanceStatus || "") ||
       ["CLEARED", "REPORTED"].includes(inv.zatcaClearanceStatus || "")
     ) {
       return res.status(400).json({

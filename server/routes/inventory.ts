@@ -1,3 +1,4 @@
+import {lockProject} from '../services/project-controls';
 import {projectOperation} from '../services/project-operation';
 import express from "express";
 import {
@@ -95,19 +96,22 @@ router.post("/replenish", async (req, res) => {
     if (!materialId) {
       return res.status(400).json({ error: "materialId is required." });
     }
+    const result = await withSerializableTransaction(async tx => {
+    const prisma = tx;
     const mat = await prisma.material.findUnique({ where: { id: String(materialId) } });
-    if (!mat) return res.status(404).json({ error: "Material SKU not found." });
+    if (!mat) throw Object.assign(new Error("Material SKU not found."),{httpStatus:404});
 
     const defaultQty = Math.max(10, Math.ceil((mat.minStock || 10) * 2 - (mat.quantity || 0)));
-    const orderQty = quantity !== undefined && Number(quantity) > 0 ? Number(quantity) : defaultQty;
+    const orderQty = quantity === undefined ? defaultQty : Number(quantity);
+    if(!Number.isFinite(orderQty)||orderQty<=0)throw Object.assign(new Error('Quantity must be a positive finite number.'),{httpStatus:400});
     const unitPrice = roundHalala(Number(mat.unitCost || 0));
     const totalAmount = roundHalala(orderQty * unitPrice);
 
     // If projectId supplied -> create PENDING_APPROVAL SiteMaterialRequisition; else Draft PO
     if (projectId) {
-      const proj = await prisma.project.findUnique({ where: { id: String(projectId) } });
-      if (!proj) return res.status(404).json({ error: "Target project not found." });
-      const smrCode = await generateCode("SMR", "procurement");
+      const proj = await lockProject(prisma,String(projectId));
+      if (!proj) throw Object.assign(new Error("Target project not found."),{httpStatus:404});
+      const smrCode = await generateCode("SMR", "procurement",undefined,prisma);
       const smr = await prisma.siteMaterialRequisition.create({
         data: {
           code: smrCode,
@@ -122,18 +126,18 @@ router.post("/replenish", async (req, res) => {
                 description: mat.name,
                 quantity: orderQty,
                 unit: mat.unit,
-                estimatedCost: totalAmount,
+                estimatedCost: unitPrice,
               },
             ],
           },
         },
         include: { items: true, project: true },
       });
-      await logAudit("CREATE", "SiteMaterialRequisition", smr.id, `Low-stock replenishment SMR ${smr.code} raised for ${mat.code} (Qty ${orderQty})`, user || role);
-      return res.status(201).json(maskEntity({ kind: "SMR", recommendedQuantity: orderQty, record: smr }, role));
+      await logAudit("CREATE", "SiteMaterialRequisition", smr.id, `Low-stock replenishment SMR ${smr.code} raised for ${mat.code} (Qty ${orderQty})`, user || role, prisma);
+      return { kind:"SMR", recommendedQuantity:orderQty, record:smr };
     }
 
-    const poCode = await generateCode("PO", "procurement");
+    const poCode = await generateCode("PO", "procurement",undefined,prisma);
     const po = await projectOperation(prisma,'purchaseOrder','create',{
       data: {
         code: poCode,
@@ -143,6 +147,7 @@ router.post("/replenish", async (req, res) => {
         items: {
           create: [
             {
+              materialId:mat.id,
               description: mat.name,
               quantity: orderQty,
               unitPrice,
@@ -154,10 +159,12 @@ router.post("/replenish", async (req, res) => {
       include: { items: true },
     });
 
-    await logAudit("CREATE", "PurchaseOrder", po.id, `Low-stock replenishment Draft PO ${po.code} raised for ${mat.code} (Qty ${orderQty})`, user || role);
-    res.status(201).json(maskEntity({ kind: "PO", recommendedQuantity: orderQty, record: po }, role));
+    await logAudit("CREATE", "PurchaseOrder", po.id, `Low-stock replenishment Draft PO ${po.code} raised for ${mat.code} (Qty ${orderQty})`, user || role, prisma);
+    return { kind:"PO", recommendedQuantity:orderQty, record:po };
+    });
+    res.status(201).json(maskEntity(result,role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to raise stock replenishment", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to raise stock replenishment", message: e.message });
   }
 });
 

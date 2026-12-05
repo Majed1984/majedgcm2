@@ -1,14 +1,24 @@
+import crypto from "node:crypto";
 import {projectOperation} from '../services/project-operation';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { ThreeWayMatchingService } from "../modules/procurement/three-way-matching.service";
 
 const router = express.Router();
+
+  router.get("/material-options", async (req, res) => {
+    const role = (req as any).user?.role;
+    if (!hasPermission(role, "procurement", "view")) return res.status(403).json({ error: "Access denied" });
+    const page = Math.max(1, Number.parseInt(String(req.query.page || 1)) || 1);
+    const pageSize = 100;
+    const [items, total] = await Promise.all([prisma.material.findMany({ select: { id: true, code: true, name: true, unit: true }, orderBy: { id: "asc" }, skip: (page-1)*pageSize, take: pageSize }), prisma.material.count()]);
+    res.json({ items, total, page, pageSize });
+  });
 
   router.get("/pos/:id/pdf", async (req, res) => {
     const role = (req as any).user?.role as string;
@@ -198,6 +208,7 @@ const router = express.Router();
             await tx.poItem.create({
               data: {
                 poId: created.id,
+                materialId: it.materialId || null,
                 description: it.description,
                 quantity: parseFloat(it.quantity),
                 unitPrice: parseFloat(it.unitPrice),
@@ -323,322 +334,99 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied: Role cannot record goods receipts." });
     }
     try {
-      const poId = req.params.id;
-      const po = await prisma.purchaseOrder.findUnique({
-        where: { id: poId },
-        include: { items: true }
+      const result = await withSerializableTransaction(async tx => {
+        const poId = req.params.id;
+        await tx.purchaseOrder.updateMany({ where: { id: poId }, data: { id: poId } });
+        const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: true } });
+        const fail = (message: string, code: string, httpStatus = 400): never => { throw Object.assign(new Error(message), { code, httpStatus }); };
+        if (!po) fail("Purchase Order not found", "PO_NOT_FOUND", 404);
+        const body = req.body;
+        // Normalize every supported input shape before validation. Never guess an unknown line.
+        const raw = Array.isArray(body.items) ? body.items : body.itemReceipts && typeof body.itemReceipts === "object"
+          ? Object.entries(body.itemReceipts).map(([itemId, receivedQuantity]) => ({ itemId, receivedQuantity }))
+          : body.receivedQty !== undefined && po.items.length === 1 ? [{ itemId: po.items[0].id, receivedQuantity: body.receivedQty }] : [];
+        const quantities = new Map<string, number>();
+        for (const line of raw) {
+          const id = String(line.itemId || line.poItemId || line.id || "");
+          const qty = Number(line.receivedQuantity);
+          if (!po.items.some(item => item.id === id)) fail("Receipt contains an item outside this purchase order.", "GRN_INVALID_ITEM");
+          if (!Number.isFinite(qty) || qty < 0) fail("Received quantity must be finite and non-negative.", "GRN_INVALID_QUANTITY");
+          quantities.set(id, (quantities.get(id) || 0) + qty);
+        }
+        if (body.code && (typeof body.code !== "string" || body.code.length > 150)) fail("Invalid receipt identity.", "GRN_INVALID_CODE");
+        const receiptHash = crypto.createHash("sha256").update(JSON.stringify({ poId, warehouseId: body.warehouseId || null, materialSelections: Array.isArray(body.items) ? body.items.map((line: any)=>[line.itemId || line.poItemId || line.id, line.materialId || null]).sort(([a],[b])=>String(a).localeCompare(String(b))) : [], quantities: [...quantities].sort(([a],[b])=>a.localeCompare(b)) })).digest("hex");
+        const code = body.code || (req.headers["idempotency-key"] ? `GRN-${String(req.headers["idempotency-key"]).slice(0,100)}` : `GRN-${crypto.randomUUID()}`);
+        const existing = await tx.grn.findUnique({ where: { code } });
+        if (existing) {
+          if (existing.poId !== poId || existing.receiptHash !== receiptHash) fail("Receipt identity was already used for different contents.", "GRN_IDEMPOTENCY_MISMATCH", 409);
+          const journalEntry = await tx.journalEntry.findUnique({ where: { referenceType_referenceId: { referenceType: "GRN", referenceId: existing.id } }, include: { lines: { include: { account: true } } } });
+          return { ...existing, journalEntry, poStatus: po.status, idempotent: true };
+        }
+        if (!["APPROVED", "ORDERED", "ISSUED", "GRN_PENDING", "PARTIALLY_RECEIVED"].includes(po.status)) {
+          fail("Purchase order must be approved and open for receipt.", "PO_NOT_RECEIVABLE");
+        }
+        if (body.inspectionPassed === false) fail("Receipt cannot be accepted after a failed inspection.", "GRN_INSPECTION_FAILED");
+        const receipts = po.items.filter(item => (quantities.get(item.id) || 0) > 0);
+        if (!receipts.length) fail("At least one positive receipt quantity is required.", "GRN_EMPTY");
+        for (const item of receipts) {
+          if (item.receivedQuantity + quantities.get(item.id)! > item.quantity * 1.05 + 0.001) fail("Cumulative receipt exceeds the 5% tolerance.", "GRN_OVER_RECEIPT");
+          if (!Number.isFinite(item.unitPrice) || item.unitPrice < 0) fail("Invalid purchase order price.", "GRN_INVALID_PRICE");
+        }
+        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+        let warehouse: any = null;
+        if (po.deliveryMode !== "DIRECT_SITE") {
+          warehouse = body.warehouseId ? await tx.warehouse.findFirst({ where: { id: String(body.warehouseId), isActive: true } })
+            : await tx.warehouse.findFirst({ where: { isActive: true }, orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
+          if (!warehouse) fail("Select an active warehouse before receiving stock.", "GRN_WAREHOUSE_REQUIRED");
+        }
+        const grn = await tx.grn.create({ data: { code, receiptHash, poId, receivedBy: body.receivedBy || (req as any).user?.name || role } });
+        let value = 0;
+        // Stable lock order prevents stock lost updates across different POs.
+        const mapped: Array<{ item: typeof po.items[number]; materialId: string }> = [];
+        for (const item of receipts) {
+          if (po.deliveryMode === "DIRECT_SITE") continue;
+          let materialId = item.materialId || (Array.isArray(body.items) ? body.items.find((line: any) => (line.itemId || line.poItemId || line.id) === item.id)?.materialId : null);
+          if (materialId && item.materialId && materialId !== item.materialId) fail("Cannot replace an established SKU at receipt.", "GRN_MATERIAL_MISMATCH");
+          if (!materialId) {
+            const candidates = await tx.material.findMany({ where: { OR: [{ name: item.description }, { code: item.description }] }, take: 2 });
+            if (candidates.length !== 1) fail("Map each PO line to a unique material SKU before warehouse receipt.", "GRN_MATERIAL_REQUIRED");
+            materialId = candidates[0].id;
+            await tx.poItem.update({ where: { id: item.id }, data: { materialId } });
+          }
+          await tx.poItem.update({ where: { id: item.id }, data: { materialId } });
+          mapped.push({ item, materialId });
+        }
+        for (const id of [...new Set(mapped.map(line => line.materialId))].sort()) {
+          const locked = await tx.material.updateMany({ where: { id }, data: { id } });
+          if (!locked.count) fail("Mapped material no longer exists.", "GRN_MATERIAL_REQUIRED");
+        }
+        for (const item of receipts) {
+          const qty = quantities.get(item.id)!;
+          value = Math.round((value + qty * item.unitPrice) * 100) / 100;
+          await tx.poItem.update({ where: { id: item.id }, data: { receivedQuantity: { increment: qty } } });
+          const mapping = mapped.find(line => line.item.id === item.id);
+          if (!mapping) continue;
+          const material = await tx.material.findUniqueOrThrow({ where: { id: mapping.materialId } });
+          const stock = await tx.warehouseStock.findUnique({ where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: material.id } } });
+          const stockCount = stock ? 1 : await tx.warehouseStock.count({ where: { materialId: material.id } });
+          const previousQty = stock?.quantity ?? (stockCount === 0 ? material.quantity : 0);
+          const nextQty = previousQty + qty;
+          const avgUnitCost = Math.round(((previousQty * (stock?.avgUnitCost ?? material.unitCost) + qty * item.unitPrice) / nextQty) * 100) / 100;
+          await tx.warehouseStock.upsert({ where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: material.id } },
+            create: { warehouseId: warehouse.id, materialId: material.id, quantity: nextQty, avgUnitCost }, update: { quantity: nextQty, avgUnitCost } });
+          await tx.material.update({ where: { id: material.id }, data: { quantity: { increment: qty }, unitCost: Math.round(((material.quantity * material.unitCost + qty * item.unitPrice) / (material.quantity + qty)) * 100) / 100 } });
+          await tx.materialMovement.create({ data: { code: `MM-GRN-${crypto.randomUUID()}`, materialId: material.id, warehouseId: warehouse.id,
+            type: "RECEIVE", quantity: qty, unitCost: item.unitPrice, reference: grn.code, notes: `PO ${po.code}${body.deliveryNote ? ` / DN ${body.deliveryNote}` : ""}`, createdBy: (req as any).user?.name || role } });
+        }
+        const updated = await tx.poItem.findMany({ where: { poId } });
+        const poStatus = updated.every(item => item.receivedQuantity >= item.quantity) ? "DELIVERED" : "PARTIALLY_RECEIVED";
+        await projectOperation(tx, "purchaseOrder", "update", { where: { id: poId }, data: { status: poStatus } });
+        const journalEntry = await AccountingAutomationService.postGrnAccepted({ grnId: grn.id, totalReceivedValue: value, performedByRole: role,
+          debitAccountCode: po.deliveryMode === "DIRECT_SITE" ? "5010" : "1300", creditAccountCode: "2020", txClient: tx });
+        await logAudit("CREATE", "Grn", grn.id, `Logged ${grn.code} for ${po.code}`, (req as any).user || role, tx);
+        return { ...grn, journalEntry, poStatus };
       });
-      if (!po) return res.status(404).json({ error: "Purchase Order not found" });
-
-      const receivablePoStatuses = ["APPROVED", "ORDERED", "ISSUED", "GRN_PENDING", "PARTIALLY_RECEIVED"];
-      if (!receivablePoStatuses.includes(po.status)) {
-        return res.status(400).json({
-          error: `Cannot log Goods Receipt Note against Purchase Order ${po.code} in '${po.status}' status. PO must be APPROVED or ORDERED first.`,
-          code: "PO_NOT_RECEIVABLE"
-        });
-      }
-
-      const year = new Date().getFullYear();
-      const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const generatedCode = `GRN-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-      const code = req.body.code || generatedCode;
-      
-      const { receivedBy, itemReceipts, items, receivedQty, deliveryNote, notes } = req.body;
-      
-      // Handle direct receivedQty shorthand (single or primary line item)
-      let receipts = items;
-      if (!receipts && !itemReceipts && receivedQty !== undefined && po.items.length > 0) {
-        receipts = [{ itemId: po.items[0].id, receivedQuantity: receivedQty }];
-      }
-
-      // Validate over-receipt tolerance before creating GRN
-      const runningReceived = new Map<string, number>();
-      for (const pi of po.items) {
-        runningReceived.set(pi.id, Number(pi.receivedQuantity || 0));
-      }
-      if (Array.isArray(receipts)) {
-        for (const it of receipts) {
-          const targetId = it.itemId || it.id || (po.items[0] && po.items[0].id);
-          const recQty = parseFloat(it.receivedQuantity || 0);
-          if (recQty < 0) {
-            return res.status(400).json({ error: "Received quantity cannot be negative." });
-          }
-          if (targetId && recQty > 0) {
-            const item = po.items.find((pi: any) => pi.id === targetId);
-            if (item) {
-              const projected = (runningReceived.get(targetId) || 0) + recQty;
-              if (projected > Number(item.quantity || 0) * 1.05 + 0.001) {
-                return res.status(400).json({
-                  error: `Over-receipt blocked for '${item.description}': cumulative received (${projected}) exceeds ordered quantity (${item.quantity}) beyond 5% tolerance.`,
-                  code: "GRN_OVER_RECEIPT"
-                });
-              }
-              runningReceived.set(targetId, projected);
-            }
-          }
-        }
-      }
-
-      await AccountingAutomationService.assertAccountingPeriodOpen(new Date());
-
-      let defaultWh = req.body.warehouseId
-        ? await prisma.warehouse.findFirst({ where: { id: String(req.body.warehouseId), isActive: true } })
-        : null;
-      if (!defaultWh) defaultWh = await prisma.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
-      if (!defaultWh) defaultWh = await prisma.warehouse.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } });
-      if (!defaultWh) {
-        defaultWh = await prisma.warehouse.create({
-          data: {
-            code: "WH-MAIN",
-            name: "Main Yanbu Central Warehouse",
-            location: "Yanbu Industrial City, KSA",
-            isDefault: true,
-            isActive: true,
-          },
-        });
-      }
-
-      const grn = await prisma.grn.create({
-        data: {
-          code,
-          poId,
-          receivedBy: receivedBy || (req as any).user?.name || "Storekeeper",
-          receivedDate: new Date()
-        }
-      });
-
-      let currentGrnValue = 0;
-      const itemAccum = new Map<string, number>();
-      for (const pi of po.items) {
-        itemAccum.set(pi.id, Number(pi.receivedQuantity || 0));
-      }
-
-      if (Array.isArray(receipts)) {
-        for (const it of receipts) {
-          const targetId = it.itemId || it.id || (po.items[0] && po.items[0].id);
-          const recQty = parseFloat(it.receivedQuantity || 0);
-          if (targetId && recQty > 0) {
-            const item = po.items.find((pi: any) => pi.id === targetId);
-            if (item) {
-              const newRecQty = (itemAccum.get(targetId) || 0) + recQty;
-              itemAccum.set(targetId, newRecQty);
-              currentGrnValue += recQty * Number(item.unitPrice || 0);
-              await prisma.poItem.update({
-                where: { id: targetId },
-                data: { receivedQuantity: newRecQty }
-              });
-
-              try {
-                let mat = await prisma.material.findFirst({
-                  where: {
-                    OR: [
-                      { name: item.description },
-                      { code: item.description }
-                    ]
-                  }
-                });
-
-                if (!mat) {
-                  // Create stock material if not yet existing
-                  const matCount = await prisma.material.count();
-                  mat = await prisma.material.create({
-                    data: {
-                      code: `MAT-${year}-${String(matCount + 1).padStart(4, "0")}`,
-                      name: item.description,
-                      description: `${item.description} - Auto Intake`,
-                      quantity: 0,
-                      minStock: 50,
-                      unitCost: Number(item.unitPrice || 0),
-                      unit: "BAGS",
-                      status: "ACTIVE"
-                    }
-                  });
-                }
-
-                // Wave P3: Direct-to-Site project POs bypass central warehouse stock to prevent double-counting on subsequent issue
-                if (po.deliveryMode !== "DIRECT_SITE") {
-                  await prisma.material.update({
-                    where: { id: mat.id },
-                    data: { quantity: { increment: recQty } }
-                  });
-
-                  const existingWs = await prisma.warehouseStock.findUnique({
-                    where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } }
-                  });
-                  const otherWsCount = existingWs ? 1 : await prisma.warehouseStock.count({ where: { materialId: mat.id } });
-                  const prevWhQty = existingWs ? existingWs.quantity : (otherWsCount === 0 ? mat.quantity : 0);
-                  const poUnitCost = Number(item.unitPrice || mat.unitCost || 0);
-                  const newWhQty = prevWhQty + recQty;
-                  const newWac = newWhQty > 0
-                    ? Math.round((((prevWhQty * Number(existingWs?.avgUnitCost ?? mat.unitCost ?? 0)) + (recQty * poUnitCost)) / newWhQty) * 100) / 100
-                    : poUnitCost;
-                  await prisma.warehouseStock.upsert({
-                    where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } },
-                    update: { quantity: newWhQty, avgUnitCost: newWac },
-                    create: {
-                      warehouseId: defaultWh.id,
-                      materialId: mat.id,
-                      quantity: newWhQty,
-                      reservedQuantity: 0,
-                      avgUnitCost: newWac,
-                    }
-                  });
-
-                  await prisma.materialMovement.create({
-                    data: {
-                      code: `MM-GRN-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
-                      materialId: mat.id,
-                      warehouseId: defaultWh.id,
-                      type: "RECEIVE",
-                      quantity: recQty,
-                      unitCost: poUnitCost,
-                      reference: grn.code,
-                      notes: `Goods receipt note from PO ${po.code}${deliveryNote ? ` (DN: ${deliveryNote})` : ""}`,
-                      createdBy: receivedBy || role || "Storekeeper"
-                    }
-                  });
-                }
-              } catch (matErr) {
-                console.warn("[Material] Auto-intake failed for GRN item:", matErr);
-              }
-            }
-          }
-        }
-      } else if (itemReceipts && typeof itemReceipts === "object") {
-        for (const [itemId, qty] of Object.entries(itemReceipts)) {
-          const item = po.items.find((it: any) => it.id === itemId);
-          const recQty = parseFloat(qty as string) || 0;
-          if (item && recQty > 0) {
-            const newRecQty = item.receivedQuantity + recQty;
-            currentGrnValue += recQty * Number(item.unitPrice || 0);
-            await prisma.poItem.update({
-              where: { id: itemId },
-              data: { receivedQuantity: newRecQty }
-            });
-
-            try {
-              let mat = await prisma.material.findFirst({
-                where: {
-                  OR: [
-                    { name: { contains: item.description } },
-                    { code: { contains: item.description } }
-                  ]
-                }
-              });
-
-              if (!mat) {
-                const matCount = await prisma.material.count();
-                mat = await prisma.material.create({
-                  data: {
-                    code: `MAT-${year}-${String(matCount + 1).padStart(4, "0")}`,
-                    name: item.description,
-                    description: `${item.description} - Auto Intake`,
-                    quantity: 0,
-                    minStock: 50,
-                    unitCost: Number(item.unitPrice || 0),
-                    unit: "BAGS",
-                    status: "ACTIVE"
-                  }
-                });
-              }
-
-              await prisma.material.update({
-                where: { id: mat.id },
-                data: { quantity: { increment: recQty } }
-              });
-
-              const existingWs = await prisma.warehouseStock.findUnique({
-                where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } }
-              });
-              const otherWsCount = existingWs ? 1 : await prisma.warehouseStock.count({ where: { materialId: mat.id } });
-              const prevWhQty = existingWs ? existingWs.quantity : (otherWsCount === 0 ? mat.quantity : 0);
-              const poUnitCost = Number(item.unitPrice || mat.unitCost || 0);
-              const newWhQty = prevWhQty + recQty;
-              const newWac = newWhQty > 0
-                ? Math.round((((prevWhQty * Number(existingWs?.avgUnitCost ?? mat.unitCost ?? 0)) + (recQty * poUnitCost)) / newWhQty) * 100) / 100
-                : poUnitCost;
-              await prisma.warehouseStock.upsert({
-                where: { warehouseId_materialId: { warehouseId: defaultWh.id, materialId: mat.id } },
-                update: { quantity: newWhQty, avgUnitCost: newWac },
-                create: {
-                  warehouseId: defaultWh.id,
-                  materialId: mat.id,
-                  quantity: newWhQty,
-                  reservedQuantity: 0,
-                  avgUnitCost: newWac,
-                }
-              });
-
-              await prisma.materialMovement.create({
-                data: {
-                  code: `MM-GRN-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
-                  materialId: mat.id,
-                  warehouseId: defaultWh.id,
-                  type: "RECEIVE",
-                  quantity: recQty,
-                  unitCost: poUnitCost,
-                  reference: grn.code,
-                  notes: `Goods receipt note from PO ${po.code}${deliveryNote ? ` (DN: ${deliveryNote})` : ""}`,
-                  createdBy: receivedBy || role || "Storekeeper"
-                }
-              });
-            } catch (matErr) {
-              console.warn("[Material] Auto-intake failed for GRN item:", matErr);
-            }
-          }
-        }
-      }
-
-      const updatedPo = await prisma.purchaseOrder.findUnique({
-        where: { id: poId },
-        include: { items: true }
-      });
-      
-      let allFullyReceived = true;
-      let zeroReceived = true;
-      if (updatedPo && updatedPo.items) {
-        for (const item of updatedPo.items) {
-          if (item.receivedQuantity < item.quantity) {
-            allFullyReceived = false;
-          }
-          if (item.receivedQuantity > 0) {
-            zeroReceived = false;
-          }
-        }
-      }
-
-      let nextStatus = "ORDERED";
-      if (allFullyReceived) nextStatus = "DELIVERED";
-      else if (!zeroReceived) nextStatus = "PARTIALLY_RECEIVED";
-
-      await projectOperation(prisma,'purchaseOrder','update',{
-        where: { id: poId },
-        data: { status: nextStatus }
-      });
-
-      await logAudit(
-        "CREATE",
-        "Grn",
-        grn.id,
-        `Logged Goods Receipt Note ${grn.code} for Purchase Order ${po.code}`,
-        role
-      );
-
-      // Automated SOCPA GL Journal Posting: Dr 1300 (Inventory), Cr 2020 (GRN Accrual / Unbilled AP)
-      let journalEntry = null;
-      try {
-        journalEntry = await AccountingAutomationService.postGrnAccepted({
-          grnId: grn.id,
-          performedByRole: role,
-          totalReceivedValue: currentGrnValue > 0 ? currentGrnValue : undefined,
-          debitAccountCode: "1300",
-          creditAccountCode: "2020",
-        });
-      } catch (glErr) {
-        console.warn("[AccountingAutomation] Failed to post GL for GRN:", glErr);
-      }
-
-      res.status(201).json(maskEntity({ ...grn, journalEntry, poStatus: nextStatus }, role));
+      res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
         return res.status(e.httpStatus).json({ error: e.message, code: e.code });

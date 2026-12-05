@@ -78,6 +78,8 @@ export default function AdminModule() {
   const [zatcaLoading, setZatcaLoading] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [simulatingClearance, setSimulatingClearance] = useState(false);
+  const [recoveryDocuments, setRecoveryDocuments] = useState<any[]>([]);
+  const [recoveryChoices, setRecoveryChoices] = useState<Record<string, { decision: string; evidenceReference: string }>>({});
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showTlvDetails, setShowTlvDetails] = useState(false);
@@ -164,6 +166,8 @@ export default function AdminModule() {
         headers: { "x-user-role": activeRole },
       });
       setZatcaData(res.data);
+      const recovery = await axios.get("/api/admin/zatca/recovery");
+      setRecoveryDocuments(recovery.data.items || []);
     } catch (err) {
       console.warn("Failed to load ZATCA telemetry", err);
     } finally {
@@ -376,11 +380,11 @@ export default function AdminModule() {
     setFormError(null);
     setFormSuccess(null);
     try {
-      const res = await axios.post("/api/cron/zatca-queue-sync", {}, {
+      const res = await axios.post("/api/admin/zatca/queue-sync", {}, {
         headers: { "x-user-role": activeRole }
       });
-      const processed = res.data?.processed ?? res.data?.syncedCount ?? 0;
-      setFormSuccess(`ZATCA queue synchronization completed (${processed} pending invoice(s) processed).`);
+      const processed = res.data?.details?.scannedCount ?? 0;
+      setFormSuccess(`ZATCA queue synchronization completed (${processed} pending invoice(s) scanned; ${res.data?.details?.clearedCount ?? 0} completed, ${res.data?.details?.failedCount ?? 0} failed).`);
       await loadZatcaData();
     } catch (err: any) {
       setFormError(err.response?.data?.error || "Failed to synchronize ZATCA queue.");
@@ -1162,6 +1166,29 @@ export default function AdminModule() {
                 {simulatingClearance ? "Transmitting..." : "Simulate ZATCA Clearance (Dry Run)"}
               </ActionButton>
             </div>
+          </div>
+
+          <div className="bg-white border rounded-xl p-4 space-y-3">
+            <h3 className="font-bold">Fiscal documents requiring recovery</h3>
+            <p className="text-sm text-slate-600">Verify the UUID and hash in gateway records before recording a Finance decision. This records your attestation; it does not perform an online verification. Accepted documents can then be finalized using queue synchronization. Uncertain documents are never automatically regenerated.</p>
+            {!recoveryDocuments.length && <p>No unresolved documents found.</p>}
+            {recoveryDocuments.map(document => {
+              const choice = recoveryChoices[document.id] || { decision: "", evidenceReference: "" };
+              return <form key={document.id} className="border rounded p-3 space-y-2" onSubmit={async e => {
+                e.preventDefault(); setFormError(null);
+                try { await axios.post(`/api/admin/zatca/recovery/${document.id}`, choice); setFormSuccess("Finance recovery decision recorded."); await loadZatcaData(); }
+                catch (error: any) { setFormError(error.response?.data?.error || "Recovery decision failed."); }
+              }}>
+                <p className="font-semibold">{document.invoice?.code} · {document.state} · Counter {document.counter}</p>
+                <p className="text-xs break-all">UUID: {document.id} · Hash: {document.invoiceHash || "Not generated"}</p>
+                <select required aria-label="Finance recovery decision" value={choice.decision} onChange={e => setRecoveryChoices(prev => ({ ...prev, [document.id]: { ...choice, decision: e.target.value } }))} className="border rounded p-2">
+                  <option value="">Select verified outcome...</option>
+                  {document.invoiceHash ? <><option value="ACCEPTED">Gateway acceptance verified by Finance</option><option value="REJECTED">Definitive gateway rejection verified by Finance</option></> : <option value="ABANDON_PREPARATION">Abandon incomplete preparation (no transmission)</option>}
+                </select>
+                <input required minLength={10} aria-label="Gateway evidence reference" placeholder="Gateway record / support reference and verification note" value={choice.evidenceReference} onChange={e => setRecoveryChoices(prev => ({ ...prev, [document.id]: { ...choice, evidenceReference: e.target.value } }))} className="w-full border rounded p-2" />
+                <button className="bg-indigo-700 text-white rounded p-2" type="submit">Record Finance Attestation</button>
+              </form>;
+            })}
           </div>
 
           {/* Certificate Expiry Timers (Honest X.509 Telemetry) */}

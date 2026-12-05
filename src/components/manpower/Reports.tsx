@@ -59,6 +59,7 @@ interface ManpowerReports {
 }
 
 export default function Reports() {
+  const [recordDates, setRecordDates] = useState({ startDate: "", endDate: "" });
   const [loading, setLoading] = useState(true);
   const [reportData, setReportData] = useState<ManpowerReports | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "workers" | "requirements" | "timesheets" | "assignments">("overview");
@@ -73,12 +74,15 @@ export default function Reports() {
 
   const fetchReportData = async () => {
     setLoading(true);
+    setFormError(null);
     try {
       const res = await axios.get("/api/reports/manpower", {
-        headers: { "x-user-role": activeRole }
+        headers: { "x-user-role": activeRole }, params: recordDates
       });
       setReportData(res.data.data);
-    } catch (err) {
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Could not load the complete report.");
+      setReportData(null);
       console.warn("Failed to fetch manpower reports data", err);
     } finally {
       setLoading(false);
@@ -97,7 +101,7 @@ export default function Reports() {
     try {
       const res = await axios.post("/api/reports/manpower/export", {
         format: exportFormat,
-        filters: { role: activeRole, trade: tradeFilter, tab: activeTab }
+        filters: { ...recordDates, role: activeRole, trade: tradeFilter, tab: activeTab }
       }, {
         headers: { "x-user-role": activeRole }
       });
@@ -189,6 +193,12 @@ export default function Reports() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap gap-3 items-end p-3 border rounded-lg">
+        <label className="text-xs">Record date from<input aria-label="Report record date from" type="date" value={recordDates.startDate} onChange={e=>setRecordDates(prev=>({...prev,startDate:e.target.value}))} className="block border rounded p-2" /></label>
+        <label className="text-xs">Record date to<input aria-label="Report record date to" type="date" value={recordDates.endDate} onChange={e=>setRecordDates(prev=>({...prev,endDate:e.target.value}))} className="block border rounded p-2" /></label>
+        <button type="button" onClick={fetchReportData} className="border rounded p-2">Apply record dates</button>
+        <p className="text-xs">Complete results within a 2,000-record budget per dataset. Dates filter record creation, not employment duration.</p>
+      </div>
       <FormError message={formError} />
       <FormSuccess message={formSuccess} />
       {/* Top Section / Header */}

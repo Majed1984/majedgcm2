@@ -48,8 +48,17 @@ export function createHttpRuntime(options: { production?: boolean; logging?: boo
     res.once('finish', () => complete(false)); res.once('close', () => complete(!res.writableFinished));
     context.run({ requestId }, next);
   };
-  const metrics: RequestHandler = (_req, res) => {
+  const metrics: RequestHandler = async (_req, res) => {
     const lines = ['# TYPE erp_http_requests_total counter', `erp_http_requests_total ${requests}`, '# TYPE erp_http_server_errors_total counter', `erp_http_server_errors_total ${errors}`, '# TYPE erp_http_aborted_total counter', `erp_http_aborted_total ${aborted}`, '# TYPE erp_http_in_flight gauge', `erp_http_in_flight ${inFlight}`, '# TYPE erp_http_duration_seconds histogram', ...buckets.map((bound, i) => `erp_http_duration_seconds_bucket{le="${bound}"} ${histogram[i]}`), `erp_http_duration_seconds_bucket{le="+Inf"} ${requests}`, `erp_http_duration_seconds_sum ${duration}`, `erp_http_duration_seconds_count ${requests}`];
+    try {
+      const { getCronHealth } = await import('../services/cron-health');
+      const health = await getCronHealth();
+      lines.push('# TYPE erp_background_telemetry_available gauge', 'erp_background_telemetry_available 1', '# TYPE erp_cron_observed_health gauge');
+      for (const task of health.activeTasks) lines.push(`erp_cron_observed_health{task="${task.name}"} ${task.status === 'SUCCEEDED' ? 1 : 0}`);
+      lines.push('# TYPE erp_fiscal_queue_oldest_age_seconds gauge', `erp_fiscal_queue_oldest_age_seconds ${health.queue.oldestAgeMs / 1000}`);
+    } catch {
+      lines.push('# TYPE erp_background_telemetry_available gauge', 'erp_background_telemetry_available 0');
+    }
     res.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
   };
   const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {

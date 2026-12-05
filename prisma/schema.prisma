@@ -400,6 +400,7 @@ model FinanceInvoice {
   payments        Payment[]
   lines           FinanceInvoiceLine[]
   readyRecords    InvoiceReadyRecord[] @relation("InvoiceReadyRecordInvoice")
+  fiscalDocuments FiscalDocument[]
   posSales        PosSale[]            @relation("PosSaleInvoice")
   posRefundSales  PosSale[]            @relation("PosRefundCreditNote")
 
@@ -811,6 +812,7 @@ model PoItem {
 }
 
 model Grn {
+  receiptHash String?
   id           String   @id @default(uuid())
   code         String   @unique
   poId         String
@@ -3262,4 +3264,38 @@ model CampBedAssignment {
   @@index([campId])
   @@index([roomId, status])
   @@index([workerId, status])
+}
+
+// Durable, private fiscal outbox. Contains statutory payloads; never exposed through settings.
+model FiscalSequence {
+  id                  String   @id
+  lastCounter         Int      @default(0)
+  lastHash            String?
+  preparingDocumentId String?
+  updatedAt           DateTime @updatedAt
+  documents           FiscalDocument[]
+}
+
+model FiscalDocument {
+  id           String   @id @default(uuid()) // Statutory UUID, fixed before transmission
+  sequenceId   String
+  invoiceId    String
+  counter      Int? // Null for abandoned preparation; no fiscal document was generated.
+  previousHash String
+  issuedAt     DateTime
+  state        String   @default("PREPARING")
+  requestJson  String
+  requestHash  String
+  invoiceHash  String?
+  signedXml    String?
+  qrCode       String?
+  responseJson String?
+  lastError    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  sequence     FiscalSequence @relation(fields: [sequenceId], references: [id])
+  invoice      FinanceInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@unique([sequenceId, counter])
+  @@index([invoiceId, createdAt])
 }

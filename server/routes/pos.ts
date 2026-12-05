@@ -1,3 +1,4 @@
+import { submitFiscalDocument } from "../services/fiscal-documents";
 import express from "express";
 import crypto from "crypto";
 import QRCode from "qrcode";
@@ -443,8 +444,7 @@ router.post("/sales", async (req, res) => {
       }
       const changeDue = roundHalala(Math.max(0, totalPaid - grossTotal));
 
-      const issuedCount = await tx.financeInvoice.count({ where: { isIssued: true } });
-      const icv = issuedCount + 1;
+      const icv = null;
 
       const invoice = await tx.financeInvoice.create({
         data: {
@@ -581,7 +581,7 @@ router.post("/sales", async (req, res) => {
 
     let zatcaResult: any = null;
     try {
-      zatcaResult = await zatcaProvider.submitInvoiceForReporting({
+      zatcaResult = await submitFiscalDocument({
         id: txResult.invoice.id,
         code: txResult.invoice.code,
         uuid: txResult.invoice.zatcaUuid || crypto.randomUUID(),
@@ -616,7 +616,7 @@ router.post("/sales", async (req, res) => {
           roundingAmount: l.roundingAmount,
         })),
         strictValidation: false,
-      });
+      }, true);
 
       const reported = zatcaResult.status === "REPORTED" || zatcaResult.status === "CLEARED";
       await prisma.financeInvoice.update({
@@ -788,7 +788,7 @@ router.post("/sales/:id/refund", async (req, res) => {
       }
 
       const refundGross = roundHalala(refundNet + refundVat);
-      const issuedCount = await tx.financeInvoice.count({ where: { isIssued: true } });
+
 
       const creditNote = await tx.financeInvoice.create({
         data: {
@@ -798,7 +798,7 @@ router.post("/sales/:id/refund", async (req, res) => {
           invoiceTypeCode: "381", // ZATCA Simplified Credit Note
           invoiceSubtype: "0200000",
           adjustmentReason: reason,
-          icv: issuedCount + 1,
+          icv: null,
           amount: refundNet,
           vatAmount: refundVat,
           grossAmount: refundGross,
@@ -940,7 +940,7 @@ router.post("/sales/:id/refund", async (req, res) => {
       });
       const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
 
-      const zRes = await zatcaProvider.submitInvoiceForReporting({
+      const zRes = await submitFiscalDocument({
         id: txOut.creditNote.id,
         code: txOut.creditNote.code,
         uuid: txOut.creditNote.zatcaUuid || crypto.randomUUID(),
@@ -970,7 +970,7 @@ router.post("/sales/:id/refund", async (req, res) => {
           vatRate: l.vatRate,
         })),
         strictValidation: false,
-      });
+      }, true);
       await prisma.financeInvoice.update({
         where: { id: txOut.creditNote.id },
         data: {
@@ -1128,7 +1128,7 @@ router.post("/b2c-queue/sync", async (req, res) => {
         });
         const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
 
-        const resZ = await zatcaProvider.submitInvoiceForReporting({
+        const resZ = await submitFiscalDocument({
           id: sale.invoice.id,
           code: sale.invoice.code,
           uuid: sale.invoice.zatcaUuid || crypto.randomUUID(),
@@ -1156,7 +1156,7 @@ router.post("/b2c-queue/sync", async (req, res) => {
             vatRate: l.vatRate,
           })),
           strictValidation: false,
-        });
+        }, true);
         const ok = resZ.status === "REPORTED" || resZ.status === "CLEARED";
         await prisma.financeInvoice.update({
           where: { id: sale.invoice.id },

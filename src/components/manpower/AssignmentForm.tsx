@@ -1,3 +1,4 @@
+import { loadOptions } from "../../lib/loadOptions";
 import { loadProjectOptions } from "../../lib/projectOptions";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
@@ -44,19 +45,28 @@ export default function AssignmentForm() {
   useEffect(() => {
     setLoading(true);
     Promise.all([
-      apiFetch("/api/manpower/deployment-groups?pageSize=500", { headers: { "x-user-role": activeRole } }).then((res) => (res.ok ? res.json() : [])),
-      apiFetch("/api/manpower/workers?pageSize=500", { headers: { "x-user-role": activeRole } }).then((res) => (res.ok ? res.json() : [])),
-      loadProjectOptions().then(res=>res.data)
+      loadOptions("/api/manpower/deployment-groups"),
+      loadOptions("/api/manpower/workers"),
+      loadProjectOptions().then(res=>res.data),
+      id ? apiFetch(`/api/manpower/assignments/${id}`).then(async res => { if (!res.ok) throw new Error("Assignment not available"); return res.json(); }) : Promise.resolve(null)
     ])
-      .then(([groupsData, workersData, projectsData]) => {
-        const groupList = Array.isArray(groupsData) ? groupsData : (groupsData?.items || []);
-        const workerList = Array.isArray(workersData) ? workersData : (workersData?.items || []);
+      .then(([groupsData, workersData, projectsData, assignment]) => {
+        const groupList = groupsData;
+        const workerList = workersData;
         const projectList = Array.isArray(projectsData) ? projectsData : (projectsData?.items || []);
         setDeploymentGroups(groupList);
         setWorkers(workerList);
         setProjects(projectList);
-        if (groupList.length > 0 && !selectedGroup) {
+        if (!id && groupList.length > 0 && !selectedGroup) {
           setSelectedGroup(groupList[0].id);
+        }
+        if (assignment) {
+          setSelectedGroup(assignment.deployment_group_id || "");
+          setSelectedProject(assignment.projectId || assignment.project_id || "");
+          setSelectedWorkers([assignment.worker_id]);
+          setStartDate(assignment.start_date?.slice(0, 10) || "");
+          setNotes(assignment.notes || "");
+          if (assignment.worker && !workerList.some((w: any) => w.id === assignment.worker_id)) setWorkers([...workerList, assignment.worker]);
         }
         setLoading(false);
       })
@@ -65,9 +75,10 @@ export default function AssignmentForm() {
         setErrorMessage("Could not load form dependencies. Please retry.");
         setLoading(false);
       });
-  }, [activeRole]);
+  }, [activeRole, id]);
 
   const handleToggleWorker = (workerId: string) => {
+    if (id) return;
     if (selectedWorkers.includes(workerId)) {
       setSelectedWorkers(selectedWorkers.filter((wId) => wId !== workerId));
     } else {
@@ -84,6 +95,7 @@ export default function AssignmentForm() {
   });
 
   const handleSelectAllWorkers = () => {
+    if (id) return;
     const filteredIds = filteredWorkers.map(w => w.id);
     const allSelected = filteredIds.every(wId => selectedWorkers.includes(wId));
     
@@ -109,13 +121,13 @@ export default function AssignmentForm() {
     setSaving(true);
     setErrorMessage("");
     try {
-      const response = await apiFetch("/api/manpower/assignments", {
-        method: "POST",
+      const response = await apiFetch(id ? `/api/manpower/assignments/${id}` : "/api/manpower/assignments", {
+        method: id ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
           "x-user-role": activeRole
         },
-        body: JSON.stringify({
+        body: JSON.stringify(id ? { notes } : {
           deployment_group_id: selectedGroup || undefined,
           project_id: selectedProject || undefined,
           worker_ids: selectedWorkers,
@@ -153,9 +165,9 @@ export default function AssignmentForm() {
               <Briefcase className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Deploy Worker Placements</h1>
+              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{id ? "Edit Assignment Notes" : "Deploy Worker Placements"}</h1>
               <p className="text-sm text-slate-500">
-                Allocate available personnel to active deployment groups, establish shift commitments, and initiate site mobilization.
+                {id ? "Placement, dates, and worker identity are preserved. Use transfer or release for operational changes." : "Allocate available personnel to active deployment groups and initiate site mobilization."}
               </p>
             </div>
           </div>
@@ -170,11 +182,11 @@ export default function AssignmentForm() {
             Cancel
           </Link>
           <ActionButton
-            label={saving ? "Deploying Personnel..." : `Deploy ${selectedWorkers.length} Personnel`}
+            label={saving ? "Saving..." : id ? "Save Assignment Notes" : `Deploy ${selectedWorkers.length} Personnel`}
             icon={Check}
             variant="primary"
             onClick={handleSubmit}
-            disabled={saving || selectedWorkers.length === 0}
+            disabled={loading || saving || selectedWorkers.length === 0}
           />
         </div>
       </div>
@@ -200,7 +212,7 @@ export default function AssignmentForm() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Target Deployment Group</label>
-              <select
+              <select disabled={Boolean(id)}
                 value={selectedGroup}
                 onChange={(e) => setSelectedGroup(e.target.value)}
                 className="w-full text-xs p-2.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600"
@@ -216,7 +228,7 @@ export default function AssignmentForm() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Contract Project (Optional)</label>
-              <select
+              <select disabled={Boolean(id)}
                 value={selectedProject}
                 onChange={(e) => setSelectedProject(e.target.value)}
                 className="w-full text-xs p-2.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600"
@@ -234,6 +246,7 @@ export default function AssignmentForm() {
               <label className="block text-xs font-semibold text-slate-700 mb-1">Mobilization / Start Date *</label>
               <input
                 type="date"
+                disabled={Boolean(id)}
                 required
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
@@ -364,7 +377,7 @@ export default function AssignmentForm() {
             </Link>
             <button
               type="submit"
-              disabled={saving || selectedWorkers.length === 0}
+              disabled={loading || saving || selectedWorkers.length === 0}
               className="px-6 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg disabled:opacity-50 transition-colors shadow-sm"
             >
               {saving ? "Deploying..." : `Confirm Placement of ${selectedWorkers.length} Workers`}

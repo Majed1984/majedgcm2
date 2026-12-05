@@ -72,7 +72,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     const bank = await bankRes.json();
     expect(bank.currentBalance).toBe(100000);
 
-    // B. Bank Reconciliation with SAR -250 bank fee variance -> Finalize posts Dr 6050 / Cr 1010 & syncs Bank balance to 99,750
+    // B. Bank fee must be separately approved and posted; finalization cannot invent an adjustment.
     const reconRes = await fetch(`${baseUrl}/treasury/reconciliations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
@@ -87,16 +87,14 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     const recon = await reconRes.json();
     expect(recon.difference).toBe(-250);
 
-    const finReconRes = await fetch(`${baseUrl}/treasury/reconciliations/${recon.id}/finalize`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ postAdjustmentGl: true }),
-    });
-    expect(finReconRes.status).toBe(200);
-    const finRecon = await finReconRes.json();
-    expect(finRecon.reconciliation.status).toBe("RECONCILED");
-    expect(finRecon.journalEntry.lines.some((l: any) => l.account.code === "6050" && l.debit === 250)).toBe(true);
-    expect(finRecon.journalEntry.lines.some((l: any) => l.account.code === "1010" && l.credit === 250)).toBe(true);
+    const premature = await fetch(`${baseUrl}/treasury/reconciliations/${recon.id}/finalize`, {method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},body:JSON.stringify({postAdjustmentGl:true})});
+    expect(premature.status).toBe(409);
+    const adjustmentRes=await fetch(`${baseUrl}/treasury/reconciliations/${recon.id}/adjustments`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},body:JSON.stringify({lineId:recon.lines[0].id,category:"BANK_FEE",evidenceReference:"Synthetic November statement fee REF-250"})});
+    expect(adjustmentRes.status).toBe(200);const adjustment=await adjustmentRes.json();
+    expect(adjustment.journalEntry.lines.some((l:any)=>l.account.code==="6050"&&l.debit===250)).toBe(true);
+    expect(adjustment.journalEntry.lines.some((l:any)=>l.account.code==="1010"&&l.credit===250)).toBe(true);
+    const finReconRes=await fetch(`${baseUrl}/treasury/reconciliations/${recon.id}/finalize`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},body:JSON.stringify({})});
+    expect(finReconRes.status).toBe(200);const finRecon=await finReconRes.json();expect(finRecon.reconciliation.status).toBe("RECONCILED");expect(finRecon.journalEntry).toBeNull();
 
     // C. Post-Dated Cheques: Register + Clear (Bank +20,000 -> 119,750) AND Register + Bounce (Contra Reversal)
     const pdc1Res = await fetch(`${baseUrl}/treasury/pdcs`, {

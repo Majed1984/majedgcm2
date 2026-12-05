@@ -70,7 +70,8 @@ describe("Scheduled Cloud Background Workers & Cron Endpoints", () => {
     });
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.status).toBe("HEALTHY");
+    expect(body.status).toBe("ATTENTION_REQUIRED");
+    expect(body.activeTasks.every((task: any) => task.schedulerStatus === "UNVERIFIED")).toBe(true);
     expect(body.activeTasks.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -84,7 +85,8 @@ describe("Scheduled Cloud Background Workers & Cron Endpoints", () => {
     });
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.status).toBe("HEALTHY");
+    expect(body.status).toBe("ATTENTION_REQUIRED");
+    expect(body.activeTasks.every((task: any) => task.schedulerStatus === "UNVERIFIED")).toBe(true);
   });
 
   it("executes /api/cron/fleet-maintenance-check and records audit log", async () => {

@@ -92,3 +92,37 @@ tests:
           - exp_labels: {job: gcm-erp, severity: warning}
             exp_annotations:
               summary: ERP p95 request time exceeds the provisional 1 second threshold
+  - name: shared durable job health produces one alert across instances
+    interval: 1m
+    input_series:
+      - series: 'erp_cron_observed_health{job="gcm-erp",instance="a",task="daily-backup"}'
+        values: '0+0x10'
+      - series: 'erp_cron_observed_health{job="gcm-erp",instance="b",task="daily-backup"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ErpBackgroundJobAttention
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, task: daily-backup, severity: warning}
+            exp_annotations:
+              summary: ERP background job lacks a recent successful observed execution
+  - name: stale fiscal work and unavailable background evidence raise distinct alerts
+    interval: 1m
+    input_series:
+      - series: 'erp_fiscal_queue_oldest_age_seconds{job="gcm-erp",instance="a"}'
+        values: '7200+0x10'
+      - series: 'erp_background_telemetry_available{job="gcm-erp",instance="a"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ErpFiscalQueueAge
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, severity: warning}
+            exp_annotations:
+              summary: ERP fiscal queue contains work older than the provisional one-hour threshold
+      - eval_time: 3m
+        alertname: ErpBackgroundTelemetryUnavailable
+        exp_alerts:
+          - exp_labels: {job: gcm-erp, severity: critical}
+            exp_annotations:
+              summary: ERP cannot read durable background execution evidence

@@ -44,7 +44,7 @@ try {
     'Finance & invoicing': ['InvoiceRequest', 'FinanceInvoice', 'FinanceInvoiceLine', 'Payment', 'Account', 'JournalEntry', 'JournalEntryLine', 'ContractBillingLedger'],
     'Treasury & fiscal controls': ['BankAccount', 'BankReconciliation', 'BankReconciliationLine', 'PostDatedCheque', 'CodShipment', 'FinancialAdjustment', 'CurrencyRate', 'FxSettlement', 'FiscalYear', 'AccountingPeriod', 'GlBudget', 'TaxCode'],
     'Documents': ['Document'],
-    'Security & payment retry state': ['ConsumedDownloadToken', 'PaymentIdempotencyRecord', 'MfaCredential', 'MfaChallenge'],
+    'Security & payment retry state': ['ConsumedDownloadToken', 'PaymentIdempotencyRecord', 'MfaCredential', 'MfaChallenge', 'FiscalDocument', 'FiscalSequence'],
   };
   const moduleCoverage = Object.entries(moduleModels).map(([module, models]) => ({ module, models: Object.fromEntries(models.map(name => [name, counts[name]])), expectedEmpty: module === 'Security & payment retry state' }));
   if (Object.values(moduleModels).flat().some(name => typeof counts[name] !== "number")) throw new Error("Module catalog contains an unknown model.");

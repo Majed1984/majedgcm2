@@ -1,3 +1,5 @@
+import { reconcileFiscalDocument } from "../services/fiscal-documents";
+import { handleZatcaQueueSync } from "../services/zatca-queue";
 import express from "express";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
@@ -17,6 +19,26 @@ import {
 } from "../lib/email-identity";
 
 const router = express.Router();
+router.get("/zatca/recovery", async (req, res) => {
+  const role = (req as any).user?.role;
+  if (!hasPermission(role, "admin", "edit") || !hasPermission(role, "finance", "approve")) return res.status(403).json({ error: "Access denied" });
+  const documents = await prisma.fiscalDocument.findMany({ where: { state: { in: ["PREPARING", "SUBMITTING", "UNCERTAIN"] } },
+    select: { id: true, invoiceId: true, counter: true, state: true, invoiceHash: true, createdAt: true, lastError: true, invoice: { select: { code: true } } }, orderBy: { createdAt: "asc" }, take: 100 });
+  res.json({ items: documents, notice: "Verify each UUID against gateway records before recording a Finance attestation. Up to 100 oldest unresolved documents." });
+});
+router.post("/zatca/recovery/:id", async (req, res) => {
+  const actor = (req as any).user;
+  if (!hasPermission(actor?.role, "admin", "edit") || !hasPermission(actor?.role, "finance", "approve")) return res.status(403).json({ error: "Access denied" });
+  if (!["ACCEPTED", "REJECTED", "ABANDON_PREPARATION"].includes(req.body.decision)) return res.status(400).json({ error: "Select a supported recovery decision." });
+  try { res.json(await reconcileFiscalDocument(req.params.id, req.body.decision, req.body.evidenceReference, actor)); }
+  catch (error: any) { res.status(error.httpStatus || 500).json({ error: error.message, code: error.code }); }
+});
+router.post("/zatca/queue-sync", async (req, res) => {
+  const role = (req as any).user?.role;
+  if (!hasPermission(role, "admin", "edit") || !hasPermission(role, "finance", "approve")) return res.status(403).json({ error: "Administrative and Finance approval permissions are required." });
+  await logAudit("ZATCA_QUEUE_REQUEST", "FinanceInvoice", "queue", "Authorized interactive queue synchronization", (req as any).user);
+  return handleZatcaQueueSync(req, res);
+});
 
 router.get("/users", async (req, res) => {
   try {

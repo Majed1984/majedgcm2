@@ -408,7 +408,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         recentAssignments: maskEntity(await prisma.workerAssignment.findMany({
           where: { worker: { personnelDomain: MANPOWER_DOMAIN } },
           take: 5,
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           include: { worker: true, deployment_group: true }
         }), role)
       });
@@ -621,8 +621,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       
       const trade = req.query.trade as string || "ALL";
@@ -1199,8 +1199,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1263,6 +1263,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           project: true,
           lines: true,
           assignments: {
+            take: 100, orderBy: { id: "asc" },
             include: { worker: true, deployment_group: true }
           },
           attendances: {
@@ -1271,12 +1272,20 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             take: 100
           },
           deployment_groups: {
-            include: { workers: { include: { worker: true } } }
+            take: 100, orderBy: { id: "asc" },
+            include: { workers: { take: 100, orderBy: { id: "asc" }, include: { worker: true } }, _count: { select: { workers: true } } }
           }
         }
       });
       if (!record) return res.status(404).json({ error: "Requirement not found" });
-      res.json(maskEntity(record, role));
+      const [assignments, crews, attendance, activeAssignments, activeCrewWorkers] = await Promise.all([
+        prisma.workerAssignment.count({where:{manpower_requirement_id:reqId}}),
+        prisma.deploymentGroup.count({where:{manpower_requirement_id:reqId}}),
+        prisma.attendance.count({where:{manpower_requirement_id:reqId}}),
+        prisma.workerAssignment.count({where:{manpower_requirement_id:reqId,status:{in:["RESERVED","ACTIVE","MOBILIZED","DEPLOYED"]}}}),
+        prisma.deploymentGroupWorker.count({where:{manpower_requirement_id:reqId,status:"ACTIVE"}}),
+      ]);
+      res.json(maskEntity({...record,detailWindow:{limit:100,assignments,crews,attendance,activeAssignments,activeCrewWorkers}}, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch requirement details" });
@@ -1464,8 +1473,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const requirementId = (req.query.manpower_requirement_id as string || "").trim();
@@ -1491,17 +1500,18 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const [records, total] = await Promise.all([
         prisma.deploymentGroup.findMany({
           where,
-          orderBy: { created_at: 'desc' },
+          orderBy: [{ created_at: 'desc' },{id:'desc'}],
           include: {
             manpower_requirement: { include: { client: true } },
-            workers: { include: { worker: true } }
+            workers: { take: 10, orderBy:{id:"asc"}, include: { worker: true } },
+            _count:{select:{workers:{where:{status:"ACTIVE"}}}}
           },
           skip: (page - 1) * pageSize,
           take: pageSize
         }),
         prisma.deploymentGroup.count({ where })
       ]);
-      res.json({ items: maskEntity(records, role), total, page, pageSize });
+      res.json({ items: maskEntity(records.map(record=>({...record,workerCount:record._count.workers,rosterPreviewLimit:10})), role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch deployment groups" });
@@ -1516,16 +1526,18 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
+      const rosterPage = Math.max(1, Number.parseInt(String(req.query.rosterPage || 1)) || 1);
       const record = await prisma.deploymentGroup.findUnique({
         where: { id: req.params.id },
         include: {
           manpower_requirement: { include: { client: true, contract: true, project: true } },
-          workers: { include: { worker: true } },
-          worker_assignments: { include: { worker: true } }
+          workers: { take: 100, skip: (rosterPage-1)*100, orderBy:{id:"asc"}, include: { worker: true } },
+          worker_assignments: { take:100, orderBy:{id:"asc"}, include: { worker: true } },
+          _count:{select:{workers:true,worker_assignments:true}}
         }
       });
       if (!record) return res.status(404).json({ error: "Deployment group not found" });
-      res.json(maskEntity(record, role));
+      res.json(maskEntity({...record,rosterWindow:{page:rosterPage,pageSize:100,total:record._count.workers,assignmentPreviewLimit:100}}, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch deployment group details" });
@@ -1618,8 +1630,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -1639,12 +1651,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (status && status !== "ALL") {
         conditions.push({ status });
       }
+      if (req.query.manpower_requirement_id) conditions.push({ manpower_requirement_id: String(req.query.manpower_requirement_id) });
       const where: any = conditions.length > 0 ? { AND: conditions } : {};
 
       const [records, total] = await Promise.all([
         prisma.workerAssignment.findMany({
           where,
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           include: {
             worker: true,
             deployment_group: { include: { manpower_requirement: { include: { client: true } } } },
@@ -1687,6 +1700,28 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
   });
 
 
+  router.put("/assignments/:id", async (req, res) => {
+    const actor = (req as any).user;
+    if (!hasPermission(actor?.role, "manpower", "edit")) return res.status(403).json({ error: "Access denied" });
+    try {
+      if (Object.keys(req.body).some(key => key !== "notes") || typeof req.body.notes !== "string" || req.body.notes.length > 5000) {
+        return res.status(400).json({ error: "Only assignment notes may be edited. Use release/transfer to change placement." });
+      }
+      const result = await withSerializableTransaction(async tx => {
+        await tx.workerAssignment.updateMany({ where: { id: req.params.id }, data: { id: req.params.id } });
+        const assignment = await tx.workerAssignment.findUnique({ where: { id: req.params.id } });
+        if (!assignment) throw makeHttpError(404, "Assignment not found", "ASSIGNMENT_NOT_FOUND");
+        await requireManpowerWorkers([assignment.worker_id], tx);
+        if (!["ACTIVE", "MOBILIZED"].includes(assignment.status)) throw makeHttpError(409, "Closed assignments are immutable.", "ASSIGNMENT_CLOSED");
+        if (assignment.projectId || assignment.project_id) await lockProject(tx, assignment.projectId || assignment.project_id!);
+        const updated = await projectOperation(tx, "workerAssignment", "update", { where: { id: assignment.id }, data: { notes: req.body.notes.trim() } });
+        await logAudit("UPDATE", "WorkerAssignment", assignment.id, "Updated operational placement notes", actor, tx);
+        return updated;
+      });
+      res.json(maskEntity(result, actor.role));
+    } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message, code: e.code }); }
+  });
+
   router.post("/assignments", async (req, res) => {
 
     const role = (req as any).user?.role as string;
@@ -1699,33 +1734,37 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         return res.status(400).json({ error: "Invalid deployment group, project, or worker list." });
       }
 
+      const assignments = await withSerializableTransaction(async tx => {
+      const prisma = tx;
+      const workerIds = [...new Set(worker_ids.map(String))].sort();
+      if (workerIds.length !== worker_ids.length || workerIds.length > 100) throw makeHttpError(400, "Select 1–100 unique workers.", "INVALID_WORKERS");
+      const start = start_date ? new Date(start_date) : new Date();
+      if (!Number.isFinite(start.getTime())) throw makeHttpError(400, "Invalid start date.", "INVALID_DATE");
+      for (const workerId of workerIds) await tx.worker.updateMany({ where: { id: workerId }, data: { id: workerId } });
+      await requireManpowerWorkers(workerIds, tx);
       let dg = null;
       if (deployment_group_id) {
         dg = await prisma.deploymentGroup.findUnique({
           where: { id: deployment_group_id },
           include: { manpower_requirement: { include: { lines: true } } }
         });
-        if (!dg) return res.status(404).json({ error: "Deployment group not found" });
+        if (!dg) throw makeHttpError(404, "Deployment group not found", "GROUP_NOT_FOUND");
+        if (project_id && dg.project_id && project_id !== dg.project_id) throw makeHttpError(400, "Project must match the deployment group.", "PROJECT_MISMATCH");
+        if (["CLOSED", "CANCELLED", "COMPLETED", "RELEASED"].includes(dg.status)) throw makeHttpError(409, "Deployment group is closed.", "GROUP_CLOSED");
       }
 
-      // Double-booking prevention: ensure none of the selected workers are already actively deployed in another crew
-      const conflictingActive = await prisma.deploymentGroupWorker.findMany({
-        where: { worker_id: { in: worker_ids }, status: "ACTIVE" },
-        include: { worker: { select: { code: true, full_name: true } }, deployment_group: { select: { code: true, name: true } } }
-      });
-      if (conflictingActive.length > 0) {
-        const details = conflictingActive
-          .map(c => `${c.worker?.full_name || c.worker_id} (active in ${c.deployment_group?.code || "crew"})`)
-          .join(", ");
-        return res.status(409).json({
-          error: `Double-booking blocked: ${details}. Release or transfer the worker first.`,
-          code: "WORKER_ALREADY_DEPLOYED"
-        });
+      const projectId = project_id || dg?.project_id;
+      if (projectId) await lockProject(tx, projectId);
+      for (const workerId of workerIds) {
+        const availability = await checkWorkerCrossModuleAvailability(tx, workerId, { startDate: start });
+        if (!availability.available) throw makeHttpError(409, "Worker is unavailable. Release or transfer the existing commitment first.", "WORKER_ALREADY_DEPLOYED");
+        const existing = await tx.workerAssignment.findFirst({ where: { worker_id: workerId, status: { in: ["RESERVED", "ACTIVE", "MOBILIZED", "DEPLOYED"] } }, select: { id: true } });
+        if (existing) throw makeHttpError(409, "Worker already has an active assignment.", "WORKER_ALREADY_DEPLOYED");
       }
 
       const actorName = (req as any).user?.name || (req as any).user?.email || role;
       const createdAssignments = [];
-      for (const workerId of worker_ids) {
+      for (const workerId of workerIds) {
         const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
         const code = `ASG-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -1755,7 +1794,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             projectId: resolvedProjectId,
             worker_id: workerId,
             status: "ACTIVE",
-            start_date: start_date ? new Date(start_date) : new Date(),
+            start_date: start,
             notes: notes || "Assigned via bulk selector"
           }
         });
@@ -1774,7 +1813,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               job_title: worker?.job_title || worker?.trade || "Labourer",
               client_regular_rate: matchedLine.client_regular_rate || 0,
               client_overtime_rate: matchedLine.client_overtime_rate || 0,
-              start_date: start_date ? new Date(start_date) : new Date(),
+              start_date: start,
               status: "ACTIVE",
               added_by: actorName
             }
@@ -1795,7 +1834,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               safety_induction_status: "PENDING",
               medical_clearance_status: "PENDING",
               ppe_issue_status: "PENDING",
-              planned_mobilization_date: start_date ? new Date(start_date) : new Date(),
+              planned_mobilization_date: start,
               status: "PENDING",
               notes: "Onboarding initiated automatically upon assignment"
             }
@@ -1807,10 +1846,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         createdAssignments.push(asg);
       }
 
-      res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments: createdAssignments }, role));
+      await logAudit("CREATE", "WorkerAssignment", createdAssignments[0].id, `Created ${createdAssignments.length} placements atomically`, (req as any).user, tx);
+      await syncWorkerDeploymentStatus(workerIds, tx);
+      return createdAssignments;
+      });
+      res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create assignments" });
+      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to create assignments", code: e.code });
     }
   });
 
@@ -1822,8 +1865,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "ALL").trim();
 
@@ -1977,8 +2020,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
       const deploymentGroupId = (req.query.deployment_group_id as string || "").trim();
@@ -2226,8 +2269,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
       const status = (req.query.status as string || "").trim();
 
@@ -4508,8 +4551,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
 
       const where: any = search ? {
@@ -4568,8 +4611,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const pageSize = parseInt(req.query.pageSize as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 25));
       const search = (req.query.search as string || "").trim();
 
       const baseWhere = {

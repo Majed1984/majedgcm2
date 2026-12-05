@@ -52,7 +52,12 @@ export interface ZatcaClearanceResult {
   warnings?: string[];
 }
 
+export interface ZatcaPreparedDocument {
+  uuid: string; invoiceHash: string; previousInvoiceHash: string; qrCode: string; signedXml: string;
+}
 export interface ZatcaInvoiceInput {
+  /** Must commit successfully before any transmission. A thrown error prevents HTTP. */
+  onPrepared?: (document: ZatcaPreparedDocument) => Promise<void>;
   id: string;
   code: string;
   uuid?: string;
@@ -542,6 +547,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     // ZATCA Phase 2 canonical invoice hash is the SHA-256 of the unsigned UBL XML (matching QR Tag 6 & ECDSA signature)
     const invoiceHash = unsignedHashBuffer.toString("base64");
 
+    await invoice.onPrepared?.({ uuid, invoiceHash, previousInvoiceHash: previousHash, qrCode, signedXml: signedUblXml });
+
     if (isSimulation) {
       return {
         uuid,
@@ -778,6 +785,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     const xmlBase64 = Buffer.from(signedUblXml, "utf-8").toString("base64");
     // ZATCA Phase 2 canonical invoice hash is the SHA-256 of the unsigned UBL XML (matching QR Tag 6 & ECDSA signature)
     const invoiceHash = unsignedHashBuffer.toString("base64");
+
+    await invoice.onPrepared?.({ uuid, invoiceHash, previousInvoiceHash: previousHash, qrCode, signedXml: signedUblXml });
 
     if (isSimulation) {
       return {
