@@ -5,7 +5,7 @@ import type { AuditUserActor } from "../../src/lib/erp-engines";
 export interface GrnPostingParams {
   txClient?: any;
   grnId: string;
-  totalReceivedValue?: number;
+  totalReceivedValue: number;
   description?: string;
   performedByRole?: string;
   debitAccountCode?: string;
@@ -393,17 +393,8 @@ export class AccountingAutomationService {
       throw new Error(`GRN with ID ${grnId} not found.`);
     }
 
-    let amount = params.totalReceivedValue;
-    if (amount === undefined) {
-      if (grn.po && grn.po.items.length > 0) {
-        amount = grn.po.items.reduce((sum, item) => {
-          const qty = item.receivedQuantity > 0 ? item.receivedQuantity : item.quantity;
-          return roundHalala(sum + roundHalala(qty * item.unitPrice));
-        }, 0);
-      } else {
-        amount = grn.po?.totalAmount || 0;
-      }
-    }
+    const amount = params.totalReceivedValue;
+    if (!Number.isFinite(amount) || amount < 0) throw new Error("GRN_VALUE_REQUIRED: Supply the finite value of this receipt; cumulative PO quantities cannot identify a receipt's value.");
 
     const postingAmount = roundHalala(amount);
     if (postingAmount <= 0) {

@@ -30,5 +30,27 @@
     "Production scheduler and recovery acceptance",
     "Financial Controller R12 decision with approver/reference",
     "Reviewed authentic legacy fiscal-chain baseline before cutover"
-  ]
+  ],
+  "reviewSupplement": {
+    "files": 5,
+    "passed": 60,
+    "failed": 0,
+    "log": "finance-review.txt",
+    "includes": "Diagnostic dry-run immutability, fiscal/receipt PostgreSQL, POS, procurement signing alias and report masking"
+  },
+  "initialCandidateNative": {
+    "commit": "47bbad89917fb36d5e8331649729f6b5f1506a6e",
+    "runId": 47462838125,
+    "jobId": 145492301586,
+    "testsPassed": 12,
+    "filesPassed": 3,
+    "postgresVersion": "16.16",
+    "tablesChecked": 140,
+    "modelDataAndBalancesMatch": true,
+    "existingTargetProtected": true,
+    "failedRestoreRolledBack": true,
+    "objectRecovery": "NOT_EVALUATED_DB_ONLY_FIXTURE",
+    "productionAcceptance": false,
+    "note": "Final-source candidate must pass its own CI; these results certify the stated commit."
+  }
 }

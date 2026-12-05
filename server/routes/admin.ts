@@ -580,41 +580,16 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
       clientPostalZone: inv.client?.postalZone || "",
     });
 
-    if (result.status === "REJECTED") {
-      await prisma.financeInvoice.update({
-        where: { id: inv.id },
-        data: {
-          isIssued: false,
-          zatcaClearanceStatus: "REJECTED",
-          zatcaSubmittedAt: new Date(result.clearedAt),
-        },
-      });
-      return res.status(422).json({
-        success: false,
-        error: "ZATCA clearance rejected the invoice.",
-        clearanceResult: result,
-      });
-    }
-
-    const updated = await prisma.financeInvoice.update({
-      where: { id: inv.id },
-      data: {
-        zatcaClearanceStatus: result.status,
-        zatcaQrCode: result.qrCode,
-        zatcaUuid: result.uuid,
-        zatcaInvoiceHash: result.invoiceHash,
-        zatcaPreviousInvoiceHash: result.previousInvoiceHash,
-        zatcaSubmittedAt: new Date(),
-        zatcaXmlUrl: result.xmlUrl || `/api/finance/invoices/${inv.id}/ubl-xml`,
-      },
-      include: { client: true },
-    });
+    // This endpoint is a diagnostic preview: never replace an invoice's statutory identity or GL.
+    if (result.status === "REJECTED") return res.status(422).json({success:false,error:"Simulation validation rejected the preview.",clearanceResult:result});
+    if (!result.simulationMode) return res.status(503).json({error:"Dry-run provider did not return a simulated result."});
+    const updated = { id: inv.id, code: inv.code };
 
     await logAudit(
       "ZATCA_SIMULATED_CLEARANCE",
       "FinanceInvoice",
       inv.id,
-      `Simulated ZATCA Phase 2 clearance for invoice ${inv.code} (${result.complianceStatus}). Cryptographic UUID: ${result.uuid}`,
+      `Nonpersistent ZATCA preview for ${inv.code} (${result.complianceStatus}). Preview UUID: ${result.uuid}. Invoice identity, artifacts and ledger unchanged.`,
       actor || role
     );
 
@@ -656,6 +631,8 @@ router.post("/simulate-pipeline", async (req, res) => {
       code: "SIMULATION_FORBIDDEN_IN_PRODUCTION",
     });
   }
+
+  if (!zatcaProvider.isSimulationMode()) return res.status(403).json({error:"Pipeline simulation requires an explicitly simulated provider; live transmission is forbidden.",code:"SIMULATION_FORBIDDEN_WITH_LIVE_GATEWAY"});
 
   const runId = Math.random().toString(36).substring(2, 8).toUpperCase();
 
@@ -887,7 +864,8 @@ router.post("/simulate-pipeline", async (req, res) => {
       sellerName: process.env.COMPANY_NAME || "Gulf Contracting & Manpower Co.",
       vatRegistrationNumber: process.env.COMPANY_VAT_NUMBER || "310123456700003",
       clientName: client.name,
-      clientVatNumber: client.vatNumber
+      clientVatNumber: client.vatNumber,
+      strictValidation: false
     });
 
     const decodedTags = decodeZatcaTlvQrCode(clearance.qrCode);

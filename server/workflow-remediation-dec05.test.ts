@@ -200,3 +200,14 @@ it('F03 the real provider stops when preparation persistence fails and stores si
  try{const result=await submitFiscalDocument(input,true);expect(result.status).toBe('REPORTED');const document=await prisma.fiscalDocument.findUniqueOrThrow({where:{id:result.uuid}});expect(document.signedXml).toContain('<Invoice');expect(document.invoiceHash).toBe(result.invoiceHash);expect(document.state).toBe('ACCEPTED');}
  finally{if(prior===undefined)delete process.env.ZATCA_SIMULATION_MODE;else process.env.ZATCA_SIMULATION_MODE=prior;}
 });
+it('F03/F04 diagnostic dry runs cannot replace persisted invoice identities or use a live pipeline gateway',async()=>{
+ const before=await prisma.financeInvoice.findMany({select:{id:true,isIssued:true,zatcaUuid:true,zatcaInvoiceHash:true,issuanceStatus:true},orderBy:{id:'asc'}});
+ const journals=await prisma.journalEntry.count(), documents=await prisma.fiscalDocument.count();
+ vi.spyOn(zatcaProvider,'isSimulationMode').mockReturnValue(true);
+ vi.spyOn(zatcaProvider,'submitInvoiceForClearance').mockImplementation(async(p:any)=>({...accepted({...p,uuid:'nonpersistent-preview-uuid'}),simulationMode:true}) as any);
+ const preview=await request('/admin/zatca/simulate-clearance',{});expect(preview.status).toBe(200);
+ expect(await prisma.financeInvoice.findMany({select:{id:true,isIssued:true,zatcaUuid:true,zatcaInvoiceHash:true,issuanceStatus:true},orderBy:{id:'asc'}})).toEqual(before);
+ expect(await prisma.journalEntry.count()).toBe(journals);expect(await prisma.fiscalDocument.count()).toBe(documents);
+ vi.mocked(zatcaProvider.isSimulationMode).mockReturnValue(false);
+ expect((await request('/admin/simulate-pipeline',{})).status).toBe(403);expect(await prisma.financeInvoice.count()).toBe(before.length);
+});
