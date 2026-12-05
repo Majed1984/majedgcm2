@@ -9,6 +9,7 @@ import {
   Printer, ArrowUpRight, CheckSquare, Square
 } from "lucide-react";
 import axios from "axios";
+import { apiFetch } from "../lib/apiFetch";
 import { format } from "date-fns";
 import { formatSafe } from "../lib/dateUtils";
 import { 
@@ -1101,14 +1102,10 @@ function BatchDetails({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const token = localStorage.getItem("gcm_token") || localStorage.getItem("token") || "";
-      const response = await fetch(`/api/payroll/batches/${batchId}/export-sif`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
+      const response = await apiFetch(`/api/payroll/batches/${batchId}/export-sif`);
       if (!response.ok) {
-        throw new Error("Failed to export official WPS SIF file from server");
+        const errBody = await response.json().catch(() => ({}));
+        throw new Error(errBody.error || "Failed to export official WPS SIF file from server");
       }
       const text = await response.text();
       const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
@@ -1515,7 +1512,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
     const rawHousingVal = Number(worker?.housing_allowance || 0);
     const housingVal = Math.min(rawHousingVal, totalAllowancesVal);
     const otherAllowancesVal = Math.max(0, totalAllowancesVal - housingVal);
-    const otherEarningsVal = Number(ps.overtimeSalary || 0) + otherAllowancesVal;
+    const otherEarningsVal = Number(ps.overtimeSalary || 0) + Number(ps.holidaySalary || 0) + otherAllowancesVal;
     const deductionsVal = Number(ps.deductions || 0);
 
     return `SDR|${iqamaNumber}|${empName}|${empBankCode}|${iban}|${basicVal.toFixed(2)}|${housingVal.toFixed(2)}|${otherEarningsVal.toFixed(2)}|${deductionsVal.toFixed(2)}`;
@@ -1525,12 +1522,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
 
   const handleDownloadSIF = async () => {
     try {
-      const token = localStorage.getItem("gcm_token") || localStorage.getItem("token") || "";
-      const response = await fetch(`/api/payroll/batches/${batch.id}/export-sif`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
+      const response = await apiFetch(`/api/payroll/batches/${batch.id}/export-sif`);
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));
         const details = Array.isArray(errBody.validationErrors) && errBody.validationErrors.length > 0

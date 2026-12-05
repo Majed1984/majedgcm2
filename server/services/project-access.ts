@@ -45,7 +45,7 @@ export function installProjectAccess(db: any) {
     if (model === 'FinanceInvoice') return { OR: [{request:{project:{memberships:{some:{userId}}}}},{groupTimesheet:{manpower_requirement:{project:{memberships:{some:{userId}}}}}},{readyRecords:{some:{Project:{memberships:{some:{userId}}}}}}] };
     if (model === 'InvoiceReadyRecord') return {OR:[{Project:{memberships:{some:{userId}}}},{manpower_requirement:{project:{memberships:{some:{userId}}}}},{group_timesheet:{manpower_requirement:{project:{memberships:{some:{userId}}}}}}]};
     if (model === 'ProjectMembership') return { project: { memberships: { some: { userId } } } };
-    if (model === 'Notification') return { OR: [{ project: { memberships: { some: { userId } } } }, { projectId: null, role: { notIn: ['Project Manager','Supervisor'] }, userId: null }] };
+    if (model === 'Notification') return { OR: [{ userId }, { project: { memberships: { some: { userId } } } }, { projectId: null, userId: null }] };
     if (model === 'AuditLog') return { NOT: { entity: { in: Object.keys(paths).concat(['Document','Contract','FinanceInvoice']) } } };
     if (model === 'Document') return { OR: [{ project: { memberships: { some: { userId } } } }, { projectId: null, NOT: { entityType: { in: ['Project','project','PROJECT','Milestone','Stage'] } } }] };
     if (!(model in paths)) return null;

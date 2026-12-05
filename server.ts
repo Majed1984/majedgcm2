@@ -686,10 +686,13 @@ async function startServer() {
   app.use(httpRuntime.errorHandler);
 
   const distPath = path.join(process.cwd(), "dist");
+  const publicDistPath = path.join(distPath, "public");
+  const hasPublicDist = fs.existsSync(path.join(publicDistPath, "index.html"));
+  const staticRoot = hasPublicDist ? publicDistPath : distPath;
   const isCompiledBundle = Boolean(process.argv[1] && process.argv[1].endsWith("server.cjs"));
   const shouldServeStaticDist =
     process.env.NODE_ENV === "production" ||
-    (isCompiledBundle && fs.existsSync(path.join(distPath, "index.html")));
+    (isCompiledBundle && fs.existsSync(path.join(staticRoot, "index.html")));
 
   let viteServer: { close: () => Promise<void> } | null = null;
   if (!shouldServeStaticDist) {
@@ -704,9 +707,16 @@ async function startServer() {
     viteServer = vite;
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distPath));
+    // Defense-in-depth: never expose compiled server bundles, source maps, or seed scripts over HTTP
+    app.use((req, res, next) => {
+      if (/\.(?:cjs|map)$/i.test(req.path) || /^\/(?:server|seed)\.cjs/i.test(req.path)) {
+        return res.status(404).end();
+      }
+      return next();
+    });
+    app.use(express.static(staticRoot));
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      res.sendFile(path.join(staticRoot, "index.html"));
     });
   }
 

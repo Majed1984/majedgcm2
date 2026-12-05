@@ -447,13 +447,16 @@ export async function createFinalSettlement(body: any, actor: any) {
       include: { loans: { where: { status: "ACTIVE", remainingBalance: { gt: 0 } } } },
     });
     if (!worker) throw mpFault("Worker not found.", 404);
+    if (worker.status === "TERMINATED") {
+      throw mpFault(`Worker ${worker.code} is already TERMINATED and cannot initiate another final settlement.`, 409, "WORKER_ALREADY_TERMINATED");
+    }
 
     const existingOpen = await tx.finalSettlement.findFirst({
-      where: { workerId, status: { in: ["DRAFT", "APPROVED"] } },
+      where: { workerId, status: { in: ["DRAFT", "APPROVED", "PAID"] } },
     });
     if (existingOpen) {
       throw mpFault(
-        `An active final settlement (${existingOpen.code}) already exists for worker ${worker.code}.`,
+        `A final settlement (${existingOpen.code}, status ${existingOpen.status}) already exists for worker ${worker.code}.`,
         409,
         "SETTLEMENT_ALREADY_EXISTS"
       );
@@ -597,18 +600,29 @@ export async function payFinalSettlement(settlementId: string, body: any, actor:
       category: "CURRENT_ASSETS",
     });
 
-    const leaveAndWagesDebit = roundHalala(
-      Math.max(0, Number(s.leaveEncashment || 0) + Number(s.pendingWages || 0) - Number(s.otherDeductions || 0))
-    );
-    const eosbDebit = roundHalala(Number(s.eosbAward || 0));
+    const rawLeaveAndWages = roundHalala(Number(s.leaveEncashment || 0) + Number(s.pendingWages || 0));
+    const rawEosb = roundHalala(Number(s.eosbAward || 0));
+    const rawOtherDed = roundHalala(Math.max(0, Number(s.otherDeductions || 0)));
+
+    // Apply otherDeductions symmetrically (first against leave/wages, then against EOSB) so Debits === Credits ALWAYS
+    const dedFromLeaveWages = roundHalala(Math.min(rawLeaveAndWages, rawOtherDed));
+    const remOtherDed = roundHalala(rawOtherDed - dedFromLeaveWages);
+    const dedFromEosb = roundHalala(Math.min(rawEosb, remOtherDed));
+
+    const leaveAndWagesDebit = roundHalala(Math.max(0, rawLeaveAndWages - dedFromLeaveWages));
+    const eosbDebit = roundHalala(Math.max(0, rawEosb - dedFromEosb));
     const totalDebit = roundHalala(eosbDebit + leaveAndWagesDebit);
-    const loanCredit = roundHalala(Number(s.loanOffset || 0));
+
+    // Recompute live loan offset against current WorkerLoan balances so interim payroll recoveries never drift GL 1250
+    const liveLoanBalance = roundHalala(
+      (s.worker.loans || []).reduce((sum: number, ln: any) => sum + Number(ln.remainingBalance || 0), 0)
+    );
+    const loanCredit = roundHalala(Math.min(liveLoanBalance, totalDebit));
     const cashCredit = roundHalala(Math.max(0, totalDebit - loanCredit));
 
     let jv: any = null;
     if (totalDebit > 0) {
       const jvCode = await AccountingAutomationService.generateJvCode("JV-EOSB", tx);
-      const actorLabel = formatAuditUser(actor);
       const lines: any[] = [];
       if (eosbDebit > 0) {
         lines.push({
@@ -684,28 +698,59 @@ export async function payFinalSettlement(settlementId: string, body: any, actor:
 
     if (bankAccountId && cashCredit > 0) {
       const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
-      if (ba) {
-        await tx.bankAccount.update({
-          where: { id: bankAccountId },
-          data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - cashCredit) },
-        });
+      if (!ba || !ba.isActive) {
+        throw mpFault("Selected bank account was not found or is inactive.", 400, "INVALID_BANK_ACCOUNT");
       }
+      await tx.bankAccount.update({
+        where: { id: bankAccountId },
+        data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - cashCredit) },
+      });
     }
 
-    // Offboard worker & release active camp bed
+    // Offboard worker & release active crew, fleet, and camp bed assignments
     await tx.worker.update({
       where: { id: s.workerId },
       data: { status: "TERMINATED", deploymentStatus: "DEMOBILIZED", annualLeaveBalance: 0 },
     });
-    await tx.campBedAssignment.updateMany({
-      where: { workerId: s.workerId, status: "ACTIVE" },
-      data: { status: "CHECKED_OUT", checkOutDate: new Date() },
+    await tx.deploymentGroupWorker.updateMany({
+      where: { worker_id: s.workerId, status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] } },
+      data: { status: "DEMOBILIZED" },
     });
+    await tx.workerAssignment.updateMany({
+      where: { worker_id: s.workerId, status: { in: ["ACTIVE", "Active", "ASSIGNED", "MOBILIZED"] } },
+      data: { status: "ENDED" },
+    });
+    await tx.equipmentAssignment.updateMany({
+      where: { operatorWorkerId: s.workerId, status: { in: ["ACTIVE", "Active"] } },
+      data: { status: "RETURNED", endDate: new Date() },
+    });
+    const activeBeds = await tx.campBedAssignment.findMany({
+      where: { workerId: s.workerId, status: "ACTIVE" },
+      select: { id: true, roomId: true },
+    });
+    if (activeBeds.length > 0) {
+      await tx.campBedAssignment.updateMany({
+        where: { id: { in: activeBeds.map((b) => b.id) } },
+        data: { status: "CHECKED_OUT", checkOutDate: new Date() },
+      });
+      for (const roomId of Array.from(new Set(activeBeds.map((b) => b.roomId)))) {
+        const room = await tx.campRoom.findUnique({ where: { id: roomId } });
+        if (room && room.status !== "MAINTENANCE") {
+          const remaining = await tx.campBedAssignment.count({ where: { roomId, status: "ACTIVE" } });
+          await tx.campRoom.update({
+            where: { id: roomId },
+            data: { status: remaining === 0 ? "AVAILABLE" : remaining >= room.capacity ? "FULL" : "PARTIAL" },
+          });
+        }
+      }
+    }
 
     const paid = await tx.finalSettlement.update({
       where: { id: s.id },
       data: {
         status: "PAID",
+        loanOffset: loanCredit,
+        netSettlement: cashCredit,
         bankAccountId,
         journalEntryId: jv?.id || null,
         paidAt: new Date(),

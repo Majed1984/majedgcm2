@@ -1038,6 +1038,12 @@ router.delete("/fuel-logs/:id", async (req, res) => {
   try {
     const existing = await prisma.equipmentFuelLog.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: "Fuel log not found." });
+    if (existing.journalEntryId || existing.sourceType === "YARD_STOCK") {
+      return res.status(409).json({
+        error: "Cannot hard-delete a fuel log with posted General Ledger entries or yard stock deductions. Post a reversing journal entry instead.",
+        code: "FUEL_LOG_GL_LOCKED",
+      });
+    }
 
     await withSerializableTransaction(async tx=>{
       await projectOperation(tx,'equipmentFuelLog','delete',{where:{id:existing.id}});
@@ -2297,6 +2303,19 @@ router.post("/assignments/:id/transfer", async (req, res) => {
         );
       }
 
+      const allowTransferComplianceOverride =
+        (req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || "").trim())) &&
+        hasPermission(role, "fleet", "approve");
+      if (!allowTransferComplianceOverride && current.equipment) {
+        const complianceGate = evaluateDispatchComplianceGate(current.equipment);
+        if (!complianceGate.allowed) {
+          throw Object.assign(
+            new Error(`Transfer blocked by KSA Fleet Compliance Gate: ${complianceGate.blockingReasons.join("; ")}`),
+            { statusCode: 409, code: "FLEET_COMPLIANCE_BLOCKED" }
+          );
+        }
+      }
+
       if (normTargetType === "PROJECT") {
         const p = await tx.project.findUnique({ where: { id: String(resolvedTargetProjectId) }, select: { id: true } });
         if (!p) throw Object.assign(new Error("Target project not found."), { statusCode: 404 });
@@ -3296,6 +3315,16 @@ router.delete("/maintenance/:id", async (req, res) => {
     });
     if (!record) return res.status(404).json({ error: "Record not found" });
 
+    const issuedPartsCount = await prisma.maintenancePartIssue.count({
+      where: { maintenanceId: record.id },
+    });
+    if (issuedPartsCount > 0) {
+      return res.status(409).json({
+        error: `Cannot hard-delete maintenance work order ${record.code} with ${issuedPartsCount} issued warehouse spare part(s) and posted GL entries. Cancel or adjust via reversing entry instead.`,
+        code: "MAINTENANCE_PARTS_GL_LOCKED",
+      });
+    }
+
     await prisma.equipmentMaintenance.delete({
       where: { id: req.params.id },
     });
@@ -3800,9 +3829,9 @@ router.delete("/:id", async (req, res) => {
       return res.status(404).json({ error: "Equipment asset not found" });
     }
 
-    const [activeAssigCount, lockedUsageCount] = await Promise.all([
+    const [activeAssigCount, lockedUsageCount, deprCount, fuelCount, tsCount, partsCount] = await Promise.all([
       prisma.equipmentAssignment.count({
-        where: { equipmentId: existing.id, status: "ACTIVE" },
+        where: { equipmentId: existing.id, status: { in: ["ACTIVE", "Active"] } },
       }),
       prisma.equipmentUsage.count({
         where: {
@@ -3810,12 +3839,17 @@ router.delete("/:id", async (req, res) => {
           status: { in: ["INVOICE_READY", "APPROVED", "INVOICED"] },
         },
       }),
+      prisma.equipmentDepreciationRun.count({ where: { equipmentId: existing.id } }),
+      prisma.equipmentFuelLog.count({ where: { equipmentId: existing.id } }),
+      prisma.equipmentTimesheet.count({ where: { equipmentId: existing.id } }),
+      prisma.maintenancePartIssue.count({ where: { equipmentId: existing.id } }),
     ]);
 
-    if (activeAssigCount > 0 || lockedUsageCount > 0) {
-      return res.status(400).json({
+    if (activeAssigCount > 0 || lockedUsageCount > 0 || deprCount > 0 || fuelCount > 0 || tsCount > 0 || partsCount > 0) {
+      return res.status(409).json({
         error:
-          "Cannot delete equipment with active assignments or billed usage logs. Set status to OUT_OF_SERVICE instead.",
+          "Cannot delete equipment with active assignments, billed usage, depreciation runs, fuel logs, plant timesheets, or spare part issues. Set status to OUT_OF_SERVICE instead.",
+        code: "EQUIPMENT_HAS_FINANCIAL_HISTORY",
       });
     }
 

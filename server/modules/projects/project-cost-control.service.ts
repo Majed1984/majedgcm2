@@ -1,5 +1,5 @@
 import { roundHalala } from "../../utils";
-import { materialBudget } from "../../services/material-budget";
+import { projectMaterialBudget } from "../../services/material-budget";
 
 /**
  * Unified 4-Column Project Cost Control & EVM Service (Wave P4)
@@ -78,7 +78,7 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
       where: { projectId, kind: "FORECAST", status: "OPEN" },
       orderBy: { createdAt: "desc" },
     }),
-    materialBudget(db, projectId),
+    projectMaterialBudget(db, projectId),
     db.purchaseOrder.findMany({
       where: {
         projectId,

@@ -292,6 +292,13 @@ export async function issuePacCertificate(projectId: string, body: any, actor: a
     }
 
     const existing = await tx.projectDlpRecord.findUnique({ where: { projectId } });
+    if (existing && (existing.status === "IN_DLP" || existing.status === "FAC_ISSUED")) {
+      throw projectFault(
+        `Provisional Acceptance Certificate (PAC) has already been issued (${existing.status}) and cannot be overwritten or downgraded.`,
+        409,
+        "PAC_ALREADY_ISSUED"
+      );
+    }
     const code = existing?.code || (await generateCode("DLP", "projects", undefined, tx));
     const dlp = await tx.projectDlpRecord.upsert({
       where: { projectId },
@@ -342,6 +349,12 @@ export async function issueFacCertificate(projectId: string, body: any, actor: a
     const existing = await tx.projectDlpRecord.findUnique({ where: { projectId } });
     if (!existing || existing.status === "PRE_PAC") {
       throw projectFault("Provisional Acceptance Certificate (PAC) must be issued before Final Acceptance (FAC).", 409);
+    }
+    if (existing.status === "FAC_ISSUED") {
+      throw projectFault("Final Acceptance Certificate (FAC) has already been issued.", 409, "FAC_ALREADY_ISSUED");
+    }
+    if (existing.pacDate && facDate < existing.pacDate) {
+      throw projectFault("FAC date cannot precede the PAC date.", 400);
     }
     const openSnags = await tx.projectSnagItem.count({
       where: { projectId, status: { not: "VERIFIED_CLOSED" } },

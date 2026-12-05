@@ -47,7 +47,7 @@ export async function checkWorkerCrossModuleAvailability(
   const activeFleetOp = await db.equipmentAssignment.findFirst({
     where: {
       operatorWorkerId: workerId,
-      status: "ACTIVE",
+      status: { in: ["ACTIVE", "Active"] },
     },
     include: {
       equipment: { select: { code: true, name: true } },

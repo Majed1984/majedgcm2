@@ -345,25 +345,33 @@ const router = express.Router();
       
       const { receivedBy, itemReceipts, items, receivedQty, deliveryNote, notes } = req.body;
       
-      // Handle direct receivedQty shorthand (single or primary line item)
+      // Handle direct receivedQty shorthand or legacy itemReceipts map uniformly
       let receipts = items;
+      if (!receipts && itemReceipts && typeof itemReceipts === "object") {
+        receipts = Object.entries(itemReceipts).map(([itemId, qty]) => ({
+          itemId,
+          receivedQuantity: qty,
+        }));
+      }
       if (!receipts && !itemReceipts && receivedQty !== undefined && po.items.length > 0) {
         receipts = [{ itemId: po.items[0].id, receivedQuantity: receivedQty }];
       }
 
-      // Validate over-receipt tolerance before creating GRN
+      // Validate over-receipt tolerance & non-zero total received quantity before creating GRN
       const runningReceived = new Map<string, number>();
       for (const pi of po.items) {
         runningReceived.set(pi.id, Number(pi.receivedQuantity || 0));
       }
+      let totalRequestedReceiptQty = 0;
       if (Array.isArray(receipts)) {
         for (const it of receipts) {
           const targetId = it.itemId || it.id || (po.items[0] && po.items[0].id);
           const recQty = parseFloat(it.receivedQuantity || 0);
-          if (recQty < 0) {
-            return res.status(400).json({ error: "Received quantity cannot be negative." });
+          if (!Number.isFinite(recQty) || recQty < 0) {
+            return res.status(400).json({ error: "Received quantity cannot be negative or invalid." });
           }
           if (targetId && recQty > 0) {
+            totalRequestedReceiptQty += recQty;
             const item = po.items.find((pi: any) => pi.id === targetId);
             if (item) {
               const projected = (runningReceived.get(targetId) || 0) + recQty;
@@ -376,6 +384,12 @@ const router = express.Router();
               runningReceived.set(targetId, projected);
             }
           }
+        }
+        if (totalRequestedReceiptQty <= 0) {
+          return res.status(400).json({
+            error: "At least one item with positive receivedQuantity is required to record a GRN.",
+            code: "GRN_EMPTY_RECEIPT",
+          });
         }
       }
 
@@ -624,18 +638,19 @@ const router = express.Router();
         role
       );
 
-      // Automated SOCPA GL Journal Posting: Dr 1300 (Inventory), Cr 2020 (GRN Accrual / Unbilled AP)
+      // Automated SOCPA GL Journal Posting:
+      // WAREHOUSE_STOCK -> Dr 1300 (Inventory), Cr 2020 (GRN Accrual)
+      // DIRECT_SITE     -> Dr 5010 (Direct Operating Cost / COGS), Cr 2020 (GRN Accrual) so Inventory 1300 is never overstated
       let journalEntry = null;
-      try {
+      if (currentGrnValue > 0) {
+        const grnDebitCode = po.deliveryMode === "DIRECT_SITE" ? "5010" : "1300";
         journalEntry = await AccountingAutomationService.postGrnAccepted({
           grnId: grn.id,
           performedByRole: role,
-          totalReceivedValue: currentGrnValue > 0 ? currentGrnValue : undefined,
-          debitAccountCode: "1300",
+          totalReceivedValue: currentGrnValue,
+          debitAccountCode: grnDebitCode,
           creditAccountCode: "2020",
         });
-      } catch (glErr) {
-        console.warn("[AccountingAutomation] Failed to post GL for GRN:", glErr);
       }
 
       res.status(201).json(maskEntity({ ...grn, journalEntry, poStatus: nextStatus }, role));

@@ -3,6 +3,8 @@ import { sendNotification } from "../utils";
 
 export interface ExternalNotificationPayload {
   role?: string;
+  userId?: string | null;
+  projectId?: string | null;
   email?: string | null;
   phone?: string | null;
   title: string;
@@ -28,12 +30,12 @@ export async function dispatchMultiChannelNotification(
 ): Promise<NotificationDispatchResult> {
   let inAppSent = false;
   try {
-    await sendNotification(
+    inAppSent = await sendNotification(
       payload.role || "HR / Payroll",
       payload.title,
-      payload.message
+      payload.message,
+      { userId: payload.userId ?? null, projectId: payload.projectId ?? null }
     );
-    inAppSent = true;
   } catch {
     inAppSent = false;
   }

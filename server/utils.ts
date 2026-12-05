@@ -289,19 +289,8 @@ export const authenticateToken = (req: any, res: any, next: any) => {
       downloadScope = allowedPath || reqFullPath;
     }
 
-    // 1. Check in-memory revocation list BEFORE consuming any download token
-    if (
-      (decoded.id && revokedUserIds.has(String(decoded.id))) ||
-      (decoded.email && revokedUserEmails.has(normalizeEmail(decoded.email)))
-    ) {
-      return res.status(401).json({
-        error: "Account deactivated",
-        message: "Your user account has been deactivated. Access is revoked.",
-        code: "USER_DEACTIVATED"
-      });
-    }
-
-    // 2. Complete live session validation against database BEFORE inserting consumption record
+    // 1. Complete live session validation against database BEFORE inserting consumption record
+    // (Never short-circuit on process-local memory so multi-instance reactivations take effect immediately)
     let dbUser: any = null;
     try {
       if (decoded.id) {
@@ -484,7 +473,12 @@ export async function withSerializableTransaction<T>(
 }
 
 
-export async function sendNotification(role: string, title: string, message: string) {
+export async function sendNotification(
+  role: string,
+  title: string,
+  message: string,
+  options?: { userId?: string | null; projectId?: string | null }
+): Promise<boolean> {
   try {
     const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
     const code = `NOTIF-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}-${uniqueSuffix}`;
@@ -492,13 +486,17 @@ export async function sendNotification(role: string, title: string, message: str
       data: {
         code,
         role,
+        userId: options?.userId ?? null,
+        projectId: options?.projectId ?? null,
         title,
         message
       }
     });
-    console.log(JSON.stringify({event:"notification_created",role}));
+    console.log(JSON.stringify({event:"notification_created",role,targeted:Boolean(options?.userId)}));
+    return true;
   } catch (err) {
     console.error("Failed to send notification:", err);
+    return false;
   }
 }
 export const ai = new GoogleGenAI({
@@ -516,8 +514,12 @@ export const ai = new GoogleGenAI({
   notificationsRouter.get("/", async (req: any, res: any) => {
     try {
       const role = (req as any).user?.role as string;
+      const userId = (req as any).user?.id as string | undefined;
+      const where: any = userId
+        ? { OR: [{ userId }, { userId: null, role }] }
+        : { userId: null, role };
       const notifs = await prisma.notification.findMany({
-        where: { role: role },
+        where,
         orderBy: { createdAt: "desc" },
         take: 20
       });
@@ -530,14 +532,16 @@ export const ai = new GoogleGenAI({
   notificationsRouter.post("/:id/read", async (req: any, res: any) => {
     try {
       const role = (req as any).user?.role as string;
+      const userId = (req as any).user?.id as string | undefined;
       const existing = await prisma.notification.findUnique({
         where: { id: req.params.id }
       });
       if (!existing) {
         return res.status(404).json({ error: "Notification not found" });
       }
-      if (existing.role !== role && !hasPermission(role, "admin", "edit")) {
-        return res.status(403).json({ error: "Access denied: cannot dismiss notifications belonging to another role." });
+      const isOwner = existing.userId ? existing.userId === userId : existing.role === role;
+      if (!isOwner && !hasPermission(role, "admin", "edit")) {
+        return res.status(403).json({ error: "Access denied: cannot dismiss notifications belonging to another user or role." });
       }
       await prisma.notification.update({
         where: { id: existing.id },

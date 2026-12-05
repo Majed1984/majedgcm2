@@ -395,6 +395,7 @@ router.post("/portal/provision-account", async (req, res) => {
 
     const notificationResult = await dispatchMultiChannelNotification({
       role: provisioned.user.role,
+      userId: provisioned.user.id,
       email: provisioned.user.email,
       phone: provisioned.worker.phone,
       title: "GCM Smart ERP — Employee Portal Account Activated",
@@ -585,6 +586,12 @@ router.put("/leaves/:id/review", async (req, res) => {
         err.httpStatus = 409;
         throw err;
       }
+      if (leave.worker?.userId && user?.id && leave.worker.userId === user.id) {
+        const err: any = new Error("Segregation of Duties violation: employees cannot review or approve their own leave request.");
+        err.httpStatus = 403;
+        err.code = "SOD_VIOLATION";
+        throw err;
+      }
 
       if (decision === 'APPROVED') {
         const locked = await tx.worker.updateMany({ where: { id: leave.workerId, ...activeCompanyScope }, data: { updatedAt: new Date() } });
@@ -727,7 +734,7 @@ router.put("/leaves/:id/review", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to review leave request" });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to review leave request", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

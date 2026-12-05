@@ -44,10 +44,16 @@ export async function consumeWarehouseMaterialAtomic(
     throw Object.assign(new Error("Selected warehouse not found."), { statusCode: 404 });
   }
 
+  const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+  if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+    await tx.$executeRaw`SELECT "id" FROM "WarehouseStock" WHERE "warehouseId" = ${warehouse.id} AND "materialId" = ${material.id} FOR UPDATE`;
+  }
+
   const stock = await tx.warehouseStock.findFirst({
     where: { warehouseId: warehouse.id, materialId: material.id },
   });
-  const availableQty = stock ? Number(stock.quantity || 0) - Number(stock.reservedQuantity || 0) : 0;
+  const reservedQty = stock ? Number(stock.reservedQuantity || 0) : 0;
+  const availableQty = stock ? Number(stock.quantity || 0) - reservedQty : 0;
   if (!stock || availableQty + 0.0001 < qty) {
     throw Object.assign(
       new Error(
@@ -57,15 +63,25 @@ export async function consumeWarehouseMaterialAtomic(
     );
   }
 
+  // Atomic conditional decrement prevents concurrent TOCTOU negative-stock races
+  const minRequiredQty = roundHalala(qty + reservedQty - 0.0001);
+  const stockDec = await tx.warehouseStock.updateMany({
+    where: { id: stock.id, quantity: { gte: minRequiredQty } },
+    data: { quantity: { decrement: qty } },
+  });
+  if (stockDec.count === 0) {
+    throw Object.assign(
+      new Error(
+        `Concurrent stock depletion for ${material.name} (${material.code}) in warehouse ${warehouse.name}. Please retry.`
+      ),
+      { statusCode: 409, code: "INSUFFICIENT_STOCK" }
+    );
+  }
+
   const wacUnitCost = roundHalala(
     Number(stock.avgUnitCost || 0) > 0 ? Number(stock.avgUnitCost) : Number(material.unitCost || 0)
   );
   const totalCost = roundHalala(qty * wacUnitCost);
-
-  await tx.warehouseStock.update({
-    where: { id: stock.id },
-    data: { quantity: roundHalala(Math.max(0, Number(stock.quantity) - qty)) },
-  });
 
   await tx.material.update({
     where: { id: material.id },

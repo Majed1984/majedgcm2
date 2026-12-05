@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { projectRequestProgress } from "../services/project-request-progress";
 import { prisma, hasPermission, maskEntity, shouldMask, withSerializableTransaction, generateCode, logAudit, formatAuditUser, isSameActor, isUniqueConstraintViolation, roundHalala } from "../utils";
 import { SiteRequisitionService } from "../modules/procurement/site-requisition.service";
+import { evaluateDispatchComplianceGate } from "../modules/fleet/fleet-compliance.service";
 export const projectRequisitionsRouter = express.Router();
 export const fleetRequisitionsRouter = express.Router();
 const err = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
@@ -209,6 +210,15 @@ fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
       if (!line || request.dispatches.filter(d => d.itemIndex === itemIndex).length >= line.quantity) throw err("Request line is already fulfilled or invalid.", 409);
       const equipment = await tx.equipment.findUnique({ where: { id: equipmentId } });
       if (!equipment || !["AVAILABLE", "READY", "STANDBY"].includes(equipment.status)) throw err("Equipment is not available for dispatch.", 409);
+      const allowOverride =
+        (req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || "").trim())) &&
+        hasPermission(actor.role, "fleet", "approve");
+      if (!allowOverride) {
+        const complianceGate = evaluateDispatchComplianceGate(equipment);
+        if (!complianceGate.allowed) {
+          throw Object.assign(new Error(complianceGate.blockingReasons.join("; ")), { httpStatus: 409, code: "FLEET_COMPLIANCE_BLOCKED" });
+        }
+      }
       if (await tx.equipmentAssignment.count({ where: { equipmentId, status: { in: ["ACTIVE", "Active"] } } })) throw err("Equipment already has an active assignment.", 409);
       const claimed = await tx.equipment.updateMany({ where: { id: equipment.id, status: equipment.status }, data: { status: "ASSIGNED" } });
       if (claimed.count !== 1) throw err("Equipment was allocated concurrently.", 409);

@@ -226,7 +226,7 @@ const router = express.Router();
 
   router.post('/',async(req,res)=>{
     const actor=(req as any).user;
-    if(!hasPermission(actor?.role,'projects','edit')&&!hasPermission(actor?.role,'finance','create')&&!hasPermission(actor?.role,'finance','edit'))return res.status(403).json({error:'Access denied'});
+    if((!hasPermission(actor?.role,'projects','edit')&&!hasPermission(actor?.role,'finance','create')&&!hasPermission(actor?.role,'finance','edit'))||shouldMask(actor?.role,'projects'))return res.status(403).json({error:'Access denied'});
     try{res.status(201).json(maskEntity(await createProjectClaim(String(req.body.projectId||''),req.body,actor,false,req.get('Idempotency-Key')),actor.role));}catch(error){projectError(res,error);}
   });
 

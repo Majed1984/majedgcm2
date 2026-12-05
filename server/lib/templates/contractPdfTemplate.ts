@@ -38,7 +38,7 @@ export function generateContractHtml(data: ContractTemplateData): string {
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>OFFICIAL EXECUTION CONTRACT - ${contract.code}</title>
+      <title>OFFICIAL EXECUTION CONTRACT - ${escapeHtml(contract.code)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }

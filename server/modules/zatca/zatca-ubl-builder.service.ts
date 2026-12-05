@@ -661,12 +661,23 @@ export class ZatcaUblBuilderService {
         ];
 
     const computedNetFromLines = roundHalala(
-      lines.reduce((sum, l) => roundHalala(sum + roundHalala(l.quantity * l.unitPrice)), 0)
+      lines.reduce((sum, l) => {
+        const lineExt =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(l.lineExtensionAmount)
+            : roundHalala(l.quantity * l.unitPrice);
+        return roundHalala(sum + lineExt);
+      }, 0)
     );
     const computedVatFromLines = roundHalala(
       lines.reduce((sum, l) => {
-        const lineExt = roundHalala(l.quantity * l.unitPrice);
-        return roundHalala(sum + roundHalala(lineExt * (l.vatRate ?? 0.15)));
+        const lineExt =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(l.lineExtensionAmount)
+            : roundHalala(l.quantity * l.unitPrice);
+        const cat = String(l.taxCategoryCode || "S").toUpperCase();
+        const rate = cat !== "S" ? 0 : (l.vatRate ?? 0.15);
+        return roundHalala(sum + roundHalala(lineExt * rate));
       }, 0)
     );
 

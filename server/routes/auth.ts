@@ -394,6 +394,22 @@ router.get("/me", async (req, res) => {
   }
 });
 
+const ALLOWED_DOWNLOAD_PATH_PATTERNS: RegExp[] = [
+  /^\/api\/documents\/[^/]+\/download$/i,
+  /^\/api\/finance\/invoices\/[^/]+\/(?:pdf|ubl-xml)$/i,
+  /^\/api\/proposals\/[^/]+\/pdf$/i,
+  /^\/api\/contracts\/[^/]+\/pdf$/i,
+  /^\/api\/procurement\/pos\/[^/]+\/pdf$/i,
+  /^\/api\/payroll\/payslips\/[^/]+\/pdf$/i,
+  /^\/api\/payroll\/batches\/[^/]+\/(?:export-sif|sif)$/i,
+  /^\/api\/manpower\/group-timesheets\/[^/]+\/print-pdf$/i,
+  /^\/api\/manpower\/workers\/[^/]+\/(?:gate-pass-pdf|deployment-letter-pdf)$/i,
+  /^\/api\/fleet\/assignments\/[^/]+\/gate-pass-pdf$/i,
+  /^\/api\/projects\/[^/]+\/(?:ipc\/[^/]+\/print-pdf|amendments\/[^/]+\/print-pdf|dlp\/print-pdf)$/i,
+  /^\/api\/reports\/[^/]+\/export$/i,
+  /^\/api\/hr\/gosi-report$/i,
+];
+
 router.post("/download-token", async (req, res) => {
   try {
     const authHeader = req.headers["authorization"];
@@ -406,43 +422,60 @@ router.post("/download-token", async (req, res) => {
     if (!resourcePath || typeof resourcePath !== "string" || !resourcePath.startsWith("/")) {
       return res.status(400).json({ error: "Valid resourcePath starting with '/' is required" });
     }
-
-    jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
-      if (err || !decoded || decoded.purpose === "download") {
-        return res.status(401).json({ error: "Unauthorized", code: "INVALID_TOKEN" });
-      }
-      const user = await prisma.user.findUnique({
-        where: { id: String(decoded.id) },
-        select: { id: true, email: true, role: true, name: true, isActive: true }
+    const cleanResourcePath = resourcePath.split("?")[0];
+    if (!ALLOWED_DOWNLOAD_PATH_PATTERNS.some((rx) => rx.test(cleanResourcePath))) {
+      return res.status(400).json({
+        error: "Requested resourcePath is not an authorized file download or export endpoint.",
+        code: "DOWNLOAD_PATH_NOT_ALLOWED",
       });
-      if (!user || !user.isActive) {
-        return res.status(401).json({ error: "User inactive or not found", code: "USER_INACTIVE" });
-      }
+    }
 
-      const normalizedRole = normalizeRole(user.role);
-      if (!normalizedRole) {
-        return res.status(403).json({
-          error: "Access denied",
-          message: "Authenticated user has an unrecognized or invalid role assignment.",
-          code: "INVALID_USER_ROLE"
-        });
-      }
-      try { await validateMfaSession(user,decoded); } catch (e: any) { return res.status(e.httpStatus || 503).json({ error: "MFA verification required", code: "MFA_REQUIRED" }); }
-      const downloadToken = createScopedDownloadToken(
-        { id: user.id, email: user.email, name: user.name, role: normalizedRole, mfaVersion: decoded.mfaVersion, amr: decoded.amr },
-        resourcePath,
-        60
-      );
+    let decoded: any;
+    try {
+      decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
+    } catch {
+      return res.status(401).json({ error: "Unauthorized", code: "INVALID_TOKEN" });
+    }
+    if (!decoded || decoded.purpose) {
+      return res.status(401).json({ error: "Unauthorized", code: "INVALID_TOKEN" });
+    }
 
-      return res.json({
-        downloadToken,
-        resourcePath: resourcePath.split("?")[0],
-        expiresIn: 60,
-        url: `${resourcePath.split("?")[0]}?downloadToken=${encodeURIComponent(downloadToken)}`
+    const user = await prisma.user.findUnique({
+      where: { id: String(decoded.id) },
+      select: { id: true, email: true, role: true, name: true, isActive: true },
+    });
+    if (!user || !user.isActive) {
+      return res.status(401).json({ error: "User inactive or not found", code: "USER_INACTIVE" });
+    }
+
+    const normalizedRole = normalizeRole(user.role);
+    if (!normalizedRole) {
+      return res.status(403).json({
+        error: "Access denied",
+        message: "Authenticated user has an unrecognized or invalid role assignment.",
+        code: "INVALID_USER_ROLE",
       });
+    }
+    try {
+      await validateMfaSession(user, decoded);
+    } catch (e: any) {
+      return res.status(e.httpStatus || 503).json({ error: "MFA verification required", code: "MFA_REQUIRED" });
+    }
+
+    const downloadToken = createScopedDownloadToken(
+      { id: user.id, email: user.email, name: user.name, role: normalizedRole, mfaVersion: decoded.mfaVersion, amr: decoded.amr },
+      cleanResourcePath,
+      60
+    );
+
+    return res.json({
+      downloadToken,
+      resourcePath: cleanResourcePath,
+      expiresIn: 60,
+      url: `${cleanResourcePath}?downloadToken=${encodeURIComponent(downloadToken)}`,
     });
   } catch (e: any) {
-    return res.status(500).json({ error: "Failed to issue scoped download token" });
+    return res.status(503).json({ error: "Failed to issue scoped download token" });
   }
 });
 

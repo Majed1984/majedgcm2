@@ -76,7 +76,7 @@ export function generateReportHtml(data: ReportPdfTemplateData): string {
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>${data.title} - GCM ERP</title>
+      <title>${escapeHtml(data.title)} - GCM ERP</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap');
 

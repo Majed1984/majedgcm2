@@ -376,9 +376,7 @@ export default function AdminModule() {
     setFormError(null);
     setFormSuccess(null);
     try {
-      const res = await axios.post("/api/cron/zatca-queue-sync", {}, {
-        headers: { "x-user-role": activeRole }
-      });
+      const res = await axios.post("/api/admin/zatca/sync-queue", {});
       const processed = res.data?.processed ?? res.data?.syncedCount ?? 0;
       setFormSuccess(`ZATCA queue synchronization completed (${processed} pending invoice(s) processed).`);
       await loadZatcaData();

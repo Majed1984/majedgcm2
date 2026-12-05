@@ -255,6 +255,13 @@ router.post("/", async (req, res) => {
       }
     });
 
+    if (resolvedPmId) {
+      await tx.projectMembership.upsert({
+        where: { projectId_userId: { projectId: created.id, userId: resolvedPmId } },
+        update: {},
+        create: { projectId: created.id, userId: resolvedPmId, projectRole: "Project Manager" },
+      }).catch(() => {});
+    }
     await logAudit("CREATE", "Project", created.id, "Project created", user || role,tx);return created;});
 
     res.status(201).json(maskEntity(project, role));

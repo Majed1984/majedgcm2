@@ -40,7 +40,7 @@ export function generatePurchaseOrderHtml(data: PurchaseOrderTemplateData): stri
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>PURCHASE ORDER - ${po.code}</title>
+      <title>PURCHASE ORDER - ${escapeHtml(po.code)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }

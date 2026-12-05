@@ -805,6 +805,7 @@ export default function App() {
             <Route path="finance/invoices/:id/payment" element={<ProtectedRoute module="finance" action="edit" role={role}><InvoiceDetail /></ProtectedRoute>} />
             <Route path="finance/supplier-invoices/:id" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard defaultTab="supplier_invoices" /></ProtectedRoute>} />
             <Route path="finance/reports" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard defaultTab="reports" /></ProtectedRoute>} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>
         </Layout>

@@ -149,16 +149,16 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
 
   const handlePrintHandover = async (type: "PAC" | "FAC") => {
     setError(null);
-    const path = `/api/projects/${project.id}/dlp/print-pdf?type=${type}`;
+    const resourcePath = `/api/projects/${project.id}/dlp/print-pdf`;
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({ resourcePath }),
       });
       if (!tokenRes.ok) throw new Error("Failed to authorize Handover Certificate PDF.");
-      const { token } = await tokenRes.json();
-      window.open(`${path}&token=${encodeURIComponent(token)}`, "_blank");
+      const { downloadToken } = await tokenRes.json();
+      window.open(`${resourcePath}?type=${type}&downloadToken=${encodeURIComponent(downloadToken)}`, "_blank");
     } catch (err: any) {
       setError(err.message || "Failed to open Handover Certificate PDF.");
     }

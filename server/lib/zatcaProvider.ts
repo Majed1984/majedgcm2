@@ -417,12 +417,22 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
     }
 
     const sumLineNet = roundHalala(
-      effectiveLines.reduce((sum, l) => roundHalala(sum + roundHalala(Number(l.quantity) * Number(l.unitPrice))), 0)
+      effectiveLines.reduce((sum, l: any) => {
+        const ext =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(Number(l.lineExtensionAmount))
+            : roundHalala(Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount || 0));
+        return roundHalala(sum + ext);
+      }, 0)
     );
     const sumLineVat = roundHalala(
-      effectiveLines.reduce((sum, l) => {
-        const ext = roundHalala(Number(l.quantity) * Number(l.unitPrice));
-        const rate = l.vatRate !== undefined ? Number(l.vatRate) : 0.15;
+      effectiveLines.reduce((sum, l: any) => {
+        const ext =
+          l.lineExtensionAmount !== undefined && l.lineExtensionAmount !== null
+            ? roundHalala(Number(l.lineExtensionAmount))
+            : roundHalala(Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount || 0));
+        const cat = String(l.taxCategoryCode || "S").toUpperCase();
+        const rate = cat !== "S" ? 0 : l.vatRate !== undefined ? Number(l.vatRate) : 0.15;
         return roundHalala(sum + roundHalala(ext * rate));
       }, 0)
     );

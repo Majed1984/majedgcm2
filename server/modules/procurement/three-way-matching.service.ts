@@ -555,7 +555,7 @@ export class ThreeWayMatchingService {
       let journalEntry: any = null;
 
       if (evalResult.isMatched && evalResult.status === "APPROVED") {
-        if (simulateGlFailure) {
+        if (simulateGlFailure && process.env.NODE_ENV !== "production") {
           const simErr: any = new Error("SIMULATED_GL_POSTING_FAILURE: General Ledger posting failed inside transaction.");
           simErr.statusCode = 500;
           simErr.code = "GL_POSTING_FAILED";

@@ -109,19 +109,19 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
   const handleDownload = async (doc: any) => {
     setError(null);
     const docId = doc.documentId || doc.id;
-    const path = doc.documentId ? `/api/documents/${docId}/download` : (doc.fileUrl || `/api/documents/${docId}/download`);
+    const resourcePath = doc.documentId ? `/api/documents/${docId}/download` : (doc.fileUrl || `/api/documents/${docId}/download`);
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({ resourcePath }),
       });
       if (!tokenRes.ok) {
         throw new Error("Unable to authorize document download.");
       }
-      const { token } = await tokenRes.json();
-      const sep = path.includes("?") ? "&" : "?";
-      window.open(`${path}${sep}token=${encodeURIComponent(token)}`, "_blank");
+      const { downloadToken } = await tokenRes.json();
+      const sep = resourcePath.includes("?") ? "&" : "?";
+      window.open(`${resourcePath}${sep}downloadToken=${encodeURIComponent(downloadToken)}`, "_blank");
     } catch (err: any) {
       setError(err.message || "Failed to download document.");
     }

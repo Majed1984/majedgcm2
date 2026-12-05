@@ -47,7 +47,7 @@ export function generatePayslipHtml(data: PayslipTemplateData): string {
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="UTF-8">
-      <title>EMPLOYEE PAYSLIP - ${payslip.code || "PAYSLIP"}</title>
+      <title>EMPLOYEE PAYSLIP - ${escapeHtml(payslip.code || "PAYSLIP")}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; }

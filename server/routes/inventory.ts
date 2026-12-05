@@ -122,7 +122,7 @@ router.post("/replenish", async (req, res) => {
                 description: mat.name,
                 quantity: orderQty,
                 unit: mat.unit,
-                estimatedCost: totalAmount,
+                estimatedCost: unitPrice,
               },
             ],
           },

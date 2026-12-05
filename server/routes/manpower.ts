@@ -73,6 +73,8 @@ async function requireManpowerWorkers(ids: string[], db: any = prisma): Promise<
 // cannot reuse a company employee or an unclassified legacy worker.
 router.use(async (req, res, next) => {
   const role = (req as any).user?.role;
+  // Statutory GOSI Remittances & Final Settlements apply across both Manpower & Company Employee domains
+  if (req.path.startsWith("/final-settlements") || req.path.startsWith("/gosi-remittances")) return next();
   if (!["view", "create", "edit", "approve"].some(action => hasPermission(role, "manpower", action))) return next();
   try {
     const directWorker = req.path.match(/^\/workers\/([^/]+)(?:\/|$)/);
@@ -4648,6 +4650,29 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try {
       const dgId = req.params.id;
       const actor = (req as any).user?.name || (req as any).user?.email || role;
+      const crewMembers = await prisma.deploymentGroupWorker.findMany({
+        where: { deployment_group_id: dgId, status: "ACTIVE" },
+        select: { worker_id: true }
+      });
+
+      const allowComplianceOverride = req.body?.complianceOverride === true && hasPermission(role, "manpower", "approve");
+      if (!allowComplianceOverride && crewMembers.length > 0) {
+        const failedWorkers: Array<{ workerId: string; blockers: string[] }> = [];
+        for (const m of crewMembers) {
+          const gate = await evaluateWorkerComplianceGate(prisma, m.worker_id);
+          if (gate.status === "BLOCKED") {
+            failedWorkers.push({ workerId: m.worker_id, blockers: gate.blockingReasons });
+          }
+        }
+        if (failedWorkers.length > 0) {
+          return res.status(409).json({
+            error: `Crew activation blocked by KSA Mobilization Compliance Gate: ${failedWorkers.length} worker(s) have expired Iqama/medical/safety compliance.`,
+            code: "COMPLIANCE_GATE_BLOCKED",
+            failedWorkers,
+          });
+        }
+      }
+
       const updated = await prisma.deploymentGroup.update({
         where: { id: dgId },
         data: {
@@ -4655,10 +4680,6 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           activated_at: new Date(),
           activated_by: actor
         }
-      });
-      const crewMembers = await prisma.deploymentGroupWorker.findMany({
-        where: { deployment_group_id: dgId, status: "ACTIVE" },
-        select: { worker_id: true }
       });
       await syncWorkerDeploymentStatus(crewMembers.map(m => m.worker_id));
       res.json(maskEntity(updated, role));
@@ -4882,18 +4903,22 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
         let total_regular_hours = 0;
         let total_overtime_hours = 0;
+        let total_holiday_hours = 0;
 
         const workerHourSummaries = dg.workers.map((dgw: any) => {
           const workerAtts = attendances.filter((a: any) => a.worker_id === dgw.worker_id);
           const reg = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.regular_hours) || 0), 0);
           const ot = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.overtime_hours) || 0), 0);
+          const hol = workerAtts.reduce((sum: number, a: any) => sum + (Number(a.holiday_hours) || 0), 0);
           total_regular_hours += reg;
           total_overtime_hours += ot;
+          total_holiday_hours += hol;
           return {
             dgw,
             worker: dgw.worker,
             regular_hours: reg,
             overtime_hours: ot,
+            holiday_hours: hol,
           };
         });
 
@@ -4925,6 +4950,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             worker_count: dg.workers.length,
             total_regular_hours,
             total_overtime_hours,
+            total_holiday_hours,
             total_approved_regular_hours: 0,
             total_approved_overtime_hours: 0,
             send_back_comment: null,
@@ -4939,6 +4965,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               worker_id: item.worker.id,
               regular_hours: item.regular_hours,
               overtime_hours: item.overtime_hours,
+              holiday_hours: item.holiday_hours,
               approved_regular_hours: 0,
               approved_overtime_hours: 0,
               notes: "Aggregated from attendance logs; awaiting review and approval",

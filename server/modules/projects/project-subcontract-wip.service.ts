@@ -546,66 +546,32 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
     const billedRevenueToDate = ledger.billingPosition.totalProgressCertified;
     const rawDelta = roundHalala(earnedRevenueToDate - billedRevenueToDate);
 
-    let wipPositionType: "UNBILLED_ASSET" | "OVERBILLING_LIABILITY" | "BALANCED" = "BALANCED";
+    // Compute prior posted cumulative WIP net balance so monthly runs post ONLY the incremental IFRS 15 delta
+    const latestPriorRun = await tx.projectWipRun.findFirst({
+      where: { projectId, periodMonth: { lt: periodMonth } },
+      orderBy: { periodMonth: "desc" },
+    });
+    const priorSignedWip = latestPriorRun
+      ? latestPriorRun.wipPositionType === "UNBILLED_ASSET"
+        ? roundHalala(Number(latestPriorRun.wipAmount || 0))
+        : latestPriorRun.wipPositionType === "OVERBILLING_LIABILITY"
+          ? -roundHalala(Number(latestPriorRun.wipAmount || 0))
+          : 0
+      : 0;
+    const incrementalDelta = roundHalala(rawDelta - priorSignedWip);
+
+    const wipPositionType: "UNBILLED_ASSET" | "OVERBILLING_LIABILITY" | "BALANCED" =
+      rawDelta > 0.01 ? "UNBILLED_ASSET" : rawDelta < -0.01 ? "OVERBILLING_LIABILITY" : "BALANCED";
     const wipAmount = roundHalala(Math.abs(rawDelta));
     let journalEntry: any = null;
 
-    if (rawDelta > 0.01) {
-      wipPositionType = "UNBILLED_ASSET";
+    if (Math.abs(incrementalDelta) > 0.01) {
       const unbilledAcc = await getOrCreateGlAccount(tx, {
         code: "1270",
         name: "Unbilled Contract Revenue (WIP Contract Asset)",
         nameAr: "إيرادات عقود غير مفوترة (أصول عقود قيد التنفيذ)",
         type: "ASSET",
         category: "CURRENT_ASSETS",
-      });
-      const revAcc = await getOrCreateGlAccount(tx, {
-        code: "4010",
-        name: "Contracting Revenue",
-        nameAr: "إيرادات عقود المقاولات وتوريد القوى العاملة",
-        type: "REVENUE",
-        category: "REVENUE",
-      });
-      const jvCode = await AccountingAutomationService.generateJvCode("JV-WIP", tx);
-      journalEntry = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate,
-          description: `IFRS 15 PoC WIP Under-Billing Accrual (${periodMonth}) for ${project.code}`,
-          referenceType: "PROJECT_WIP",
-          referenceId: `${projectId}-${periodMonth}`,
-          status: "POSTED",
-          totalDebit: wipAmount,
-          totalCredit: wipAmount,
-          lines: {
-            create: [
-              {
-                accountId: unbilledAcc.id,
-                debit: wipAmount,
-                credit: 0,
-                description: `Dr 1270 Unbilled Revenue Asset (${project.code} ${periodMonth})`,
-              },
-              {
-                accountId: revAcc.id,
-                debit: 0,
-                credit: wipAmount,
-                description: `Cr 4010 IFRS 15 PoC Revenue Recognition (${certifiedProgressPct}%)`,
-              },
-            ],
-          },
-        },
-        include: { lines: { include: { account: true } } },
-      });
-      await tx.account.update({ where: { id: unbilledAcc.id }, data: { balance: { increment: wipAmount } } });
-      await tx.account.update({ where: { id: revAcc.id }, data: { balance: { increment: wipAmount } } });
-    } else if (rawDelta < -0.01) {
-      wipPositionType = "OVERBILLING_LIABILITY";
-      const revAcc = await getOrCreateGlAccount(tx, {
-        code: "4010",
-        name: "Contracting Revenue",
-        nameAr: "إيرادات عقود المقاولات وتوريد القوى العاملة",
-        type: "REVENUE",
-        category: "REVENUE",
       });
       const overbillAcc = await getOrCreateGlAccount(tx, {
         code: "2155",
@@ -614,38 +580,96 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
         type: "LIABILITY",
         category: "CURRENT_LIABILITIES",
       });
+      const revAcc = await getOrCreateGlAccount(tx, {
+        code: "4010",
+        name: "Contracting Revenue",
+        nameAr: "إيرادات عقود المقاولات وتوريد القوى العاملة",
+        type: "REVENUE",
+        category: "REVENUE",
+      });
+
+      const targetAsset = rawDelta > 0.01 ? roundHalala(rawDelta) : 0;
+      const priorAsset = priorSignedWip > 0.01 ? roundHalala(priorSignedWip) : 0;
+      const assetChange = roundHalala(targetAsset - priorAsset); // +Dr 1270, -Cr 1270
+
+      const targetLiab = rawDelta < -0.01 ? roundHalala(Math.abs(rawDelta)) : 0;
+      const priorLiab = priorSignedWip < -0.01 ? roundHalala(Math.abs(priorSignedWip)) : 0;
+      const liabChange = roundHalala(targetLiab - priorLiab); // +Cr 2155, -Dr 2155
+
+      const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [];
+      if (assetChange > 0.01) {
+        jvLines.push({
+          accountId: unbilledAcc.id,
+          debit: assetChange,
+          credit: 0,
+          description: `Dr 1270 Unbilled Revenue Asset delta (${project.code} ${periodMonth})`,
+        });
+      } else if (assetChange < -0.01) {
+        jvLines.push({
+          accountId: unbilledAcc.id,
+          debit: 0,
+          credit: roundHalala(Math.abs(assetChange)),
+          description: `Cr 1270 Reverse prior Unbilled Revenue Asset (${project.code} ${periodMonth})`,
+        });
+      }
+      if (liabChange > 0.01) {
+        jvLines.push({
+          accountId: overbillAcc.id,
+          debit: 0,
+          credit: liabChange,
+          description: `Cr 2155 Billings in Excess of Cost & Earnings delta (${project.code} ${periodMonth})`,
+        });
+      } else if (liabChange < -0.01) {
+        jvLines.push({
+          accountId: overbillAcc.id,
+          debit: roundHalala(Math.abs(liabChange)),
+          credit: 0,
+          description: `Dr 2155 Reverse prior Over-Billing Contract Liability (${project.code} ${periodMonth})`,
+        });
+      }
+      if (incrementalDelta > 0.01) {
+        jvLines.push({
+          accountId: revAcc.id,
+          debit: 0,
+          credit: incrementalDelta,
+          description: `Cr 4010 IFRS 15 PoC Incremental Revenue Recognition (${certifiedProgressPct}%)`,
+        });
+      } else if (incrementalDelta < -0.01) {
+        jvLines.push({
+          accountId: revAcc.id,
+          debit: roundHalala(Math.abs(incrementalDelta)),
+          credit: 0,
+          description: `Dr 4010 IFRS 15 PoC Revenue Deferral / Reversal (${project.code} ${periodMonth})`,
+        });
+      }
+
+      const totalDebit = roundHalala(jvLines.reduce((s, l) => s + l.debit, 0));
+      const totalCredit = roundHalala(jvLines.reduce((s, l) => s + l.credit, 0));
       const jvCode = await AccountingAutomationService.generateJvCode("JV-WIP", tx);
       journalEntry = await tx.journalEntry.create({
         data: {
           code: jvCode,
           entryDate,
-          description: `IFRS 15 PoC Over-Billing Deferral (${periodMonth}) for ${project.code}`,
+          description: `IFRS 15 PoC WIP Incremental Adjustment (${periodMonth}) for ${project.code} [Cumul: ${rawDelta.toFixed(2)}, Prior: ${priorSignedWip.toFixed(2)}]`,
           referenceType: "PROJECT_WIP",
           referenceId: `${projectId}-${periodMonth}`,
           status: "POSTED",
-          totalDebit: wipAmount,
-          totalCredit: wipAmount,
-          lines: {
-            create: [
-              {
-                accountId: revAcc.id,
-                debit: wipAmount,
-                credit: 0,
-                description: `Dr 4010 Defer Over-Billed Contract Revenue (${project.code} ${periodMonth})`,
-              },
-              {
-                accountId: overbillAcc.id,
-                debit: 0,
-                credit: wipAmount,
-                description: `Cr 2155 Billings in Excess of Cost & Earnings`,
-              },
-            ],
-          },
+          totalDebit,
+          totalCredit,
+          lines: { create: jvLines },
         },
         include: { lines: { include: { account: true } } },
       });
-      await tx.account.update({ where: { id: revAcc.id }, data: { balance: { decrement: wipAmount } } });
-      await tx.account.update({ where: { id: overbillAcc.id }, data: { balance: { increment: wipAmount } } });
+
+      if (assetChange !== 0) {
+        await tx.account.update({ where: { id: unbilledAcc.id }, data: { balance: { increment: assetChange } } });
+      }
+      if (liabChange !== 0) {
+        await tx.account.update({ where: { id: overbillAcc.id }, data: { balance: { increment: liabChange } } });
+      }
+      if (incrementalDelta !== 0) {
+        await tx.account.update({ where: { id: revAcc.id }, data: { balance: { increment: incrementalDelta } } });
+      }
     }
 
     const runCode = await generateCode("WIP", "projects", undefined, tx);

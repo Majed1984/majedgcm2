@@ -165,16 +165,16 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
 
   const handlePrintVoPdf = async (amdId: string) => {
     setError(null);
-    const path = `/api/projects/${project.id}/amendments/${amdId}/print-pdf`;
+    const resourcePath = `/api/projects/${project.id}/amendments/${amdId}/print-pdf`;
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({ resourcePath }),
       });
       if (!tokenRes.ok) throw new Error("Failed to authorize Variation Order PDF export.");
-      const { token } = await tokenRes.json();
-      window.open(`${path}?token=${encodeURIComponent(token)}`, "_blank");
+      const { downloadToken } = await tokenRes.json();
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(downloadToken)}`, "_blank");
     } catch (err: any) {
       setError(err.message || "Failed to open Variation Order PDF.");
     }

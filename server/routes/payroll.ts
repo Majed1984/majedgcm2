@@ -795,10 +795,10 @@ router.use(companyPayrollRouter);
           const rawTransport = Number(data.member?.transportation_allowance?.toString() || "0") || 0;
           const rawOther = Number(data.member?.other_allowances?.toString() || "0") || 0;
           const baseAllowances =
-            isFreelancer && !allowanceEligible
+            !allowanceEligible
               ? 0
               : roundHalala(rawHousing + rawTransport + rawOther);
-          const gosiHousing = isFreelancer && !allowanceEligible ? 0 : rawHousing;
+          const gosiHousing = !allowanceEligible ? 0 : rawHousing;
 
           const gosi = await statutoryCalculation(tx, { ...data.member, employmentType }, data.periodStart, data.periodEnd, basic, gosiHousing);
 
@@ -806,12 +806,19 @@ router.use(companyPayrollRouter);
           const eosb = calculateSaudiEosb({
             employmentType,
             hireDate: data.member?.hireDate || data.member?.createdAt,
+            asOfDate: data.periodEnd,
             monthlyWageBase: roundHalala(basic + baseAllowances),
           });
 
-          // Pending payroll adjustments (penalties, deductions, bonuses, leave salary/encashment)
+          // Pending payroll adjustments effective on or before max(periodEnd, today) so future-month deductions are never consumed prematurely
+          const adjustmentCutoff = new Date(Math.max(data.periodEnd.getTime(), Date.now()));
           const pendingAdjustments = await tx.payrollAdjustment.findMany({
-            where: { workerId, status: "PENDING" },
+            where: {
+              workerId,
+              status: "PENDING",
+              payrollBatchId: null,
+              effectiveDate: { lte: adjustmentCutoff },
+            },
             orderBy: { createdAt: "asc" },
           });
 
@@ -1720,10 +1727,15 @@ router.use(companyPayrollRouter);
         // Housing allowance is already included inside payslip.allowances during compilation; never double-count!
         const housingNum = roundHalala(Math.min(Number(worker?.housing_allowance || 0), totalAllowancesNum));
         const nonHousingAllowances = roundHalala(Math.max(0, totalAllowancesNum - housingNum));
-        const otherEarningsNum = roundHalala(Number(ps.overtimeSalary || 0) + nonHousingAllowances + Number(ps.leaveSalary || 0));
+        const otherEarningsNum = roundHalala(
+          Number(ps.overtimeSalary || 0) +
+            Number(ps.holidaySalary || 0) +
+            nonHousingAllowances +
+            Number(ps.leaveSalary || 0)
+        );
         const deductionsNum = roundHalala(Number(ps.deductions || 0));
         const rowNet = roundHalala(basicNum + housingNum + otherEarningsNum - deductionsNum);
-        const amounts = [ps.basicSalary, ps.overtimeSalary, ps.allowances, ps.leaveSalary, ps.deductions, ps.netSalary];
+        const amounts = [ps.basicSalary, ps.overtimeSalary, ps.holidaySalary || 0, ps.allowances, ps.leaveSalary, ps.deductions, ps.netSalary];
         if (amounts.some(value => !Number.isFinite(Number(value)) || Number(value) < 0) ||
             rowNet < 0 || Math.abs(rowNet - roundHalala(Number(ps.netSalary))) >= 0.005) {
           amountErrors.push(`Payslip ${ps.code} does not reconcile to its stored net salary.`);

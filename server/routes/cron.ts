@@ -1,5 +1,5 @@
 import {postgresConnection} from "../lib/postgres-connection";
-import {randomUUID} from "node:crypto";
+import {randomUUID, createHash, timingSafeEqual} from "node:crypto";
 import {createSqliteSnapshot} from "../lib/sqlite-snapshot";
 import express, { Request, Response, NextFunction } from "express";
 import fs from "fs";
@@ -42,7 +42,9 @@ export function verifyCronAuth(req: Request, res: Response, next: NextFunction) 
   const tokenFromHeader = (req.headers["x-cron-secret"] as string) || "";
   const token = tokenFromBearer || tokenFromHeader;
 
-  if (!token || token !== expectedSecret) {
+  const tokenDigest = createHash("sha256").update(token || "").digest();
+  const expectedDigest = createHash("sha256").update(expectedSecret).digest();
+  if (!token || !timingSafeEqual(tokenDigest, expectedDigest)) {
     return res.status(401).json({
       error: "Unauthorized cron trigger. Missing or invalid secret token.",
       code: "CRON_AUTH_REQUIRED",
@@ -187,9 +189,13 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
  * POST /api/cron/zatca-queue-sync
  * Scans invoices pending ZATCA clearance or reporting and retries transmission
  */
-router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
-  const startTime = Date.now();
+let zatcaSyncInFlight = false;
 
+export async function runZatcaQueueSync(actor?: { id?: string; email?: string; role?: string }) {
+  if (zatcaSyncInFlight) {
+    return { skipped: true, reason: "ZATCA queue sync already in progress", scanned: 0, cleared: 0, failed: 0, processedCodes: [] as string[] };
+  }
+  zatcaSyncInFlight = true;
   try {
     const pendingInvoices = await prisma.financeInvoice.findMany({
       where: {
@@ -221,11 +227,11 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
       try {
         // Delegate unissued / recovery-pending invoices to the durable issuance coordinator so
         // CLAIMED locking, SUBMITTED_ACCEPTED artifact recovery, GL posting, and UNPAID status sync stay atomic.
-        if (!inv.isIssued && (inv.issuanceStatus === "SUBMITTED_ACCEPTED" || inv.issuanceStatus === "FAILED_RETRYABLE")) {
+        if (!inv.isIssued) {
           const outcome = await executeDurableInvoiceIssuance({
             invoiceId: inv.id,
-            user: { id: "cron-zatca-sync", email: "cron@gcm.sa", role: "System Admin" },
-            role: "System Admin",
+            user: actor || { id: "cron-zatca-sync", email: "cron@gcm.sa", role: "System Admin" },
+            role: actor?.role || "System Admin",
             alreadyIssuedStatusCode: 200,
           });
           if (outcome.ok) {
@@ -233,6 +239,24 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
           } else {
             failedCount++;
           }
+          processedCodes.push(inv.code);
+          continue;
+        }
+
+        // Already-issued invoice (e.g. POS B2C offline-queued sale): ensure GL exists before reporting!
+        const existingGl = await prisma.journalEntry.findFirst({
+          where: { referenceType: { in: ["INVOICE", "POS_SALE", "POS_REFUND"] }, referenceId: inv.id },
+          select: { id: true },
+        });
+        if (!existingGl) {
+          const outcome = await executeDurableInvoiceIssuance({
+            invoiceId: inv.id,
+            user: actor || { id: "cron-zatca-sync", email: "cron@gcm.sa", role: "System Admin" },
+            role: actor?.role || "System Admin",
+            alreadyIssuedStatusCode: 200,
+          });
+          if (outcome.ok) clearedCount++;
+          else failedCount++;
           processedCodes.push(inv.code);
           continue;
         }
@@ -296,9 +320,6 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
           await prisma.financeInvoice.update({
             where: { id: inv.id },
             data: {
-              isIssued: true,
-              issuanceStatus: "ISSUED",
-              status: inv.status === "DRAFT" ? "UNPAID" : inv.status,
               vatAmount,
               grossAmount,
               zatcaClearanceStatus: result.status,
@@ -317,7 +338,6 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
           await prisma.financeInvoice.update({
             where: { id: inv.id },
             data: {
-              issuanceStatus: "REJECTED",
               zatcaClearanceStatus: "REJECTED",
               zatcaSubmittedAt: new Date(),
             },
@@ -331,7 +351,7 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
       }
     }
 
-    const auditCode = `AUD-CRON-ZATCA-${Date.now().toString().slice(-6)}`;
+    const auditCode = `AUD-CRON-ZATCA-${Date.now().toString().slice(-6)}-${randomUUID().slice(0, 6)}`;
     await prisma.auditLog.create({
       data: {
         code: auditCode,
@@ -341,6 +361,29 @@ router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
         details: `ZATCA queue sync executed. Scanned: ${pendingInvoices.length}, Cleared: ${clearedCount}, Failed: ${failedCount}. Codes: ${processedCodes.join(", ") || "None"}`,
       },
     });
+
+    return { skipped: false, scanned: pendingInvoices.length, cleared: clearedCount, failed: failedCount, processedCodes };
+  } finally {
+    zatcaSyncInFlight = false;
+  }
+}
+
+router.post("/zatca-queue-sync", async (req: Request, res: Response) => {
+  const startTime = Date.now();
+
+  try {
+    const syncResult = await runZatcaQueueSync();
+    if (syncResult.skipped) {
+      return res.status(409).json({
+        success: false,
+        task: "zatca-queue-sync",
+        error: syncResult.reason,
+      });
+    }
+    const pendingInvoices = { length: syncResult.scanned };
+    const clearedCount = syncResult.cleared;
+    const failedCount = syncResult.failed;
+    const processedCodes = syncResult.processedCodes;
 
     return res.status(200).json({
       success: true,

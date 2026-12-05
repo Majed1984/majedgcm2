@@ -29,6 +29,28 @@ export async function materialBudget(db: any, stageId: string, excludeSmrCode?: 
   return calculate(costs, lines, requests, excludeSmrCode);
 }
 
+export async function projectMaterialBudget(db: any, projectId: string, excludeSmrCode?: string) {
+  const [costs, lines, requests] = await Promise.all([
+    db.projectCost.findMany({ where: { projectId } }),
+    db.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId } }, isActual: true } }),
+    db.siteMaterialRequisition.findMany({
+      where: { projectId, status: { in: ['APPROVED', 'PO_CREATED'] } },
+      include: {
+        items: true,
+        purchaseOrders: {
+          include: {
+            vendorBills: {
+              where: { status: { in: ['APPROVED', 'PAID'] }, matchingStatus: 'MATCHED' },
+              include: { billItems: { include: { poItem: true } } },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+  return calculate(costs, lines, requests, excludeSmrCode);
+}
+
 export async function enrichMaterialBudgets(db: any, projects: any[]) {
   const stages = projects.flatMap(project => (project.milestones || []).flatMap((m: any) => m.stages || []));
   if (!stages.length) return;

@@ -8,6 +8,8 @@ import { execFileSync } from "child_process";
 import { isEphemeralPreviewMode } from "../init-env";
 import { prisma, hasPermission, logAudit, getSystemSettings, updateSystemSettings, revokeUserSession, restoreUserSession, ROLES } from "../utils";
 import { zatcaProvider, decodeZatcaTlvQrCode } from "../lib/zatcaProvider";
+import { executeDurableInvoiceIssuance } from "./finance";
+import { runZatcaQueueSync } from "./cron";
 import {
   EmailIdentityError,
   assertNormalizedEmailAvailableInTx,
@@ -511,101 +513,82 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
       });
     }
 
-    let inv = await prisma.financeInvoice.findFirst({
+    const inv = await prisma.financeInvoice.findFirst({
       where: {
-        OR: [
-          { zatcaClearanceStatus: null },
-          { zatcaClearanceStatus: "PENDING" },
-        ],
+        isIssued: false,
+        status: "DRAFT",
       },
       include: { client: true },
+      orderBy: { createdAt: "asc" },
     });
 
     if (!inv) {
-      inv = await prisma.financeInvoice.findFirst({
-        include: { client: true },
-        orderBy: { createdAt: "desc" },
-      });
+      return res.status(404).json({ error: "No unissued draft invoice found to clear." });
     }
 
-    if (!inv) {
-      return res.status(404).json({ error: "No invoice found to clear." });
-    }
-
-    const settings = await getSystemSettings();
-    const vatRate = Number(settings.vatRate ?? 0.15);
-    const baseAmount = Number(Number(inv.amount).toFixed(2));
-    const vatAmount = Number((baseAmount * vatRate).toFixed(2));
-
-    const result = await zatcaProvider.submitInvoiceForClearance({
-      id: inv.id,
-      code: inv.code,
-      clientId: inv.clientId,
-      amount: baseAmount,
-      vatAmount,
-      sellerName: settings.companyName,
-      vatRegistrationNumber: settings.vatRegistrationNumber,
-      sellerCrNumber: settings.crNumber,
-      sellerStreet: settings.street,
-      sellerBuildingNumber: settings.buildingNumber,
-      sellerCity: settings.city,
-      sellerPostalZone: settings.postalZone,
-      clientName: inv.client?.name || "",
-      clientVatNumber: inv.client?.vatNumber || "",
-      clientStreet: inv.client?.street || "",
-      clientBuildingNumber: inv.client?.buildingNumber || "",
-      clientCity: inv.client?.city || "",
-      clientPostalZone: inv.client?.postalZone || "",
+    const outcome = await executeDurableInvoiceIssuance({
+      invoiceId: inv.id,
+      user: actor,
+      role,
+      alreadyIssuedStatusCode: 409,
     });
-
-    if (result.status === "REJECTED") {
-      await prisma.financeInvoice.update({
-        where: { id: inv.id },
-        data: {
-          isIssued: false,
-          zatcaClearanceStatus: "REJECTED",
-          zatcaSubmittedAt: new Date(result.clearedAt),
-        },
-      });
-      return res.status(422).json({
+    if (!outcome.ok) {
+      return res.status(outcome.httpStatus).json({
         success: false,
-        error: "ZATCA clearance rejected the invoice.",
-        clearanceResult: result,
+        error: outcome.errorBody?.error || "ZATCA clearance rejected the invoice.",
+        clearanceResult: outcome.errorBody,
       });
     }
-
-    const updated = await prisma.financeInvoice.update({
-      where: { id: inv.id },
-      data: {
-        zatcaClearanceStatus: result.status,
-        zatcaQrCode: result.qrCode,
-        zatcaUuid: result.uuid,
-        zatcaInvoiceHash: result.invoiceHash,
-        zatcaPreviousInvoiceHash: result.previousInvoiceHash,
-        zatcaSubmittedAt: new Date(),
-        zatcaXmlUrl: result.xmlUrl || `/api/finance/invoices/${inv.id}/ubl-xml`,
-      },
-      include: { client: true },
-    });
 
     await logAudit(
       "ZATCA_SIMULATED_CLEARANCE",
       "FinanceInvoice",
       inv.id,
-      `Simulated ZATCA Phase 2 clearance for invoice ${inv.code} (${result.complianceStatus}). Cryptographic UUID: ${result.uuid}`,
+      `Simulated ZATCA Phase 2 clearance & GL posting for invoice ${inv.code} (${outcome.complianceStatus}). UUID: ${outcome.uuid}`,
       actor || role
     );
 
     res.json({
       success: true,
-      simulationMode: result.simulationMode,
-      complianceStatus: result.complianceStatus,
-      invoice: updated,
-      clearanceResult: result,
+      simulationMode: outcome.simulationMode,
+      complianceStatus: outcome.complianceStatus,
+      invoice: outcome.invoice,
+      journalEntry: outcome.journalEntry,
+      clearanceResult: {
+        status: outcome.clearanceStatus,
+        uuid: outcome.uuid,
+        invoiceHash: outcome.invoiceHash,
+        qrCode: outcome.qrCode,
+      },
     });
   } catch (e: any) {
     console.error("Clearance error:", e);
     res.status(500).json({ error: "Failed to simulate clearance", message: e.message });
+  }
+});
+
+// Admin-authenticated ZATCA queue sync endpoint (used by AdminModule UI without exposing CRON_SECRET to browser)
+router.post("/zatca/sync-queue", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!hasPermission(role, "admin", "edit") && role !== "Finance Manager" && role !== "MD / Executive Director") {
+      return res.status(403).json({ error: "Access denied. Admin or Finance Manager authority required." });
+    }
+    const syncResult = await runZatcaQueueSync({ id: actor?.id, email: actor?.email, role });
+    if (syncResult.skipped) {
+      return res.status(409).json({ success: false, error: syncResult.reason });
+    }
+    return res.json({
+      success: true,
+      processed: syncResult.scanned,
+      syncedCount: syncResult.cleared,
+      failedCount: syncResult.failed,
+      processedCodes: syncResult.processedCodes,
+    });
+  } catch (e: any) {
+    console.error("Admin ZATCA queue sync error:", e);
+    return res.status(500).json({ error: "Failed to synchronize ZATCA queue", message: e.message });
   }
 });
 

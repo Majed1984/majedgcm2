@@ -183,7 +183,7 @@ export async function updateProjectDetails(id: string, body: any, actor: any) {
         if(closurePayload.closeoutPolicy==='TRANSFER_TO_SETTLEMENT'&&!await db.projectControlRecord.findFirst({where:{id:closurePayload.settlementRecordId,projectId:id,kind:'SETTLEMENT',status:{in:['OPEN','RESOLVED']}}}))throw projectFault('Approved settlement register is required.',409);
         if(ready.items.some((i:any)=>i.count)||blocksProjectFinancialClose(ready.financialItems,closurePayload)||closurePayload.financialSignature!==await projectFinancialSignature(db,id))throw projectFault('Financial facts changed after closeout approval. Reconcile and approve a new closeout before archive.',409);
       } else if(!checkTransition('Project', p.status, target)) throw projectFault(`Invalid project transition from ${p.status} to ${target}.`);
-      if(['ACTIVE', 'IN_PROGRESS'].includes(target) && ['DRAFT', 'PLANNED', 'NOT_STARTED'].includes(p.status)) { const { projectReadiness } = await import('../routes/project-controls'); if(!(await projectReadiness(db, id)).hasBaseline) throw projectFault('Approve the current project plan baseline before activation.', 409); }
+      if(['ACTIVE', 'IN_PROGRESS'].includes(target)) { const { projectReadiness } = await import('../routes/project-controls'); if(!(await projectReadiness(db, id)).hasBaseline) throw projectFault('Approve the current project plan baseline before activation.', 409); }
       if(['COMPLETED', 'CANCELLED'].includes(target)) {
         const { projectReadiness } = await import('../routes/project-controls'); const ready = await projectReadiness(db, id);
         if(ready.items.some((i: any) => i.count)) throw projectFault('Resolve project closeout blockers before completing or cancelling.', 409);

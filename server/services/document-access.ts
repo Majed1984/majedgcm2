@@ -1,5 +1,14 @@
 import { prisma, hasPermission, shouldMask } from "../utils";
-import { deletionPending } from "./document-storage";
+
+function deletionPending(doc: { uploadMetadata?: string | null }): boolean {
+  if (!doc.uploadMetadata) return false;
+  try {
+    const value = JSON.parse(doc.uploadMetadata);
+    return Boolean(value && typeof value === "object" && !Array.isArray(value) && value.deletionPending === true);
+  } catch {
+    return false;
+  }
+}
 
 export function checkDocumentAccess(
   role: string,
@@ -69,8 +78,66 @@ export function checkDocumentAccess(
     }
   }
 
-  if (lowerType === "project" && !hasPermission(role, "projects", "view") && !hasPermission(role, "documents", "view")) {
-    return { allowed: false, reason: "Access denied: Insufficient project permission to access document." };
+  if (["project", "stage", "milestone", "subcontract", "variationorder", "amendment", "projectcontrol", "projectdlp", "projectrfi", "projectsnag"].includes(lowerType)) {
+    if (!hasPermission(role, "projects", "view") && !hasPermission(role, "documents", "view")) {
+      return { allowed: false, reason: "Access denied: Insufficient project permission to access document." };
+    }
+    return { allowed: true };
+  }
+
+  // Explicit fail-closed allowlist for remaining ERP entity types
+  const ENTITY_MODULE_MAP: Record<string, string> = {
+    client: "crm",
+    rfq: "rfqs",
+    transaction: "transactions",
+    equipment: "fleet",
+    fleet: "fleet",
+    equipmentassignment: "fleet",
+    equipmentmaintenance: "fleet",
+    material: "materials",
+    inventory: "materials",
+    warehouse: "materials",
+    grn: "procurement",
+    sitematerialrequisition: "procurement",
+    manpower: "manpower",
+    manpowerrequirement: "manpower",
+    deploymentgroup: "manpower",
+    grouptimesheet: "manpower",
+    camp: "manpower",
+    worker: "manpower",
+    hremployee: "hr",
+    employee: "hr",
+    employeecontract: "hr",
+    workercontract: "manpower",
+    workercertification: "manpower",
+    general: "documents",
+    document: "documents",
+    company: "documents",
+  };
+
+  if (!lowerType) {
+    if (hasPermission(role, "documents", "view")) return { allowed: true };
+    return { allowed: false, reason: "Access denied: Insufficient document clearance." };
+  }
+
+  const mappedModule = ENTITY_MODULE_MAP[lowerType];
+  if (!mappedModule) {
+    if (hasPermission(role, "admin", "view")) return { allowed: true };
+    return { allowed: false, reason: `Access denied: Unrecognized document entity category '${entityType}'.` };
+  }
+
+  if (
+    ["worker", "hremployee", "employee", "employeecontract", "workercontract", "workercertification"].includes(lowerType)
+  ) {
+    // Personnel domain checks are enforced strictly in personnelDocumentAccess()
+    if (!hasPermission(role, "hr", "manage") && !hasPermission(role, "manpower", "view") && !hasPermission(role, "documents", "view")) {
+      return { allowed: false, reason: "Access denied: Insufficient HR or manpower clearance." };
+    }
+    return { allowed: true };
+  }
+
+  if (!hasPermission(role, mappedModule as any, "view") && !hasPermission(role, "documents", "view")) {
+    return { allowed: false, reason: `Access denied: Insufficient ${mappedModule} permission to access document.` };
   }
 
   return { allowed: true };

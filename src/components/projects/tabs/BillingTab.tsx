@@ -52,16 +52,16 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
 
   const handlePrintIpcPdf = async (reqId: string) => {
     setError(null);
-    const path = `/api/projects/${project.id}/ipc/${reqId}/print-pdf`;
+    const resourcePath = `/api/projects/${project.id}/ipc/${reqId}/print-pdf`;
     try {
       const tokenRes = await apiFetch("/api/auth/download-token", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({ resourcePath }),
       });
       if (!tokenRes.ok) throw new Error("Failed to authorize IPC PDF export.");
-      const { token } = await tokenRes.json();
-      window.open(`${path}?token=${encodeURIComponent(token)}`, "_blank");
+      const { downloadToken } = await tokenRes.json();
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(downloadToken)}`, "_blank");
     } catch (err: any) {
       setError(err.message || "Failed to open IPC Certificate PDF.");
     }
