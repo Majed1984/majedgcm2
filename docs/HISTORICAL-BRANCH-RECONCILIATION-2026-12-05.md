@@ -2,6 +2,12 @@
 
 Baseline: `970bd2ec97cf0fcaf5f2fbacfc778221952a4a9d`. This review reconciles the three historical branch names below. It is not a new certification of every historical patch or of production readiness.
 
+## Published result
+
+Source `8441d9b9949fa3d5d787f39247c8a0be2861998f` was fast-forwarded to GitHub main after both [Enterprise CI](https://github.com/Majed1984/majedgcm2/actions/runs/47540064510) and [Native CI](https://github.com/Majed1984/majedgcm2/actions/runs/47540064494) completed successfully. Each full run passed **686/686 tests across 106 files**; native concurrency passed **13/13 across 3 files** on PostgreSQL 16.16. Both production-container gates, authentic M7 upgrade paths, all 38 migration checksums, 140-table DB recovery and synthetic load checks passed. Detailed evidence is in `historical-reconciliation-ci-2026-12-05.json`.
+
+All three archive tags were pushed and their peeled tips verified against the table below. The three historical remote branch names were then removed in one atomic push with exact-tip leases, and their absence plus archive recoverability rechecked. No other historical branches were deleted. Documentation-only publication follows the verified source. **Five source follow-ups below remain open; production remains NO-GO.**
+
 ## Recovery references
 
 | Historical branch | Exact tip | Archive tag |
@@ -34,7 +40,7 @@ The companion JSON records all 167 per-commit file entries, original/current blo
 
 The initial new regressions failed on the baseline: 9/10 tax cases and 3/3 finance cases. Focused verification after implementation passed 38 tax/procurement cases, 5 finance/treasury cases and 3 embedded PostgreSQL cases. Embedded PostgreSQL is not native PostgreSQL; native CI evidence is recorded separately after execution.
 
-QR protocol reference: [ZATCA Security Features Implementation Standards v1.2, section 4.1, pages 25–26](https://zatca.gov.sa/ar/E-Invoicing/SystemsDevelopers/Documents/20230519_ZATCA_Electronic_Invoice_Security_Features_Implementation_Standards_vF.pdf). The one-byte byte-length requirement supports this change. No live gateway acceptance is asserted.
+QR protocol reference: [ZATCA Security Features Implementation Standards v1.2, section 4.1, pages 25–26](https://zatca.gov.sa/ar/E-Invoicing/SystemsDevelopers/Documents/20230519_ZATCA_Electronic_Invoice_Security_Features_Implementation_Standards_vF.pdf). The one-byte byte-length requirement supports this change. Discounted lines now include an allowance/charge adjustment reconciling gross price with the authoritative line net; mismatched line tax is rejected. No live gateway acceptance is asserted.
 
 The suspected XML double-escaping defect **did not reproduce** with the installed xmlbuilder2 version; no escaping patch was applied. The archived seven-case full-audit test file was not copied wholesale: its shared seed assumptions, optional assertions and fake parent IDs are incompatible with current isolated fixtures and domain validation.
 
