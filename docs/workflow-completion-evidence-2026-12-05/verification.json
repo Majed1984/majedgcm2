@@ -23,13 +23,13 @@
     "prior37SqlFilesUnchanged": true
   },
   "fixtureModels": 139,
-  "linuxBrowserNativeVerification": "PENDING_CURRENT_COMMIT",
+  "linuxBrowserNativeVerification": "PASS",
   "productionRelease": "NO-GO",
   "externalGates": [
     "Live ZATCA and WPS/bank acceptance",
-    "Production scheduler and recovery acceptance",
-    "Financial Controller R12 decision with approver/reference",
-    "Reviewed authentic legacy fiscal-chain baseline before cutover"
+    "Production scheduler and backup/object-store recovery acceptance",
+    "Formal Financial Controller acceptance of implemented Option B for R12",
+    "Authentic legacy fiscal-stream baseline review before production cutover"
   ],
   "reviewSupplement": {
     "files": 5,
@@ -74,5 +74,81 @@
     "failed": 0,
     "files": 2,
     "log": "ci-fixture-fixes.txt"
+  },
+  "verifiedSourceCommit": "5357806367d7070731f6e5ff33379cd1e030b4c1",
+  "findingsRemediated": [
+    "F01",
+    "F02",
+    "F03",
+    "F04",
+    "F05",
+    "F06",
+    "F07",
+    "F08",
+    "F09",
+    "F10",
+    "F11",
+    "F12",
+    "F13",
+    "F14",
+    "F15",
+    "F16",
+    "F17",
+    "F18"
+  ],
+  "finalVerification": {
+    "fullSuite": {
+      "passed": 672,
+      "failed": 0,
+      "skipped": 0,
+      "files": 104,
+      "repeatedInTwoWorkflows": true
+    },
+    "nativePostgreSQL": {
+      "version": "16.16",
+      "files": 3,
+      "passed": 12,
+      "tablesRestored": 140,
+      "balancesAndDataMatch": true,
+      "existingTargetProtected": true,
+      "failedRestoreRolledBack": true
+    },
+    "migrations": {
+      "verified": 38,
+      "previous37SqlFilesUnchanged": true
+    },
+    "browserRoleMatrix": {
+      "roles": 17,
+      "englishLtr": true,
+      "arabicRtl": true,
+      "sidebars": true,
+      "landingDashboards": true,
+      "deniedDirectRoutes": true
+    },
+    "sourceChecks": [
+      "TypeScript",
+      "Production build",
+      "Production dependency audit",
+      "Prometheus rules",
+      "Synthetic SQLite and native PostgreSQL read budgets"
+    ],
+    "workflows": [
+      {
+        "id": 47530614842,
+        "conclusion": "success"
+      },
+      {
+        "id": 47530614882,
+        "conclusion": "success"
+      }
+    ],
+    "evidence": "final-ci-results.json"
+  },
+  "integration": {
+    "main": "c89657cfc4998c17c150283896b4df8ecfebe363",
+    "reviewBranch": "codex/complete-workflow-remediation-dec05",
+    "merged": false,
+    "productionDeploymentPerformed": false,
+    "documentationOnlyPublicationFollowsVerifiedSource": true
   }
 }
