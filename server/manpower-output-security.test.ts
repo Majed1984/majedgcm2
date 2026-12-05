@@ -1160,11 +1160,12 @@ function registerManpowerOutputSecuritySuite(
       expect(irCountBefore).toBe(0);
       expect(genAuditCount).toBe(1);
 
-      // Fire 6 simultaneous approval requests across worker1 and worker2
+      // Both reviewers must differ from either possible submitter (Supervisor/Manpower Manager).
+      // Keep this race independent of which creation alias acquired the source lock first.
       const appResponses = await Promise.all(
         Array.from({ length: 6 }, (_, i) => {
           const worker = i % 2 === 0 ? harness.worker1 : harness.worker2;
-          const actor = i % 2 === 0 ? harness.users["Manpower Manager"] : harness.users["Admin"];
+          const actor = i % 2 === 0 ? harness.users["System Admin"] : harness.users["Admin"];
           return fetch(
             `${worker.apiBaseUrl}/manpower/group-timesheets/${winnerTsId}/approve`,
             {
