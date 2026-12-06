@@ -91,7 +91,7 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
 
     const vendorGroups = new Map<
       string,
-      { workerCount: number; regHours: number; otHours: number; subtotal: number }
+      { workerCount: number; regHours: number; otHours: number; subtotal: number; priorBurdenedCost: number }
     >();
 
     for (const line of ts.workers) {
@@ -104,11 +104,18 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
       const vRate = Number(w.vendorHourlyCostRate || w.hourly_rate || 0);
       if (vRate <= 0 || reg + ot <= 0) continue;
 
-      const cur = vendorGroups.get(w.vendorId) || { workerCount: 0, regHours: 0, otHours: 0, subtotal: 0 };
+      const cur = vendorGroups.get(w.vendorId) || {
+        workerCount: 0,
+        regHours: 0,
+        otHours: 0,
+        subtotal: 0,
+        priorBurdenedCost: 0,
+      };
       cur.workerCount += 1;
       cur.regHours = roundHalala(cur.regHours + reg);
       cur.otHours = roundHalala(cur.otHours + ot);
       cur.subtotal = roundHalala(cur.subtotal + reg * vRate + ot * roundHalala(vRate * 1.5));
+      cur.priorBurdenedCost = roundHalala(cur.priorBurdenedCost + Number((line as any).burdened_cost_total || 0));
       vendorGroups.set(w.vendorId, cur);
     }
 
@@ -147,6 +154,11 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
 
     const createdAccruals: any[] = [];
     const actorLabel = formatAuditUser(actor);
+    const targetProjectId = ts.project_id || (ts.deployment_group as any)?.project_id || null;
+    const targetProject = targetProjectId
+      ? await tx.project.findUnique({ where: { id: targetProjectId }, select: { id: true, code: true } })
+      : null;
+    let projectCostSynced = false;
 
     for (const [vendorId, g] of vendorGroups.entries()) {
       const existing = await tx.manpowerVendorAccrual.findUnique({
@@ -216,7 +228,7 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
           code: makeCode("MVA"),
           groupTimesheetId: ts.id,
           vendorId,
-          projectId: ts.project_id || null,
+          projectId: targetProject?.id || null,
           stageId: (ts as any).stageId || null,
           workerCount: g.workerCount,
           totalRegularHours: g.regHours,
@@ -231,15 +243,78 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
         include: { vendor: { select: { id: true, code: true, name: true } } },
       });
 
+      let projectCost: any = null;
+      if (targetProject && g.subtotal > 0) {
+        if (g.priorBurdenedCost > 0) {
+          const existingTsPc = await tx.projectCost.findFirst({
+            where: { projectId: targetProject.id, sourceKey: `MP-TS-${ts.id}` },
+          });
+          if (existingTsPc && existingTsPc.actualCost > 0) {
+            const adjustedActual = roundHalala(Math.max(0, existingTsPc.actualCost - g.priorBurdenedCost));
+            await tx.projectCost.update({
+              where: { id: existingTsPc.id },
+              data: { actualCost: adjustedActual },
+            });
+          }
+        }
+
+        const vendorPcSourceKey = `MP-VENDOR-AP-${accrual.id}`;
+        const totalVendorHours = roundHalala(g.regHours + g.otHours);
+        const effectiveUnitCost = totalVendorHours > 0 ? roundHalala(g.subtotal / totalVendorHours) : g.subtotal;
+        const pcNotes = `Outsourced Manpower AP ${accrual.code} (${ts.code}, ${g.workerCount} worker(s), Reg ${g.regHours}h / OT ${g.otHours}h)`;
+        const existingVendorPc = await tx.projectCost.findFirst({
+          where: { projectId: targetProject.id, sourceKey: vendorPcSourceKey },
+        });
+        if (existingVendorPc) {
+          projectCost = await tx.projectCost.update({
+            where: { id: existingVendorPc.id },
+            data: {
+              stageId: (ts as any).stageId || existingVendorPc.stageId || null,
+              quantity: totalVendorHours || 1,
+              unitCost: effectiveUnitCost,
+              actualCost: g.subtotal,
+              supplier: vendor.name,
+              reference: accrual.code,
+              notes: pcNotes,
+            },
+          });
+        } else {
+          projectCost = await tx.projectCost.create({
+            data: {
+              code: makeCode("PC-MPV"),
+              projectId: targetProject.id,
+              stageId: (ts as any).stageId || null,
+              category: "Manpower",
+              description: `Subcontracted Manpower AP — ${vendor.name} (${ts.code})`,
+              quantity: totalVendorHours || 1,
+              unit: "hr",
+              unitCost: effectiveUnitCost,
+              estimatedCost: 0,
+              actualCost: g.subtotal,
+              supplier: vendor.name,
+              reference: accrual.code,
+              sourceModule: "MANPOWER",
+              sourceKey: vendorPcSourceKey,
+              notes: pcNotes,
+            },
+          });
+        }
+        projectCostSynced = true;
+      }
+
       await logAudit(
         "CREATE",
         "ManpowerVendorAccrual",
         accrual.id,
-        `Accrued outsourced labor AP ${accrual.code} for ${vendor.name}: Subtotal SAR ${g.subtotal.toFixed(2)}, VAT SAR ${vatAmount.toFixed(2)}, Gross SAR ${grossAmount.toFixed(2)}, GL ${jv.code}`,
+        `Accrued outsourced labor AP ${accrual.code} for ${vendor.name}: Subtotal SAR ${g.subtotal.toFixed(2)}, VAT SAR ${vatAmount.toFixed(2)}, Gross SAR ${grossAmount.toFixed(2)}, GL ${jv.code}${projectCost ? `, ProjectCost ${projectCost.code}` : ""}`,
         actor,
         tx
       );
-      createdAccruals.push({ accrual, journalEntry: jv });
+      createdAccruals.push({ accrual, journalEntry: jv, projectCost });
+    }
+
+    if (projectCostSynced && targetProject) {
+      await recalculateCosts(tx, targetProject.id);
     }
 
     await tx.groupTimesheet.update({

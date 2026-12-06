@@ -126,6 +126,18 @@ export default function ContractDetail() {
     }
   };
 
+  const handleDownloadPdf = async () => {
+    if (!contract?.id) return;
+    try {
+      const resourcePath = `/api/contracts/${contract.id}/pdf`;
+      const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+      const scopedToken = tokenRes.data.downloadToken;
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
+    } catch (e: any) {
+      setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
+    }
+  };
+
   if (loading) {
     return (
       <div className="w-full py-16 flex flex-col items-center justify-center space-y-3">
@@ -221,8 +233,8 @@ export default function ContractDetail() {
               {contract.startDate && (
                 <span className="flex items-center gap-1">
                   <Calendar size={13} className="text-slate-400" />
-                  <span>Effective: {contract.startDate}</span>
-                  {contract.endDate && <span>→ {contract.endDate}</span>}
+                  <span>Effective: {formatSafeDate(contract.startDate)}</span>
+                  {contract.endDate && <span>→ {formatSafeDate(contract.endDate)}</span>}
                 </span>
               )}
             </div>
@@ -280,16 +292,8 @@ export default function ContractDetail() {
           </Link>
 
           <button
-            onClick={async () => {
-              try {
-                const resourcePath = `/api/contracts/${contract.id}/pdf`;
-                const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
-                const scopedToken = tokenRes.data.downloadToken;
-                window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank");
-              } catch (e: any) {
-                setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
-              }
-            }}
+            type="button"
+            onClick={handleDownloadPdf}
             className="p-2 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors shadow-xs cursor-pointer"
             title="Download Official PDF"
           >
@@ -418,6 +422,15 @@ export default function ContractDetail() {
                   </div>
                 </div>
               )}
+
+              {contract.rejectReason && (
+                <div className="pt-2">
+                  <div className="p-4 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 space-y-1">
+                    <span className="font-bold uppercase tracking-wider text-rose-950 block">Rejection Justification</span>
+                    <p className="font-medium leading-relaxed">{contract.rejectReason}</p>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Quick Actions Panel */}
@@ -529,11 +542,11 @@ export default function ContractDetail() {
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <span className="text-slate-500 font-medium">Effective Start Date</span>
-                  <span className="font-bold text-slate-800">{contract.startDate || "Pending Execution"}</span>
+                  <span className="font-bold text-slate-800">{contract.startDate ? formatSafeDate(contract.startDate) : "Pending Execution"}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <span className="text-slate-500 font-medium">Expiration / Completion</span>
-                  <span className="font-bold text-slate-800">{contract.endDate || "Open Ended"}</span>
+                  <span className="font-bold text-slate-800">{contract.endDate ? formatSafeDate(contract.endDate) : "Open Ended"}</span>
                 </div>
                 <div className="flex justify-between py-1">
                   <span className="text-slate-500 font-medium">Registered Date</span>
@@ -751,15 +764,13 @@ export default function ContractDetail() {
               </p>
             </div>
 
-            <a
-              href={`/api/contracts/${contract.id}/pdf`}
-              download={`GCM_CONTRACT_${contract.code}.pdf`}
-              target="_blank"
-              rel="noreferrer"
-              className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs flex items-center gap-1.5 shrink-0"
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <Download size={14} /> Download Official PDF
-            </a>
+            </button>
           </div>
         </div>
       )}

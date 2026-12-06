@@ -23,6 +23,38 @@ import { shouldMask } from "../lib/erp-engines";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
 
+function getLoggedInUser(): { id?: string; email?: string; name?: string; role?: string } | null {
+  try {
+    const raw = localStorage.getItem("gcm_user");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSameActorAsTag(
+  creatorTag: string | null | undefined,
+  user: { id?: string; email?: string; name?: string; role?: string } | null,
+  role: string
+): boolean {
+  if (!creatorTag) return false;
+  const trimmed = creatorTag.trim();
+  if (!trimmed) return false;
+  const creatorId = trimmed.match(/\[id:(.*?)\]/)?.[1]?.trim() || null;
+  const creatorEmail = trimmed.match(/<(.*?)>/)?.[1]?.trim().toLowerCase() || null;
+  const currentId = user?.id ? String(user.id).trim() : null;
+  const currentEmail = user?.email ? String(user.email).trim().toLowerCase() : null;
+  const currentName = user?.name ? String(user.name).trim() : null;
+
+  if (creatorId && currentId) return creatorId === currentId;
+  if (creatorEmail && currentEmail) return creatorEmail === currentEmail;
+  if (currentId && trimmed === currentId) return true;
+  if (currentEmail && trimmed.toLowerCase() === currentEmail) return true;
+  if (currentName && trimmed === currentName) return true;
+  if (!creatorId && !creatorEmail && trimmed === role) return true;
+  return false;
+}
+
 export default function ContractApproval({ role: propRole }: { role?: string } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -45,7 +77,19 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
 
       try {
         const auditRes = await axios.get(`/api/contracts/${id}/approval-history`);
-        if (auditRes.data && auditRes.data.creatorRole) {
+        const logs = Array.isArray(auditRes.data) ? auditRes.data : [];
+        const createLogs = logs
+          .filter((log: any) => ["create", "CREATE"].includes(String(log.action || "")))
+          .sort((a: any, b: any) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+        if (createLogs.length > 0) {
+          const firstLog = createLogs[0];
+          const match = firstLog.details?.match(/\[User: (.*?)\]/);
+          if (match) {
+            setCreatorRole(match[1]);
+          } else if (firstLog.userId || firstLog.role) {
+            setCreatorRole(String(firstLog.userId || firstLog.role));
+          }
+        } else if (auditRes.data && !Array.isArray(auditRes.data) && auditRes.data.creatorRole) {
           setCreatorRole(auditRes.data.creatorRole);
         }
       } catch (e) {
@@ -65,10 +109,12 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
     }
   }, [id]);
 
+  const currentUser = getLoggedInUser();
+  const isSameCreator = isSameActorAsTag(creatorRole, currentUser, role);
+
   const handleAction = async (action: "APPROVED" | "REJECTED" | "ACTIVE") => {
     setError(null);
-    const isHighPrivilege = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
-    if ((action === "APPROVED" || action === "ACTIVE") && creatorRole && creatorRole === role && !isHighPrivilege) {
+    if ((action === "APPROVED" || action === "ACTIVE") && isSameCreator) {
       setError("Compliance Rule Blocked: Requesters are strictly forbidden from approving their own contracts (Segregation of Duties).");
       return;
     }
@@ -81,7 +127,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
     try {
       await axios.put(`/api/contracts/${id}`, {
         status: action,
-        ...(action === "REJECTED" && { title: `${contract.title} (Rejected: ${rejectReason})` })
+        ...(action === "REJECTED" && { rejectReason: rejectReason.trim() })
       });
       navigate(`/contracts/${id}`);
     } catch (err: any) {
@@ -128,8 +174,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
     );
   }
 
-  const isHighPrivilege = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
-  const isRequester = Boolean(creatorRole && creatorRole === role && !isHighPrivilege);
+  const isRequester = isSameCreator;
 
   const getBadgeVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
     switch ((status || "").toUpperCase()) {

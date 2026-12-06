@@ -353,7 +353,7 @@ export class SiteRequisitionService {
           code: poCode,
           projectId: requisition.projectId, requisitionId: requisition.id, supplierName,
           status: "APPROVED", totalAmount,
-          items: { create: requisition.items.map((item: any) => ({ requisitionItemId: item.id, description: item.description, quantity: item.quantity, unitPrice: item.estimatedCost, receivedQuantity: 0 })) },
+          items: { create: requisition.items.map((item: any) => ({ requisitionItemId: item.id, materialId: item.materialId || null, description: item.description, quantity: item.quantity, unitPrice: item.estimatedCost, receivedQuantity: 0 })) },
         },
         include: { items: true },
       });

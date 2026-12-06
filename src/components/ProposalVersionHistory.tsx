@@ -197,7 +197,7 @@ export default function ProposalVersionHistory() {
                   <tr key={ver.id || idx} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
-                        v{ver.version || idx + 1}
+                        {ver.versionNumber || `v${ver.revisionNumber ?? ver.version ?? idx + 1}`}
                       </span>
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap text-xs text-brand-text-secondary">
@@ -207,17 +207,23 @@ export default function ProposalVersionHistory() {
                       </div>
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-primary whitespace-nowrap">
-                      SAR {(ver.value || proposal.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {(ver.value ?? proposal.value) === "Restricted"
+                        ? "SAR [RESTRICTED]"
+                        : `SAR ${Number(ver.value ?? proposal.value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-brand-text-primary">
                       <p className="max-w-md line-clamp-2">
-                        {ver.revisionNotes || ver.reason || "Baseline version initial release"}
+                        {ver.revisionNotes ||
+                          ver.reason ||
+                          (ver.status
+                            ? `Revision ${ver.revisionNumber ?? idx} (${ver.status})${ver.fileDocumentId ? ` • Doc: ${ver.fileDocumentId}` : ""}`
+                            : "Baseline version initial release")}
                       </p>
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap text-xs text-brand-text-secondary">
                       <div className="flex items-center gap-1.5">
                         <User size={12} />
-                        {ver.createdBy || "System"}
+                        {ver.uploadedBy || ver.createdBy || "System"}
                       </div>
                     </td>
                   </tr>

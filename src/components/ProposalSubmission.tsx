@@ -66,12 +66,13 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
     setSubmitting(true);
 
     try {
-      // Transition proposal to SUBMITTED
-      await axios.put(`/api/proposals/${id}`, {
-        status: "SUBMITTED",
+      // Transition proposal to SUBMITTED via dedicated submit endpoint
+      await axios.post(`/api/proposals/${id}/submit`, {
         submissionChannel: formData.channel,
         submissionRecipient: formData.recipientEmail,
-        notes: formData.notes ? `${proposal.notes ? proposal.notes + "\n" : ""}[Dispatch Note]: ${formData.notes}` : proposal.notes
+        recipientName: formData.recipientName,
+        referenceNumber: formData.referenceNumber,
+        notes: formData.notes
       });
       setSuccess("Proposal quotation successfully recorded as submitted to client.");
       setTimeout(() => {
@@ -81,6 +82,19 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
       setError(err.response?.data?.error || "Failed to record proposal submission.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleOpenSignedPdf = async () => {
+    if (!proposal?.id) return;
+    setError(null);
+    try {
+      const resourcePath = `/api/proposals/${proposal.id}/pdf`;
+      const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+      const scopedToken = tokenRes.data.downloadToken;
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
+    } catch (e: any) {
+      setError(e?.response?.data?.error || "Failed to generate secure proposal PDF link.");
     }
   };
 
@@ -216,15 +230,13 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
               Confirm transmission channels and contact recipients to record the formal audit submission
             </p>
           </div>
-          <a
-            href={`/api/proposals/${proposal.id}/pdf`}
-            download={`GCM_PROPOSAL_${proposal.code}.pdf`}
-            target="_blank"
-            rel="noreferrer"
-            className="px-3 py-1.5 bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg font-bold flex items-center gap-1.5 transition-colors text-xs"
+          <button
+            type="button"
+            onClick={handleOpenSignedPdf}
+            className="px-3 py-1.5 bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg font-bold flex items-center gap-1.5 transition-colors text-xs cursor-pointer"
           >
             <Download size={14} /> Review Official PDF Package
-          </a>
+          </button>
         </div>
 
         <form onSubmit={handleDispatch} className="space-y-4">

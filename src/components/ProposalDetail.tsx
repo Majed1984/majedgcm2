@@ -5,7 +5,7 @@ import {
   ArrowLeft, Edit, FileCode2, CheckCircle2, Briefcase, Clock, 
   RefreshCw, History, Download, Building2, DollarSign, Calendar, 
   Send, AlertCircle, FileText, CheckSquare, ArrowRight, ShieldCheck,
-  TrendingUp, Award, Layers
+  TrendingUp, Award, Layers, ShoppingCart
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -26,6 +26,7 @@ export default function ProposalDetail() {
   const [transaction, setTransaction] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [converting, setConverting] = useState(false);
+  const [creatingSo, setCreatingSo] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "approvals" | "contract">("overview");
 
@@ -79,6 +80,19 @@ export default function ProposalDetail() {
         setFormError(err.response?.data?.error || "Failed to convert to contract.");
         setConverting(false);
       }
+    }
+  };
+
+  const handleCreateSalesOrder = async () => {
+    if (!proposal?.id) return;
+    setFormError(null);
+    setCreatingSo(true);
+    try {
+      const res = await axios.post(`/api/sales/orders/from-proposal/${proposal.id}`, {});
+      navigate(`/sales?orderId=${res.data.id}`);
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to create Sales Order from proposal.");
+      setCreatingSo(false);
     }
   };
 
@@ -248,6 +262,17 @@ export default function ProposalDetail() {
             <History size={14} />
             Versions
           </Link>
+
+          {["APPROVED", "READY_FOR_SUBMISSION", "SUBMITTED", "WON"].includes(proposal.status) && (
+            <ActionButton
+              variant="primary"
+              icon={ShoppingCart}
+              onClick={handleCreateSalesOrder}
+              loading={creatingSo}
+            >
+              Create Sales Order
+            </ActionButton>
+          )}
 
           {["WON", "ACCEPTED"].includes(proposal.status) && !proposal.contract && (
             <ActionButton
@@ -551,8 +576,8 @@ export default function ProposalDetail() {
           {transaction ? (() => {
             const costExVat = Number(transaction.financialSummary?.totalCostExVat ?? transaction.totalCostExVat ?? 0);
             const sellExVat = Number(transaction.financialSummary?.totalRevenueExVat ?? transaction.financialSummary?.totalSellingExVat ?? transaction.totalSellingExVat ?? 0);
-            const vatAmt = Number(transaction.financialSummary?.vatAmount ?? transaction.totalVatAmount ?? (sellExVat * 0.15));
-            const grandTotal = Number(transaction.financialSummary?.totalWithVat ?? transaction.grandTotalInclVat ?? (sellExVat + vatAmt));
+            const vatAmt = Number(transaction.financialSummary?.clientVatAmount ?? transaction.financialSummary?.vatAmount ?? transaction.totalVatAmount ?? (sellExVat * 0.15));
+            const grandTotal = Number(transaction.financialSummary?.clientGrandTotalIncVat ?? transaction.financialSummary?.totalWithVat ?? transaction.grandTotalInclVat ?? (sellExVat + vatAmt));
 
             return (
             <div className="space-y-4">
@@ -596,15 +621,29 @@ export default function ProposalDetail() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-brand-border">
-                      {transaction.lineItems.map((item: any, i: number) => (
-                        <tr key={item.id || i} className="hover:bg-slate-50">
-                          <td className="p-3 font-mono text-brand-text-secondary">{i + 1}</td>
-                          <td className="p-3 font-semibold text-brand-text-primary">{item.description || item.name}</td>
-                          <td className="p-3 text-right font-mono">{item.quantity || 1}</td>
-                          <td className="p-3 text-right font-mono">SAR {(item.unitSellingPrice || 0).toLocaleString()}</td>
-                          <td className="p-3 text-right font-mono font-bold">SAR {(item.totalSellingPrice || 0).toLocaleString()}</td>
-                        </tr>
-                      ))}
+                      {transaction.lineItems.map((item: any, i: number) => {
+                        const rawUnitSell = item.sellingPricePerUnitExVat ?? item.unitSellingPrice;
+                        const rawTotalSell = item.totalSellingExVat ?? item.totalSellingPrice;
+                        const unitSellDisplay =
+                          rawUnitSell === "Restricted"
+                            ? "SAR [RESTRICTED]"
+                            : `SAR ${Number(rawUnitSell || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                        const totalSellDisplay =
+                          rawTotalSell === "Restricted" || rawUnitSell === "Restricted"
+                            ? "SAR [RESTRICTED]"
+                            : `SAR ${Number(
+                                rawTotalSell ?? (Number(rawUnitSell || 0) * Number(item.quantity || 1))
+                              ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                        return (
+                          <tr key={item.id || i} className="hover:bg-slate-50">
+                            <td className="p-3 font-mono text-brand-text-secondary">{i + 1}</td>
+                            <td className="p-3 font-semibold text-brand-text-primary">{item.description || item.name}</td>
+                            <td className="p-3 text-right font-mono">{item.quantity || 1}</td>
+                            <td className="p-3 text-right font-mono">{unitSellDisplay}</td>
+                            <td className="p-3 text-right font-mono font-bold">{totalSellDisplay}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

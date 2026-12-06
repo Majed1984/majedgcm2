@@ -953,11 +953,15 @@ export const PurchaseOrderUpdateSchema = z.object({
 
 export const ContractUpdateSchema = z.object({
   title: z.string().optional(),
+  description: z.string().optional().nullable(),
   value: z.coerce.number().optional(),
   type: z.string().optional(),
   status: z.string().optional(),
   proposalId: z.string().optional().nullable(),
   clientId: z.string().optional(),
+  startDate: z.string().optional().nullable(),
+  endDate: z.string().optional().nullable(),
+  rejectReason: z.string().optional().nullable(),
 }).passthrough();
 
 export const ProjectUpdateSchema = z.object({

@@ -6,7 +6,8 @@ import {
   Clock, Building, Plus, Trash2, Send, Bot, Sparkles, 
   AlertCircle, Users, Activity, BarChart3, ShieldAlert, 
   FileSearch, DollarSign, MessageSquare, ExternalLink, 
-  AlertTriangle, CheckCircle2, ChevronRight, Hash, Layers, ShieldCheck
+  AlertTriangle, CheckCircle2, ChevronRight, Hash, Layers, ShieldCheck,
+  ShoppingCart, Package
 } from "lucide-react";
 import axios from "axios";
 import { formatSafe } from "../lib/dateUtils";
@@ -361,6 +362,172 @@ export default function RfqDetail() {
                   <p className="text-xs font-medium text-slate-800 whitespace-pre-wrap">{rfq.requestedScope}</p>
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Commercial Traceability: Linked Vendor Bids, Proposals & Sales Orders */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Vendor Quote Bids Card */}
+            <div className="bg-white p-5 rounded-2xl border border-brand-border shadow-xs flex flex-col justify-between space-y-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Package size={14} className="text-indigo-600" />
+                    Vendor Bids ({Array.isArray(rfq.vendorBids) ? rfq.vendorBids.length : 0})
+                  </h3>
+                  <Link
+                    to={`/rfqs/${rfq.id}/sourcing`}
+                    className="text-[11px] font-bold text-brand-purple hover:underline inline-flex items-center gap-0.5"
+                  >
+                    Sourcing <ExternalLink size={11} />
+                  </Link>
+                </div>
+                {!Array.isArray(rfq.vendorBids) || rfq.vendorBids.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No supplier bids recorded yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {rfq.vendorBids.slice(0, 4).map((bid: any) => (
+                      <Link
+                        key={bid.id}
+                        to={`/rfqs/${rfq.id}/sourcing`}
+                        className="block p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50/50 border border-slate-200/80 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800 truncate">
+                            {bid.vendor?.name || bid.code}
+                          </span>
+                          {bid.isSelected && (
+                            <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                              Selected
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">{bid.description}</p>
+                        <div className="text-[11px] font-mono font-bold text-slate-700 mt-1">
+                          {bid.quantity} {bid.unit || "PCS"} •{" "}
+                          {bid.unitCost === "Restricted"
+                            ? "SAR [RESTRICTED]"
+                            : `${bid.currency || "SAR"} ${Number(bid.unitCost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Link
+                to={`/rfqs/${rfq.id}/sourcing`}
+                className="text-[11px] font-bold text-brand-purple hover:underline pt-1 inline-flex items-center gap-1"
+              >
+                Open Supplier Bid Matrix →
+              </Link>
+            </div>
+
+            {/* Linked Proposals Card */}
+            <div className="bg-white p-5 rounded-2xl border border-brand-border shadow-xs flex flex-col justify-between space-y-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <FileText size={14} className="text-brand-purple" />
+                    Proposals ({Array.isArray(rfq.proposals) ? rfq.proposals.length : 0})
+                  </h3>
+                  <Link
+                    to={`/proposals/new?rfqId=${rfq.id}&clientId=${rfq.clientId}`}
+                    className="text-[11px] font-bold text-brand-purple hover:underline"
+                  >
+                    + New
+                  </Link>
+                </div>
+                {!Array.isArray(rfq.proposals) || rfq.proposals.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No commercial proposals linked yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {rfq.proposals.map((p: any) => (
+                      <Link
+                        key={p.id}
+                        to={`/proposals/${p.id}`}
+                        className="block p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50/50 border border-slate-200/80 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono font-extrabold text-brand-purple">
+                            {p.code}
+                          </span>
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                            {String(p.status || "DRAFT").replace(/_/g, " ")}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-800 truncate mt-1">{p.title}</p>
+                        <div className="text-[11px] font-mono font-bold text-slate-600 mt-0.5">
+                          {p.value === "Restricted"
+                            ? "SAR [RESTRICTED]"
+                            : `SAR ${Number(p.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Link
+                to={`/rfqs/${rfq.id}/create-proposal`}
+                className="text-[11px] font-bold text-brand-purple hover:underline pt-1 inline-flex items-center gap-1"
+              >
+                Proposal Handover Desk →
+              </Link>
+            </div>
+
+            {/* Linked Sales Orders Card */}
+            <div className="bg-white p-5 rounded-2xl border border-brand-border shadow-xs flex flex-col justify-between space-y-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <ShoppingCart size={14} className="text-emerald-600" />
+                    Sales Orders ({Array.isArray(rfq.salesOrders) ? rfq.salesOrders.length : 0})
+                  </h3>
+                  <Link
+                    to="/sales"
+                    className="text-[11px] font-bold text-emerald-700 hover:underline inline-flex items-center gap-0.5"
+                  >
+                    Sales Hub <ExternalLink size={11} />
+                  </Link>
+                </div>
+                {!Array.isArray(rfq.salesOrders) || rfq.salesOrders.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No sales orders generated yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {rfq.salesOrders.map((so: any) => (
+                      <Link
+                        key={so.id}
+                        to={`/sales?orderId=${so.id}`}
+                        className="block p-2.5 rounded-xl bg-emerald-50/40 hover:bg-emerald-50 border border-emerald-200/80 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono font-extrabold text-emerald-800">
+                            {so.code}
+                          </span>
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-700">
+                            {String(so.status || "CONFIRMED").replace(/_/g, " ")}
+                          </span>
+                        </div>
+                        {so.procurementStatus && (
+                          <p className="text-[10px] text-slate-500 mt-1">
+                            Procurement: <strong className="text-slate-700">{so.procurementStatus}</strong>
+                          </p>
+                        )}
+                        <div className="text-[11px] font-mono font-bold text-slate-700 mt-0.5">
+                          {so.grossTotal === "Restricted"
+                            ? "SAR [RESTRICTED]"
+                            : `SAR ${Number(so.grossTotal || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Link
+                to={`/rfqs/${rfq.id}/transaction`}
+                className="text-[11px] font-bold text-emerald-700 hover:underline pt-1 inline-flex items-center gap-1"
+              >
+                Open Quotation BoQ Sheet →
+              </Link>
             </div>
           </div>
 

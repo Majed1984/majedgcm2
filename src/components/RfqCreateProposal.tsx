@@ -30,10 +30,17 @@ export default function RfqCreateProposal() {
     const activeRole = getRole();
     setRole(activeRole);
 
-    axios.get(`/api/rfqs/${id}`)
-      .then((res) => {
+    Promise.all([
+      axios.get(`/api/rfqs/${id}`),
+      axios.get(`/api/rfqs/${id}/transaction`).catch(() => ({ data: null }))
+    ])
+      .then(([res, txRes]) => {
         setRfq(res.data);
         setTitle(`Proposal for ${res.data.title || ""}`);
+        const quoteRevenue = txRes.data?.financialSummary?.totalRevenueExVat;
+        if (quoteRevenue && quoteRevenue !== "Restricted" && Number(quoteRevenue) > 0) {
+          setValue(String(Number(quoteRevenue).toFixed(2)));
+        }
         setLoading(false);
       })
       .catch((err) => {

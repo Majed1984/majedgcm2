@@ -125,7 +125,7 @@ const router = express.Router();
         }
       }
 
-      const allowedTypes = ["CLIENT", "VENDOR", "BOTH", "Corporate", "Government", "Individual"];
+      const allowedTypes = ["CLIENT", "VENDOR", "SUBCONTRACTOR", "BOTH", "Corporate", "Government", "Individual"];
       const clientType = type || "CLIENT";
       if (!allowedTypes.includes(clientType)) {
         return res.status(400).json({ error: `Invalid client type '${clientType}'.` });
@@ -133,6 +133,10 @@ const router = express.Router();
       const codeRecordType = clientType === "VENDOR" ? "Vendor" : "Client";
       const code = req.body.code || (await generateCode(codeRecordType, "crm"));
       
+      const parsedCreditLimit = creditLimit !== undefined
+        ? Math.max(0, Number(String(creditLimit).replace(/,/g, "")) || 0)
+        : 0;
+
       const client = await prisma.client.create({
         data: {
           code,
@@ -147,7 +151,7 @@ const router = express.Router();
           city: city ?? undefined,
           postalZone: postalZone ?? undefined,
           country: country ?? undefined,
-          creditLimit: creditLimit !== undefined ? Math.max(0, Number(creditLimit) || 0) : 0,
+          creditLimit: parsedCreditLimit,
           paymentTerms: paymentTerms ? String(paymentTerms).trim() : "Net 30 Days",
           defaultDiscountPct: defaultDiscountPct !== undefined ? Math.max(0, Math.min(100, Number(defaultDiscountPct) || 0)) : 0,
           status: "ACTIVE"
@@ -220,7 +224,7 @@ const router = express.Router();
       if (status !== undefined && !allowedStatuses.includes(status)) {
         return res.status(400).json({ error: `Invalid client status '${status}'. Allowed: ${allowedStatuses.join(", ")}.` });
       }
-      const allowedTypes = ["CLIENT", "VENDOR", "BOTH", "Corporate", "Government", "Individual"];
+      const allowedTypes = ["CLIENT", "VENDOR", "SUBCONTRACTOR", "BOTH", "Corporate", "Government", "Individual"];
       if (type !== undefined && !allowedTypes.includes(type)) {
         return res.status(400).json({ error: `Invalid client type '${type}'.` });
       }
@@ -280,7 +284,7 @@ const router = express.Router();
           ...(city !== undefined ? { city } : {}),
           ...(postalZone !== undefined ? { postalZone } : {}),
           ...(country !== undefined ? { country } : {}),
-          ...(creditLimit !== undefined ? { creditLimit: Math.max(0, Number(creditLimit) || 0) } : {}),
+          ...(creditLimit !== undefined ? { creditLimit: Math.max(0, Number(String(creditLimit).replace(/,/g, "")) || 0) } : {}),
           ...(paymentTerms !== undefined ? { paymentTerms: String(paymentTerms).trim() } : {}),
           ...(defaultDiscountPct !== undefined ? { defaultDiscountPct: Math.max(0, Math.min(100, Number(defaultDiscountPct) || 0)) } : {}),
           ...(status !== undefined ? { status } : {})

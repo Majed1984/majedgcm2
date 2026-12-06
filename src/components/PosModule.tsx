@@ -70,6 +70,12 @@ export default function PosModule() {
   const [countedCash, setCountedCash] = useState(0);
   const [showCloseModal, setShowCloseModal] = useState(false);
 
+  // Refund modal state
+  const [refundingSale, setRefundingSale] = useState<any | null>(null);
+  const [refundReason, setRefundReason] = useState("Customer returned item");
+  const [refundMethod, setRefundMethod] = useState<string>("CASH");
+  const [refunding, setRefunding] = useState(false);
+
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -261,17 +267,45 @@ export default function PosModule() {
     }
   };
 
-  const handleRefundSale = async (saleId: string, saleCode: string) => {
-    const reason = window.prompt(`Enter return / refund reason for ${saleCode} (ZATCA Credit Note 381):`, "Customer returned item");
-    if (!reason || !reason.trim()) return;
+  const getPrimaryPaymentMethod = (sale: any): string => {
+    const payments = Array.isArray(sale?.payments) ? sale.payments : [];
+    if (payments.length === 0) return "CASH";
+    const sorted = [...payments].sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
+    return String(sorted[0]?.paymentMethod || "CASH").toUpperCase();
+  };
+
+  const openRefundModal = (sale: any) => {
+    setRefundingSale(sale);
+    setRefundReason("Customer returned item");
+    setRefundMethod(getPrimaryPaymentMethod(sale));
+    setError(null);
+    setSuccess(null);
+  };
+
+  const handleRefundSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!refundingSale) return;
+    if (!refundReason.trim()) {
+      setError("Please provide a return / refund reason (ZATCA Credit Note 381).");
+      return;
+    }
+    setRefunding(true);
     setError(null);
     setSuccess(null);
     try {
-      const res = await axios.post(`/api/pos/sales/${saleId}/refund`, { reason: reason.trim() });
-      setSuccess(`Refunded ${saleCode}! ZATCA Credit Note ${res.data.creditNote?.code} issued, stock restored & contra GL posted.`);
+      const res = await axios.post(`/api/pos/sales/${refundingSale.id}/refund`, {
+        reason: refundReason.trim(),
+        refundMethod,
+      });
+      setSuccess(
+        `Refunded ${refundingSale.code} via ${refundMethod}! ZATCA Credit Note ${res.data.creditNote?.code} issued, stock restored & contra GL posted.`
+      );
+      setRefundingSale(null);
       await loadAll();
     } catch (err: any) {
       setError(err.response?.data?.error || "Refund failed.");
+    } finally {
+      setRefunding(false);
     }
   };
 
@@ -601,6 +635,70 @@ export default function PosModule() {
       {/* TAB 3: RECEIPTS, REFUNDS & B2C QUEUE */}
       {activeTab === "history" && (
         <div className="space-y-4">
+          {refundingSale && (
+            <form onSubmit={handleRefundSale} className="bg-rose-50 border border-rose-300 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-rose-950">
+                    Process Return &amp; ZATCA Credit Note (381) — {refundingSale.code}
+                  </h3>
+                  <p className="text-[11px] text-rose-800 mt-0.5 font-mono">
+                    Refund Gross: <b>{formatSAR(refundingSale.grossTotal)}</b> • Original Tender:{" "}
+                    {(refundingSale.payments || [])
+                      .map((p: any) => `${p.paymentMethod} ${Number(p.amount).toFixed(2)}`)
+                      .join(" + ") || "CASH"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRefundingSale(null)}
+                  className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Refund Method
+                  </label>
+                  <select
+                    value={refundMethod}
+                    onChange={(e) => setRefundMethod(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs font-bold"
+                  >
+                    <option value="CASH">Cash (Deducts Open Drawer Cash)</option>
+                    <option value="MADA">Mada Card Reversal (No Drawer Cash Impact)</option>
+                    <option value="CARD">Credit Card Reversal (No Drawer Cash Impact)</option>
+                    <option value="BANK_TRANSFER">Bank Transfer (No Drawer Cash Impact)</option>
+                    <option value="APPLE_PAY">Apple Pay Reversal (No Drawer Cash Impact)</option>
+                    <option value="ORIGINAL">Original Tender Breakdown (Split Safe)</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    ZATCA BR-KSA-17 Return / Refund Reason *
+                  </label>
+                  <input
+                    required
+                    value={refundReason}
+                    onChange={(e) => setRefundReason(e.target.value)}
+                    placeholder="e.g., Customer returned item / Defective unit"
+                    className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <ActionButton type="button" variant="outline" onClick={() => setRefundingSale(null)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" variant="danger" loading={refunding} icon={RotateCcw}>
+                  Confirm Refund ({refundMethod})
+                </ActionButton>
+              </div>
+            </form>
+          )}
+
           <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs">
               <strong className="text-indigo-950">ZATCA Simplified B2C (0200000) Reporting Queue:</strong>{" "}
@@ -648,7 +746,7 @@ export default function PosModule() {
                         <Printer size={12} className="inline mr-1" />Receipt
                       </button>
                       {s.status === "COMPLETED" && (
-                        <button type="button" onClick={() => handleRefundSale(s.id, s.code)} className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg text-[11px] font-bold text-rose-700 cursor-pointer">
+                        <button type="button" onClick={() => openRefundModal(s)} className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg text-[11px] font-bold text-rose-700 cursor-pointer">
                           <RotateCcw size={12} className="inline mr-1" />Refund
                         </button>
                       )}

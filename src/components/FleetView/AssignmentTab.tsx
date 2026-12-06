@@ -45,6 +45,15 @@ interface ClientOption {
   name: string;
 }
 
+interface ContractOption {
+  id: string;
+  code?: string;
+  title: string;
+  clientId?: string;
+  clientName?: string;
+  status?: string;
+}
+
 export default function AssignmentTab({
   initialAction,
   onActionConsumed,
@@ -61,6 +70,7 @@ export default function AssignmentTab({
   const [operators, setOperators] = useState<FleetOperatorOption[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [clients, setClients] = useState<ClientOption[]>([]);
+  const [contracts, setContracts] = useState<ContractOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'Project' | 'Rental'>('ALL');
@@ -76,6 +86,7 @@ export default function AssignmentTab({
     assignmentType: AssignmentType;
     projectId: string;
     clientId: string;
+    contractId: string;
     operatorWorkerId: string;
     hireMode: 'WITH_OPERATOR' | 'DRY_HIRE';
     startDate: string;
@@ -96,6 +107,7 @@ export default function AssignmentTab({
     assignmentType: 'Project',
     projectId: '',
     clientId: '',
+    contractId: '',
     operatorWorkerId: '',
     hireMode: 'WITH_OPERATOR',
     startDate: new Date().toISOString().split('T')[0],
@@ -141,12 +153,13 @@ export default function AssignmentTab({
     setLoading(true);
     setPageError(null);
     try {
-      const [eq, asg, ops, projRes, clientRes] = await Promise.all([
+      const [eq, asg, ops, projRes, clientRes, contractRes] = await Promise.all([
         FleetAPI.getEquipment(),
         FleetAPI.getAssignments(),
         FleetAPI.getOperators().catch(() => []),
         axios.get('/api/projects').catch(() => ({ data: [] })),
         axios.get('/api/clients').catch(() => ({ data: [] })),
+        axios.get('/api/contracts').catch(() => ({ data: [] })),
       ]);
       setEquipmentList(eq);
       setAssignments(asg);
@@ -154,9 +167,11 @@ export default function AssignmentTab({
 
       const rawProjs = Array.isArray(projRes.data)
         ? projRes.data
-        : Array.isArray(projRes.data?.data)
-          ? projRes.data.data
-          : [];
+        : Array.isArray(projRes.data?.items)
+          ? projRes.data.items
+          : Array.isArray(projRes.data?.data)
+            ? projRes.data.data
+            : [];
       setProjects(
         rawProjs.map((p: any) => ({
           id: p.id,
@@ -168,14 +183,34 @@ export default function AssignmentTab({
 
       const rawClients = Array.isArray(clientRes.data)
         ? clientRes.data
-        : Array.isArray(clientRes.data?.data)
-          ? clientRes.data.data
-          : [];
+        : Array.isArray(clientRes.data?.items)
+          ? clientRes.data.items
+          : Array.isArray(clientRes.data?.data)
+            ? clientRes.data.data
+            : [];
       setClients(
         rawClients.map((c: any) => ({
           id: c.id,
           code: c.code,
           name: c.name || c.companyName || c.code || 'Client',
+        }))
+      );
+
+      const rawContracts = Array.isArray(contractRes.data)
+        ? contractRes.data
+        : Array.isArray(contractRes.data?.items)
+          ? contractRes.data.items
+          : Array.isArray(contractRes.data?.data)
+            ? contractRes.data.data
+            : [];
+      setContracts(
+        rawContracts.map((c: any) => ({
+          id: c.id,
+          code: c.code,
+          title: c.title || c.name || c.code || 'Contract',
+          clientId: c.clientId || c.client?.id || '',
+          clientName: c.client?.name || '',
+          status: c.status,
         }))
       );
     } catch (err) {
@@ -191,14 +226,31 @@ export default function AssignmentTab({
 
   useEffect(() => {
     const projectIdParam = searchParams.get('projectId');
+    const contractIdParam = searchParams.get('contractId');
     if (projectIdParam) {
-      setNewAssign((prev) => ({ ...prev, assignmentType: 'Project', projectId: projectIdParam }));
+      const matchedProject = projects.find((p) => p.id === projectIdParam);
+      setNewAssign((prev) => ({
+        ...prev,
+        assignmentType: 'Project',
+        projectId: projectIdParam,
+        contractId: contractIdParam || matchedProject?.contractId || prev.contractId,
+      }));
+    } else if (contractIdParam) {
+      const matchedContract = contracts.find((c) => c.id === contractIdParam);
+      const matchedProject = projects.find((p) => p.contractId === contractIdParam);
+      setNewAssign((prev) => ({
+        ...prev,
+        contractId: contractIdParam,
+        assignmentType: matchedProject && prev.assignmentType === 'Project' ? 'Project' : 'Rental',
+        projectId: matchedProject ? matchedProject.id : prev.projectId,
+        clientId: matchedContract?.clientId || prev.clientId,
+      }));
     }
     if (initialAction === 'mobilize' && canCreate) {
       setShowAssignForm(true);
       onActionConsumed?.();
     }
-  }, [initialAction, onActionConsumed, canCreate, searchParams]);
+  }, [initialAction, onActionConsumed, canCreate, searchParams, contracts, projects]);
 
   const handleEquipmentSelect = (eqId: string) => {
     const eq = equipmentList.find((e) => e.id === eqId);
@@ -251,6 +303,7 @@ export default function AssignmentTab({
         assignmentType: newAssign.assignmentType,
         projectId: newAssign.assignmentType === 'Project' ? newAssign.projectId : undefined,
         clientId: newAssign.assignmentType === 'Rental' ? newAssign.clientId : undefined,
+        contractId: newAssign.contractId || undefined,
         operatorWorkerId:
           newAssign.hireMode === 'WITH_OPERATOR' && newAssign.operatorWorkerId
             ? newAssign.operatorWorkerId
@@ -290,6 +343,7 @@ export default function AssignmentTab({
         assignmentType: 'Project',
         projectId: '',
         clientId: '',
+        contractId: '',
         operatorWorkerId: '',
         hireMode: 'WITH_OPERATOR',
         startDate: new Date().toISOString().split('T')[0],
@@ -735,7 +789,15 @@ export default function AssignmentTab({
                   <select
                     required
                     value={newAssign.projectId}
-                    onChange={(e) => setNewAssign({ ...newAssign, projectId: e.target.value })}
+                    onChange={(e) => {
+                      const selectedProjId = e.target.value;
+                      const matchedProj = projects.find((p) => p.id === selectedProjId);
+                      setNewAssign((prev) => ({
+                        ...prev,
+                        projectId: selectedProjId,
+                        contractId: matchedProj?.contractId || prev.contractId,
+                      }));
+                    }}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
                   >
                     <option value="">-- Select Active Project --</option>
@@ -768,6 +830,48 @@ export default function AssignmentTab({
                   </select>
                 </div>
               )}
+
+              {/* Linked Contract Scope Selector & Badge */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Linked Contract (Optional)
+                  </label>
+                  {newAssign.contractId && (() => {
+                    const matched = contracts.find((c) => c.id === newAssign.contractId);
+                    return (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        Contract: {matched?.code || newAssign.contractId.slice(0, 8)}
+                      </span>
+                    );
+                  })()}
+                </div>
+                <select
+                  value={newAssign.contractId}
+                  onChange={(e) => {
+                    const cId = e.target.value;
+                    const matched = contracts.find((c) => c.id === cId);
+                    setNewAssign((prev) => ({
+                      ...prev,
+                      contractId: cId,
+                      clientId:
+                        prev.assignmentType === 'Rental' && matched?.clientId
+                          ? matched.clientId
+                          : prev.clientId,
+                    }));
+                  }}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white"
+                >
+                  <option value="">-- No Linked Contract --</option>
+                  {contracts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code ? `${c.code} — ` : ''}
+                      {c.title}
+                      {c.clientName ? ` (${c.clientName})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               {/* Hire Mode & Certified Operator */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

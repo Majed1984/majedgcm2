@@ -775,8 +775,8 @@ export default function ClientDetail() {
                         <td className="px-6 py-3.5 font-extrabold text-slate-900">{rfq.title}</td>
                         <td className="px-6 py-3.5">
                           <StatusBadge 
-                            status={rfq.status || "PENDING"} 
-                            variant={rfq.status === "COMPLETED" ? "success" : "warning"}
+                            status={rfq.status || "Pending Review"} 
+                            variant={rfq.status === "Closed Won" ? "success" : rfq.status === "Declined" || rfq.status === "Closed Lost" ? "error" : "warning"}
                           />
                         </td>
                         <td className="px-6 py-3.5 text-slate-600 font-bold">{rfq.priority || "Medium"}</td>
@@ -847,7 +847,7 @@ export default function ClientDetail() {
                         <td className="px-6 py-3.5">
                           <StatusBadge 
                             status={prop.status || "DRAFT"} 
-                            variant={prop.status === "ACCEPTED" ? "success" : "info"}
+                            variant={prop.status === "WON" ? "success" : prop.status === "LOST" || prop.status === "REJECTED" ? "error" : "info"}
                           />
                         </td>
                         <td className="px-6 py-3.5 text-slate-500 font-mono text-[11px]">{formatSafe(prop.createdAt, "MMM d, yyyy")}</td>

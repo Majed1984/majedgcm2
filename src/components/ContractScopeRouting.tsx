@@ -21,7 +21,8 @@ import {
   HardHat,
   ArrowRight,
   SlidersHorizontal,
-  RotateCcw
+  RotateCcw,
+  ShoppingCart
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -68,7 +69,13 @@ function getOperationalDispatchAction(scope: any, contractId: string) {
       label: "+ Draft Materials PO",
       to: `/procurement/pos/new?contractId=${contractId}`,
       icon: Package,
-      badgeClass: "bg-blue-600 hover:bg-blue-700 text-white"
+      badgeClass: "bg-blue-600 hover:bg-blue-700 text-white",
+      secondaryAction: {
+        label: "+ Create Sales Order",
+        to: `/sales?contractId=${contractId}`,
+        icon: ShoppingCart,
+        badgeClass: "bg-indigo-600 hover:bg-indigo-700 text-white"
+      }
     };
   }
   // Civil Works Sourcing / General Operations / Baseline WBS
@@ -166,7 +173,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
     const currentTotal = routedScopes.reduce((acc, s) => acc + (parseFloat(s.allocatedValue) || 0), 0);
     const contractTotal = parseFloat(contract.value) || 0;
 
-    if (currentTotal + val > contractTotal) {
+    if (currentTotal + val > contractTotal + 0.01) {
       setError(`Over-allocation Warning: Total allocated budget (SAR ${(currentTotal + val).toLocaleString()}) cannot exceed total contract value (SAR ${contractTotal.toLocaleString()}).`);
       return;
     }
@@ -463,21 +470,33 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
                     {/* Operational Dispatch Action Trigger */}
                     {(() => {
-                      const dispatch = getOperationalDispatchAction(scope, id!);
+                      const dispatch: any = getOperationalDispatchAction(scope, id!);
                       const DispatchIcon = dispatch.icon;
+                      const SecondaryIcon = dispatch.secondaryAction?.icon;
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white border border-slate-200/60 rounded-xl">
                           <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                             <span>Downstream Operations:</span>
                           </div>
-                          <Link
-                            to={dispatch.to}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.badgeClass}`}
-                          >
-                            <DispatchIcon size={13} />
-                            <span>{dispatch.label}</span>
-                          </Link>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {dispatch.secondaryAction && SecondaryIcon && (
+                              <Link
+                                to={dispatch.secondaryAction.to}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.secondaryAction.badgeClass}`}
+                              >
+                                <SecondaryIcon size={13} />
+                                <span>{dispatch.secondaryAction.label}</span>
+                              </Link>
+                            )}
+                            <Link
+                              to={dispatch.to}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.badgeClass}`}
+                            >
+                              <DispatchIcon size={13} />
+                              <span>{dispatch.label}</span>
+                            </Link>
+                          </div>
                         </div>
                       );
                     })()}

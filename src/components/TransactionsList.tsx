@@ -79,6 +79,27 @@ export default function TransactionsList() {
     return tx.status === statusFilter;
   });
 
+  const hasRestrictedFinance = transactions.some(
+    (tx) =>
+      tx.grandTotalInclVat === "Restricted" ||
+      tx.totalSellingExVat === "Restricted" ||
+      tx.totalVatAmount === "Restricted" ||
+      tx.totalAmount === "Restricted" ||
+      tx.financialSummary?.clientGrandTotalIncVat === "Restricted" ||
+      tx.financialSummary?.totalRevenueExVat === "Restricted" ||
+      tx.financialSummary?.clientVatAmount === "Restricted"
+  );
+
+  const formatSarOrRestricted = (val: any) => {
+    if (val === "Restricted") return "SAR [RESTRICTED]";
+    const num = parseFloat(val);
+    if (isNaN(num)) return "SAR 0.00";
+    return `SAR ${num.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`;
+  };
+
   const totalValue = transactions.reduce((acc, tx) => {
     const val =
       parseFloat(tx.grandTotalInclVat) ||
@@ -144,10 +165,14 @@ export default function TransactionsList() {
       <SummaryCardGrid>
         <SummaryCard
           title="Total Quotation Ledger Value"
-          value={`SAR ${totalValue.toLocaleString(undefined, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 0
-          })}`}
+          value={
+            hasRestrictedFinance
+              ? "SAR [RESTRICTED]"
+              : `SAR ${totalValue.toLocaleString(undefined, {
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: 0
+                })}`
+          }
           icon={DollarSign}
           color="purple"
           trend={{ value: `${transactions.length} Total Quotes`, isPositive: true }}
@@ -309,19 +334,21 @@ export default function TransactionsList() {
                 </tr>
               ) : (
                 paginatedTransactions.map((tx) => {
-                  const sellExVat =
-                    tx.totalSellingExVat || tx.financialSummary?.totalRevenueExVat || 0;
+                  const rawSell = tx.totalSellingExVat ?? tx.financialSummary?.totalRevenueExVat;
+                  const sellExVat = rawSell === "Restricted" ? "Restricted" : (Number(rawSell) || 0);
+                  const rawVat = tx.totalVatAmount ?? tx.financialSummary?.clientVatAmount;
                   const vat =
-                    tx.totalVatAmount ||
-                    tx.financialSummary?.clientVatAmount ||
-                    sellExVat * 0.15 ||
-                    0;
+                    rawVat === "Restricted" || sellExVat === "Restricted"
+                      ? "Restricted"
+                      : (Number(rawVat) || Number(sellExVat) * 0.15 || 0);
+                  const rawGrand =
+                    tx.grandTotalInclVat ??
+                    tx.financialSummary?.clientGrandTotalIncVat ??
+                    tx.totalAmount;
                   const grandTotal =
-                    tx.grandTotalInclVat ||
-                    tx.financialSummary?.clientGrandTotalIncVat ||
-                    sellExVat + vat ||
-                    tx.totalAmount ||
-                    0;
+                    rawGrand === "Restricted" || sellExVat === "Restricted" || vat === "Restricted"
+                      ? "Restricted"
+                      : (Number(rawGrand) || (Number(sellExVat) + Number(vat)) || 0);
 
                   return (
                     <tr
@@ -371,25 +398,13 @@ export default function TransactionsList() {
                         </div>
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-primary tabular-nums whitespace-nowrap">
-                        SAR{" "}
-                        {parseFloat(sellExVat).toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2
-                        })}
+                        {formatSarOrRestricted(sellExVat)}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-secondary tabular-nums whitespace-nowrap">
-                        SAR{" "}
-                        {parseFloat(vat).toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2
-                        })}
+                        {formatSarOrRestricted(vat)}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono font-black text-xs text-brand-purple tabular-nums whitespace-nowrap">
-                        SAR{" "}
-                        {parseFloat(grandTotal).toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2
-                        })}
+                        {formatSarOrRestricted(grandTotal)}
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap">
                         <StatusBadge

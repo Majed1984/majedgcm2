@@ -726,13 +726,43 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
     const params = new URLSearchParams(window.location.search);
     return params.get("projectId") || "";
   });
+  const [deliveryMode, setDeliveryMode] = useState<
+    "WAREHOUSE_STOCK" | "DIRECT_SITE" | "BACK_TO_BACK_SALES" | "DROP_SHIP"
+  >("WAREHOUSE_STOCK");
   const [deliveryLocation, setDeliveryLocation] = useState("Yanbu Industrial City Depot");
   const [notes, setNotes] = useState("");
+  const [materialOptions, setMaterialOptions] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([
-    { description: "", quantity: 1, unit: "Pcs", unitPrice: 0 }
+    { materialId: "", description: "", quantity: 1, unit: "Pcs", unitPrice: 0 }
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    axios
+      .get("/api/sales/catalogue")
+      .then(res => {
+        const list = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data?.items)
+            ? res.data.items
+            : [];
+        setMaterialOptions(list);
+      })
+      .catch(() => {
+        axios
+          .get("/api/procurement/material-options")
+          .then(res => {
+            const list = Array.isArray(res.data)
+              ? res.data
+              : Array.isArray(res.data?.items)
+                ? res.data.items
+                : [];
+            setMaterialOptions(list);
+          })
+          .catch(() => setMaterialOptions([]));
+      });
+  }, []);
 
   useEffect(() => {
     if (!supplier && Array.isArray(suppliers) && suppliers.length > 0) {
@@ -754,7 +784,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
   }, [projects]);
 
   const handleAddItemRow = () => {
-    setItems([...items, { description: "", quantity: 1, unit: "Pcs", unitPrice: 0 }]);
+    setItems([...items, { materialId: "", description: "", quantity: 1, unit: "Pcs", unitPrice: 0 }]);
   };
 
   const handleRemoveRow = (index: number) => {
@@ -766,6 +796,25 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
   const handleItemChange = (index: number, field: string, val: any) => {
     const updated = [...items];
     updated[index][field] = val;
+    setItems(updated);
+  };
+
+  const handleMaterialSkuSelect = (index: number, materialId: string) => {
+    const updated = [...items];
+    updated[index].materialId = materialId;
+    if (materialId) {
+      const mat = materialOptions.find((m: any) => m.id === materialId);
+      if (mat) {
+        updated[index].description = mat.name || updated[index].description;
+        if (mat.unit) {
+          updated[index].unit = mat.unit;
+        }
+        const cost = Number(mat.unitCost);
+        if (Number.isFinite(cost) && cost > 0) {
+          updated[index].unitPrice = cost;
+        }
+      }
+    }
     setItems(updated);
   };
 
@@ -802,9 +851,11 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
         supplierName: supplier.trim(),
         supplier: supplier.trim(),
         projectId: projectId || null,
+        deliveryMode,
         deliveryLocation,
         notes,
         items: items.map(it => ({
+          materialId: it.materialId || null,
           description: it.description.trim(),
           quantity: Number(it.quantity),
           unitPrice: Number(it.unitPrice) || 0
@@ -864,7 +915,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
           <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
             1. Supplier & Project Allocation
           </h4>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Supplier / Vendor Company <span className="text-rose-500">*</span>
@@ -912,6 +963,22 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
+                Delivery Mode
+              </label>
+              <select
+                value={deliveryMode}
+                onChange={e => setDeliveryMode(e.target.value as any)}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-600 focus:outline-none"
+              >
+                <option value="WAREHOUSE_STOCK">Warehouse Stock (Inventory GRN)</option>
+                <option value="DIRECT_SITE">Direct Site Delivery (Project Expense)</option>
+                <option value="BACK_TO_BACK_SALES">Back-to-Back Sales Order</option>
+                <option value="DROP_SHIP">Vendor Drop-Ship to Client</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Delivery Target Site / Yard
               </label>
               <select
@@ -948,6 +1015,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
             <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-white text-slate-500 font-bold uppercase text-[10px] border border-slate-200">
                 <tr>
+                  <th className="px-3 py-2.5 w-52">Material SKU (Optional)</th>
                   <th className="px-4 py-2.5">Item Description & Specification *</th>
                   <th className="px-4 py-2.5 w-28 text-center">Quantity *</th>
                   <th className="px-4 py-2.5 w-28 text-center">Unit</th>
@@ -959,9 +1027,26 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
               <tbody className="divide-y divide-slate-200 bg-white border-x border-b border-slate-200">
                 {items.map((it, idx) => {
                   const lineTotal = (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0);
+                  const presetUnits = ["Pcs", "MT", "Meters", "SqM", "CuM", "Hrs", "Lot"];
+                  const hasCustomUnit = it.unit && !presetUnits.includes(it.unit);
 
                   return (
                     <tr key={idx} className="hover:bg-slate-50/50">
+                      <td className="px-3 py-2">
+                        <select
+                          value={it.materialId || ""}
+                          onChange={e => handleMaterialSkuSelect(idx, e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50/50 border border-slate-200 rounded-lg text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                        >
+                          <option value="">-- Free Text / Custom --</option>
+                          {materialOptions.map((m: any) => (
+                            <option key={m.id} value={m.id}>
+                              {m.code} — {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
                       <td className="px-4 py-2">
                         <input
                           type="text"
@@ -991,6 +1076,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
                           onChange={e => handleItemChange(idx, "unit", e.target.value)}
                           className="w-full px-2 py-1.5 bg-slate-50/50 border border-slate-200 rounded-lg text-xs font-semibold text-center focus:bg-white focus:border-indigo-600 focus:outline-none"
                         >
+                          {hasCustomUnit && <option value={it.unit}>{it.unit}</option>}
                           <option value="Pcs">Pcs</option>
                           <option value="MT">MT (Tons)</option>
                           <option value="Meters">Meters</option>

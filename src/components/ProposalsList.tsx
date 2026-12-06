@@ -61,7 +61,7 @@ export default function ProposalsList() {
       return ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status);
     }
     if (statusFilter === "PENDING_APPROVAL") {
-      return ["INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION"].includes(p.status);
+      return ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION"].includes(p.status);
     }
     if (statusFilter === "SUBMITTED") {
       return ["SUBMITTED", "UNDER_REVIEW"].includes(p.status);
@@ -77,7 +77,7 @@ export default function ProposalsList() {
 
   const totalValue = proposals.reduce((acc, p) => acc + (parseFloat(p.value) || 0), 0);
   const draftCount = proposals.filter((p) => ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status)).length;
-  const pendingCount = proposals.filter((p) => ["INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED", "UNDER_REVIEW"].includes(p.status)).length;
+  const pendingCount = proposals.filter((p) => ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED", "UNDER_REVIEW"].includes(p.status)).length;
   const wonCount = proposals.filter((p) => ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"].includes(p.status)).length;
 
   const getStatusBadgeVariant = (status: string): "purple" | "info" | "success" | "warning" | "error" | "neutral" => {
@@ -89,6 +89,7 @@ export default function ProposalsList() {
       case "APPROVED":
       case "READY_FOR_SUBMISSION":
         return "info";
+      case "PENDING_APPROVAL":
       case "INTERNAL_APPROVAL_PENDING":
       case "SUBMITTED":
       case "UNDER_REVIEW":

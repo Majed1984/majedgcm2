@@ -294,7 +294,7 @@ const router = express.Router();
         });
 
         const code = await generateCode("Proposal", "proposals", undefined, tx);
-        return tx.proposal.create({
+        const createdProposal = await tx.proposal.create({
           data: {
             code,
             rfqId: rfq.id,
@@ -304,6 +304,15 @@ const router = express.Router();
             status: "DRAFT"
           }
         });
+
+        if (linkedTx && !linkedTx.proposalId) {
+          await tx.transactionHeader.update({
+            where: { id: linkedTx.id },
+            data: { proposalId: createdProposal.id }
+          });
+        }
+
+        return createdProposal;
       });
 
       await logAudit("create", "Proposal", proposal.id, `Created proposal from RFQ ${rfq.code}`, user || role);

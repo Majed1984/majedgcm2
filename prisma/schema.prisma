@@ -176,17 +176,21 @@ model Proposal {
 }
 
 model Contract {
-  id         String   @id @default(uuid())
-  code       String   @unique
-  proposalId String?  @unique
-  clientId   String
-  title      String
-  value      Float
-  type       String   @default("Project") // Manpower, Fleet, Project, Supply Material
-  status     String   @default("DRAFT")
+  id           String    @id @default(uuid())
+  code         String    @unique
+  proposalId   String?   @unique
+  clientId     String
+  title        String
+  description  String?
+  value        Float
+  type         String    @default("Project") // Manpower, Fleet, Project, Supply Material
+  status       String    @default("DRAFT")
   // DRAFT, PENDING_APPROVAL, APPROVED, ACTIVE, REJECTED
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  startDate    DateTime?
+  endDate      DateTime?
+  rejectReason String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   proposal            Proposal?             @relation(fields: [proposalId], references: [id])
   client              Client                @relation(fields: [clientId], references: [id])

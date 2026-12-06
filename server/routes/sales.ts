@@ -351,6 +351,8 @@ router.post("/orders", async (req, res) => {
     const {
       clientId,
       proposalId,
+      contractId,
+      clientPoNumber,
       priceListId,
       warehouseId,
       salespersonName,
@@ -450,6 +452,8 @@ router.post("/orders", async (req, res) => {
           code,
           clientId: client.id,
           proposalId: proposalId || null,
+          contractId: contractId || null,
+          clientPoNumber: clientPoNumber ? String(clientPoNumber).trim() : null,
           priceListId: priceListId || null,
           warehouseId: targetWh?.id || null,
           salespersonName: salespersonName || user?.name || user?.email || role,

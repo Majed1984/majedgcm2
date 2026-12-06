@@ -171,6 +171,14 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
       const openingQty = parseFloat(req.body.quantity || 0);
       const parsedMinStock = parseFloat(req.body.minStock ?? 10);
       const parsedUnitCost = parseFloat(req.body.unitCost || 0);
+      const parsedSellingPrice =
+        req.body.sellingPrice !== undefined && req.body.sellingPrice !== "" && req.body.sellingPrice !== null
+          ? parseFloat(req.body.sellingPrice)
+          : 0;
+      const rawTaxCategory = String(req.body.taxCategoryCode || "S").trim().toUpperCase();
+      if (!["S", "Z", "E", "O"].includes(rawTaxCategory)) {
+        return res.status(400).json({ error: "taxCategoryCode must be one of S, Z, E, or O." });
+      }
       if (isNaN(openingQty) || openingQty < 0) {
         return res.status(400).json({ error: "Opening quantity cannot be negative." });
       }
@@ -180,6 +188,9 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
       if (isNaN(parsedUnitCost) || parsedUnitCost < 0) {
         return res.status(400).json({ error: "Unit cost cannot be negative." });
       }
+      if (isNaN(parsedSellingPrice) || parsedSellingPrice < 0) {
+        return res.status(400).json({ error: "Selling price cannot be negative." });
+      }
 
       const item = await prisma.$transaction(async (tx) => {
         const created = await tx.material.create({
@@ -187,15 +198,27 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
             code,
             name,
             description: req.body.description,
+            ...(req.body.category && String(req.body.category).trim()
+              ? { category: String(req.body.category).trim() }
+              : {}),
+            ...(req.body.itemType && ["PRODUCT", "SERVICE"].includes(String(req.body.itemType).trim().toUpperCase())
+              ? { itemType: String(req.body.itemType).trim().toUpperCase() }
+              : {}),
             quantity: openingQty,
             minStock: parsedMinStock,
             unitCost: parsedUnitCost,
+            sellingPrice: Math.round((parsedSellingPrice + Number.EPSILON) * 100) / 100,
+            taxCategoryCode: rawTaxCategory,
+            vatRate: rawTaxCategory === "S" ? 0.15 : 0,
             unit: req.body.unit || "PCS",
             status: "ACTIVE"
           }
         });
 
-        const wh = await ensureDefaultWarehouse(tx);
+        const preferredWh = req.body.warehouseId
+          ? await tx.warehouse.findUnique({ where: { id: String(req.body.warehouseId) } })
+          : null;
+        const wh = preferredWh || await ensureDefaultWarehouse(tx);
         await tx.warehouseStock.upsert({
           where: { warehouseId_materialId: { warehouseId: wh.id, materialId: created.id } },
           update: { quantity: openingQty, avgUnitCost: parsedUnitCost },
@@ -313,6 +336,21 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
           return res.status(400).json({ error: "unitCost must be a non-negative number." });
         }
         data.unitCost = Math.round((uc + Number.EPSILON) * 100) / 100;
+      }
+      if (req.body.sellingPrice !== undefined && req.body.sellingPrice !== "" && req.body.sellingPrice !== "Restricted") {
+        const sp = parseFloat(req.body.sellingPrice);
+        if (Number.isNaN(sp) || sp < 0) {
+          return res.status(400).json({ error: "sellingPrice must be a non-negative number." });
+        }
+        data.sellingPrice = Math.round((sp + Number.EPSILON) * 100) / 100;
+      }
+      if (req.body.taxCategoryCode !== undefined && req.body.taxCategoryCode !== "") {
+        const tc = String(req.body.taxCategoryCode).trim().toUpperCase();
+        if (!["S", "Z", "E", "O"].includes(tc)) {
+          return res.status(400).json({ error: "taxCategoryCode must be one of S, Z, E, or O." });
+        }
+        data.taxCategoryCode = tc;
+        data.vatRate = tc === "S" ? 0.15 : 0;
       }
 
       const updated = await prisma.material.update({

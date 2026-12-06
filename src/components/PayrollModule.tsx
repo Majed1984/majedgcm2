@@ -1038,9 +1038,21 @@ function BatchDetails({
   const [searchWorker, setSearchWorker] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [selectedBankId, setSelectedBankId] = useState("");
+
+  const fetchBankAccounts = () => {
+    axios.get("/api/treasury/banks")
+      .then(res => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        setBankAccounts(list.filter((b: any) => b.isActive !== false));
+      })
+      .catch(() => setBankAccounts([]));
+  };
 
   useEffect(() => {
     fetchBatch();
+    fetchBankAccounts();
   }, [id]);
 
   const fetchBatch = () => {
@@ -1089,10 +1101,18 @@ function BatchDetails({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await axios.put(`/api/payroll/batches/${id}`, { status: "PAID", paymentMethod: method });
+      const res = await axios.put(`/api/payroll/batches/${id}`, {
+        status: "PAID",
+        paymentMethod: method,
+        bankAccountId: selectedBankId || undefined,
+      });
       const jvCode = res.data?.journalEntryCode || res.data?.journalEntry?.code;
-      setSuccessMsg(`Fund release recorded successfully via ${method}.${jvCode ? ` Posted General Ledger Voucher ${jvCode}.` : ""}`);
+      setSuccessMsg(
+        `Fund release recorded successfully via ${method}${selectedBankId ? " & Treasury Bank synced" : ""}.${jvCode ? ` Posted General Ledger Voucher ${jvCode}.` : ""}`
+      );
+      setSelectedBankId("");
       fetchBatch();
+      fetchBankAccounts();
     } catch (err: any) {
       setErrorMsg(err.response?.data?.error || "Failed to record fund release.");
     }
@@ -1252,6 +1272,24 @@ function BatchDetails({
                   <ShieldCheck size={14} /> Accrual GL Posted
                 </div>
               )}
+              <div className="flex items-center gap-1.5 text-xs">
+                <label htmlFor="payroll-disburse-bank-select" className="font-bold text-slate-600 whitespace-nowrap">
+                  Disbursement Bank Account:
+                </label>
+                <select
+                  id="payroll-disburse-bank-select"
+                  value={selectedBankId}
+                  onChange={e => setSelectedBankId(e.target.value)}
+                  className="px-2.5 py-2 border border-emerald-200 rounded-lg bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-600 cursor-pointer"
+                >
+                  <option value="">GL 1010 Only (No Bank Link)</option>
+                  {bankAccounts.map((bk: any) => (
+                    <option key={bk.id} value={bk.id}>
+                      {bk.bankName} — {bk.accountName}{isCostMasked ? "" : ` (${formatSAR(bk.currentBalance)})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <ActionButton
                 variant="primary"
                 onClick={() => handleDisburseBatch("WPS")}

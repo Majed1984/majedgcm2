@@ -17,6 +17,10 @@ export interface InvoicePostingParams {
   performedByRole?: string;
   txClient?: any;
   requireExistingAccounts?: boolean;
+  entryDate?: Date;
+  baseAmount?: number;
+  vatAmount?: number;
+  grossAmount?: number;
 }
 
 export interface PayrollDisbursementPostingParams {
@@ -512,7 +516,16 @@ export class AccountingAutomationService {
    * Enforces unique (referenceType='INVOICE', referenceId=invoice.id) posting reference.
    */
   public static async postInvoiceClearedAndIssued(params: InvoicePostingParams) {
-    const { invoiceId, performedByRole = "Finance Manager", txClient, requireExistingAccounts = false } = params;
+    const {
+      invoiceId,
+      performedByRole = "Finance Manager",
+      txClient,
+      requireExistingAccounts = false,
+      entryDate: paramEntryDate,
+      baseAmount: paramBaseAmount,
+      vatAmount: paramVatAmount,
+      grossAmount: paramGrossAmount,
+    } = params;
     const db = txClient || prisma;
 
     const existingEntry = await db.journalEntry.findUnique({
@@ -522,7 +535,7 @@ export class AccountingAutomationService {
           referenceId: invoiceId,
         },
       },
-      include: { lines: true },
+      include: { lines: { include: { account: true } } },
     });
 
     if (existingEntry) {
@@ -545,19 +558,27 @@ export class AccountingAutomationService {
     const settings = await getSystemSettings(db);
     const vatRate = Number(settings.vatRate ?? 0.15);
 
-    const netAmount = roundHalala(invoice.amount);
+    const netAmount = roundHalala(paramBaseAmount !== undefined ? paramBaseAmount : invoice.amount);
     if (netAmount <= 0) {
       throw new Error(`Cannot post GL journal for Invoice ${invoice.code}: Net amount must be greater than zero.`);
     }
 
     const vatAmount =
-      invoice.vatAmount !== null && invoice.vatAmount !== undefined
-        ? roundHalala(invoice.vatAmount)
-        : roundHalala(netAmount * vatRate);
+      paramVatAmount !== undefined
+        ? roundHalala(paramVatAmount)
+        : invoice.vatAmount !== null && invoice.vatAmount !== undefined
+          ? roundHalala(invoice.vatAmount)
+          : roundHalala(netAmount * vatRate);
+    const rawGrossTotal =
+      paramGrossAmount !== undefined
+        ? roundHalala(paramGrossAmount)
+        : invoice.grossAmount !== null && invoice.grossAmount !== undefined
+          ? roundHalala(invoice.grossAmount)
+          : roundHalala(netAmount + vatAmount);
     const grossTotal =
-      invoice.grossAmount !== null && invoice.grossAmount !== undefined
-        ? roundHalala(invoice.grossAmount)
-        : roundHalala(netAmount + vatAmount);
+      Math.abs(rawGrossTotal - roundHalala(netAmount + vatAmount)) >= 0.001
+        ? roundHalala(netAmount + vatAmount)
+        : rawGrossTotal;
 
     const arAccount = await this.getOrCreateAccount(
       {
@@ -787,7 +808,7 @@ export class AccountingAutomationService {
     }
 
     const jvCode = await this.generateJvCode("JV-INV", db);
-    const entryDate = new Date();
+    const entryDate = paramEntryDate || new Date();
     await this.assertAccountingPeriodOpen(entryDate, db);
 
     const journalEntry = await db.journalEntry.create({
@@ -804,7 +825,7 @@ export class AccountingAutomationService {
           create: linesToCreate,
         },
       },
-      include: { lines: true },
+      include: { lines: { include: { account: true } } },
     });
 
     for (const item of accountBalanceDeltas) {

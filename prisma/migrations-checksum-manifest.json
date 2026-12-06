@@ -196,6 +196,11 @@
       "id": "M39",
       "name": "20261222000000_material_supply_trading_chain",
       "sha256": "2a3e0823f691d1dd5ffa29dcac25f5acb4a3e63604c3bdbe0668853edad3be31"
+    },
+    {
+      "id": "M40",
+      "name": "20261223000000_contract_metadata_workflow_recorrection",
+      "sha256": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b"
     }
   ],
   "historicalMigrationCompatibility": {

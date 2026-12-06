@@ -188,29 +188,38 @@ export async function executeDurableInvoiceIssuance(params: {
                 include: { project: { select: { contractId: true } } },
               })
             : null;
+        const reqType = String(linkedRequest?.requestType || "").toUpperCase();
+        const isFidicType = [
+          "ADVANCE_PAYMENT",
+          "RETENTION_RELEASE",
+          "PROGRESS",
+          "PROGRESS_BILLING",
+          "MILESTONE_COMPLETION",
+        ].includes(reqType);
+        const hasFidicDeductions =
+          Number(linkedRequest?.retentionDeducted || 0) > 0 ||
+          Number(linkedRequest?.advanceDeducted || 0) > 0;
         const useFidicGl =
           Boolean(linkedRequest) &&
-          (linkedRequest!.billingCategory === "ADVANCE_PAYMENT" ||
-            linkedRequest!.billingCategory === "RETENTION_RELEASE" ||
-            Number(linkedRequest!.retentionHeld || 0) > 0 ||
-            Number(linkedRequest!.advanceRecovery || 0) > 0);
+          (reqType === "ADVANCE_PAYMENT" ||
+            reqType === "RETENTION_RELEASE" ||
+            (isFidicType && hasFidicDeductions) ||
+            hasFidicDeductions);
 
         if (useFidicGl && linkedRequest) {
-          const fidicResult = await AccountingAutomationService.postInvoiceClearedAndIssued({
+          const actorLabel =
+            typeof user === "string"
+              ? user
+              : user?.email || user?.name || role || "Finance Manager";
+          jv = (await AccountingAutomationService.postInvoiceClearedAndIssued({
             invoiceId: inv.id,
-            invoiceCode: inv.code,
+            performedByRole: actorLabel,
+            txClient: tx,
+            entryDate: postingDate,
             baseAmount: acceptedArtifacts.baseAmount,
             vatAmount: acceptedArtifacts.vatAmount,
             grossAmount: acceptedArtifacts.grossAmount,
-            billingCategory: linkedRequest.billingCategory,
-            grossWorkDone: Number(linkedRequest.currentGrossValue || 0) > 0 ? Number(linkedRequest.currentGrossValue) : acceptedArtifacts.baseAmount,
-            retentionHeld: Number(linkedRequest.retentionHeld || 0),
-            advanceRecovery: Number(linkedRequest.advanceRecovery || 0),
-            contractId: linkedRequest.project?.contractId || null,
-            actor: user || role,
-            tx,
-          });
-          jv = fidicResult.journalEntry as any;
+          })) as any;
         } else {
         const jvPrefix = isCreditNote ? "JV-CN" : isDebitNote ? "JV-DN" : "JV-INV";
         const jvCode = await AccountingAutomationService.generateJvCode(jvPrefix, tx);

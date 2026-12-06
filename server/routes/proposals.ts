@@ -470,11 +470,30 @@ export async function validateProposalAwardForContract(
         });
       }
 
+      const { submissionChannel, submissionRecipient, recipientName, referenceNumber, notes: submitNotes } = req.body || {};
+      const trimmedNotes = submitNotes && String(submitNotes).trim() ? String(submitNotes).trim() : "";
+      const dispatchMeta: string[] = [];
+      if (submissionChannel) dispatchMeta.push(`Channel: ${String(submissionChannel).trim()}`);
+      if (recipientName) dispatchMeta.push(`Contact: ${String(recipientName).trim()}`);
+      if (submissionRecipient) dispatchMeta.push(`Recipient: ${String(submissionRecipient).trim()}`);
+      if (referenceNumber) dispatchMeta.push(`Ref: ${String(referenceNumber).trim()}`);
+      if (trimmedNotes) dispatchMeta.push(`Notes: ${trimmedNotes}`);
+
+      const nextNotes = trimmedNotes
+        ? `${proposal.notes ? proposal.notes + "\n" : ""}[Dispatch Note${submissionChannel ? ` - ${submissionChannel}` : ""}]: ${trimmedNotes}`
+        : undefined;
+
       const updated = await prisma.proposal.update({
         where: { id: req.params.id },
-        data: { status: "SUBMITTED" }
+        data: {
+          status: "SUBMITTED",
+          ...(nextNotes !== undefined ? { notes: nextNotes } : {})
+        }
       });
-      await logAudit("submit", "Proposal", updated.id, `Proposal Submitted to Client`, user || role);
+      const auditDetails = dispatchMeta.length > 0
+        ? `Proposal Submitted to Client (${dispatchMeta.join(" | ")})`
+        : `Proposal Submitted to Client`;
+      await logAudit("submit", "Proposal", updated.id, auditDetails, user || role);
       await sendNotification("Team", "Proposal submitted", `Proposal ${updated.code} has been submitted.`);
       res.json(updated);
     } catch(e: any) {
@@ -684,13 +703,15 @@ export async function validateProposalAwardForContract(
         }
       }
       const requestedStatus = req.body.status;
+      const isOutcomeTransition = original.status === "SUBMITTED" && (requestedStatus === "WON" || requestedStatus === "LOST");
       const valueChanged =
         req.body.value !== undefined && Math.abs(parseFloat(req.body.value) - Number(original.value)) > 0.001;
       const titleChanged = req.body.title !== undefined && String(req.body.title) !== String(original.title);
       const clientChanged = req.body.clientId !== undefined && String(req.body.clientId) !== String(original.clientId);
       const rfqChanged = req.body.rfqId !== undefined && req.body.rfqId !== original.rfqId;
       const sourceChanged = clientChanged || rfqChanged;
-      const contentChanged = ["targetMargin", "deliverables", "notes"].some(key => req.body[key] !== undefined && (key === "targetMargin" ? req.body[key] !== original.targetMargin : String(req.body[key] ?? "") !== String((original as any)[key] ?? "")));
+      const contentKeys = isOutcomeTransition ? ["targetMargin", "deliverables"] : ["targetMargin", "deliverables", "notes"];
+      const contentChanged = contentKeys.some(key => req.body[key] !== undefined && (key === "targetMargin" ? req.body[key] !== original.targetMargin : String(req.body[key] ?? "") !== String((original as any)[key] ?? "")));
       const commercialModified = valueChanged || titleChanged || sourceChanged || contentChanged;
 
       if (commercialModified && ["WON", "LOST", "SUBMITTED", "CANCELLED"].includes(original.status)) {
@@ -792,6 +813,23 @@ export async function validateProposalAwardForContract(
             updateData[key] = parseFloat((validation.data as any)[key]) || 0;
           } else {
             updateData[key] = (validation.data as any)[key];
+          }
+        }
+      }
+
+      if (requestedStatus === "WON") {
+        const awardParts: string[] = [];
+        const poStr = req.body.clientPoNumber ? String(req.body.clientPoNumber).trim() : "";
+        const refStr = req.body.awardReference ? String(req.body.awardReference).trim() : "";
+        const awardNotesStr = req.body.awardNotes ? String(req.body.awardNotes).trim() : "";
+        if (poStr) awardParts.push(`Client PO: ${poStr}`);
+        if (refStr && refStr !== poStr) awardParts.push(`Award Ref: ${refStr}`);
+        if (awardNotesStr) awardParts.push(`Award Notes: ${awardNotesStr}`);
+        if (awardParts.length > 0) {
+          const baseNotes = updateData.notes !== undefined ? String(updateData.notes ?? "") : String(original.notes ?? "");
+          const awardLine = `[Client Award] ${awardParts.join(" | ")}`;
+          if (!baseNotes.includes(awardLine)) {
+            updateData.notes = baseNotes ? `${baseNotes}\n${awardLine}` : awardLine;
           }
         }
       }

@@ -50,6 +50,14 @@ export default function InventoryHubModule() {
   const [adjDelta, setAdjDelta] = useState(-1);
   const [adjReason, setAdjReason] = useState("");
 
+  // New Cycle Count Form
+  const [showCycleForm, setShowCycleForm] = useState(false);
+  const [ccWhId, setCcWhId] = useState("");
+  const [ccMaterialId, setCcMaterialId] = useState("");
+  const [ccCountedQty, setCcCountedQty] = useState<number>(0);
+  const [ccNotes, setCcNotes] = useState("");
+  const [ccSubmitting, setCcSubmitting] = useState(false);
+
   // New Warehouse Form
   const [showWhForm, setShowWhForm] = useState(false);
   const [whName, setWhName] = useState("");
@@ -136,6 +144,36 @@ export default function InventoryHubModule() {
       await loadAll();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to post stock adjustment.");
+    }
+  };
+
+  const handleCreateCycleCount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    if (!ccWhId || !ccMaterialId) {
+      setError("Please select both a Warehouse and an Item SKU for the cycle count.");
+      return;
+    }
+    setCcSubmitting(true);
+    try {
+      const res = await axios.post("/api/inventory/cycle-counts", {
+        warehouseId: ccWhId,
+        notes: ccNotes.trim() || undefined,
+        items: [{ materialId: ccMaterialId, countedQty: Number(ccCountedQty) }],
+      });
+      setSuccess(
+        `Cycle Count ${res.data.code} created in DRAFT status. Click "Reconcile & Post GL" to post stock and GL variance.`
+      );
+      setShowCycleForm(false);
+      setCcMaterialId("");
+      setCcCountedQty(0);
+      setCcNotes("");
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to create cycle count.");
+    } finally {
+      setCcSubmitting(false);
     }
   };
 
@@ -386,12 +424,21 @@ export default function InventoryHubModule() {
       {/* TAB 3: ADJUSTMENTS */}
       {activeTab === "adjustments" && (
         <div className="space-y-4">
-          <form onSubmit={handleCreateAdjustment} className="bg-white border border-brand-border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+          <form onSubmit={handleCreateAdjustment} className="bg-white border border-brand-border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-7 gap-3 items-end">
             <div className="md:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Item SKU *</label>
               <select required value={adjMaterialId} onChange={(e) => setAdjMaterialId(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs bg-white">
                 <option value="">Select Item...</option>
                 {items.map((it: any) => <option key={it.id} value={it.id}>{it.code} - {it.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Warehouse</label>
+              <select value={adjWhId} onChange={(e) => setAdjWhId(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs bg-white">
+                <option value="">Default Warehouse</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>{w.code} — {w.name}</option>
+                ))}
               </select>
             </div>
             <div>
@@ -420,6 +467,7 @@ export default function InventoryHubModule() {
                 <tr>
                   <th className="p-3.5">Adj #</th>
                   <th className="p-3.5">Item</th>
+                  <th className="p-3.5">Warehouse</th>
                   <th className="p-3.5">Type</th>
                   <th className="p-3.5 text-right">Qty Delta</th>
                   <th className="p-3.5 text-right">GL Value Impact</th>
@@ -431,6 +479,7 @@ export default function InventoryHubModule() {
                   <tr key={a.id}>
                     <td className="p-3.5 font-mono font-bold text-brand-purple">{a.code}</td>
                     <td className="p-3.5 font-bold">{a.material?.code} — {a.material?.name}</td>
+                    <td className="p-3.5 font-mono text-slate-600">{a.warehouse?.code || "Default"}</td>
                     <td className="p-3.5"><StatusBadge status={a.adjustmentType} /></td>
                     <td className={`p-3.5 text-right font-mono font-bold ${a.quantityDelta < 0 ? "text-rose-700" : "text-emerald-700"}`}>
                       {a.quantityDelta > 0 ? `+${a.quantityDelta}` : a.quantityDelta}
@@ -439,7 +488,7 @@ export default function InventoryHubModule() {
                     <td className="p-3.5 text-slate-600">{a.reason}</td>
                   </tr>
                 ))}
-                {adjustments.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-400">No stock adjustments posted yet.</td></tr>}
+                {adjustments.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-400">No stock adjustments posted yet.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -448,40 +497,123 @@ export default function InventoryHubModule() {
 
       {/* TAB 4: CYCLE COUNTS */}
       {activeTab === "cycle" && (
-        <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
-              <tr>
-                <th className="p-3.5">Cycle Count #</th>
-                <th className="p-3.5">Warehouse</th>
-                <th className="p-3.5 text-right">Counted Items</th>
-                <th className="p-3.5">Status</th>
-                <th className="p-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {cycleCounts.map((cc) => (
-                <tr key={cc.id}>
-                  <td className="p-3.5 font-mono font-bold text-brand-purple">{cc.code}</td>
-                  <td className="p-3.5 font-bold">{cc.warehouse?.code} — {cc.warehouse?.name}</td>
-                  <td className="p-3.5 text-right font-mono">{cc.items?.length || 0}</td>
-                  <td className="p-3.5"><StatusBadge status={cc.status} /></td>
-                  <td className="p-3.5 text-right">
-                    {cc.status === "DRAFT" && (
-                      <button
-                        type="button"
-                        onClick={() => handleReconcileCycleCount(cc.id)}
-                        className="px-3 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
-                      >
-                        Reconcile &amp; Post GL
-                      </button>
-                    )}
-                  </td>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-slate-600">
+              Record physical warehouse inventory counts and reconcile variances directly against Inventory (1300) &amp; COGS (5010).
+            </p>
+            <ActionButton
+              variant="primary"
+              icon={Plus}
+              onClick={() => {
+                setShowCycleForm((prev) => !prev);
+                if (!ccWhId && warehouses.length > 0) {
+                  const defWh = warehouses.find((w) => w.isDefault) || warehouses[0];
+                  setCcWhId(defWh.id);
+                }
+              }}
+            >
+              {showCycleForm ? "Close Form" : "+ New Cycle Count"}
+            </ActionButton>
+          </div>
+
+          {showCycleForm && (
+            <form
+              onSubmit={handleCreateCycleCount}
+              className="bg-white border border-brand-border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
+            >
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Warehouse *</label>
+                <select
+                  required
+                  value={ccWhId}
+                  onChange={(e) => setCcWhId(e.target.value)}
+                  className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs bg-white"
+                >
+                  <option value="">Select Warehouse...</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>{w.code} — {w.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Item SKU *</label>
+                <select
+                  required
+                  value={ccMaterialId}
+                  onChange={(e) => setCcMaterialId(e.target.value)}
+                  className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs bg-white"
+                >
+                  <option value="">Select Item SKU...</option>
+                  {items.map((it: any) => (
+                    <option key={it.id} value={it.id}>
+                      {it.code} - {it.name} (On Hand: {it.onHandQty} {it.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Counted Qty *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  required
+                  value={ccCountedQty}
+                  onChange={(e) => setCcCountedQty(Number(e.target.value))}
+                  className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Notes</label>
+                <input
+                  value={ccNotes}
+                  onChange={(e) => setCcNotes(e.target.value)}
+                  placeholder="Monthly physical audit..."
+                  className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs"
+                />
+              </div>
+              <ActionButton variant="primary" type="submit" disabled={ccSubmitting}>
+                {ccSubmitting ? "Saving..." : "Record Count"}
+              </ActionButton>
+            </form>
+          )}
+
+          <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                <tr>
+                  <th className="p-3.5">Cycle Count #</th>
+                  <th className="p-3.5">Warehouse</th>
+                  <th className="p-3.5 text-right">Counted Items</th>
+                  <th className="p-3.5">Status</th>
+                  <th className="p-3.5 text-right">Actions</th>
                 </tr>
-              ))}
-              {cycleCounts.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No warehouse cycle counts recorded yet.</td></tr>}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {cycleCounts.map((cc) => (
+                  <tr key={cc.id}>
+                    <td className="p-3.5 font-mono font-bold text-brand-purple">{cc.code}</td>
+                    <td className="p-3.5 font-bold">{cc.warehouse?.code} — {cc.warehouse?.name}</td>
+                    <td className="p-3.5 text-right font-mono">{cc.items?.length || 0}</td>
+                    <td className="p-3.5"><StatusBadge status={cc.status} /></td>
+                    <td className="p-3.5 text-right">
+                      {cc.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          onClick={() => handleReconcileCycleCount(cc.id)}
+                          className="px-3 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Reconcile &amp; Post GL
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {cycleCounts.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No warehouse cycle counts recorded yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

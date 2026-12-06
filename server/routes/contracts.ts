@@ -82,8 +82,23 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { title, clientId, proposalId, value, type, status } = req.body;
+      const { title, description, clientId, proposalId, value, type, status, startDate, endDate, rejectReason } = req.body;
       const cleanProposalId = (proposalId && typeof proposalId === "string" && proposalId.trim() !== "") ? proposalId.trim() : null;
+
+      let parsedStartDate: Date | null = null;
+      if (startDate !== undefined && startDate !== null && String(startDate).trim() !== "") {
+        parsedStartDate = new Date(String(startDate));
+        if (Number.isNaN(parsedStartDate.getTime())) {
+          return res.status(400).json({ error: "Invalid startDate format." });
+        }
+      }
+      let parsedEndDate: Date | null = null;
+      if (endDate !== undefined && endDate !== null && String(endDate).trim() !== "") {
+        parsedEndDate = new Date(String(endDate));
+        if (Number.isNaN(parsedEndDate.getTime())) {
+          return res.status(400).json({ error: "Invalid endDate format." });
+        }
+      }
 
       if (status && !["DRAFT", "PENDING_APPROVAL"].includes(status)) {
         return res.status(400).json({
@@ -119,11 +134,15 @@ const router = express.Router();
         data: {
           code,
           title: title || "New Contract",
+          description: description !== undefined && description !== null && String(description).trim() !== "" ? String(description).trim() : null,
           clientId: clientId,
           proposalId: cleanProposalId,
           value: parseFloat(value || 0),
           type: type || "Project",
-          status: status || "DRAFT"
+          status: status || "DRAFT",
+          startDate: parsedStartDate,
+          endDate: parsedEndDate,
+          rejectReason: rejectReason !== undefined && rejectReason !== null && String(rejectReason).trim() !== "" ? String(rejectReason).trim() : null
         }
       });
       
@@ -177,7 +196,7 @@ const router = express.Router();
         return res.status(400).json({ error: "Invalid status transition" });
       }
       
-      const allowedContractFields = ["title", "value", "type", "status", "proposalId", "clientId"];
+      const allowedContractFields = ["title", "description", "value", "type", "status", "proposalId", "clientId", "startDate", "endDate", "rejectReason"];
       const updateData: any = {};
       for (const key of allowedContractFields) {
         if (key in (validation.data as any) && (validation.data as any)[key] !== undefined) {
@@ -190,6 +209,20 @@ const router = express.Router();
           } else if (key === "proposalId") {
             const pId = (validation.data as any)[key];
             updateData[key] = (pId && typeof pId === "string" && pId.trim() !== "") ? pId.trim() : null;
+          } else if (key === "startDate" || key === "endDate") {
+            const rawDate = (validation.data as any)[key];
+            if (rawDate === null || String(rawDate).trim() === "") {
+              updateData[key] = null;
+            } else {
+              const parsedDate = new Date(String(rawDate));
+              if (Number.isNaN(parsedDate.getTime())) {
+                return res.status(400).json({ error: `Invalid ${key} format.` });
+              }
+              updateData[key] = parsedDate;
+            }
+          } else if (key === "description" || key === "rejectReason") {
+            const rawText = (validation.data as any)[key];
+            updateData[key] = rawText === null || String(rawText).trim() === "" ? null : String(rawText).trim();
           } else {
             updateData[key] = (validation.data as any)[key];
           }

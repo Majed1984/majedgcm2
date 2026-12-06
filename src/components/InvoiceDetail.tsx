@@ -45,6 +45,8 @@ export default function InvoiceDetail() {
   const [paymentMethod, setPaymentMethod] = useState("Wire Transfer");
   const [paymentRef, setPaymentRef] = useState("");
   const [collectionDate, setCollectionDate] = useState(new Date().toISOString().split("T")[0]);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [selectedBankId, setSelectedBankId] = useState("");
 
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
@@ -138,8 +140,22 @@ export default function InvoiceDetail() {
     }
   };
 
+  const fetchBankAccounts = async () => {
+    try {
+      const role = getActiveRole();
+      const res = await axios.get("/api/treasury/banks", {
+        headers: { "x-user-role": role }
+      });
+      const list = Array.isArray(res.data) ? res.data : [];
+      setBankAccounts(list.filter((b: any) => b.isActive !== false));
+    } catch {
+      setBankAccounts([]);
+    }
+  };
+
   useEffect(() => {
     fetchInvoice();
+    fetchBankAccounts();
   }, [id, activeRole]);
 
   // Generate ZATCA Phase 2 QR Code Data URL (only when persisted ZATCA TLV QR exists)
@@ -289,15 +305,17 @@ export default function InvoiceDetail() {
         amount: parseFloat(String(paymentAmount)),
         paymentMethod,
         reference: paymentRef || "SAMA Bank Wire",
-        collectionDate
+        paymentDate: collectionDate,
+        bankAccountId: selectedBankId || undefined,
       }, {
         headers: { "x-user-role": role }
       });
       setShowPaymentForm(false);
       setPaymentAmount("");
       setPaymentRef("");
-      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully.${formatJournalSummary(res.data?.journalEntry)}`);
-      await fetchInvoice();
+      setSelectedBankId("");
+      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully${selectedBankId ? " & Treasury Bank synced" : ""}.${formatJournalSummary(res.data?.journalEntry)}`);
+      await Promise.all([fetchInvoice(), fetchBankAccounts()]);
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to record payment collection.");
     } finally {
@@ -636,7 +654,7 @@ export default function InvoiceDetail() {
           </div>
 
           <form onSubmit={handleRecordPayment} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
                   Payment Amount (SAR) <span className="text-red-500">*</span>
@@ -672,6 +690,24 @@ export default function InvoiceDetail() {
 
               <div>
                 <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                  Deposit Bank Account (Optional)
+                </label>
+                <select
+                  value={selectedBankId}
+                  onChange={e => setSelectedBankId(e.target.value)}
+                  className="w-full text-xs font-bold bg-white border border-emerald-300 rounded-xl px-3.5 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600 cursor-pointer"
+                >
+                  <option value="">GL 1010 Only (No Bank Link)</option>
+                  {bankAccounts.map((bk: any) => (
+                    <option key={bk.id} value={bk.id}>
+                      {bk.bankName} — {bk.accountName}{isCostMasked ? "" : ` (${formatSAR(bk.currentBalance)})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
                   Bank Reference / Wire Transaction ID
                 </label>
                 <input
@@ -685,7 +721,7 @@ export default function InvoiceDetail() {
 
               <div>
                 <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
-                  Collection Date
+                  Payment Date
                 </label>
                 <input
                   type="date"

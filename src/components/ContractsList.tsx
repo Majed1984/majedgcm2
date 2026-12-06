@@ -65,6 +65,17 @@ export default function ContractsList() {
     }
   };
 
+  const handleDownloadPdf = async (contractId: string) => {
+    try {
+      const resourcePath = `/api/contracts/${contractId}/pdf`;
+      const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+      const scopedToken = tokenRes.data.downloadToken;
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      setError(err?.response?.data?.error || "Failed to generate secure contract PDF link.");
+    }
+  };
+
   useEffect(() => {
     fetchContracts();
   }, []);
@@ -470,15 +481,14 @@ export default function ContractsList() {
                           <span>Project →</span>
                         </Link>
 
-                        <a
-                          href={`/api/contracts/${contract.id}/pdf`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="p-1 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-md transition-colors"
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadPdf(contract.id)}
+                          className="p-1 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
                           title="Download Official PDF"
                         >
                           <Download size={13} />
-                        </a>
+                        </button>
                       </div>
                     </td>
                   </tr>

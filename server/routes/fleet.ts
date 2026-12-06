@@ -1767,7 +1767,9 @@ router.put("/usage/:id", async (req, res) => {
             });
             const suppressTmBilling =
               project && ["LUMP_SUM_IPC", "UNIT_RATE_BOQ", "COST_PLUS"].includes(String((project as any).billingModel || "").toUpperCase());
-            if (project && project.contract && !suppressTmBilling) {
+            const resolvedClientId = project?.clientId || project?.contract?.clientId || null;
+            const resolvedContractId = project?.contractId || sourceAssignment?.contractId || null;
+            if (project && resolvedClientId && !suppressTmBilling) {
               const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
               const billingAmount = roundHalala(
                 Number((usage as any).billableAmount || 0) > 0
@@ -1785,10 +1787,10 @@ router.put("/usage/:id", async (req, res) => {
                   source_module: "EQUIPMENT",
                   source_type: "FLEET_USAGE",
                   source_key: deterministicSourceKey,
-                  clientId: project.contract.clientId,
-                  client_id: project.contract.clientId,
-                  contractId: project.contractId,
-                  contract_id: project.contractId,
+                  clientId: resolvedClientId,
+                  client_id: resolvedClientId,
+                  contractId: resolvedContractId,
+                  contract_id: resolvedContractId,
                   projectId: project.id,
                   project_id: project.id,
                   description: `Fleet Project Plant: ${usageBefore.equipment.name} (${usageBefore.equipment.type}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
@@ -1874,8 +1876,8 @@ router.put("/usage/:id", async (req, res) => {
                   source_key: deterministicSourceKey,
                   clientId: rentalAssignment.clientId,
                   client_id: rentalAssignment.clientId,
-                  contractId: null,
-                  contract_id: null,
+                  contractId: rentalAssignment.contractId || null,
+                  contract_id: rentalAssignment.contractId || null,
                   projectId: null,
                   project_id: null,
                   description: `Fleet Commercial Rental (${rentalAssignment.code}): ${usageBefore.equipment.name} (${usageBefore.equipment.type}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
@@ -3842,13 +3844,21 @@ router.delete("/:id", async (req, res) => {
       prisma.equipmentDepreciationRun.count({ where: { equipmentId: existing.id } }),
       prisma.equipmentFuelLog.count({ where: { equipmentId: existing.id } }),
       prisma.equipmentTimesheet.count({ where: { equipmentId: existing.id } }),
-      prisma.maintenancePartIssue.count({ where: { equipmentId: existing.id } }),
+      prisma.maintenancePartIssue.count({ where: { maintenance: { equipmentId: existing.id } } }),
     ]);
 
-    if (activeAssigCount > 0 || lockedUsageCount > 0 || deprCount > 0 || fuelCount > 0 || tsCount > 0 || partsCount > 0) {
+    if (activeAssigCount > 0 || lockedUsageCount > 0) {
+      return res.status(400).json({
+        error:
+          "Cannot delete equipment with active assignments or approved/invoiced usage logs. Close assignments or set status to OUT_OF_SERVICE instead.",
+        code: "EQUIPMENT_HAS_ACTIVE_HISTORY",
+      });
+    }
+
+    if (deprCount > 0 || fuelCount > 0 || tsCount > 0 || partsCount > 0) {
       return res.status(409).json({
         error:
-          "Cannot delete equipment with active assignments, billed usage, depreciation runs, fuel logs, plant timesheets, or spare part issues. Set status to OUT_OF_SERVICE instead.",
+          "Cannot delete equipment with depreciation runs, fuel logs, plant timesheets, or spare part issues. Set status to OUT_OF_SERVICE instead.",
         code: "EQUIPMENT_HAS_FINANCIAL_HISTORY",
       });
     }

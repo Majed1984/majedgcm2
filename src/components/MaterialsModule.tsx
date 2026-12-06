@@ -52,6 +52,8 @@ export default function MaterialsModule() {
     unit: "Pcs",
     minStock: 10,
     unitCost: "",
+    sellingPrice: "",
+    taxCategoryCode: "S",
     category: "GENERAL",
     itemType: "PRODUCT",
   });
@@ -163,6 +165,8 @@ export default function MaterialsModule() {
       unit: m.unit || "Pcs",
       minStock: Number(m.minStock ?? 0),
       unitCost: Number.isFinite(Number(m.unitCost)) ? String(m.unitCost) : "",
+      sellingPrice: m.sellingPrice !== undefined && m.sellingPrice !== null && Number.isFinite(Number(m.sellingPrice)) ? String(m.sellingPrice) : "",
+      taxCategoryCode: m.taxCategoryCode || "S",
       category: m.category || "GENERAL",
       itemType: m.itemType || "PRODUCT",
     });
@@ -182,9 +186,13 @@ export default function MaterialsModule() {
         minStock: Number(editForm.minStock),
         category: editForm.category.trim() || "GENERAL",
         itemType: editForm.itemType,
+        taxCategoryCode: editForm.taxCategoryCode || "S",
       };
       if (!isCostMasked && editForm.unitCost !== "" && Number.isFinite(Number(editForm.unitCost))) {
         payload.unitCost = Number(editForm.unitCost);
+      }
+      if (editForm.sellingPrice !== "" && Number.isFinite(Number(editForm.sellingPrice))) {
+        payload.sellingPrice = Number(editForm.sellingPrice);
       }
       await axios.put(`/api/materials/${editingSku.id}`, payload);
       setFormSuccess(`SKU ${editingSku.code} (${payload.name}) updated successfully.`);
@@ -598,19 +606,46 @@ export default function MaterialsModule() {
                   />
                 </div>
               </div>
-              {!isCostMasked && (
+              <div className="grid grid-cols-2 gap-3">
+                {!isCostMasked && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Standard Unit Cost (SAR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editForm.unitCost}
+                      onChange={(e) => setEditForm({ ...editForm, unitCost: e.target.value })}
+                      className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white font-mono"
+                    />
+                  </div>
+                )}
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Standard Unit Cost (SAR)</label>
+                  <label className="block font-bold text-slate-700 mb-1">Selling Price (SAR, Optional)</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
-                    value={editForm.unitCost}
-                    onChange={(e) => setEditForm({ ...editForm, unitCost: e.target.value })}
+                    value={editForm.sellingPrice}
+                    onChange={(e) => setEditForm({ ...editForm, sellingPrice: e.target.value })}
+                    placeholder="Optional retail/sales price"
                     className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white font-mono"
                   />
                 </div>
-              )}
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">ZATCA Tax Category</label>
+                <select
+                  value={editForm.taxCategoryCode}
+                  onChange={(e) => setEditForm({ ...editForm, taxCategoryCode: e.target.value })}
+                  className="w-full px-3 py-2 border border-brand-border rounded-xl bg-slate-50 focus:bg-white"
+                >
+                  <option value="S">S — Standard Rated (15% VAT)</option>
+                  <option value="Z">Z — Zero Rated (0% VAT)</option>
+                  <option value="E">E — Exempt from VAT (0%)</option>
+                  <option value="O">O — Out of Scope (0%)</option>
+                </select>
+              </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-brand-border">
                 <ActionButton type="button" variant="outline" onClick={() => setEditingSku(null)}>
@@ -639,11 +674,28 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
   const [minStock, setMinStock] = useState(10);
   const [initialQuantity, setInitialQuantity] = useState(0);
   const [unitCost, setUnitCost] = useState(0);
-  const [depot, setDepot] = useState("Yanbu Central Warehouse");
+  const [sellingPrice, setSellingPrice] = useState("");
+  const [taxCategoryCode, setTaxCategoryCode] = useState("S");
+  const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [warehouseId, setWarehouseId] = useState("");
   const [binLocation, setBinLocation] = useState("BAY-01 / RACK-A");
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    axios
+      .get("/api/inventory/warehouses")
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        setWarehouses(list);
+        if (list.length > 0) {
+          const def = list.find((w: any) => w.isDefault) || list[0];
+          setWarehouseId(def.id);
+        }
+      })
+      .catch(() => setWarehouses([]));
+  }, []);
 
   const initialValuation = (initialQuantity || 0) * (unitCost || 0);
 
@@ -683,13 +735,21 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
     setFormError(null);
     setSubmitting(true);
     try {
+      const selectedWh = warehouses.find((w) => w.id === warehouseId);
+      const depotLabel = selectedWh ? `${selectedWh.code} - ${selectedWh.name}` : "Default Warehouse";
       await axios.post("/api/materials", {
         name,
-        description: `${description} [Category: ${category} | Depot: ${depot} | Location: ${binLocation}]`.trim(),
+        category,
+        description: `${description} [Category: ${category} | Depot: ${depotLabel} | Location: ${binLocation}]`.trim(),
         unit,
         minStock: parseFloat(String(minStock)),
         quantity: parseFloat(String(initialQuantity)),
         unitCost: parseFloat(String(unitCost)),
+        ...(sellingPrice !== "" && Number.isFinite(Number(sellingPrice))
+          ? { sellingPrice: parseFloat(sellingPrice) }
+          : {}),
+        taxCategoryCode,
+        warehouseId: warehouseId || undefined,
       });
       onDone();
     } catch (err: any) {
@@ -848,18 +908,19 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
 
             <div>
               <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
-                Primary Storage Depot / Yard
+                Primary Storage Depot / Warehouse
               </label>
               <select
-                value={depot}
-                onChange={e => setDepot(e.target.value)}
+                value={warehouseId}
+                onChange={e => setWarehouseId(e.target.value)}
                 className="w-full border border-brand-border bg-slate-50/50 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none cursor-pointer"
               >
-                <option value="Yanbu Central Warehouse">Yanbu Central Warehouse (مستودع ينبع الرئيسي)</option>
-                <option value="Jubail Marine Storage Yard">Jubail Marine Storage Yard (ساحة الجبيل البحرية)</option>
-                <option value="Jeddah South Hub">Jeddah South Hub (مركز توزيع جنوب جدة)</option>
-                <option value="Neom Site Depot A">Neom Site Depot A (مستودع مشروع نيوم أ)</option>
-                <option value="Riyadh Logistics Center">Riyadh Logistics Center (مركز لوجستيات الرياض)</option>
+                {warehouses.length === 0 && <option value="">Default Warehouse</option>}
+                {warehouses.map((w: any) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name}{w.isDefault ? " (Default)" : ""}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -883,7 +944,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
-              Initial Balance & Commercial Valuation (GL Dr 1310)
+              Initial Balance & Commercial Valuation (GL Dr 1300)
             </h3>
           </div>
 
@@ -928,13 +989,44 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
                 </span>
               </div>
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
+                Selling Price (SAR, Optional)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={sellingPrice}
+                onChange={e => setSellingPrice(e.target.value)}
+                placeholder="Optional commercial selling price"
+                className="w-full border border-brand-border bg-slate-50/50 rounded-xl px-3.5 py-2.5 text-xs font-bold font-mono focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
+                ZATCA Tax Category (VAT Treatment)
+              </label>
+              <select
+                value={taxCategoryCode}
+                onChange={e => setTaxCategoryCode(e.target.value)}
+                className="w-full border border-brand-border bg-slate-50/50 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none cursor-pointer"
+              >
+                <option value="S">S — Standard Rated (15% VAT)</option>
+                <option value="Z">Z — Zero Rated (0% VAT)</option>
+                <option value="E">E — Exempt from VAT (0%)</option>
+                <option value="O">O — Out of Scope (0%)</option>
+              </select>
+            </div>
           </div>
 
           {/* General Ledger Confirmation Notice */}
           <div className="p-4 bg-indigo-50/60 border border-indigo-100 rounded-xl flex items-start gap-3">
             <ShieldCheck size={18} className="text-brand-purple shrink-0 mt-0.5" />
             <div className="text-xs text-indigo-950 leading-relaxed">
-              <span className="font-bold">General Ledger Compliance Notice (SOCPA):</span> Registering this material SKU creates an append-only stock record. The opening valuation is capitalized under Chart of Accounts <span className="font-mono font-bold">Dr 1310 (Raw Materials & Construction Inventory)</span>. All subsequent receipts and dispatches will be tracked with immutable movement identifiers.
+              <span className="font-bold">General Ledger Compliance Notice (SOCPA):</span> Registering this material SKU creates an append-only stock record. The opening valuation is capitalized under Chart of Accounts <span className="font-mono font-bold">Dr 1300 (Inventory)</span>. All subsequent receipts and dispatches will be tracked with immutable movement identifiers.
             </div>
           </div>
 
@@ -967,11 +1059,12 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
 // ==========================================
 function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
   const [material, setMaterial] = useState<any>(null);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState<number>(10);
   const [supplierName, setSupplierName] = useState("");
   const [poNumber, setPoNumber] = useState("");
-  const [depot, setDepot] = useState("Yanbu Central Warehouse");
+  const [warehouseId, setWarehouseId] = useState("");
   const [notes, setNotes] = useState("Direct Delivery");
   const [vehiclePlate, setVehiclePlate] = useState("");
   const [inspectionPassed, setInspectionPassed] = useState(true);
@@ -981,8 +1074,19 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
   useEffect(() => {
     setLoading(true);
-    axios.get(`/api/materials/${id}`)
-      .then(res => setMaterial(res.data))
+    Promise.all([
+      axios.get(`/api/materials/${id}`),
+      axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
+    ])
+      .then(([matRes, whRes]) => {
+        setMaterial(matRes.data);
+        const list = Array.isArray(whRes.data) ? whRes.data : [];
+        setWarehouses(list);
+        if (list.length > 0) {
+          const def = list.find((w: any) => w.isDefault) || list[0];
+          setWarehouseId(def.id);
+        }
+      })
       .catch(err => setFormError(err.response?.data?.error || "Failed to load material SKU."))
       .finally(() => setLoading(false));
   }, [id]);
@@ -1003,6 +1107,8 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
     setSubmitting(true);
     try {
+      const selectedWh = warehouses.find((w) => w.id === warehouseId);
+      const depotLabel = selectedWh ? `${selectedWh.code} - ${selectedWh.name}` : "Default Warehouse";
       const referenceText = [
         poNumber ? `PO: ${poNumber}` : null,
         supplierName ? `Vendor: ${supplierName}` : null,
@@ -1011,12 +1117,13 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
       const fullNotes = [
         notes,
-        `Depot: ${depot}`,
+        `Warehouse: ${depotLabel}`,
         "QA/QC Physical Inspection: PASSED"
       ].filter(Boolean).join(" • ");
 
       await axios.post(`/api/materials/${id}/receive`, {
         quantity: parseFloat(String(quantity)),
+        warehouseId: warehouseId || undefined,
         reference: referenceText,
         notes: fullNotes
       });
@@ -1165,17 +1272,19 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
             <div>
               <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
-                Receiving Depot / Storage Yard
+                Receiving Warehouse / Storage Depot
               </label>
               <select
-                value={depot}
-                onChange={e => setDepot(e.target.value)}
+                value={warehouseId}
+                onChange={e => setWarehouseId(e.target.value)}
                 className="w-full border border-brand-border bg-slate-50/50 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none cursor-pointer"
               >
-                <option value="Yanbu Central Warehouse">Yanbu Central Warehouse (مستودع ينبع الرئيسي)</option>
-                <option value="Jubail Marine Storage Yard">Jubail Marine Storage Yard (ساحة الجبيل البحرية)</option>
-                <option value="Jeddah South Hub">Jeddah South Hub (مركز توزيع جنوب جدة)</option>
-                <option value="Neom Site Depot A">Neom Site Depot A (مستودع مشروع نيوم أ)</option>
+                {warehouses.length === 0 && <option value="">Default Warehouse</option>}
+                {warehouses.map((w: any) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name}{w.isDefault ? " (Default)" : ""}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -1313,9 +1422,11 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
   const [material, setMaterial] = useState<any>(null);
   const [projects, setProjects] = useState<any[]>([]);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   
   const [quantity, setQuantity] = useState<number>(5);
+  const [warehouseId, setWarehouseId] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [customProjectCode, setCustomProjectCode] = useState("");
   const [costCenter, setCostCenter] = useState("WBS-1.1 Concrete Substructure");
@@ -1330,14 +1441,21 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
     setLoading(true);
     Promise.all([
       axios.get(`/api/materials/${id}`),
-      loadProjectOptions().catch(() => ({ data: [] }))
-    ]).then(([matRes, prjRes]) => {
+      loadProjectOptions().catch(() => ({ data: [] })),
+      axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
+    ]).then(([matRes, prjRes, whRes]) => {
       setMaterial(matRes.data);
       const prjData = prjRes.data;
       const list = Array.isArray(prjData) ? prjData : (prjData?.items || []);
       setProjects(list);
       if (list.length > 0) {
         setSelectedProjectId(list[0].id);
+      }
+      const whList = Array.isArray(whRes.data) ? whRes.data : [];
+      setWarehouses(whList);
+      if (whList.length > 0) {
+        const def = whList.find((w: any) => w.isDefault) || whList[0];
+        setWarehouseId(def.id);
       }
     }).catch(err => {
       setFormError(err.response?.data?.error || "Failed to load material dossier.");
@@ -1366,6 +1484,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
     try {
       // Find selected project title
       const matchedProject = projects.find(p => p.id === selectedProjectId);
+      const selectedWh = warehouses.find(w => w.id === warehouseId);
       const projectRef = matchedProject 
         ? `${matchedProject.code || "PRJ"} - ${matchedProject.title || matchedProject.name}`
         : (customProjectCode || "Site Operations");
@@ -1378,12 +1497,15 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
       const notesString = [
         notes,
+        selectedWh ? `Warehouse: ${selectedWh.code} - ${selectedWh.name}` : null,
         requestedBy ? `Requested By: ${requestedBy}` : null,
         "Physical Issuance: VERIFIED"
       ].filter(Boolean).join(" • ");
 
       await axios.post(`/api/materials/${id}/issue`, {
         quantity: parseFloat(String(quantity)),
+        warehouseId: warehouseId || undefined,
+        projectId: selectedProjectId && selectedProjectId !== "CUSTOM_SITE" ? selectedProjectId : undefined,
         reference: referenceString,
         notes: notesString
       });
@@ -1549,6 +1671,24 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
                 />
               </div>
             )}
+
+            <div>
+              <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
+                Source Warehouse / Storage Depot
+              </label>
+              <select
+                value={warehouseId}
+                onChange={e => setWarehouseId(e.target.value)}
+                className="w-full border border-brand-border bg-slate-50/50 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none cursor-pointer"
+              >
+                {warehouses.length === 0 && <option value="">Default Warehouse</option>}
+                {warehouses.map((w: any) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name}{w.isDefault ? " (Default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div>
               <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
@@ -1892,7 +2032,7 @@ function MaterialDetailsView({
           </div>
           <div className="p-3 bg-slate-50 rounded-xl">
             <span className="text-brand-text-secondary font-medium block">General Ledger Account</span>
-            <span className="font-mono font-bold text-emerald-800 text-sm block mt-0.5">Dr 1310 (Raw Materials)</span>
+            <span className="font-mono font-bold text-emerald-800 text-sm block mt-0.5">Dr 1300 (Inventory)</span>
           </div>
         </div>
 

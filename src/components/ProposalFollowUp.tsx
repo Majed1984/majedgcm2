@@ -27,7 +27,8 @@ export default function ProposalFollowUp() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const [outcome, setOutcome] = useState<"WON" | "LOST" | "UNDER_REVIEW">("UNDER_REVIEW");
+  const [outcome, setOutcome] = useState<"WON" | "LOST">("WON");
+  const [awardReference, setAwardReference] = useState("");
   const [reason, setReason] = useState("");
   const [competitorName, setCompetitorName] = useState("");
   const [winningValue, setWinningValue] = useState("");
@@ -64,13 +65,29 @@ export default function ProposalFollowUp() {
         finalRejectReason = `[Lost Justification]: ${reason || "Client selected alternative vendor"}. ${competitorName ? `Competitor: ${competitorName}.` : ""} ${winningValue ? `Winning Bid: SAR ${winningValue}.` : ""}`;
       }
 
-      await axios.put(`/api/proposals/${id}`, {
+      const trimmedAwardRef = awardReference.trim();
+      const trimmedFeedback = feedbackNotes.trim();
+      const nextNotes = trimmedFeedback
+        ? `${proposal.notes ? proposal.notes + "\n" : ""}[Follow-up Feedback]: ${trimmedFeedback}`
+        : proposal.notes;
+
+      const payload: Record<string, any> = {
         status: outcome,
         ...(finalRejectReason && { rejectReason: finalRejectReason }),
-        notes: feedbackNotes 
-          ? `${proposal.notes ? proposal.notes + "\n" : ""}[Follow-up Feedback]: ${feedbackNotes}`
-          : proposal.notes
-      });
+        ...(nextNotes !== undefined && { notes: nextNotes }),
+      };
+
+      if (outcome === "WON") {
+        payload.awardReference = trimmedAwardRef || `AWARD-${proposal.code}`;
+        if (trimmedAwardRef) {
+          payload.clientPoNumber = trimmedAwardRef;
+        }
+        payload.awardNotes =
+          trimmedFeedback ||
+          (trimmedAwardRef ? `Client PO / Award Reference: ${trimmedAwardRef}` : "Client Award Confirmed");
+      }
+
+      await axios.put(`/api/proposals/${id}`, payload);
 
       setSuccess(`Proposal outcome successfully recorded as ${outcome}.`);
       fetchProposal();
@@ -213,7 +230,7 @@ export default function ProposalFollowUp() {
             <label className="block text-xs font-bold text-brand-text-primary">
               Commercial Outcome Decision *
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label 
                 className={`p-4 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
                   outcome === "WON" 
@@ -232,29 +249,7 @@ export default function ProposalFollowUp() {
                 <CheckCircle2 size={20} className={outcome === "WON" ? "text-emerald-600" : "text-brand-text-secondary"} />
                 <div>
                   <span className="text-xs font-bold text-brand-text-primary block">WON / Contract Awarded</span>
-                  <span className="text-[11px] text-brand-text-secondary">Client accepted offer. Ready for contract.</span>
-                </div>
-              </label>
-
-              <label 
-                className={`p-4 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
-                  outcome === "UNDER_REVIEW" 
-                    ? "bg-indigo-50 border-indigo-300 ring-2 ring-indigo-400/20" 
-                    : "bg-slate-50 border-brand-border hover:bg-slate-100"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="outcome"
-                  value="UNDER_REVIEW"
-                  checked={outcome === "UNDER_REVIEW"}
-                  onChange={() => setOutcome("UNDER_REVIEW")}
-                  className="hidden"
-                />
-                <Clock size={20} className={outcome === "UNDER_REVIEW" ? "text-brand-purple" : "text-brand-text-secondary"} />
-                <div>
-                  <span className="text-xs font-bold text-brand-text-primary block">Under Commercial Review</span>
-                  <span className="text-[11px] text-brand-text-secondary">Ongoing client technical/pricing evaluation.</span>
+                  <span className="text-[11px] text-brand-text-secondary">Client accepted offer. Ready for contract or sales order.</span>
                 </div>
               </label>
 
@@ -281,6 +276,29 @@ export default function ProposalFollowUp() {
               </label>
             </div>
           </div>
+
+          {outcome === "WON" && (
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3">
+              <h4 className="text-xs font-bold text-emerald-950 uppercase tracking-wider">
+                Client Award &amp; Purchase Order Reference
+              </h4>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-brand-text-primary">
+                  Client PO / Award Reference Number (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={awardReference}
+                  onChange={(e) => setAwardReference(e.target.value)}
+                  placeholder="e.g. PO-2026-88412 or LOA-NEOM-019"
+                  className="w-full px-3.5 py-2.5 bg-white border border-emerald-200 rounded-xl text-xs font-mono font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+                <p className="text-[11px] text-emerald-800">
+                  Recorded into the SOCPA audit trail and proposal notes to authorize contract conversion.
+                </p>
+              </div>
+            </div>
+          )}
 
           {outcome === "LOST" && (
             <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-4">

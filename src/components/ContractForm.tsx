@@ -54,12 +54,14 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
             clientId: cRes.data.clientId || "",
             type: cRes.data.type || "Project",
             status: cRes.data.status || "DRAFT",
-            startDate: cRes.data.startDate || "",
-            endDate: cRes.data.endDate || "",
+            startDate: cRes.data.startDate ? String(cRes.data.startDate).slice(0, 10) : "",
+            endDate: cRes.data.endDate ? String(cRes.data.endDate).slice(0, 10) : "",
             description: cRes.data.description || ""
           });
           const client = (Array.isArray(res.data) ? res.data : []).find((c: any) => c.id === cRes.data.clientId);
-          if (client) setClientTypeFilter(client.type || "CLIENT");
+          if (client) {
+            setClientTypeFilter(["VENDOR", "SUBCONTRACTOR"].includes(client.type) ? "VENDOR" : "CLIENT");
+          }
           setLoading(false);
         }).catch((err) => {
           console.error(err);
@@ -274,7 +276,13 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                   Select a {clientTypeFilter === "VENDOR" ? "vendor partner" : "corporate client"}...
                 </option>
                 {(Array.isArray(clients) ? clients : [])
-                  .filter((c) => c.type === clientTypeFilter)
+                  .filter((c) => {
+                    const t = c.type || "CLIENT";
+                    if (clientTypeFilter === "VENDOR") {
+                      return ["VENDOR", "SUBCONTRACTOR", "BOTH"].includes(t);
+                    }
+                    return ["CLIENT", "BOTH", "Corporate", "Government", "Individual"].includes(t);
+                  })
                   .map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.code})

@@ -51,6 +51,7 @@ export default function SalesOrdersModule() {
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState("");
+  const [selectedContractId, setSelectedContractId] = useState("");
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
   const [selectedPriceListId, setSelectedPriceListId] = useState("");
   const [commissionRate, setCommissionRate] = useState(2.5);
@@ -107,9 +108,21 @@ export default function SalesOrdersModule() {
   useEffect(() => {
     loadAll();
     const orderIdParam = searchParams.get("orderId");
+    const contractIdParam = searchParams.get("contractId");
     if (orderIdParam) {
       setActiveTab("orders");
       loadFulfillmentChain(orderIdParam);
+    } else if (contractIdParam) {
+      setActiveTab("orders");
+      setSelectedContractId(contractIdParam);
+      setShowOrderForm(true);
+      axios
+        .get(`/api/contracts/${contractIdParam}`)
+        .then((res) => {
+          if (res.data?.clientId) setSelectedClientId(res.data.clientId);
+          if (res.data?.code) setOrderNotes(`Linked to Contract ${res.data.code}: ${res.data.title || ""}`);
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -142,6 +155,7 @@ export default function SalesOrdersModule() {
     try {
       const res = await axios.post("/api/sales/orders", {
         clientId: selectedClientId,
+        contractId: selectedContractId || undefined,
         warehouseId: selectedWarehouseId || undefined,
         priceListId: selectedPriceListId || undefined,
         commissionRate: Number(commissionRate || 0),

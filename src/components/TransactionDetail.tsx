@@ -662,7 +662,7 @@ export default function TransactionDetail() {
               </ActionButton>
             )}
 
-            {(tx.status === "Pending Approval" || tx.status === "Draft") && (
+            {tx.status === "Pending Approval" && (
               <ActionButton
                 variant="primary"
                 icon={ThumbsUp}
@@ -709,7 +709,9 @@ export default function TransactionDetail() {
               </ActionButton>
             )}
 
-            {hasLineItems && ["Approved", "Sent", "Accepted"].includes(tx.status) && (
+            {hasLineItems &&
+              ["Approved", "Sent", "Accepted", "Converted"].includes(tx.status) &&
+              (!tx.salesOrders || tx.salesOrders.length === 0) && (
               <ActionButton
                 variant="primary"
                 icon={ShoppingCart}

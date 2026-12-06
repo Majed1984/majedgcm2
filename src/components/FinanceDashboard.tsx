@@ -305,10 +305,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
         (r.client?.name || "").toLowerCase().includes(term) ||
         (r.description || "").toLowerCase().includes(term);
 
-      const matchesModule = 
-        readyModuleFilter === "ALL" || 
-        r.sourceModule?.toUpperCase() === readyModuleFilter ||
-        r.source_module?.toUpperCase() === readyModuleFilter;
+      const srcMod = String(r.sourceModule || r.source_module || "").toUpperCase();
+      const matchesModule =
+        readyModuleFilter === "ALL" ||
+        (readyModuleFilter === "FLEET" && ["FLEET", "EQUIPMENT"].includes(srcMod)) ||
+        (readyModuleFilter === "PROJECTS" && ["PROJECT", "PROJECTS"].includes(srcMod)) ||
+        (readyModuleFilter === "MANPOWER" && ["MANPOWER"].includes(srcMod)) ||
+        srcMod === readyModuleFilter;
 
       return matchesSearch && matchesModule;
     });
@@ -1239,16 +1242,21 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(bill.totalAmount || 0))}
                         </td>
                         <td className="p-3.5">
-                          <StatusBadge
-                            status={bill.matchStatus || "MATCHED"}
-                            variant={
-                              bill.matchStatus === "MATCHED" || bill.matchStatus === "APPROVED"
-                                ? "success"
-                                : bill.matchStatus === "DISCREPANCY"
-                                ? "error"
-                                : "warning"
-                            }
-                          />
+                          {(() => {
+                            const matchStatus = bill.matchingStatus || bill.matchStatus || "MATCHED";
+                            return (
+                              <StatusBadge
+                                status={matchStatus}
+                                variant={
+                                  matchStatus === "MATCHED" || matchStatus === "APPROVED"
+                                    ? "success"
+                                    : matchStatus === "DISCREPANCY" || matchStatus === "TOLERANCE_EXCEEDED"
+                                    ? "error"
+                                    : "warning"
+                                }
+                              />
+                            );
+                          })()}
                         </td>
                         <td className="p-3.5">
                           <StatusBadge

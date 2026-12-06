@@ -33,6 +33,18 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
   const [vendorBillNo, setVendorBillNo] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [selectedBankId, setSelectedBankId] = useState("");
+
+  const fetchBankAccounts = async () => {
+    try {
+      const res = await axios.get("/api/treasury/banks");
+      const list = Array.isArray(res.data) ? res.data : [];
+      setBankAccounts(list.filter((b: any) => b.isActive !== false));
+    } catch {
+      setBankAccounts([]);
+    }
+  };
 
   const handlePayBill = async (bill: any) => {
     setError(null);
@@ -41,11 +53,12 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
     try {
       const res = await axios.post(`/api/procurement/vendor-bills/${bill.id}/pay`, {
         reference: `WIRE-${bill.vendorBillNo || bill.code}`,
+        bankAccountId: selectedBankId || undefined,
       });
       setSuccess(
-        `Vendor Bill ${bill.code} (${bill.supplierName}) settled for SAR ${Number(bill.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}. GL Entry: ${res.data?.journalEntry?.code || "Posted"} (Dr 2010 AP / Cr 1010 Cash).`
+        `Vendor Bill ${bill.code} (${bill.supplierName}) settled for SAR ${Number(bill.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}. GL Entry: ${res.data?.journalEntry?.code || "Posted"} (Dr 2010 AP / Cr 1010 Cash)${selectedBankId ? " & Treasury Bank synced" : ""}.`
       );
-      await fetchBills();
+      await Promise.all([fetchBills(), fetchBankAccounts()]);
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to settle vendor bill.");
     } finally {
@@ -72,6 +85,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
 
   useEffect(() => {
     fetchBills();
+    fetchBankAccounts();
   }, []);
 
   const handlePoSelect = (poId: string) => {
@@ -184,9 +198,27 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5 text-xs">
+            <label htmlFor="vendor-bill-bank-select" className="font-bold text-slate-600 whitespace-nowrap">
+              Disbursement Bank Account:
+            </label>
+            <select
+              id="vendor-bill-bank-select"
+              value={selectedBankId}
+              onChange={e => setSelectedBankId(e.target.value)}
+              className="px-2.5 py-2 border border-slate-300 rounded-xl bg-slate-50 font-semibold text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-purple cursor-pointer"
+            >
+              <option value="">GL 1010 Only (No Bank Link)</option>
+              {bankAccounts.map((bk: any) => (
+                <option key={bk.id} value={bk.id}>
+                  {bk.bankName} — {bk.accountName} (SAR {Number(bk.currentBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })})
+                </option>
+              ))}
+            </select>
+          </div>
           <button
-            onClick={fetchBills}
+            onClick={() => { fetchBills(); fetchBankAccounts(); }}
             title="Refresh Vendor Bills"
             className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors cursor-pointer"
           >

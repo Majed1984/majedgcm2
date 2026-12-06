@@ -33,7 +33,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
     address: "",
     city: "Riyadh",
     paymentTerms: "Net 30 Days",
-    creditLimit: "500,000",
+    creditLimit: "500000",
     accountManager: "Commercial Director"
   });
 
@@ -58,7 +58,10 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             address: res.data.address || "King Fahd Road, Business District",
             city: res.data.city || "Riyadh",
             paymentTerms: res.data.paymentTerms || "Net 30 Days",
-            creditLimit: res.data.creditLimit || "500,000",
+            creditLimit:
+              res.data.creditLimit !== undefined && res.data.creditLimit !== null
+                ? String(res.data.creditLimit).replace(/,/g, "")
+                : "500000",
             accountManager: res.data.accountManager || "Commercial Director"
           });
           setLoading(false);
@@ -111,7 +114,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         country: (formData as any).country?.trim() || "SA",
         postalZone: (formData as any).postalCode?.trim() || (formData as any).postalZone?.trim() || undefined,
         buildingNumber: (formData as any).buildingNumber?.trim() || undefined,
-        creditLimit: Number((formData as any).creditLimit || 0),
+        creditLimit: Number(String((formData as any).creditLimit ?? "0").replace(/,/g, "")) || 0,
         paymentTerms: (formData as any).paymentTerms || "Net 30 Days",
         status: formData.status,
         ignoreDuplicates
@@ -332,6 +335,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
                 <option value="CLIENT">Client (العميل)</option>
                 <option value="VENDOR">Vendor / Supplier (المورد)</option>
                 <option value="SUBCONTRACTOR">Subcontractor (مقاول باطن)</option>
+                <option value="BOTH">Both — Client &amp; Vendor (عميل ومورد)</option>
               </select>
             </div>
 
