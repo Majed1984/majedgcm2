@@ -242,7 +242,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
     <div className="space-y-6 w-full animate-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <DollarSign size={18} className="text-brand-purple" />
             <span>Project Cost Control & Budget Variance</span>
           </h3>
@@ -262,27 +262,27 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       {/* Variance KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Estimated Budget</span>
-          <div className="text-xl font-black font-mono text-slate-900 mt-1">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Total Estimated Budget</span>
+          <div className="text-xl font-semibold font-mono text-slate-900 mt-1">
             {isFinancialMasked ? "***" : `SAR ${totalEstimated.toLocaleString()}`}
           </div>
         </div>
 
         <div className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Actual Incurred</span>
-          <div className="text-xl font-black font-mono text-brand-purple mt-1">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Total Actual Incurred</span>
+          <div className="text-xl font-semibold font-mono text-brand-purple mt-1">
             {isFinancialMasked ? "***" : `SAR ${totalActual.toLocaleString()}`}
           </div>
         </div>
 
         <div className={`p-4 rounded-xl border shadow-xs ${variance >= 0 ? 'bg-emerald-50/50 border-emerald-200 text-emerald-900' : 'bg-rose-50/50 border-rose-200 text-rose-900'}`}>
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider">
+            <span className="text-[11px] font-bold uppercase tracking-wider">
               {variance >= 0 ? "Budget Remaining" : "Budget Overrun"}
             </span>
             {variance >= 0 ? <TrendingUp size={16} className="text-emerald-600" /> : <TrendingDown size={16} className="text-rose-600" />}
           </div>
-          <div className="text-xl font-black font-mono mt-1">
+          <div className="text-xl font-semibold font-mono mt-1">
             {isFinancialMasked ? "***" : `SAR ${Math.abs(variance).toLocaleString()}`}
             {!isFinancialMasked && (
               <span className="text-xs font-bold ml-1.5 font-sans">
@@ -430,7 +430,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
 
             <div className="flex justify-between items-center pt-3 border-t border-slate-200">
               <div className="text-xs font-bold text-slate-700">
-                Calculated Line Total: <span className="font-mono text-brand-purple font-black">
+                Calculated Line Total: <span className="font-mono text-brand-purple font-semibold">
                   SAR {((form.quantity || 1) * (form.unitPrice || 0)).toLocaleString()}
                 </span>
               </div>
@@ -457,7 +457,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       )}
 
       {/* 4-Column Category Cost Control & Utilization Breakdown */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
             4-Column Cost Control Ledger (Budget | Committed | Actual | Forecast EAC)
@@ -474,7 +474,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-start text-xs">
-            <thead className="border-b border-slate-200 text-[10px] uppercase font-bold text-slate-400 bg-slate-50/50">
+            <thead className="border-b border-slate-200 text-[11px] uppercase font-bold text-slate-400 bg-slate-50/50">
               <tr>
                 <th className="px-5 py-2.5">Category</th>
                 <th className="px-5 py-2.5 text-end">Budget (BAC)</th>
@@ -524,7 +524,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       </div>
 
       {/* Project Costs Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
           <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700">Detailed Cost Entries</h4>
           <span className="text-[11px] text-slate-500 font-semibold">{project.costs?.length || 0} entries</span>
@@ -547,7 +547,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/50">
+              <thead className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/50">
                 <tr>
                   <th className="px-5 py-3">Code</th>
                   <th className="px-5 py-3">Category & Source</th>
@@ -563,10 +563,10 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                     <td className="px-5 py-3.5 font-mono font-bold text-brand-purple">{c.code || "CST"}</td>
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-1.5">
-                        <span className="inline-block px-2 py-0.5 rounded font-bold text-[10px] uppercase bg-slate-100 text-slate-700">
+                        <span className="inline-block px-2 py-0.5 rounded font-bold text-[11px] uppercase bg-slate-100 text-slate-700">
                           {c.category}
                         </span>
-                        <span className={`inline-block px-1.5 py-0.5 rounded font-mono font-bold text-[9px] uppercase ${
+                        <span className={`inline-block px-1.5 py-0.5 rounded font-mono font-bold text-[11px] uppercase ${
                           (c.sourceModule || "MANUAL") === "MANUAL"
                             ? "bg-slate-50 text-slate-500 border border-slate-200"
                             : "bg-indigo-50 text-brand-purple border border-indigo-100"
@@ -607,73 +607,73 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
 
       {/* Live Earned Value Management (EVM) Card */}
       {analytics && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
               <Activity size={16} className="text-brand-purple" />
-              <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
                 Indicative EVM & Margin Forecast — Certified Progress
               </h4>
             </div>
-            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">
+            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">
               Certified: {analytics.progress?.approvedProgress ?? 0}% • Physical: {analytics.progress?.physicalProgress ?? 0}%
             </span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Cost Perf. Index (CPI)</span>
-              <span className={`text-lg font-black font-mono ${typeof analytics.progress?.cpi === "number" && analytics.progress.cpi < 1 ? "text-rose-600" : "text-emerald-700"}`}>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Cost Perf. Index (CPI)</span>
+              <span className={`text-lg font-semibold font-mono ${typeof analytics.progress?.cpi === "number" && analytics.progress.cpi < 1 ? "text-rose-600" : "text-emerald-700"}`}>
                 {analytics.progress?.cpi === "Restricted" ? "***" : Number(analytics.progress?.cpi || 1).toFixed(2)}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Schedule Perf. Index (SPI)</span>
-              <span className={`text-lg font-black font-mono ${Number(analytics.progress?.spi || 1) < 1 ? "text-amber-700" : "text-emerald-700"}`}>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Schedule Perf. Index (SPI)</span>
+              <span className={`text-lg font-semibold font-mono ${Number(analytics.progress?.spi || 1) < 1 ? "text-amber-700" : "text-emerald-700"}`}>
                 {Number(analytics.progress?.spi || 1).toFixed(2)}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Estimate at Completion (EAC)</span>
-              <span className="text-sm font-black font-mono text-slate-900">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Estimate at Completion (EAC)</span>
+              <span className="text-sm font-semibold font-mono text-slate-900">
                 {isFinancialMasked || analytics.evm?.eac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.eac || 0).toLocaleString()}`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Projected Gross Margin</span>
-              <span className="text-sm font-black font-mono text-emerald-700">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Projected Gross Margin</span>
+              <span className="text-sm font-semibold font-mono text-emerald-700">
                 {isFinancialMasked || analytics.evm?.projectedMargin === "Restricted"
                   ? "***"
                   : `SAR ${Number(analytics.evm?.projectedMargin || 0).toLocaleString()} (${Number(analytics.evm?.projectedMarginPct || 0).toFixed(1)}%)`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Variance at Completion (VAC)</span>
-              <span className={`text-sm font-black font-mono ${typeof analytics.evm?.vac === "number" && analytics.evm.vac < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Variance at Completion (VAC)</span>
+              <span className={`text-sm font-semibold font-mono ${typeof analytics.evm?.vac === "number" && analytics.evm.vac < 0 ? "text-rose-600" : "text-emerald-700"}`}>
                 {isFinancialMasked || analytics.evm?.vac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.vac || 0).toLocaleString()}`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Retention Held (Net)</span>
-              <span className="text-sm font-black font-mono text-slate-800">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Retention Held (Net)</span>
+              <span className="text-sm font-semibold font-mono text-slate-800">
                 {isFinancialMasked || analytics.evm?.totalRetentionHeld === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.totalRetentionHeld || 0).toLocaleString()}`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Unbilled Earned Value (WIP)</span>
-              <span className="text-sm font-black font-mono text-indigo-700">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Unbilled Earned Value (WIP)</span>
+              <span className="text-sm font-semibold font-mono text-indigo-700">
                 {isFinancialMasked || analytics.evm?.unbilledEarnedValue === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.unbilledEarnedValue || 0).toLocaleString()}`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Approved VOs Δ</span>
-              <span className="text-sm font-black font-mono text-slate-900">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Approved VOs Δ</span>
+              <span className="text-sm font-semibold font-mono text-slate-900">
                 {isFinancialMasked || analytics.evm?.approvedVoDelta === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.approvedVoDelta || 0).toLocaleString()}`}
               </span>
             </div>
           </div>
           {Array.isArray(analytics.bySource) && analytics.bySource.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-[11px]">
-              <span className="font-bold text-slate-500 uppercase text-[10px]">Actual Cost by Source:</span>
+              <span className="font-bold text-slate-500 uppercase text-[11px]">Actual Cost by Source:</span>
               {analytics.bySource.map((s: any) => (
                 <span key={s.sourceModule} className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
                   {s.sourceModule}: {isFinancialMasked || s.actual === "Restricted" ? "***" : `SAR ${Number(s.actual || 0).toLocaleString()}`} ({s.entries})
@@ -685,10 +685,10 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       )}
 
       {/* Variation Orders / Project Amendments Workbench */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
               <FileDiff size={15} className="text-brand-purple" />
               Variation Orders & Contract Amendments ({(project.amendments || []).length})
             </h4>
@@ -820,7 +820,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50/70 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3">VO Code</th>
                   <th className="px-5 py-3">Type & Description</th>
@@ -834,23 +834,23 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                   <tr key={amd.id} className="hover:bg-slate-50">
                     <td className="px-5 py-3 font-mono font-bold text-brand-purple">{amd.code}</td>
                     <td className="px-5 py-3">
-                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 mr-2">
+                      <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 mr-2">
                         {amd.type}
                       </span>
                       <span className="font-bold text-slate-800">{amd.description}</span>
                       {amd.reason && <div className="text-[11px] text-slate-400 mt-0.5">Ref/Reason: {amd.reason}</div>}
                     </td>
                     <td className="px-5 py-3 text-end font-mono">
-                      <div className={`font-black ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                      <div className={`font-semibold ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                         {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
                       </div>
                       {!isFinancialMasked && Number(amd.budgetChange || 0) !== 0 && (
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[11px] text-slate-500">
                           Budget Δ: {Number(amd.budgetChange) >= 0 ? "+" : ""}SAR {Number(amd.budgetChange).toLocaleString()}
                         </div>
                       )}
                       {Number(amd.timeExtensionDays || 0) !== 0 && (
-                        <div className="text-[10px] text-indigo-700 font-bold">
+                        <div className="text-[11px] text-indigo-700 font-bold">
                           EOT: {Number(amd.timeExtensionDays) >= 0 ? "+" : ""}{amd.timeExtensionDays}d
                         </div>
                       )}

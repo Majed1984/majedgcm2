@@ -471,8 +471,8 @@ export default function InvoiceForm() {
       <FormError message={error || blockingClientError} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb 
             items={[
               { label: "Finance & Compliance", href: "/finance" },
@@ -480,13 +480,19 @@ export default function InvoiceForm() {
               { label: "Draft Tax Invoice" }
             ]} 
           />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Receipt className="text-brand-purple" size={26} />
-            Draft Official Customer Tax Invoice
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Formulate itemized customer tax invoice under Saudi ZATCA Phase 2 clearance and IFRS / SOCPA revenue recognition standards.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Receipt size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Draft Official Customer Tax Invoice
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Formulate itemized customer tax invoice under Saudi ZATCA Phase 2 clearance and IFRS / SOCPA revenue recognition standards.
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
@@ -508,13 +514,13 @@ export default function InvoiceForm() {
 
       {/* Linked Operational Banner */}
       {initialInvoiceReadyId && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="p-3 bg-emerald-600 text-white rounded-xl shadow-xs">
               <CheckCircle size={20} />
             </div>
             <div>
-              <span className="text-[10px] font-mono font-bold text-emerald-800 uppercase tracking-wider block">
+              <span className="text-[11px] font-mono font-bold text-emerald-800 uppercase tracking-wider block">
                 LINKED INVOICE-READY RECORD: {initialSourceCode || initialInvoiceReadyId}
               </span>
               <h3 className="text-sm font-bold text-emerald-950">
@@ -534,7 +540,7 @@ export default function InvoiceForm() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Client Partner & Commercial Context */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -663,7 +669,7 @@ export default function InvoiceForm() {
                 <option value="STANDARD_B2B">Standard B2B Tax Invoice (Includes Buyer CR & VAT ID)</option>
                 <option value="SIMPLIFIED_B2C">Simplified B2C Tax Invoice (Consumer / Retail)</option>
               </select>
-              <span className="text-[10px] text-slate-400 mt-1 block">
+              <span className="text-[11px] text-slate-400 mt-1 block">
                 Standard B2B invoices require buyer tax registration numbers under ZATCA Phase 2 clearance.
               </span>
             </div>
@@ -697,7 +703,7 @@ export default function InvoiceForm() {
         </div>
 
         {/* Section 2: Billable Scope & Line Items (BoQ) */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
@@ -720,7 +726,7 @@ export default function InvoiceForm() {
               return (
                 <div key={line.id} className="flex flex-col md:flex-row items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="w-full md:w-1/2">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-0.5">
                       Description / Deliverable Milestone
                     </label>
                     <input
@@ -734,7 +740,7 @@ export default function InvoiceForm() {
                   </div>
 
                   <div className="w-full md:w-1/6">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-0.5">
                       Quantity
                     </label>
                     <input
@@ -749,7 +755,7 @@ export default function InvoiceForm() {
                   </div>
 
                   <div className="w-full md:w-1/5">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-0.5">
                       Unit Rate (SAR)
                     </label>
                     <input
@@ -764,10 +770,10 @@ export default function InvoiceForm() {
                   </div>
 
                   <div className="w-full md:w-1/5 text-right font-mono">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-0.5">
                       Line Total Ex-VAT
                     </label>
-                    <span className="font-extrabold text-sm text-slate-900 block pt-1.5">
+                    <span className="font-semibold text-sm text-slate-900 block pt-1.5">
                       {formatSAR(lineTotal)}
                     </span>
                   </div>
@@ -789,7 +795,7 @@ export default function InvoiceForm() {
         </div>
 
         {/* Section 3: ZATCA Phase 2 Tax Calculation & Payment Terms */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -817,7 +823,7 @@ export default function InvoiceForm() {
             </div>
 
             {/* Financial Summary Card */}
-            <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200 space-y-3 font-mono">
+            <div className="p-5 bg-slate-50 rounded-xl border border-slate-200 space-y-3 font-mono">
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-600 font-sans">Net Subtotal (Ex-VAT):</span>
                 <span className="font-bold text-slate-900 text-sm">{formatSAR(netSubtotal)}</span>
@@ -828,7 +834,7 @@ export default function InvoiceForm() {
               </div>
               <div className="border-t border-slate-300 pt-3 flex justify-between items-center">
                 <span className="font-sans font-bold text-slate-900 text-sm">Gross Total Due:</span>
-                <span className="font-extrabold text-emerald-800 text-lg tabular-nums">
+                <span className="font-semibold text-emerald-800 text-lg tabular-nums">
                   {formatSAR(grossTotalDue)}
                 </span>
               </div>

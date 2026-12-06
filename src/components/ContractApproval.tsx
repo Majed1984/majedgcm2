@@ -211,14 +211,14 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
       />
 
       {/* Main Review Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-amber-50 border border-amber-100 rounded-2xl flex items-center justify-center text-amber-600 shrink-0">
-              <ShieldCheck size={24} />
+            <div className="w-10 h-10 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-center text-amber-600 shrink-0">
+              <ShieldCheck size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-base sm:text-lg font-semibold text-slate-900">
                 Legal & Executive Approval Gate
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -228,7 +228,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs font-mono font-bold text-slate-400 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200/60">
+            <span className="text-xs font-mono font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200">
               ROLE: {role}
             </span>
           </div>
@@ -243,75 +243,75 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
 
         {/* Security SOD Warning */}
         {isRequester && (
-          <div className="p-4 bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold rounded-xl flex items-start gap-2.5">
+          <div className="p-4 bg-amber-50/90 border border-amber-200 text-amber-900 text-xs rounded-xl flex items-start gap-2.5">
             <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={16} />
             <div>
-              <span className="font-bold block">Segregation of Duties Compliance Rule</span>
+              <span className="font-semibold block">Segregation of Duties Compliance Rule</span>
               You initiated this contract draft as <strong>{creatorRole}</strong>. Corporate compliance mandates that an independent authorized executive review and approve this document.
             </div>
           </div>
         )}
 
         {/* Contract Ledger Details */}
-        <div className="p-5 bg-slate-50 rounded-xl border border-slate-100 text-xs space-y-3 font-semibold">
+        <div className="p-5 bg-slate-50/80 rounded-xl border border-brand-border text-xs sm:text-sm space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
             <div>
-              <span className="text-slate-400 block mb-1">Contract Code</span>
-              <span className="text-brand-purple font-mono font-bold text-sm bg-purple-50 px-2 py-0.5 rounded border border-purple-100">
+              <span className="text-slate-500 text-xs block mb-1">Contract Code</span>
+              <span className="text-brand-purple font-mono font-semibold text-xs bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
                 {contract.code}
               </span>
             </div>
 
             <div>
-              <span className="text-slate-400 block mb-1">Corporate Client</span>
-              <span className="text-slate-900 font-bold block truncate">
+              <span className="text-slate-500 text-xs block mb-1">Corporate Client</span>
+              <span className="text-slate-900 font-semibold block truncate">
                 {contract.client?.name || "Corporate Client"}
               </span>
             </div>
 
             <div>
-              <span className="text-slate-400 block text-xs mb-1">Contract Classification</span>
-              <span className="text-slate-800 font-bold block">{contract.type || "Project"}</span>
+              <span className="text-slate-500 text-xs block mb-1">Contract Classification</span>
+              <span className="text-slate-800 font-semibold block">{contract.type || "Project"}</span>
             </div>
 
             <div>
-              <span className="text-slate-400 block mb-1">Current Lifecycle Status</span>
+              <span className="text-slate-500 text-xs block mb-1">Current Lifecycle Status</span>
               <StatusBadge
                 variant={getBadgeVariant(contract.status)}
                 status={(contract.status || "DRAFT").replace(/_/g, " ")}
               />
             </div>
 
-            <div className="sm:col-span-2 border-t border-slate-200/60 pt-3">
-              <span className="text-slate-400 block mb-1">Contract Title</span>
-              <span className="text-slate-900 font-bold text-sm">{contract.title}</span>
+            <div className="sm:col-span-2 border-t border-brand-border pt-3">
+              <span className="text-slate-500 text-xs block mb-1">Contract Title</span>
+              <span className="text-slate-900 font-semibold">{contract.title}</span>
             </div>
 
-            <div className="border-t border-slate-200/60 pt-3">
-              <span className="text-slate-400 block mb-1">Committed Value (SAR)</span>
-              <span className="text-slate-900 font-mono font-bold text-base text-brand-purple">
+            <div className="border-t border-brand-border pt-3">
+              <span className="text-slate-500 text-xs block mb-1">Committed Value (SAR)</span>
+              <span className="font-mono font-semibold text-base text-brand-purple tabular-nums">
                 {isMasked ? "[RESTRICTED]" : `SAR ${(parseFloat(contract.value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </div>
 
-            <div className="border-t border-slate-200/60 pt-3">
-              <span className="text-slate-400 block mb-1">Contract Drafter</span>
-              <span className="text-brand-purple font-bold">{creatorRole || "Commercial Admin"}</span>
+            <div className="border-t border-brand-border pt-3">
+              <span className="text-slate-500 text-xs block mb-1">Contract Drafter</span>
+              <span className="text-brand-purple font-semibold">{creatorRole || "Commercial Admin"}</span>
             </div>
           </div>
         </div>
 
         {/* Action Gate Section */}
         {contract.status === "ACTIVE" ? (
-          <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl space-y-1">
-            <span className="font-bold block">Contract Approved & Active</span>
-            <p className="text-emerald-700 font-normal">
+          <div className="p-4 bg-emerald-50/80 border border-emerald-200 text-emerald-900 text-xs rounded-xl space-y-1">
+            <span className="font-semibold block">Contract Approved & Active</span>
+            <p className="text-emerald-700">
               This contract is currently <strong>ACTIVE</strong> and ready for operational scope partitioning.
             </p>
             <div className="pt-2">
               <Link
                 to={`/contracts/${id}`}
-                className="text-emerald-800 hover:underline font-bold inline-flex items-center gap-1"
+                className="text-emerald-800 hover:underline font-semibold inline-flex items-center gap-1"
               >
                 Return to Contract Dossier &rarr;
               </Link>
@@ -321,7 +321,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
           <div className="space-y-5 border-t border-slate-100 pt-5 text-xs">
             {/* Rejection Justification */}
             <div className="space-y-1.5">
-              <label className="block text-slate-700 font-bold uppercase tracking-wider text-[11px]">
+              <label className="block text-slate-600 font-medium text-xs">
                 Rejection Justification (Required if rejecting)
               </label>
               <textarea
@@ -329,7 +329,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
                 rows={3}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-xs font-medium resize-none transition-all"
+                className="w-full p-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-xs sm:text-sm text-slate-900 resize-none transition-all"
               />
             </div>
 
@@ -339,7 +339,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
                 type="button"
                 disabled={saving}
                 onClick={() => handleAction("REJECTED")}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 text-xs shadow-xs"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded-lg font-semibold cursor-pointer transition-all disabled:opacity-50 text-xs"
               >
                 <XCircle size={15} />
                 <span>Reject & Return Draft</span>
@@ -350,10 +350,10 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
                   type="button"
                   disabled={saving || isRequester}
                   onClick={() => handleAction("APPROVED")}
-                  className="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
+                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
                   title={isRequester ? "Self-approval blocked by SOD compliance" : "Formally approve and seal"}
                 >
-                  <ShieldCheck size={16} />
+                  <ShieldCheck size={15} />
                   <span>Approve & Authorize Contract</span>
                 </button>
               )}
@@ -362,9 +362,9 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
                 type="button"
                 disabled={saving || isRequester}
                 onClick={() => handleAction("ACTIVE")}
-                className="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
+                className="inline-flex items-center justify-center gap-1.5 px-5 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg font-semibold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
               >
-                <CheckCircle2 size={16} />
+                <CheckCircle2 size={15} />
                 <span>Approve & Activate Contract</span>
               </button>
             </div>

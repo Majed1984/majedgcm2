@@ -209,7 +209,7 @@ export default function WorkerForm() {
         />
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-2">
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
                 <User size={22} />
               </div>
@@ -233,8 +233,8 @@ export default function WorkerForm() {
       <div className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Worker Lifecycle Protocol</span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Worker Lifecycle Protocol</span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
               Qiwa / MOL Compliance Standard
             </span>
           </div>
@@ -246,10 +246,10 @@ export default function WorkerForm() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Personal Identity & KYC */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <Shield size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               1. Personal Identity & Regulatory KYC
             </h2>
           </div>
@@ -405,10 +405,10 @@ export default function WorkerForm() {
         </div>
 
         {/* Section 2: Trade Competency & Employment */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <Briefcase size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               2. Trade Competency & Employment Status
             </h2>
           </div>
@@ -536,10 +536,10 @@ export default function WorkerForm() {
         </div>
 
         {/* Section 3: Compensation & Banking (WPS Compliant) */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <DollarSign size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               3. Compensation & Banking (Saudi WPS Compliant)
             </h2>
           </div>

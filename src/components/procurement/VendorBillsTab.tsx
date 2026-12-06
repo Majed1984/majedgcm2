@@ -187,7 +187,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
       )}
 
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-brand-border shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-brand-border shadow-xs">
         <div>
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <ShieldCheck className="text-emerald-600" size={20} />
@@ -239,7 +239,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
 
       {/* Inline Register Vendor Bill & Run 3-Way Match Enterprise Card */}
       {showModal && (
-        <div className="w-full bg-white rounded-2xl border border-brand-border shadow-sm p-6 space-y-6 animate-fade-in">
+        <div className="w-full bg-white rounded-xl border border-brand-border shadow-sm p-6 space-y-6 animate-fade-in">
           <div className="flex items-center justify-between border-b border-brand-border pb-4">
             <div>
               <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -314,7 +314,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
 
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                           <div>
-                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Billed Quantity</label>
+                            <label className="block text-[11px] font-bold text-slate-500 mb-0.5">Billed Quantity</label>
                             <input
                               type="number"
                               min="0.01"
@@ -329,7 +329,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Invoiced Unit Price (SAR)</label>
+                            <label className="block text-[11px] font-bold text-slate-500 mb-0.5">Invoiced Unit Price (SAR)</label>
                             <input
                               type="number"
                               min="0.01"
@@ -344,7 +344,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Line Total Ex-VAT</label>
+                            <label className="block text-[11px] font-bold text-slate-500 mb-0.5">Line Total Ex-VAT</label>
                             <div className="px-2.5 py-1.5 bg-slate-100 rounded-lg text-xs font-mono font-bold text-slate-800">
                               SAR {(item.quantityBilled * item.unitPrice).toFixed(2)}
                             </div>
@@ -352,15 +352,15 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
 
                           <div className="flex items-end">
                             {priceMismatch ? (
-                              <span className="text-[10px] font-bold text-rose-600 block">
+                              <span className="text-[11px] font-bold text-rose-600 block">
                                 ⚠️ Price Exceeds Authorized PO Price (0% Tolerance Violated)
                               </span>
                             ) : qtyMismatch ? (
-                              <span className="text-[10px] font-bold text-amber-600 block">
+                              <span className="text-[11px] font-bold text-amber-600 block">
                                 ⚠️ Quantity Exceeds Accepted GRN Intake ({item.receivedQty})
                               </span>
                             ) : (
-                              <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1">
+                              <span className="text-[11px] font-bold text-emerald-600 flex items-center gap-1">
                                 <CheckCircle2 size={12} /> Lines Align
                               </span>
                             )}
@@ -381,7 +381,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                     <AlertTriangle size={15} className="text-rose-600" />
                     3-Way Match Failed ({lastMatchResult.discrepancies.length} Tolerance Violations Detected)
                   </h5>
-                  <span className="text-[10px] font-mono font-bold bg-rose-200 text-rose-900 px-2 py-0.5 rounded">
+                  <span className="text-[11px] font-mono font-bold bg-rose-200 text-rose-900 px-2 py-0.5 rounded">
                     SOCPA 0% Price Violation
                   </span>
                 </div>
@@ -390,7 +390,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                     <div key={i} className="p-2.5 bg-white border border-rose-200 rounded-lg text-xs space-y-1">
                       <div className="flex items-center justify-between font-bold text-slate-800">
                         <span>{d.description}</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
+                        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
                           {d.discrepancyType}
                         </span>
                       </div>
@@ -429,7 +429,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
       )}
 
       {/* Vendor Bills Ledger Table */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-xs text-slate-500 flex flex-col items-center justify-center gap-2">
             <RefreshCw size={24} className="animate-spin text-brand-purple" />
@@ -450,8 +450,8 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse whitespace-nowrap">
-              <thead className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+            <table className="w-full text-start text-xs border-collapse whitespace-nowrap">
+              <thead className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                 <tr>
                   <th className="p-3.5">Bill Code</th>
                   <th className="p-3.5">Vendor Invoice #</th>
@@ -496,13 +496,13 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                         </td>
                         <td className="p-3.5">
                           {b.matchingStatus === "MATCHED" ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                               <CheckCircle2 size={11} /> 3-Way Match Verified
                             </span>
                           ) : (
                             <button
                               onClick={() => toggleDiscrepancy(b.id)}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded border border-rose-200 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded border border-rose-200 transition-colors cursor-pointer"
                               title="Click to view discrepancy breakdown"
                             >
                               <AlertTriangle size={11} className="text-rose-600" />
@@ -564,7 +564,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                                     </p>
                                   </div>
                                 </div>
-                                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                                <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
                                   Strict SOCPA 0% Price / GRN Intake Rule
                                 </span>
                               </div>
@@ -578,8 +578,8 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                               {/* Detailed Item Breakdown */}
                               {b.billItems && b.billItems.length > 0 && (
                                 <div className="overflow-x-auto">
-                                  <table className="w-full text-left text-[11px] border-collapse">
-                                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[9px] tracking-wider">
+                                  <table className="w-full text-start text-[11px] border-collapse">
+                                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[11px] tracking-wider">
                                       <tr>
                                         <th className="p-2">Line Description</th>
                                         <th className="p-2 text-right">PO Authorized Price</th>
@@ -631,19 +631,19 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
                                             </td>
                                             <td className="p-2 font-sans">
                                               {isPriceViolated && isQtyViolated ? (
-                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                                <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
                                                   Price & Qty Exceeded
                                                 </span>
                                               ) : isPriceViolated ? (
-                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                                <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
                                                   Price Mismatch (&gt;0%)
                                                 </span>
                                               ) : isQtyViolated ? (
-                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                                <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                                                   Qty Exceeded GRN
                                                 </span>
                                               ) : (
-                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                                <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                                   Verified
                                                 </span>
                                               )}

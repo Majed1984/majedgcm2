@@ -506,8 +506,8 @@ export default function AdminModule() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* 1. Header & Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           {currentTab === "simulator" ? (
             <PageBreadcrumb items={[
               { label: "System & Governance" },
@@ -521,14 +521,14 @@ export default function AdminModule() {
             ]} />
           )}
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0 shadow-xs">
-              {currentTab === "simulator" ? <Cpu size={22} /> : <ShieldCheck size={22} />}
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              {currentTab === "simulator" ? <Cpu size={18} /> : <ShieldCheck size={18} />}
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 {currentTab === "simulator" ? "Pipeline Simulator & UAT Console" : "Master Admin Console"}
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 {currentTab === "simulator" 
                   ? "Automated end-to-end operational lifecycle verification in Yanbu: Commercial Intake → Project Execution → Resource Mobilization → ZATCA Phase 2 Clearance → AR Settlement."
                   : "Role-based security administration, autonomous document sequence engines, and ZATCA Phase 2 EGS telemetry."}
@@ -537,7 +537,7 @@ export default function AdminModule() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {currentTab === "simulator" ? (
             <>
               {simulationResult && (
@@ -614,12 +614,12 @@ export default function AdminModule() {
       </div>
 
       {/* Segmented Tab Navigation Bar */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-brand-border">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto">
         <button
           onClick={() => navigate("/admin/users")}
           className={clsx(
-            "px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-2 cursor-pointer shrink-0",
-            currentTab === "users" ? "bg-brand-purple text-white shadow-xs" : "text-brand-text-secondary hover:bg-slate-100"
+            "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+            currentTab === "users" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
           )}
         >
           <Users size={14} /> User Directory & RBAC
@@ -627,8 +627,8 @@ export default function AdminModule() {
         <button
           onClick={() => navigate("/admin/numbering")}
           className={clsx(
-            "px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-2 cursor-pointer shrink-0",
-            currentTab === "numbering" ? "bg-brand-purple text-white shadow-xs" : "text-brand-text-secondary hover:bg-slate-100"
+            "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+            currentTab === "numbering" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
           )}
         >
           <Hash size={14} /> Document Numbering Engines
@@ -636,8 +636,8 @@ export default function AdminModule() {
         <button
           onClick={() => navigate("/admin/zatca")}
           className={clsx(
-            "px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-2 cursor-pointer shrink-0",
-            currentTab === "zatca" ? "bg-brand-purple text-white shadow-xs" : "text-brand-text-secondary hover:bg-slate-100"
+            "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+            currentTab === "zatca" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
           )}
         >
           <ShieldCheck size={14} /> ZATCA EGS Telemetry
@@ -645,8 +645,8 @@ export default function AdminModule() {
         <button
           onClick={() => navigate("/admin/settings")}
           className={clsx(
-            "px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-2 cursor-pointer shrink-0",
-            currentTab === "settings" ? "bg-brand-purple text-white shadow-xs" : "text-brand-text-secondary hover:bg-slate-100"
+            "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+            currentTab === "settings" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
           )}
         >
           <Settings2 size={14} /> System Settings
@@ -654,11 +654,11 @@ export default function AdminModule() {
         <button
           onClick={() => navigate("/admin/simulator")}
           className={clsx(
-            "px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-2 cursor-pointer shrink-0",
-            currentTab === "simulator" ? "bg-brand-purple text-white shadow-xs ring-2 ring-brand-purple/20" : "text-brand-text-secondary hover:bg-slate-100"
+            "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+            currentTab === "simulator" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
           )}
         >
-          <Sparkles size={14} className={currentTab === "simulator" ? "text-amber-300" : "text-brand-purple"} />
+          <Sparkles size={14} className="text-brand-purple" />
           Pipeline Simulator & UAT
         </button>
       </div>
@@ -709,7 +709,7 @@ export default function AdminModule() {
         <div className="space-y-6">
           {/* New User 3-Section Form (Expandable) */}
           {showNewUserForm && (
-            <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
+            <div className="bg-white border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
               <div className="flex items-center justify-between border-b border-brand-border pb-4">
                 <div>
                   <h2 className="text-base font-bold text-brand-text-primary">
@@ -733,7 +733,7 @@ export default function AdminModule() {
                 <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
                   <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                     <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                       Identity & Account Credentials
                     </h3>
                   </div>
@@ -786,7 +786,7 @@ export default function AdminModule() {
                 <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
                   <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                     <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                       Role & Module Permission Scope
                     </h3>
                   </div>
@@ -831,7 +831,7 @@ export default function AdminModule() {
                 <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
                   <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                     <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                       Account Status & Activation
                     </h3>
                   </div>
@@ -872,7 +872,7 @@ export default function AdminModule() {
           )}
 
           {/* User Directory Toolbar */}
-          <div className="bg-brand-card border border-brand-border rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="relative flex-1">
               <input
                 type="text"
@@ -901,32 +901,32 @@ export default function AdminModule() {
           {loading ? (
             <LoadingSkeleton rows={5} cols={4} />
           ) : (
-            <div className="bg-brand-card rounded-xl border border-brand-border overflow-hidden shadow-xs">
+            <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full text-start border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-brand-border">
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                    <tr className="bg-slate-50/90 border-b border-brand-border">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         User Identity
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Corporate Email
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Security Role
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Account Status
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Last Active
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider text-right">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600 text-right">
                         Actions
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-brand-border">
+                  <tbody className="divide-y divide-slate-100">
                     {filteredUsers.map((u) => {
                       const isActive = u.isActive !== false && u.status !== "INACTIVE";
                       const initials = (u.name || "U").split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase();
@@ -941,7 +941,7 @@ export default function AdminModule() {
                                 <span className="text-xs font-bold text-brand-text-primary block">
                                   {u.name}
                                 </span>
-                                <span className="text-[10px] text-brand-text-secondary font-mono">
+                                <span className="text-[11px] text-brand-text-secondary font-mono">
                                   ID: {u.id?.slice(0, 8)}...
                                 </span>
                               </div>
@@ -992,7 +992,7 @@ export default function AdminModule() {
         <div className="space-y-6">
           {/* Edit Sequence Drawer / Card */}
           {editingSeq && (
-            <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-4">
+            <div className="bg-white border border-brand-border rounded-xl p-6 shadow-sm space-y-4">
               <div className="flex items-center justify-between border-b border-brand-border pb-3">
                 <h3 className="text-sm font-bold text-brand-text-primary">
                   Edit Sequence Engine: {editingSeq.recordType}
@@ -1048,10 +1048,10 @@ export default function AdminModule() {
             </div>
           )}
 
-          <div className="bg-brand-card rounded-xl border border-brand-border overflow-hidden shadow-xs">
+          <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
             <div className="px-5 py-4 bg-slate-50 border-b border-brand-border flex items-center justify-between">
               <div>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   Autonomous Document Numbering Engines
                 </h3>
                 <p className="text-[11px] text-brand-text-secondary">
@@ -1064,27 +1064,27 @@ export default function AdminModule() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/50 border-b border-brand-border">
-                    <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                  <tr className="bg-slate-50/90 border-b border-brand-border">
+                    <th className="px-5 py-3 text-xs font-semibold text-slate-600">
                       Target Record Type
                     </th>
-                    <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                    <th className="px-5 py-3 text-xs font-semibold text-slate-600">
                       Prefix Pattern
                     </th>
-                    <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                    <th className="px-5 py-3 text-xs font-semibold text-slate-600">
                       Current Sequence Counter
                     </th>
-                    <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                    <th className="px-5 py-3 text-xs font-semibold text-slate-600">
                       Generated Code Sample
                     </th>
-                    <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider text-right">
+                    <th className="px-5 py-3 text-xs font-semibold text-slate-600 text-right">
                       Actions
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-brand-border">
+                <tbody className="divide-y divide-slate-100">
                   {(numbering.length > 0 ? numbering : [
                     { id: "1", recordType: "Rfq", prefix: "RFQ", sequence: 104 },
                     { id: "2", recordType: "Proposal", prefix: "PROP", sequence: 108 },
@@ -1135,9 +1135,9 @@ export default function AdminModule() {
       {currentTab === "zatca" && (
         <div className="space-y-6">
           {/* Telemetry Action Bar */}
-          <div className="bg-brand-card border border-brand-border rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
                 <ShieldCheck size={16} className="text-emerald-600" />
                 ZATCA Fatoorah EGS Phase 2 Live Gateway
               </h3>
@@ -1191,25 +1191,25 @@ export default function AdminModule() {
 
           {/* Certificate Expiry Timers (Honest X.509 Telemetry) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="bg-brand-card border border-brand-border rounded-xl p-5 shadow-xs space-y-3">
+            <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand-purple">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-purple">
                   Production CSID (Cryptographic Stamp Identifier)
                 </span>
                 {zatcaData?.certificates?.productionCsid?.status === "ACTIVE" ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                     <CheckCircle2 size={11} /> Active X.509 CSID
                   </span>
                 ) : zatcaData?.certificates?.productionCsid?.status === "RENEWAL_REQUIRED" ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                     <AlertTriangle size={11} /> Renewal Due Soon
                   </span>
                 ) : zatcaData?.certificates?.productionCsid?.status === "EXPIRED" ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                     <AlertCircle size={11} /> Expired
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                     <AlertTriangle size={11} /> Not Onboarded
                   </span>
                 )}
@@ -1235,12 +1235,12 @@ export default function AdminModule() {
               </p>
             </div>
 
-            <div className="bg-brand-card border border-brand-border rounded-xl p-5 shadow-xs space-y-3">
+            <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-600">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-600">
                   Compliance CSID &amp; Gateway Mode
                 </span>
-                <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border ${
+                <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded border ${
                   zatcaData?.egs?.simulationMode
                     ? "text-amber-700 bg-amber-50 border-amber-200"
                     : "text-emerald-700 bg-emerald-50 border-emerald-200"
@@ -1273,7 +1273,7 @@ export default function AdminModule() {
           {/* Rejected Invoices Monitor */}
           {Array.isArray(zatcaData?.rejectedInvoiceList) && zatcaData.rejectedInvoiceList.length > 0 && (
             <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-5 space-y-3">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-800 flex items-center gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-800 flex items-center gap-2">
                 <AlertTriangle size={15} />
                 ZATCA Rejected Invoices Requiring Action ({zatcaData.rejectedInvoiceList.length})
               </h3>
@@ -1299,8 +1299,8 @@ export default function AdminModule() {
           )}
 
           {/* Cryptographic Compliance Stamp Card */}
-          <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-xs space-y-4">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
+          <div className="bg-white border border-brand-border rounded-xl p-6 shadow-xs space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
               <QrCode size={16} className="text-brand-purple" />
               Latest Cleared Invoice Cryptographic Stamp &amp; TLV Base64 QR Code
             </h3>
@@ -1314,14 +1314,14 @@ export default function AdminModule() {
                     No cleared invoice QR yet
                   </div>
                 )}
-                <span className="text-[10px] font-mono text-brand-text-secondary mt-2">
+                <span className="text-[11px] font-mono text-brand-text-secondary mt-2">
                   ZATCA Phase 2 TLV Encoded
                 </span>
               </div>
 
               <div className="md:col-span-2 space-y-3">
                 <div className="space-y-1">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand-text-secondary">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-text-secondary">
                     ZATCA Cryptographic Invoice Hash (SHA-256)
                   </span>
                   <div className="flex items-center gap-2">
@@ -1340,7 +1340,7 @@ export default function AdminModule() {
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand-text-secondary">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-text-secondary">
                     Cryptographic UUID
                   </span>
                   <div className="flex items-center gap-2">
@@ -1376,7 +1376,7 @@ export default function AdminModule() {
 
       {/* 7. Tab 4: System Settings */}
       {currentTab === "settings" && (
-        <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
+        <div className="bg-white border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
           <div className="border-b border-brand-border pb-4">
             <h2 className="text-base font-bold text-brand-text-primary">
               Global System Parameters & Statutory Corporate Identity
@@ -1391,7 +1391,7 @@ export default function AdminModule() {
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                 <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   Corporate Identity & Statutory Registration
                 </h3>
               </div>
@@ -1442,7 +1442,7 @@ export default function AdminModule() {
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                 <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   Financial & Tax Defaults
                 </h3>
               </div>
@@ -1490,7 +1490,7 @@ export default function AdminModule() {
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                 <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   Security, Audit Retention & Sequence Auto-Reset
                 </h3>
               </div>
@@ -1541,24 +1541,22 @@ export default function AdminModule() {
       {currentTab === "simulator" && (
         <div className="space-y-6">
           {/* Simulation Header Banner */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 border border-indigo-900/60 shadow-lg relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-96 h-96 bg-brand-purple/20 rounded-full blur-3xl pointer-events-none" />
-            
-            <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
               <div className="space-y-2 max-w-3xl">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-purple/30 border border-brand-purple/40 text-[11px] font-bold text-indigo-200">
-                  <Sparkles size={13} className="text-amber-300" />
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-[11px] font-semibold text-brand-purple">
+                  <Sparkles size={13} className="text-brand-purple" />
                   <span>Yanbu Industrial Project Lifecycle Test Suite • Automated E2E Verification</span>
                 </div>
-                <h2 className="text-xl font-bold tracking-tight text-white">
+                <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900">
                   Autonomous Project Lifecycle Simulator & Pipeline Inspector
                 </h2>
-                <p className="text-xs text-indigo-200/90 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   Executes a complete 5-stage corporate lifecycle in under 500ms: Commercial Intake (Client, RFQ, Proposal, Contract) → Scope Routing & Project WBS → Resource Mobilization (100-Ton Crane, Usage, Invoice Request) → Cryptographic ZATCA Phase 2 Clearance (TLV QR, SHA-256) → Settlement & AR Reconciliation (0.00 SAR Balance).
                 </p>
               </div>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
                 {simulationResult && (
                   <ActionButton
                     variant="danger"
@@ -1576,7 +1574,6 @@ export default function AdminModule() {
                   onClick={handleRunSimulation}
                   disabled={runningSimulation || pruningSimulation}
                   loading={runningSimulation}
-                  className="bg-brand-purple hover:bg-indigo-600 shadow-md shadow-indigo-950"
                 >
                   {runningSimulation ? "Executing 5-Stage Simulation..." : "Run End-to-End Yanbu Simulation"}
                 </ActionButton>
@@ -1587,7 +1584,7 @@ export default function AdminModule() {
           {/* Interactive 5-Step Pipeline Progress Stepper */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
                 <Cpu size={16} className="text-brand-purple" />
                 5-Stage Yanbu Industrial Pipeline Verification Status
               </h3>
@@ -1659,7 +1656,7 @@ export default function AdminModule() {
               </SummaryCardGrid>
 
               {/* 2. Decoded ZATCA Phase 2 TLV Tags & QR Code Inspector */}
-              <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-xs space-y-6">
+              <div className="bg-white border border-brand-border rounded-xl p-6 shadow-xs space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-4">
                   <div>
                     <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-2">
@@ -1671,10 +1668,10 @@ export default function AdminModule() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                       ZATCA CLEARED
                     </span>
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-100 text-brand-purple border border-indigo-200">
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-100 text-brand-purple border border-indigo-200">
                       TAGS 1-5 VERIFIED
                     </span>
                   </div>
@@ -1686,7 +1683,7 @@ export default function AdminModule() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {/* Tag 1 */}
                       <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
-                        <span className="text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider block">
+                        <span className="text-xs font-semibold text-slate-600 block">
                           TLV Tag 1: Seller Name
                         </span>
                         <span className="text-xs font-bold text-brand-text-primary block">
@@ -1696,7 +1693,7 @@ export default function AdminModule() {
 
                       {/* Tag 2 */}
                       <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
-                        <span className="text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider block">
+                        <span className="text-xs font-semibold text-slate-600 block">
                           TLV Tag 2: VAT Registration TIN
                         </span>
                         <span className="text-xs font-mono font-bold text-brand-purple block">
@@ -1706,7 +1703,7 @@ export default function AdminModule() {
 
                       {/* Tag 3 */}
                       <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
-                        <span className="text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider block">
+                        <span className="text-xs font-semibold text-slate-600 block">
                           TLV Tag 3: Clearance Timestamp
                         </span>
                         <span className="text-xs font-mono font-bold text-brand-text-primary block">
@@ -1716,7 +1713,7 @@ export default function AdminModule() {
 
                       {/* Tag 4 */}
                       <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
-                        <span className="text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider block">
+                        <span className="text-xs font-semibold text-slate-600 block">
                           TLV Tag 4: Invoice Total (with VAT)
                         </span>
                         <span className="text-xs font-mono font-bold text-emerald-700 block">
@@ -1726,7 +1723,7 @@ export default function AdminModule() {
 
                       {/* Tag 5 */}
                       <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1 sm:col-span-2">
-                        <span className="text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider block">
+                        <span className="text-xs font-semibold text-slate-600 block">
                           TLV Tag 5: Total 15% VAT Amount
                         </span>
                         <span className="text-xs font-mono font-bold text-amber-700 block">
@@ -1738,12 +1735,12 @@ export default function AdminModule() {
                     {/* Cryptographic Security Tokens */}
                     <div className="p-4 bg-slate-900 text-slate-200 rounded-xl space-y-2.5 font-mono text-xs">
                       <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span className="text-[10px] uppercase font-bold text-slate-400">ZATCA Cryptographic Clearance Tokens</span>
-                        <span className="text-[10px] text-emerald-400 font-bold">ECDSA secp256k1 Signed</span>
+                        <span className="text-[11px] uppercase font-bold text-slate-400">ZATCA Cryptographic Clearance Tokens</span>
+                        <span className="text-[11px] text-emerald-400 font-bold">ECDSA secp256k1 Signed</span>
                       </div>
 
                       <div>
-                        <span className="text-slate-400 text-[10px] block">Cryptographic UUID:</span>
+                        <span className="text-slate-400 text-[11px] block">Cryptographic UUID:</span>
                         <div className="flex items-center justify-between gap-2 mt-0.5">
                           <span className="text-indigo-300 font-bold truncate">{simulationResult.zatca.uuid}</span>
                           <button
@@ -1757,7 +1754,7 @@ export default function AdminModule() {
                       </div>
 
                       <div>
-                        <span className="text-slate-400 text-[10px] block">Invoice SHA-256 Hash:</span>
+                        <span className="text-slate-400 text-[11px] block">Invoice SHA-256 Hash:</span>
                         <div className="flex items-center justify-between gap-2 mt-0.5">
                           <span className="text-amber-300 truncate">{simulationResult.zatca.invoiceHash}</span>
                           <button
@@ -1790,7 +1787,7 @@ export default function AdminModule() {
                         <QrCode size={48} />
                       </div>
                     )}
-                    <div className="text-[10px] text-brand-text-secondary max-w-[200px]">
+                    <div className="text-[11px] text-brand-text-secondary max-w-[200px]">
                       Scannable via ZATCA official Fatoorah validator application.
                     </div>
                     {simulationResult.zatca.qrCode && (
@@ -1807,7 +1804,7 @@ export default function AdminModule() {
               </div>
 
               {/* 3. Created Simulation Records Matrix & Direct Jump Links */}
-              <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-xs space-y-5">
+              <div className="bg-white border border-brand-border rounded-xl p-6 shadow-xs space-y-5">
                 <div className="flex items-center justify-between border-b border-brand-border pb-4">
                   <div>
                     <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-2">
@@ -1830,13 +1827,13 @@ export default function AdminModule() {
                     className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-extrabold text-brand-purple uppercase">Stage 1 • Client</span>
+                      <span className="text-[11px] font-semibold text-brand-purple uppercase">Stage 1 • Client</span>
                       <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
                     </div>
                     <div className="font-bold text-xs text-brand-text-primary truncate">
                       {simulationResult.entities.client.name}
                     </div>
-                    <div className="text-[10px] font-mono text-brand-text-secondary">
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
                       {simulationResult.entities.client.code}
                     </div>
                   </div>
@@ -1846,13 +1843,13 @@ export default function AdminModule() {
                     className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-extrabold text-blue-600 uppercase">Stage 1 • Contract</span>
+                      <span className="text-[11px] font-semibold text-blue-600 uppercase">Stage 1 • Contract</span>
                       <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
                     </div>
                     <div className="font-bold text-xs text-brand-text-primary truncate">
                       {simulationResult.entities.contract.title}
                     </div>
-                    <div className="text-[10px] font-mono text-brand-text-secondary">
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
                       {simulationResult.entities.contract.code} (SAR {simulationResult.entities.contract.value.toLocaleString()})
                     </div>
                   </div>
@@ -1862,13 +1859,13 @@ export default function AdminModule() {
                     className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-extrabold text-amber-600 uppercase">Stage 2 • Project</span>
+                      <span className="text-[11px] font-semibold text-amber-600 uppercase">Stage 2 • Project</span>
                       <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
                     </div>
                     <div className="font-bold text-xs text-brand-text-primary truncate">
                       {simulationResult.entities.project.title}
                     </div>
-                    <div className="text-[10px] font-mono text-brand-text-secondary">
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
                       {simulationResult.entities.project.code} ({simulationResult.entities.project.site})
                     </div>
                   </div>
@@ -1878,13 +1875,13 @@ export default function AdminModule() {
                     className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-extrabold text-emerald-600 uppercase">Stage 4 • Tax Invoice</span>
+                      <span className="text-[11px] font-semibold text-emerald-600 uppercase">Stage 4 • Tax Invoice</span>
                       <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
                     </div>
                     <div className="font-bold text-xs text-brand-text-primary truncate">
                       Tax Invoice {simulationResult.entities.invoice.code}
                     </div>
-                    <div className="text-[10px] font-mono text-brand-text-secondary">
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
                       SAR {simulationResult.entities.invoice.amount.toLocaleString()} (Status: {simulationResult.entities.invoice.status})
                     </div>
                   </div>
@@ -1892,18 +1889,18 @@ export default function AdminModule() {
 
                 {/* Complete Lifecycle Entity Table */}
                 <div className="overflow-x-auto border border-brand-border rounded-xl">
-                  <table className="w-full text-left border-collapse">
+                  <table className="w-full text-start border-collapse">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-brand-border">
-                        <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Pipeline Stage</th>
-                        <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Entity Class</th>
-                        <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Record Code</th>
-                        <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Operational Specification</th>
-                        <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Financial Value</th>
-                        <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Verification Status</th>
+                      <tr className="bg-slate-50/90 border-b border-brand-border">
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Pipeline Stage</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Entity Class</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Record Code</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Operational Specification</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Financial Value</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Verification Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-brand-border text-xs">
+                    <tbody className="divide-y divide-slate-100 text-xs">
                       <tr className="hover:bg-slate-50/70">
                         <td className="px-5 py-3 font-bold text-brand-purple">Stage 1</td>
                         <td className="px-5 py-3 font-semibold text-brand-text-primary">Corporate Client</td>

@@ -163,36 +163,42 @@ export default function ManpowerModule() {
   return (
     <div className="space-y-6 animate-fade-in w-full">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Manpower Operations" }]} />
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5">
-            <Users className="text-purple-700" size={26} />
-            Manpower & Labour Operations
-          </h1>
-          <p className="text-xs text-slate-500 mt-1 font-medium">
-            End-to-end KSA labor contracting lifecycle: demand intake, compliance screening, crew mobilization, weekly muster, client sign-off, WPS payroll & margin control.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Users size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Manpower & Labour Operations
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                End-to-end KSA labor contracting lifecycle: demand intake, compliance screening, crew mobilization, weekly muster, client sign-off, WPS payroll & margin control.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* 6 Consolidated Primary Workspaces */}
-      <div className="border border-slate-200 bg-slate-50 rounded-t-xl overflow-hidden">
-        <div className="px-2 overflow-x-auto">
-          <div className="flex gap-1 min-w-max">
+      <div className="space-y-3">
+        <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
             {workspaces.map((tab) => {
               const Icon = tab.icon;
               return (
                 <Link
                   key={tab.name}
                   to={tab.path}
-                  className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg my-1.5 transition-all ${
+                  className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-all ${
                     tab.active
-                      ? "bg-white text-purple-700 shadow-xs border border-slate-200"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                      ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  <Icon size={14} className={tab.active ? "text-purple-700" : "text-slate-400"} />
+                  <Icon size={14} className={tab.active ? "text-brand-purple" : "text-slate-400"} />
                   {tab.name}
                 </Link>
               );
@@ -202,8 +208,8 @@ export default function ManpowerModule() {
 
         {/* Contextual Sub-Switcher for Crews & Mobilization */}
         {isCrewsWorkspace && (
-          <div className="px-4 py-2 bg-white/80 border-t border-slate-200 flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">
               Crews & Mobilization:
             </span>
             {crewsSubTabs.map((sub) => {
@@ -212,13 +218,13 @@ export default function ManpowerModule() {
                 <Link
                   key={sub.name}
                   to={sub.path}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                     sub.active
-                      ? "bg-purple-50 text-purple-700 border border-purple-200"
+                      ? "bg-indigo-50 text-brand-purple border border-indigo-200"
                       : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
-                  <SubIcon size={12} />
+                  <SubIcon size={13} />
                   {sub.name}
                 </Link>
               );
@@ -228,8 +234,8 @@ export default function ManpowerModule() {
 
         {/* Contextual Sub-Switcher for Muster & Timesheets */}
         {isMusterWorkspace && (
-          <div className="px-4 py-2 bg-white/80 border-t border-slate-200 flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">
               Muster & Timesheets:
             </span>
             {musterSubTabs.map((sub) => {
@@ -238,13 +244,13 @@ export default function ManpowerModule() {
                 <Link
                   key={sub.name}
                   to={sub.path}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                     sub.active
-                      ? "bg-purple-50 text-purple-700 border border-purple-200"
+                      ? "bg-indigo-50 text-brand-purple border border-indigo-200"
                       : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
-                  <SubIcon size={12} />
+                  <SubIcon size={13} />
                   {sub.name}
                 </Link>
               );
@@ -253,36 +259,36 @@ export default function ManpowerModule() {
         )}
         {/* Contextual Sub-Switcher for Billing, Payroll & Margin */}
         {isAnalyticsWorkspace && (
-          <div className="px-4 py-2 bg-white/80 border-t border-slate-200 flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">
               Financial &amp; Statutory:
             </span>
             <Link
               to="/manpower/analytics"
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 !path.startsWith("/manpower/statutory")
-                  ? "bg-purple-50 text-purple-700 border border-purple-200"
+                  ? "bg-indigo-50 text-brand-purple border border-indigo-200"
                   : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              <TrendingUp size={12} />
+              <TrendingUp size={13} />
               Gross Margin &amp; Processing
             </Link>
             <Link
               to="/manpower/statutory"
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 path.startsWith("/manpower/statutory")
-                  ? "bg-purple-50 text-purple-700 border border-purple-200"
+                  ? "bg-indigo-50 text-brand-purple border border-indigo-200"
                   : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              <Landmark size={12} />
+              <Landmark size={13} />
               GOSI, EOSB &amp; Outsourced AP
             </Link>
           </div>
         )}
       </div>
-      <div className="pb-12 bg-white rounded-b-xl border-x border-b border-slate-200 p-6 shadow-xs">
+      <div className="min-w-0">
         <Suspense
           fallback={
             <div className="flex items-center justify-center py-16 text-sm text-slate-500">

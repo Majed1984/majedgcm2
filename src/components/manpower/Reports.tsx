@@ -203,9 +203,9 @@ export default function Reports() {
       <FormSuccess message={formSuccess} />
       {reportData && <>
       {/* Top Section / Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-brand-border shadow-xs">
         <div>
-          <span className="text-[10px] uppercase font-bold tracking-wider text-indigo-600 bg-indigo-50 px-2 py-1 rounded">
+          <span className="text-[11px] uppercase font-bold tracking-wider text-indigo-600 bg-indigo-50 px-2 py-1 rounded">
             Labour Intelligence
           </span>
           <h2 className="text-xl font-bold mt-1 text-slate-900">Manpower Analytics & Compliance Audit</h2>
@@ -227,7 +227,7 @@ export default function Reports() {
           <button 
             onClick={handleExport}
             disabled={exporting}
-            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            className="bg-brand-purple hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
           >
             <Download size={14} />
             {exporting ? "Exporting..." : `Export ${exportFormat}`}
@@ -238,11 +238,11 @@ export default function Reports() {
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* KPI 1 */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs flex items-center justify-between">
           <div className="space-y-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Total Workforce</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Total Workforce</span>
             <div className="text-2xl font-bold text-slate-900">{totalWorkers}</div>
-            <p className="text-[10px] text-slate-500">Registered Worker Master</p>
+            <p className="text-[11px] text-slate-500">Registered Worker Master</p>
           </div>
           <div className="p-3 bg-indigo-50 rounded-lg text-indigo-600">
             <Users size={20} />
@@ -250,11 +250,11 @@ export default function Reports() {
         </div>
 
         {/* KPI 2 */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs flex items-center justify-between">
           <div className="space-y-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Workforce Utilization</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Workforce Utilization</span>
             <div className="text-2xl font-bold text-slate-900">{utilizationRate}%</div>
-            <p className="text-[10px] text-emerald-600 font-semibold flex items-center gap-0.5">
+            <p className="text-[11px] text-emerald-600 font-semibold flex items-center gap-0.5">
               <TrendingUp size={10} /> {activeWorkers} active field deployments
             </p>
           </div>
@@ -264,11 +264,11 @@ export default function Reports() {
         </div>
 
         {/* KPI 3 */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs flex items-center justify-between">
           <div className="space-y-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Open Trade Requirements</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Open Trade Requirements</span>
             <div className="text-2xl font-bold text-slate-900">{totalOpenDemands}</div>
-            <p className="text-[10px] text-slate-500">Awaiting Mobilization / Matching</p>
+            <p className="text-[11px] text-slate-500">Awaiting Mobilization / Matching</p>
           </div>
           <div className="p-3 bg-amber-50 rounded-lg text-amber-600">
             <HardHat size={20} />
@@ -276,11 +276,11 @@ export default function Reports() {
         </div>
 
         {/* KPI 4 */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs flex items-center justify-between">
           <div className="space-y-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Pending Timesheets</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Pending Timesheets</span>
             <div className="text-2xl font-bold text-slate-900">{draftTimesheets}</div>
-            <p className="text-[10px] text-slate-500">Awaiting Verification & Approval</p>
+            <p className="text-[11px] text-slate-500">Awaiting Verification & Approval</p>
           </div>
           <div className="p-3 bg-purple-50 rounded-lg text-purple-600">
             <ClipboardList size={20} />
@@ -289,57 +289,59 @@ export default function Reports() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200 gap-1 overflow-x-auto bg-slate-50 p-1.5 rounded-lg">
-        <button
-          onClick={() => { setActiveTab("overview"); setSearchQuery(""); }}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-            activeTab === "overview" 
-              ? "bg-white text-indigo-600 shadow-xs" 
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Executive Overview
-        </button>
-        <button
-          onClick={() => { setActiveTab("workers"); setSearchQuery(""); }}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-            activeTab === "workers" 
-              ? "bg-white text-indigo-600 shadow-xs" 
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Workers Master
-        </button>
-        <button
-          onClick={() => { setActiveTab("requirements"); setSearchQuery(""); }}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-            activeTab === "requirements" 
-              ? "bg-white text-indigo-600 shadow-xs" 
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Client Requirements
-        </button>
-        <button
-          onClick={() => { setActiveTab("timesheets"); setSearchQuery(""); }}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-            activeTab === "timesheets" 
-              ? "bg-white text-indigo-600 shadow-xs" 
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Group Timesheets
-        </button>
-        <button
-          onClick={() => { setActiveTab("assignments"); setSearchQuery(""); }}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-            activeTab === "assignments" 
-              ? "bg-white text-indigo-600 shadow-xs" 
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Active Deployments
-        </button>
+      <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
+        <div className="flex items-center gap-1 min-w-max">
+          <button
+            onClick={() => { setActiveTab("overview"); setSearchQuery(""); }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "overview" 
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" 
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Executive Overview
+          </button>
+          <button
+            onClick={() => { setActiveTab("workers"); setSearchQuery(""); }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "workers" 
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" 
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Workers Master
+          </button>
+          <button
+            onClick={() => { setActiveTab("requirements"); setSearchQuery(""); }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "requirements" 
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" 
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Client Requirements
+          </button>
+          <button
+            onClick={() => { setActiveTab("timesheets"); setSearchQuery(""); }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "timesheets" 
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" 
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Group Timesheets
+          </button>
+          <button
+            onClick={() => { setActiveTab("assignments"); setSearchQuery(""); }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "assignments" 
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" 
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Active Deployments
+          </button>
+        </div>
       </div>
 
       {/* Overview tab charts */}
@@ -347,8 +349,8 @@ export default function Reports() {
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Chart 1: Trade Distribution */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800 mb-4 flex items-center gap-1.5">
+            <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800 mb-4 flex items-center gap-1.5">
                 <Briefcase size={14} className="text-indigo-600" />
                 Workforce Trade Distribution (Top 5)
               </h3>
@@ -393,8 +395,8 @@ export default function Reports() {
             </div>
 
             {/* Chart 2: Requirement Quantities */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800 mb-4 flex items-center gap-1.5">
+            <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800 mb-4 flex items-center gap-1.5">
                 <HardHat size={14} className="text-indigo-600" />
                 Manpower Demand by Project
               </h3>
@@ -438,7 +440,7 @@ export default function Reports() {
                 </p>
               </div>
             </div>
-            <div className="text-[10px] bg-indigo-50 border border-indigo-100 rounded px-3 py-1.5 text-indigo-700 font-extrabold uppercase font-mono">
+            <div className="text-[11px] bg-indigo-50 border border-indigo-100 rounded px-3 py-1.5 text-indigo-700 font-semibold uppercase font-mono">
               System SecLevel: {activeRole}
             </div>
           </div>
@@ -447,7 +449,7 @@ export default function Reports() {
 
       {/* Grid Tabs Filter & Lists */}
       {activeTab !== "overview" && (
-        <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+        <div className="bg-white border border-brand-border rounded-xl shadow-xs overflow-hidden">
           {/* Table Toolbar */}
           <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative max-w-sm w-full">
@@ -465,7 +467,7 @@ export default function Reports() {
 
             {activeTab === "workers" && (
               <div className="flex items-center gap-2">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Trade:</label>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Trade:</label>
                 <select
                   value={tradeFilter}
                   onChange={(e) => setTradeFilter(e.target.value)}
@@ -485,7 +487,7 @@ export default function Reports() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <th className="px-5 py-3.5">Code</th>
                     <th className="px-5 py-3.5">Full Name</th>
                     <th className="px-5 py-3.5">Designated Trade</th>
@@ -510,11 +512,11 @@ export default function Reports() {
                         <td className="px-5 py-3.5 text-slate-500">{w.skillLevel}</td>
                         <td className="px-5 py-3.5 font-mono font-bold text-slate-700 tabular-nums">
                           {typeof w.hourlyRate === "string" ? (
-                            <span className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded text-[10px]">{w.hourlyRate}</span>
+                            <span className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded text-[11px]">{w.hourlyRate}</span>
                           ) : `SAR ${Number(w.hourlyRate).toFixed(2)}/hr`}
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
+                          <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase ${
                             w.status === "ACTIVE" 
                               ? "bg-emerald-50 text-emerald-700" 
                               : "bg-slate-100 text-slate-500"
@@ -535,7 +537,7 @@ export default function Reports() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <th className="px-5 py-3.5">Requirement Code</th>
                     <th className="px-5 py-3.5">Associated Client</th>
                     <th className="px-5 py-3.5">Project Name</th>
@@ -560,7 +562,7 @@ export default function Reports() {
                         <td className="px-5 py-3.5 text-slate-500 font-medium">{r.trade}</td>
                         <td className="px-5 py-3.5 font-bold text-slate-700">{r.quantity} Workers</td>
                         <td className="px-5 py-3.5 text-right">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
+                          <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase ${
                             r.status === "ACTIVE" || r.status === "APPROVED"
                               ? "bg-indigo-50 text-indigo-700 border border-indigo-100" 
                               : r.status === "COMPLETED"
@@ -583,7 +585,7 @@ export default function Reports() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <th className="px-5 py-3.5">Timesheet Code</th>
                     <th className="px-5 py-3.5">Logged Workers Count</th>
                     <th className="px-5 py-3.5">Period Generated</th>
@@ -606,7 +608,7 @@ export default function Reports() {
                           {t.date ? format(new Date(t.date), "dd MMM yyyy (hh:mm)") : "N/A"}
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
+                          <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase ${
                             t.status === "APPROVED" || t.status === "VERIFIED"
                               ? "bg-emerald-50 text-emerald-700" 
                               : "bg-amber-50 text-amber-700"
@@ -627,7 +629,7 @@ export default function Reports() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <th className="px-5 py-3.5">Deployed Worker</th>
                     <th className="px-5 py-3.5">Designated Trade</th>
                     <th className="px-5 py-3.5">Assignment Timestamp</th>
@@ -650,7 +652,7 @@ export default function Reports() {
                           {a.date ? format(new Date(a.date), "dd MMM yyyy (hh:mm)") : "N/A"}
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
+                          <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase ${
                             a.status === "ACTIVE" || a.status === "ONGOING"
                               ? "bg-indigo-50 text-indigo-700" 
                               : "bg-slate-100 text-slate-500"

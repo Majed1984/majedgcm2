@@ -175,34 +175,34 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
-      {/* Breadcrumb Navigation */}
-      <PageBreadcrumb
-        items={[
-          { label: "Commercial & Contracts" },
-          { label: "Contracts & Scope", href: "/contracts" },
-          { label: isEdit ? "Edit Contract Terms" : "New Contract Master" }
-        ]}
-      />
-
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-100 text-brand-purple flex items-center justify-center font-bold">
-            <Briefcase size={22} />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              {isEdit ? "Edit Contract Master" : "Draft New Contract Master"}
-            </h1>
-            <p className="text-xs text-brand-text-secondary mt-0.5">
-              Draft and execute corporate master service agreements, commercial scopes, and SLA terms
-            </p>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <PageBreadcrumb
+            items={[
+              { label: "Commercial & Contracts" },
+              { label: "Contracts & Scope", href: "/contracts" },
+              { label: isEdit ? "Edit Contract Terms" : "New Contract Master" }
+            ]}
+          />
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Briefcase size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+                {isEdit ? "Edit Contract Master" : "Draft New Contract Master"}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Draft and execute corporate master service agreements, commercial scopes, and SLA terms
+              </p>
+            </div>
           </div>
         </div>
 
         <Link
           to={isEdit ? `/contracts/${id}` : "/contracts"}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-xs"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-brand-border text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 transition-colors shrink-0 self-start sm:self-auto"
         >
           <ArrowLeft size={14} /> Cancel & Return
         </Link>
@@ -216,11 +216,11 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
 
       {/* Best Practice Callout */}
       {!isEdit && (
-        <div className="p-4 bg-purple-50/50 border border-purple-100 rounded-2xl flex items-start gap-3">
+        <div className="p-4 bg-indigo-50/50 border border-indigo-100 rounded-xl flex items-start gap-3">
           <HelpCircle className="text-brand-purple shrink-0 mt-0.5" size={18} />
           <div className="text-xs space-y-1">
-            <span className="font-bold text-slate-900 block">Commercial Conversion Guidance</span>
-            <p className="text-slate-600 leading-relaxed font-normal">
+            <span className="font-semibold text-slate-900 block">Commercial Conversion Guidance</span>
+            <p className="text-slate-600 leading-relaxed">
               For proposals won in the Proposals Matrix, using <strong>"Convert to Contract"</strong> is recommended to automatically carry forward full Bill of Quantities (BoQ) items, rate analyses, and client KYC credentials. Use this form for direct or ad-hoc master contracts.
             </p>
           </div>
@@ -232,10 +232,12 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
         <FormError message={formError} />
 
         {/* Card 1: Partner Identification & Classification */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <Building2 size={18} className="text-brand-purple" />
-            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Building2 size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
               1. Partner Identification & Legal Authority
             </h2>
           </div>
@@ -243,7 +245,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Partner Type */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label className="block text-xs font-medium text-slate-600">
                 Partner Type <span className="text-rose-500">*</span>
               </label>
               <select
@@ -252,7 +254,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                   setClientTypeFilter(e.target.value);
                   setFormData((prev) => ({ ...prev, clientId: "" }));
                 }}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               >
                 <option value="CLIENT">Client / Employer (عميل رئيسي)</option>
                 <option value="VENDOR">Vendor / Subcontractor (مورد / مقاول باطن)</option>
@@ -261,7 +263,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
 
             {/* Client / Partner Selector */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label className="block text-xs font-medium text-slate-600">
                 {clientTypeFilter === "VENDOR" ? "Vendor Partner" : "Corporate Client"}{" "}
                 <span className="text-rose-500">*</span>
               </label>
@@ -270,7 +272,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                 required
                 value={formData.clientId}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               >
                 <option value="" disabled>
                   Select a {clientTypeFilter === "VENDOR" ? "vendor partner" : "corporate client"}...
@@ -294,10 +296,12 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
         </div>
 
         {/* Card 2: Commercial Terms & Financial Scope */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <DollarSign size={18} className="text-brand-purple" />
-            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+              <DollarSign size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
               2. Commercial Terms & Financial Scope
             </h2>
           </div>
@@ -305,7 +309,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
           <div className="space-y-4">
             {/* Contract Title */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label className="block text-xs font-medium text-slate-600">
                 Contract Title & Subject <span className="text-rose-500">*</span>
               </label>
               <input
@@ -315,14 +319,14 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                 value={formData.title}
                 onChange={handleChange}
                 placeholder="e.g. Master Construction & Civil Works Agreement - Phase 1"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Contract Type */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-medium text-slate-600">
                   Contract Category <span className="text-rose-500">*</span>
                 </label>
                 <select
@@ -330,7 +334,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                   required
                   value={formData.type}
                   onChange={handleChange}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                  className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
                 >
                   <option value="Project">General Project Contract (عقد مشروع شامل)</option>
                   <option value="Manpower">Manpower Supply Agreement (عقد توريد قوى عاملة)</option>
@@ -341,11 +345,11 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
 
               {/* Contract Value */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-medium text-slate-600">
                   Total Contract Value (SAR) <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-xs font-bold">
+                  <span className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-xs font-semibold pointer-events-none">
                     SAR
                   </span>
                   <input
@@ -356,7 +360,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                     step="0.01"
                     value={formData.value}
                     onChange={handleChange}
-                    className="w-full pl-14 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                    className="w-full h-10 ps-12 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
                   />
                 </div>
               </div>
@@ -364,7 +368,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
 
             {/* Scope / Description */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label className="block text-xs font-medium text-slate-600">
                 Scope Description & Special Conditions
               </label>
               <textarea
@@ -373,17 +377,19 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                 value={formData.description}
                 onChange={handleChange}
                 placeholder="Specify general scope, deliverables, payment terms, or milestone stipulations..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all resize-none"
+                className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all resize-none"
               />
             </div>
           </div>
         </div>
 
         {/* Card 3: Execution Timeline & Governance */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <Calendar size={18} className="text-brand-purple" />
-            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 text-brand-blue flex items-center justify-center shrink-0">
+              <Calendar size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
               3. Execution Timeline & Governance
             </h2>
           </div>
@@ -391,37 +397,37 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Start Date */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">Term Start Date</label>
+              <label className="block text-xs font-medium text-slate-600">Term Start Date</label>
               <input
                 type="date"
                 name="startDate"
                 value={formData.startDate}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
 
             {/* End Date */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">Term End Date</label>
+              <label className="block text-xs font-medium text-slate-600">Term End Date</label>
               <input
                 type="date"
                 name="endDate"
                 value={formData.endDate}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
 
             {/* Status (if editing) */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">Contract Lifecycle Status</label>
+              <label className="block text-xs font-medium text-slate-600">Contract Lifecycle Status</label>
               <select
                 name="status"
                 value={formData.status}
                 onChange={handleChange}
                 disabled={!isEdit}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all disabled:opacity-60"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all disabled:opacity-60"
               >
                 <option value="DRAFT">Draft</option>
                 <option value="PENDING_APPROVAL">Pending Approval</option>
@@ -437,16 +443,16 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
         <div className="pt-2 flex items-center justify-end gap-3">
           <Link
             to={isEdit ? `/contracts/${id}` : "/contracts"}
-            className="px-4 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-xs"
+            className="px-4 py-2 bg-white border border-brand-border text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 transition-colors"
           >
             Cancel
           </Link>
           <button
             type="submit"
             disabled={saving}
-            className="px-6 py-2.5 bg-brand-purple hover:bg-brand-purple/90 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs disabled:opacity-50"
+            className="px-5 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
           >
-            <Save size={16} />
+            <Save size={15} />
             <span>{saving ? "Saving Contract..." : isEdit ? "Update Contract" : "Save Contract Draft"}</span>
           </button>
         </div>

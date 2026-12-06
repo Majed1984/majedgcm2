@@ -299,25 +299,25 @@ export default function SalesOrdersModule() {
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
         <div>
           <PageBreadcrumb items={[{ label: "Commercial & Sales" }, { label: "Sales Orders & Delivery Notes" }]} />
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shadow-xs">
-              <ShoppingCart size={20} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <ShoppingCart size={18} />
             </div>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 Sales Orders, Delivery Notes &amp; Unified Catalogue
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Order-to-Cash fulfillment, stock reservation, COGS GL delivery dispatch, price lists, credit limits &amp; commissions.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll} disabled={loading}>
             Refresh
           </ActionButton>
@@ -338,7 +338,7 @@ export default function SalesOrdersModule() {
       </SummaryCardGrid>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-brand-border pb-3">
+      <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
         {[
           { id: "orders", label: `Sales Orders (${orders.length})`, icon: ShoppingCart },
           { id: "deliveries", label: `Delivery Notes (${deliveryNotes.length})`, icon: Truck },
@@ -349,10 +349,10 @@ export default function SalesOrdersModule() {
             key={t.id}
             type="button"
             onClick={() => setActiveTab(t.id as any)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-all cursor-pointer ${
               activeTab === t.id
-                ? "bg-brand-purple text-white shadow-xs"
-                : "bg-white border border-brand-border text-brand-text-secondary hover:bg-slate-50"
+                ? "bg-white text-brand-purple font-semibold shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <t.icon size={14} /> {t.label}
@@ -362,20 +362,20 @@ export default function SalesOrdersModule() {
 
       {/* Create Sales Order Form */}
       {showOrderForm && activeTab === "orders" && (
-        <form onSubmit={handleCreateOrder} className="bg-white border border-indigo-200 rounded-2xl p-6 shadow-sm space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-bold text-slate-900">Create New Enterprise Sales Order</h3>
-            <button type="button" onClick={() => setShowOrderForm(false)} className="text-xs font-bold text-slate-500 hover:text-slate-800">Cancel</button>
+        <form onSubmit={handleCreateOrder} className="bg-white border border-indigo-200/80 rounded-xl p-5 sm:p-6 shadow-xs space-y-5">
+          <div className="flex items-center justify-between border-b border-brand-border pb-3">
+            <h3 className="text-sm font-semibold text-slate-900">Create New Enterprise Sales Order</h3>
+            <button type="button" onClick={() => setShowOrderForm(false)} className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer">Cancel</button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Customer *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Customer *</label>
               <select
                 required
                 value={selectedClientId}
                 onChange={(e) => setSelectedClientId(e.target.value)}
-                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+                className="w-full h-9 px-3 border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="">Select Customer...</option>
                 {clients.map((c) => (
@@ -386,11 +386,11 @@ export default function SalesOrdersModule() {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Fulfillment Warehouse</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Fulfillment Warehouse</label>
               <select
                 value={selectedWarehouseId}
                 onChange={(e) => setSelectedWarehouseId(e.target.value)}
-                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+                className="w-full h-9 px-3 border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="">Default Warehouse</option>
                 {warehouses.map((w) => (
@@ -399,11 +399,11 @@ export default function SalesOrdersModule() {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Price List</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Price List</label>
               <select
                 value={selectedPriceListId}
                 onChange={(e) => setSelectedPriceListId(e.target.value)}
-                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+                className="w-full h-9 px-3 border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="">Catalogue Standard</option>
                 {priceLists.map((pl) => (
@@ -412,7 +412,7 @@ export default function SalesOrdersModule() {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Sales Commission %</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Sales Commission %</label>
               <input
                 type="number"
                 step="0.1"
@@ -420,28 +420,28 @@ export default function SalesOrdersModule() {
                 max="50"
                 value={commissionRate}
                 onChange={(e) => setCommissionRate(Number(e.target.value))}
-                className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-mono font-bold"
+                className="w-full h-9 px-3 border border-brand-border rounded-lg text-xs sm:text-sm font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700 uppercase">Order Line Items (Unified Catalogue &amp; VAT Categories)</span>
+              <span className="text-xs font-semibold text-slate-800">Order Line Items (Unified Catalogue &amp; VAT Categories)</span>
               <button
                 type="button"
                 onClick={() => setOrderLines([...orderLines, { materialId: "", description: "", quantity: 1, unitPrice: 0, discountPct: 0, taxCategoryCode: "S", taxExemptionReasonCode: "" }])}
-                className="text-xs font-bold text-brand-purple hover:underline"
+                className="text-xs font-semibold text-brand-purple hover:text-indigo-700 cursor-pointer"
               >
                 + Add Line
               </button>
             </div>
             {orderLines.map((ln, idx) => (
-              <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 items-center">
+              <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 bg-slate-50/80 rounded-xl border border-brand-border items-center">
                 <select
                   value={ln.materialId}
                   onChange={(e) => handleSelectMaterial(idx, e.target.value)}
-                  className="md:col-span-3 px-2.5 py-1.5 border border-brand-border rounded-lg text-xs bg-white"
+                  className="md:col-span-3 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 >
                   <option value="">Pick Catalogue Item (Optional)</option>
                   {catalogue.map((c) => (
@@ -453,7 +453,7 @@ export default function SalesOrdersModule() {
                   placeholder="Line description"
                   value={ln.description}
                   onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, description: e.target.value } : r))}
-                  className="md:col-span-3 px-2.5 py-1.5 border border-brand-border rounded-lg text-xs bg-white"
+                  className="md:col-span-3 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 />
                 <input
                   type="number"
@@ -461,7 +461,7 @@ export default function SalesOrdersModule() {
                   step="any"
                   value={ln.quantity}
                   onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, quantity: Number(e.target.value) } : r))}
-                  className="md:col-span-1 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-mono bg-white"
+                  className="md:col-span-1 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   placeholder="Qty"
                 />
                 <input
@@ -470,7 +470,7 @@ export default function SalesOrdersModule() {
                   step="0.01"
                   value={ln.unitPrice}
                   onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))}
-                  className="md:col-span-2 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-mono bg-white"
+                  className="md:col-span-2 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   placeholder="Unit Price"
                 />
                 <input
@@ -480,13 +480,13 @@ export default function SalesOrdersModule() {
                   step="0.5"
                   value={ln.discountPct}
                   onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, discountPct: Number(e.target.value) } : r))}
-                  className="md:col-span-1 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-mono bg-white"
+                  className="md:col-span-1 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   placeholder="Disc %"
                 />
                 <select
                   value={ln.taxCategoryCode}
                   onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, taxCategoryCode: e.target.value as any } : r))}
-                  className="md:col-span-2 px-2 py-1.5 border border-brand-border rounded-lg text-xs font-bold bg-white"
+                  className="md:col-span-2 h-9 px-2 border border-brand-border rounded-lg text-xs font-medium bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 >
                   <option value="S">S — Standard 15%</option>
                   <option value="Z">Z — Zero Rated 0%</option>
@@ -508,43 +508,43 @@ export default function SalesOrdersModule() {
 
       {/* END-TO-END MATERIAL SUPPLY TRADING CHAIN DRAWER */}
       {activeTab === "orders" && (chainLoading || activeChain) && (
-        <div className="bg-white rounded-2xl border-2 border-indigo-200 shadow-sm p-6 space-y-5 animate-fade-in">
+        <div className="bg-white rounded-xl border border-indigo-200 shadow-xs p-5 sm:p-6 space-y-5 animate-fade-in">
           {chainLoading && !activeChain ? (
-            <div className="py-8 text-center text-xs font-bold text-slate-500">
+            <div className="py-8 text-center text-xs font-medium text-slate-500">
               Loading end-to-end Material Supply Trading Chain...
             </div>
           ) : activeChain && (
             <>
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-brand-border pb-4">
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-indigo-50 text-brand-purple border border-indigo-100 font-mono text-xs font-black">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-50 text-brand-purple border border-indigo-100 font-mono text-xs font-semibold">
                       <GitBranch size={13} /> {activeChain.salesOrder.code}
                     </span>
                     <StatusBadge status={activeChain.salesOrder.status} />
-                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                       Mode: {activeChain.salesOrder.fulfillmentMode}
                     </span>
                     {activeChain.salesOrder.procurementStatus && activeChain.salesOrder.procurementStatus !== "NONE" && (
-                      <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
                         Procurement: {activeChain.salesOrder.procurementStatus}
                       </span>
                     )}
                     {activeChain.salesOrder.clientPoNumber && (
-                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
                         Client PO: {activeChain.salesOrder.clientPoNumber}
                       </span>
                     )}
                   </div>
-                  <h3 className="text-base font-black text-slate-900 mt-1.5">
+                  <h3 className="text-base font-semibold text-slate-900 mt-1.5">
                     End-to-End Trading Chain &amp; Live Deal Margin — {activeChain.salesOrder.client?.name}
                   </h3>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => loadFulfillmentChain(activeChain.salesOrder.id)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-white border border-brand-border hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw size={13} className={chainLoading ? "animate-spin" : ""} /> Refresh Chain
                   </button>
@@ -570,20 +570,20 @@ export default function SalesOrdersModule() {
                 {(activeChain.stages || []).map((st: any, idx: number) => (
                   <div
                     key={st.key}
-                    className={`p-2.5 rounded-xl border text-center ${
+                    className={`p-2.5 rounded-lg border text-center ${
                       st.status === "DONE"
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                        ? "bg-emerald-50/80 border-emerald-200 text-emerald-900"
                         : st.status === "IN_PROGRESS"
-                          ? "bg-indigo-50 border-indigo-200 text-indigo-900"
+                          ? "bg-indigo-50/80 border-indigo-200 text-indigo-900"
                           : st.status === "PENDING"
-                            ? "bg-amber-50 border-amber-200 text-amber-900"
+                            ? "bg-amber-50/80 border-amber-200 text-amber-900"
                             : "bg-slate-50 border-slate-200 text-slate-400"
                     }`}
                   >
-                    <div className="text-[9px] font-black uppercase tracking-wider">
+                    <div className="text-[11px] font-semibold">
                       {idx + 1}. {st.label}
                     </div>
-                    <div className="text-[10px] font-mono font-bold mt-1 truncate" title={st.ref || st.status}>
+                    <div className="text-[11px] font-mono font-medium mt-1 truncate" title={st.ref || st.status}>
                       {st.ref || st.status}
                     </div>
                   </div>
@@ -591,60 +591,60 @@ export default function SalesOrdersModule() {
               </div>
 
               {/* Live Deal Economics & Margin Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Order Revenue (Ex-VAT)</div>
-                  <div className="text-sm font-mono font-black text-slate-900 mt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl bg-slate-50/80 border border-brand-border">
+                  <div className="text-xs font-medium text-slate-500">Order Revenue (Ex-VAT)</div>
+                  <div className="text-sm font-mono font-semibold text-slate-900 mt-1 tabular-nums">
                     {formatSAR(activeChain.economics?.orderRevenueExVat)}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                     Invoiced: {formatSAR(activeChain.economics?.invoicedRevenueExVat)}
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Committed PO / Actual COGS</div>
-                  <div className="text-sm font-mono font-black text-slate-900 mt-1">
+                <div className="p-3.5 rounded-xl bg-slate-50/80 border border-brand-border">
+                  <div className="text-xs font-medium text-slate-500">Committed PO / Actual COGS</div>
+                  <div className="text-sm font-mono font-semibold text-slate-900 mt-1 tabular-nums">
                     {formatSAR(activeChain.economics?.actualCogsExVat || activeChain.economics?.committedPoCostExVat)}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                     Est. Cost: {formatSAR(activeChain.economics?.estimatedCostExVat)}
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200">
-                  <div className="text-[10px] font-bold uppercase text-indigo-700">Expected Gross Margin</div>
-                  <div className="text-sm font-mono font-black text-indigo-950 mt-1">
+                <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200/80">
+                  <div className="text-xs font-medium text-indigo-700">Expected Gross Margin</div>
+                  <div className="text-sm font-mono font-semibold text-indigo-950 mt-1 tabular-nums">
                     {formatSAR(activeChain.economics?.expectedGrossProfit)}
                   </div>
-                  <div className="text-[10px] font-mono font-bold text-indigo-700 mt-0.5">
+                  <div className="text-[11px] font-mono font-medium text-indigo-700 mt-0.5 tabular-nums">
                     {activeChain.economics?.expectedMarginPct ?? 0}% Quoted GM
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <div className="text-[10px] font-bold uppercase text-emerald-700 flex items-center gap-1">
-                    <TrendingUp size={12} /> Realized Gross Profit
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
+                  <div className="text-xs font-medium text-emerald-700 flex items-center gap-1">
+                    <TrendingUp size={13} /> Realized Gross Profit
                   </div>
-                  <div className="text-sm font-mono font-black text-emerald-950 mt-1">
+                  <div className="text-sm font-mono font-semibold text-emerald-950 mt-1 tabular-nums">
                     {formatSAR(activeChain.economics?.realizedGrossProfit)}
                   </div>
-                  <div className="text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
+                  <div className="text-[11px] font-mono font-medium text-emerald-700 mt-0.5 tabular-nums">
                     {activeChain.economics?.realizedMarginPct ?? 0}% Realized GM
                   </div>
                 </div>
               </div>
 
               {/* Per-Line Fulfillment & Shortage Resolution Table */}
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
-                <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold uppercase text-slate-700">
+              <div className="border border-brand-border rounded-xl overflow-hidden">
+                <div className="bg-slate-50/90 px-4 py-2.5 border-b border-brand-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
                     Line-by-Line Stock, Inter-Warehouse Transfers &amp; Back-to-Back Procurement
                   </span>
                   {["CONFIRMED", "PARTIALLY_DELIVERED"].includes(activeChain.salesOrder.status) &&
                     (activeChain.lineFulfillment || []).some((l: any) => l.uncoveredShortageQty > 0) && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <select
                           value={chainDeliveryMode}
                           onChange={(e) => setChainDeliveryMode(e.target.value as any)}
-                          className="px-2.5 py-1 bg-white border border-indigo-300 rounded-lg text-[11px] font-bold text-slate-700"
+                          className="h-8 px-2.5 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                         >
                           <option value="BACK_TO_BACK_SALES">Warehouse Cross-Dock (WAC + Auto-Reserve)</option>
                           <option value="DROP_SHIP">Direct Drop-Ship (Supplier → Client)</option>
@@ -653,7 +653,7 @@ export default function SalesOrdersModule() {
                           type="button"
                           disabled={generatingPo}
                           onClick={() => handleGenerateBackToBackPos(activeChain.salesOrder.id)}
-                          className="px-3 py-1.5 rounded-lg bg-brand-purple hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="h-8 px-3 rounded-lg bg-brand-purple hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <ShoppingBag size={13} />
                           {generatingPo ? "Generating PO(s)..." : "Generate Back-to-Back PO(s)"}
@@ -662,43 +662,43 @@ export default function SalesOrdersModule() {
                     )}
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50/70 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-500">
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                       <tr>
-                        <th className="p-2.5">Material / Line</th>
-                        <th className="p-2.5">Preferred Vendor</th>
-                        <th className="p-2.5 text-right">Ordered</th>
-                        <th className="p-2.5 text-right">Reserved</th>
-                        <th className="p-2.5 text-right">Open PO</th>
-                        <th className="p-2.5 text-right">Delivered</th>
-                        <th className="p-2.5 text-right">Shortage</th>
-                        <th className="p-2.5 text-right">Smart Action</th>
+                        <th className="px-3.5 py-2.5 text-start">Material / Line</th>
+                        <th className="px-3.5 py-2.5 text-start">Preferred Vendor</th>
+                        <th className="px-3.5 py-2.5 text-end">Ordered</th>
+                        <th className="px-3.5 py-2.5 text-end">Reserved</th>
+                        <th className="px-3.5 py-2.5 text-end">Open PO</th>
+                        <th className="px-3.5 py-2.5 text-end">Delivered</th>
+                        <th className="px-3.5 py-2.5 text-end">Shortage</th>
+                        <th className="px-3.5 py-2.5 text-end">Smart Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
                       {(activeChain.lineFulfillment || []).map((ln: any) => (
-                        <tr key={ln.salesOrderItemId}>
-                          <td className="p-2.5">
-                            <div className="font-bold text-slate-900">{ln.description}</div>
+                        <tr key={ln.salesOrderItemId} className="hover:bg-slate-50/70">
+                          <td className="px-3.5 py-2.5">
+                            <div className="font-semibold text-slate-900">{ln.description}</div>
                             {ln.materialCode && (
-                              <span className="text-[10px] font-mono text-indigo-700">{ln.materialCode}</span>
+                              <span className="text-[11px] font-mono text-indigo-700">{ln.materialCode}</span>
                             )}
                           </td>
-                          <td className="p-2.5 text-slate-600">{ln.preferredVendor?.name || "Auto"}</td>
-                          <td className="p-2.5 text-right font-mono font-bold">{ln.orderedQty}</td>
-                          <td className="p-2.5 text-right font-mono text-emerald-700 font-bold">{ln.reservedQty}</td>
-                          <td className="p-2.5 text-right font-mono text-indigo-700">{ln.openPoQty}</td>
-                          <td className="p-2.5 text-right font-mono text-blue-700">{ln.deliveredQty}</td>
-                          <td className="p-2.5 text-right font-mono font-black">
+                          <td className="px-3.5 py-2.5 text-slate-600">{ln.preferredVendor?.name || "Auto"}</td>
+                          <td className="px-3.5 py-2.5 text-end font-mono font-semibold tabular-nums">{ln.orderedQty}</td>
+                          <td className="px-3.5 py-2.5 text-end font-mono text-emerald-700 font-semibold tabular-nums">{ln.reservedQty}</td>
+                          <td className="px-3.5 py-2.5 text-end font-mono text-indigo-700 tabular-nums">{ln.openPoQty}</td>
+                          <td className="px-3.5 py-2.5 text-end font-mono text-blue-700 tabular-nums">{ln.deliveredQty}</td>
+                          <td className="px-3.5 py-2.5 text-end font-mono font-semibold tabular-nums">
                             {ln.uncoveredShortageQty > 0 ? (
                               <span className="text-rose-600">{ln.uncoveredShortageQty}</span>
                             ) : (
                               <span className="text-emerald-600">0</span>
                             )}
                           </td>
-                          <td className="p-2.5 text-right">
+                          <td className="px-3.5 py-2.5 text-end">
                             {ln.transferSuggestions?.length > 0 ? (
-                              <div className="flex flex-wrap justify-end gap-1">
+                              <div className="inline-flex flex-wrap justify-end gap-1">
                                 {ln.transferSuggestions.map((sug: any) => {
                                   const key = `${ln.materialId}:${sug.fromWarehouseId}`;
                                   return (
@@ -707,7 +707,7 @@ export default function SalesOrdersModule() {
                                       type="button"
                                       disabled={transferringKey === key}
                                       onClick={() => handleSuggestedTransfer(activeChain.salesOrder.id, ln.materialId, sug)}
-                                      className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      className="px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                                     >
                                       <ArrowRightLeft size={11} />
                                       Transfer {sug.suggestedTransferQty} from {sug.fromWarehouseCode}
@@ -716,9 +716,9 @@ export default function SalesOrdersModule() {
                                 })}
                               </div>
                             ) : ln.uncoveredShortageQty > 0 ? (
-                              <span className="text-[10px] font-bold text-amber-700">Needs Back-to-Back PO</span>
+                              <span className="text-[11px] font-medium text-amber-700">Needs Back-to-Back PO</span>
                             ) : (
-                              <span className="text-[10px] font-bold text-emerald-700">Covered</span>
+                              <span className="text-[11px] font-medium text-emerald-700">Covered</span>
                             )}
                           </td>
                         </tr>
@@ -731,12 +731,12 @@ export default function SalesOrdersModule() {
               {/* Linked Back-to-Back POs Strip */}
               {Array.isArray(activeChain.salesOrder.purchaseOrders) && activeChain.salesOrder.purchaseOrders.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] font-extrabold uppercase text-slate-500">Linked POs:</span>
+                  <span className="text-xs font-semibold text-slate-500">Linked POs:</span>
                   {activeChain.salesOrder.purchaseOrders.map((po: any) => (
                     <Link
                       key={po.id}
                       to={`/procurement/pos/${po.id}`}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-mono font-bold"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-mono font-medium"
                     >
                       <ShoppingBag size={12} />
                       {po.code} ({po.status} • {po.deliveryMode}) — {formatSAR(po.totalAmount)}
@@ -751,107 +751,109 @@ export default function SalesOrdersModule() {
 
       {/* TAB 1: SALES ORDERS */}
       {activeTab === "orders" && (
-        <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+            <table className="w-full text-start text-xs sm:text-sm">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="p-3.5">Order #</th>
-                  <th className="p-3.5">Customer</th>
-                  <th className="p-3.5">Warehouse</th>
-                  <th className="p-3.5 text-right">Net / VAT / Gross</th>
-                  <th className="p-3.5 text-right">Commission</th>
-                  <th className="p-3.5">Status</th>
-                  <th className="p-3.5 text-right">Workflow Actions</th>
+                  <th className="px-4 py-3 text-start">Order #</th>
+                  <th className="px-4 py-3 text-start">Customer</th>
+                  <th className="px-4 py-3 text-start">Warehouse</th>
+                  <th className="px-4 py-3 text-end">Net / VAT / Gross</th>
+                  <th className="px-4 py-3 text-end">Commission</th>
+                  <th className="px-4 py-3 text-start">Status</th>
+                  <th className="px-4 py-3 text-end">Workflow Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 text-slate-700">
                 {orders.map((o) => (
-                  <tr key={o.id} className="hover:bg-slate-50/80">
-                    <td className="p-3.5 font-mono font-bold text-brand-purple">
+                  <tr key={o.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-4 py-3.5 font-mono font-semibold text-brand-purple">
                       {o.code}
-                      <div className="text-[10px] text-slate-400 font-normal">{formatSafe(o.orderDate, "yyyy-MM-dd")}</div>
+                      <div className="text-[11px] text-slate-400 font-normal">{formatSafe(o.orderDate, "yyyy-MM-dd")}</div>
                       <div className="flex flex-wrap gap-1 mt-1">
                         {o.rfq && (
-                          <Link to={`/rfqs/${o.rfq.id}`} className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 hover:underline">
+                          <Link to={`/rfqs/${o.rfq.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 hover:underline">
                             {o.rfq.code}
                           </Link>
                         )}
                         {o.transaction && (
-                          <Link to={`/transactions/${o.transaction.id}`} className="text-[9px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-100 hover:underline">
+                          <Link to={`/transactions/${o.transaction.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50/70 text-brand-purple border border-indigo-100 hover:underline">
                             {o.transaction.code}
                           </Link>
                         )}
                         {o.clientPoNumber && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">
                             PO: {o.clientPoNumber}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="p-3.5 font-bold text-slate-800">{o.client?.name || "—"}</td>
-                    <td className="p-3.5 text-slate-600">{o.warehouse?.code || "WH-MAIN"}</td>
-                    <td className="p-3.5 text-right font-mono">
-                      <div className="font-bold text-slate-900">{formatSAR(o.grossTotal)}</div>
-                      <div className="text-[10px] text-slate-500">Net {formatSAR(o.subtotal)} • VAT {formatSAR(o.vatTotal)}</div>
+                    <td className="px-4 py-3.5 font-semibold text-slate-900">{o.client?.name || "—"}</td>
+                    <td className="px-4 py-3.5 text-slate-600">{o.warehouse?.code || "WH-MAIN"}</td>
+                    <td className="px-4 py-3.5 text-end font-mono tabular-nums whitespace-nowrap">
+                      <div className="font-semibold text-slate-900">{formatSAR(o.grossTotal)}</div>
+                      <div className="text-[11px] text-slate-500">Net {formatSAR(o.subtotal)} • VAT {formatSAR(o.vatTotal)}</div>
                     </td>
-                    <td className="p-3.5 text-right font-mono text-amber-700 font-bold">
+                    <td className="px-4 py-3.5 text-end font-mono text-amber-700 font-medium tabular-nums whitespace-nowrap">
                       {formatSAR(o.commissionAmount)} ({o.commissionRate}%)
                     </td>
-                    <td className="p-3.5">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <StatusBadge status={o.status} />
                       {o.procurementStatus && o.procurementStatus !== "NONE" && (
                         <div className="mt-1">
-                          <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
                             {o.procurementStatus.replace(/_/g, " ")}
                           </span>
                         </div>
                       )}
                     </td>
-                    <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => loadFulfillmentChain(o.id)}
-                        className="px-2.5 py-1 bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-[11px] font-bold hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
-                      >
-                        Trading Chain
-                      </button>
-                      {o.status === "DRAFT" && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleConfirmOrder(o.id, false)}
-                            className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-[11px] font-bold hover:bg-indigo-700 cursor-pointer"
-                          >
-                            Confirm (Stock)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleConfirmOrder(o.id, true)}
-                            className="px-2.5 py-1 bg-amber-600 text-white rounded-lg text-[11px] font-bold hover:bg-amber-700 cursor-pointer"
-                          >
-                            Confirm (Back-to-Back)
-                          </button>
-                        </>
-                      )}
-                      {["CONFIRMED", "PARTIALLY_DELIVERED"].includes(o.status) && (
+                    <td className="px-4 py-3.5 text-end whitespace-nowrap">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => handleCreateAndDispatchDn(o.id)}
-                          className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold hover:bg-blue-700 cursor-pointer"
+                          onClick={() => loadFulfillmentChain(o.id)}
+                          className="px-2.5 py-1 bg-white text-slate-700 border border-brand-border rounded-lg text-xs font-medium hover:bg-indigo-50 hover:text-brand-purple hover:border-indigo-200 cursor-pointer transition-colors"
                         >
-                          Dispatch Delivery
+                          Trading Chain
                         </button>
-                      )}
-                      {["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && o.invoicedAmount < o.grossTotal - 0.01 && (
-                        <button
-                          type="button"
-                          onClick={() => handleGenerateInvoiceFromOrder(o.id, 100)}
-                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
-                        >
-                          Generate Invoice
-                        </button>
-                      )}
+                        {o.status === "DRAFT" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmOrder(o.id, false)}
+                              className="px-2.5 py-1 bg-brand-purple text-white rounded-lg text-xs font-medium hover:bg-indigo-700 cursor-pointer transition-colors"
+                            >
+                              Confirm (Stock)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmOrder(o.id, true)}
+                              className="px-2.5 py-1 bg-amber-600 text-white rounded-lg text-xs font-medium hover:bg-amber-700 cursor-pointer transition-colors"
+                            >
+                              Confirm (Back-to-Back)
+                            </button>
+                          </>
+                        )}
+                        {["CONFIRMED", "PARTIALLY_DELIVERED"].includes(o.status) && (
+                          <button
+                            type="button"
+                            onClick={() => handleCreateAndDispatchDn(o.id)}
+                            className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-xs font-medium hover:bg-blue-700 cursor-pointer transition-colors"
+                          >
+                            Dispatch Delivery
+                          </button>
+                        )}
+                        {["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && o.invoicedAmount < o.grossTotal - 0.01 && (
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateInvoiceFromOrder(o.id, 100)}
+                            className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
+                          >
+                            Generate Invoice
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -866,35 +868,35 @@ export default function SalesOrdersModule() {
 
       {/* TAB 2: DELIVERY NOTES */}
       {activeTab === "deliveries" && (
-        <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+            <table className="w-full text-start text-xs sm:text-sm">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="p-3.5">DN Code</th>
-                  <th className="p-3.5">Sales Order</th>
-                  <th className="p-3.5">Customer</th>
-                  <th className="p-3.5">Warehouse</th>
-                  <th className="p-3.5 text-right">COGS Posted (GL 5010/1300)</th>
-                  <th className="p-3.5">Status</th>
-                  <th className="p-3.5 text-right">Actions</th>
+                  <th className="px-4 py-3 text-start">DN Code</th>
+                  <th className="px-4 py-3 text-start">Sales Order</th>
+                  <th className="px-4 py-3 text-start">Customer</th>
+                  <th className="px-4 py-3 text-start">Warehouse</th>
+                  <th className="px-4 py-3 text-end">COGS Posted (GL 5010/1300)</th>
+                  <th className="px-4 py-3 text-start">Status</th>
+                  <th className="px-4 py-3 text-end">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 text-slate-700">
                 {deliveryNotes.map((dn) => (
-                  <tr key={dn.id} className="hover:bg-slate-50/80">
-                    <td className="p-3.5 font-mono font-bold text-brand-purple">{dn.code}</td>
-                    <td className="p-3.5 font-mono text-slate-700">{dn.salesOrder?.code || "—"}</td>
-                    <td className="p-3.5 font-bold text-slate-800">{dn.client?.name || "—"}</td>
-                    <td className="p-3.5 text-slate-600">{dn.warehouse?.code || "WH-MAIN"}</td>
-                    <td className="p-3.5 text-right font-mono font-bold text-slate-800">{formatSAR(dn.totalCogs)}</td>
-                    <td className="p-3.5"><StatusBadge status={dn.status} /></td>
-                    <td className="p-3.5 text-right">
+                  <tr key={dn.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-4 py-3.5 font-mono font-semibold text-brand-purple">{dn.code}</td>
+                    <td className="px-4 py-3.5 font-mono text-slate-700">{dn.salesOrder?.code || "—"}</td>
+                    <td className="px-4 py-3.5 font-semibold text-slate-900">{dn.client?.name || "—"}</td>
+                    <td className="px-4 py-3.5 text-slate-600">{dn.warehouse?.code || "WH-MAIN"}</td>
+                    <td className="px-4 py-3.5 text-end font-mono font-semibold text-slate-800 tabular-nums">{formatSAR(dn.totalCogs)}</td>
+                    <td className="px-4 py-3.5"><StatusBadge status={dn.status} /></td>
+                    <td className="px-4 py-3.5 text-end">
                       {dn.status === "DELIVERED" && (
                         <button
                           type="button"
                           onClick={() => handleGenerateInvoiceFromDn(dn.id)}
-                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer"
+                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
                         >
                           Invoice from DN
                         </button>
@@ -916,43 +918,43 @@ export default function SalesOrdersModule() {
         <div className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {priceLists.map((pl) => (
-              <div key={pl.id} className="bg-white border border-brand-border rounded-xl p-4 flex items-center justify-between">
+              <div key={pl.id} className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex items-center justify-between">
                 <div>
                   <div className="flex items-center gap-2">
                     <Tag size={14} className="text-brand-purple" />
-                    <span className="font-mono font-bold text-xs text-brand-purple">{pl.code}</span>
-                    {pl.isDefault && <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">Default</span>}
+                    <span className="font-mono font-semibold text-xs text-brand-purple">{pl.code}</span>
+                    {pl.isDefault && <span className="text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md">Default</span>}
                   </div>
-                  <div className="text-sm font-bold text-slate-800 mt-1">{pl.name}</div>
+                  <div className="text-sm font-semibold text-slate-900 mt-1">{pl.name}</div>
                 </div>
-                <span className="text-xs font-mono font-bold text-slate-500">{pl.items?.length || 0} SKUs</span>
+                <span className="text-xs font-mono font-medium text-slate-500">{pl.items?.length || 0} SKUs</span>
               </div>
             ))}
           </div>
 
-          <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+              <table className="w-full text-start text-xs sm:text-sm">
+                <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                   <tr>
-                    <th className="p-3.5">SKU</th>
-                    <th className="p-3.5">Product / Service</th>
-                    <th className="p-3.5">Type / Category</th>
-                    <th className="p-3.5 text-right">Selling Price</th>
-                    <th className="p-3.5 text-center">VAT Cat</th>
-                    <th className="p-3.5 text-right">Available / Reserved</th>
+                    <th className="px-4 py-3 text-start">SKU</th>
+                    <th className="px-4 py-3 text-start">Product / Service</th>
+                    <th className="px-4 py-3 text-start">Type / Category</th>
+                    <th className="px-4 py-3 text-end">Selling Price</th>
+                    <th className="px-4 py-3 text-center">VAT Cat</th>
+                    <th className="px-4 py-3 text-end">Available / Reserved</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 text-slate-700">
                   {catalogue.slice(0, 50).map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="p-3.5 font-mono font-bold text-brand-purple">{item.code}</td>
-                      <td className="p-3.5 font-bold text-slate-800">{item.name}</td>
-                      <td className="p-3.5 text-slate-600">{item.itemType} • {item.category}</td>
-                      <td className="p-3.5 text-right font-mono font-bold text-emerald-700">{formatSAR(item.effectiveUnitPrice)}</td>
-                      <td className="p-3.5 text-center font-mono font-bold">{item.taxCategoryCode} ({Math.round((item.vatRate ?? 0.15) * 100)}%)</td>
-                      <td className="p-3.5 text-right font-mono">
-                        <span className="font-bold text-slate-900">{item.availableQuantity}</span>
+                    <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="px-4 py-3.5 font-mono font-semibold text-brand-purple">{item.code}</td>
+                      <td className="px-4 py-3.5 font-semibold text-slate-900">{item.name}</td>
+                      <td className="px-4 py-3.5 text-slate-600">{item.itemType} • {item.category}</td>
+                      <td className="px-4 py-3.5 text-end font-mono font-semibold text-emerald-700 tabular-nums">{formatSAR(item.effectiveUnitPrice)}</td>
+                      <td className="px-4 py-3.5 text-center font-mono font-medium">{item.taxCategoryCode} ({Math.round((item.vatRate ?? 0.15) * 100)}%)</td>
+                      <td className="px-4 py-3.5 text-end font-mono tabular-nums">
+                        <span className="font-semibold text-slate-900">{item.availableQuantity}</span>
                         <span className="text-slate-400"> / {item.reservedQuantity} rsv</span>
                       </td>
                     </tr>
@@ -966,24 +968,24 @@ export default function SalesOrdersModule() {
 
       {/* TAB 4: SALES COMMISSIONS */}
       {activeTab === "commissions" && (
-        <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+            <table className="w-full text-start text-xs sm:text-sm">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="p-3.5">Salesperson</th>
-                  <th className="p-3.5 text-right">Confirmed Orders</th>
-                  <th className="p-3.5 text-right">Net Sales Volume</th>
-                  <th className="p-3.5 text-right">Commission Earned</th>
+                  <th className="px-4 py-3 text-start">Salesperson</th>
+                  <th className="px-4 py-3 text-end">Confirmed Orders</th>
+                  <th className="px-4 py-3 text-end">Net Sales Volume</th>
+                  <th className="px-4 py-3 text-end">Commission Earned</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-mono">
+              <tbody className="divide-y divide-slate-100 font-mono tabular-nums text-slate-700">
                 {(commissions.summary || []).map((row: any) => (
-                  <tr key={row.salesperson} className="hover:bg-slate-50">
-                    <td className="p-3.5 font-sans font-bold text-slate-900">{row.salesperson}</td>
-                    <td className="p-3.5 text-right">{row.orderCount}</td>
-                    <td className="p-3.5 text-right">{formatSAR(row.totalSalesNet)}</td>
-                    <td className="p-3.5 text-right font-bold text-emerald-700">{formatSAR(row.totalCommission)}</td>
+                  <tr key={row.salesperson} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-4 py-3.5 font-sans font-semibold text-slate-900">{row.salesperson}</td>
+                    <td className="px-4 py-3.5 text-end">{row.orderCount}</td>
+                    <td className="px-4 py-3.5 text-end">{formatSAR(row.totalSalesNet)}</td>
+                    <td className="px-4 py-3.5 text-end font-semibold text-emerald-700">{formatSAR(row.totalCommission)}</td>
                   </tr>
                 ))}
                 {(commissions.summary || []).length === 0 && (

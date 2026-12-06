@@ -155,7 +155,7 @@ export default function Dashboard() {
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <AlertTriangle size={16} className="text-rose-600" />
-                <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                   KSA Compliance & Document Expiry Radar ({actionItems.expiringWorkerDocuments.length})
                 </h3>
               </div>
@@ -177,7 +177,7 @@ export default function Dashboard() {
                       <div className="font-bold text-slate-800">{doc.workerName} <span className="font-mono text-slate-400">({doc.workerCode})</span></div>
                       <div className="text-[11px] text-slate-500">{doc.documentType}: <span className="font-mono">{doc.documentNumber || "—"}</span></div>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                       doc.isExpired ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"
                     }`}>
                       {doc.isExpired ? `EXPIRED (${Math.abs(doc.daysRemaining)}d ago)` : `${doc.daysRemaining}d left`}
@@ -192,7 +192,7 @@ export default function Dashboard() {
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <UserPlus size={16} className="text-amber-600" />
-                <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                   Unfulfilled Demand Lines ({actionItems.unfulfilledRequirements.length})
                 </h3>
               </div>
@@ -214,7 +214,7 @@ export default function Dashboard() {
                       <div className="font-bold text-slate-800 truncate">{item.requirementCode} • {item.trade}</div>
                       <div className="text-[11px] text-slate-500 truncate">{item.clientName}</div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 shrink-0">
                       Need {item.neededQuantity} / {item.requiredQuantity}
                     </span>
                   </Link>
@@ -226,7 +226,7 @@ export default function Dashboard() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <div className="bg-white border border-brand-border rounded-xl p-5 sm:p-6 shadow-xs">
           <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-6">Worker Fulfilment Pipeline</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -241,7 +241,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <div className="bg-white border border-brand-border rounded-xl p-5 sm:p-6 shadow-xs">
           <div className="flex justify-between items-center mb-6">
             <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Recent Requirements</h3>
             <Link to="/manpower/requirements" className="text-sm font-bold text-indigo-600 flex items-center gap-1">
@@ -254,7 +254,7 @@ export default function Dashboard() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="font-mono font-bold text-slate-800 text-xs">{req.code}</p>
-                    <span className="text-[10px] font-bold px-2 py-0.5 bg-slate-100 text-slate-700 rounded-full">{req.status}</span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 bg-slate-100 text-slate-700 rounded-full">{req.status}</span>
                   </div>
                   <p className="text-xs font-semibold text-slate-600 mt-0.5 truncate">{req.client?.name || "Client Requisition"}</p>
                 </div>
@@ -263,28 +263,28 @@ export default function Dashboard() {
                 <div className="flex items-center gap-1 shrink-0 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
                   <Link 
                     to={`/manpower/requirements/${req.id}`} 
-                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    className="px-2 py-1 text-[11px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
                     title="View Requisition Overview"
                   >
                     Overview
                   </Link>
                   <Link 
                     to={`/manpower/requirements/${req.id}/matching`} 
-                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    className="px-2 py-1 text-[11px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
                     title="Candidate Worker Matching"
                   >
                     Match Workers
                   </Link>
                   <Link 
                     to="/manpower/mobilization" 
-                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    className="px-2 py-1 text-[11px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
                     title="Site Mobilization & Gate Passes"
                   >
                     Mobilization
                   </Link>
                   <Link 
                     to="/manpower/group-timesheets" 
-                    className="px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
+                    className="px-2 py-1 text-[11px] font-bold text-slate-700 hover:text-indigo-600 hover:bg-white rounded transition-colors"
                     title="Group Timesheets & Attendance"
                   >
                     Timesheets
@@ -301,7 +301,7 @@ export default function Dashboard() {
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                 <AlertTriangle size={15} className="text-amber-600" />
                 KSA Statutory &amp; Plant Compliance Radar (Iqama, Ajeer, Gate Pass, Medical, H2S)
               </h3>
@@ -332,10 +332,10 @@ export default function Dashboard() {
                       >
                         {a.workerName}
                       </Link>
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                         {a.workerCode}
                       </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
                         {a.certType.replace("_", " ")}
                       </span>
                     </div>
@@ -345,7 +345,7 @@ export default function Dashboard() {
                   </div>
                   <div className="text-right shrink-0">
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                         a.status === "EXPIRED" || a.status === "REVOKED"
                           ? "bg-rose-100 text-rose-800"
                           : "bg-amber-100 text-amber-800"
@@ -355,7 +355,7 @@ export default function Dashboard() {
                         ? `EXPIRED (${Math.abs(a.daysUntilExpiry)}d ago)`
                         : `EXPIRES IN ${a.daysUntilExpiry}d`}
                     </span>
-                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">{a.expiryDate}</div>
+                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">{a.expiryDate}</div>
                   </div>
                 </div>
               ))}
@@ -383,15 +383,15 @@ function KPICard({
   return (
     <div 
       onClick={() => to && navigate(to)}
-      className={`bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs flex flex-col justify-between transition-all ${
+      className={`bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-xs flex flex-col justify-between transition-all ${
         to ? 'cursor-pointer hover:shadow-xs hover:-translate-y-0.5 hover:border-indigo-400' : ''
       }`}
     >
       <div className="flex justify-between items-start mb-1.5">
-        <h4 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{title}</h4>
+        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{title}</h4>
         {icon && <div className="text-slate-400">{icon}</div>}
       </div>
-      <p className="text-xl font-black text-slate-800 font-mono tabular-nums">{value}</p>
+      <p className="text-xl font-semibold text-slate-800 font-mono tabular-nums">{value}</p>
     </div>
   );
 }

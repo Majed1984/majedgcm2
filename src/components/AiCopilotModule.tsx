@@ -117,28 +117,28 @@ export default function AiCopilotModule() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* 1. Header & Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "System & Governance" },
             { label: "ERP AI Copilot & Advisory" }
           ]} />
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0 shadow-xs">
-              <Sparkles size={22} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Sparkles size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 ERP AI Copilot & Advisory
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Real-time operational intelligence, automated BoQ estimation, and natural-language query resolution grounded across active database schemas.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton
             variant="outline"
             icon={Download}
@@ -190,8 +190,8 @@ export default function AiCopilotModule() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
         {/* Left Suggestions & Context Panel */}
         <div className="space-y-4">
-          <div className="bg-brand-card rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary flex items-center gap-1.5">
+          <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-secondary flex items-center gap-1.5">
               <Terminal size={14} className="text-brand-purple" />
               Quick Advisory Scenarios
             </h3>
@@ -214,8 +214,8 @@ export default function AiCopilotModule() {
             </div>
           </div>
 
-          <div className="bg-brand-card rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary flex items-center gap-1.5">
+          <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-secondary flex items-center gap-1.5">
               <Database size={14} className="text-brand-blue" />
               Grounding Integrity
             </h3>
@@ -237,7 +237,7 @@ export default function AiCopilotModule() {
         </div>
 
         {/* Right Chat Window */}
-        <div className="lg:col-span-3 bg-brand-card rounded-xl border border-brand-border shadow-xs flex flex-col h-[650px] overflow-hidden">
+        <div className="lg:col-span-3 bg-white rounded-xl border border-brand-border shadow-xs flex flex-col h-[650px] overflow-hidden">
           {/* Chat Header */}
           <div className="border-b border-brand-border px-5 py-3.5 bg-slate-50 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -246,7 +246,7 @@ export default function AiCopilotModule() {
               </div>
               <div>
                 <span className="text-xs font-bold text-brand-text-primary block">Gulf AI Executive Advisor</span>
-                <span className="text-[10px] text-emerald-600 font-extrabold uppercase tracking-wider block">Online • Grounded on PostgreSQL & Yanbu Hub</span>
+                <span className="text-[11px] text-emerald-600 font-semibold uppercase tracking-wider block">Online • Grounded on PostgreSQL & Yanbu Hub</span>
               </div>
             </div>
             <span className="text-[11px] text-brand-text-secondary font-mono">
@@ -260,19 +260,19 @@ export default function AiCopilotModule() {
               const isUser = m.role === "user";
               return (
                 <div key={idx} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-2xl rounded-2xl p-4 text-xs leading-relaxed ${
+                  <div className={`max-w-2xl rounded-xl p-4 text-xs leading-relaxed ${
                     isUser
                       ? "bg-brand-purple text-white shadow-xs rounded-br-none"
                       : "bg-white border border-brand-border text-brand-text-primary shadow-xs rounded-bl-none space-y-2"
                   }`}>
                     <div className="flex items-center justify-between gap-4 mb-1">
-                      <span className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                      <span className={`text-[11px] font-semibold uppercase tracking-wider ${
                         isUser ? "text-indigo-200" : "text-brand-purple"
                       }`}>
                         {isUser ? "Executive Request" : "GCM Advisory System"}
                       </span>
                       {m.timestamp && (
-                        <span className={`text-[10px] font-mono ${isUser ? "text-indigo-200" : "text-slate-400"}`}>
+                        <span className={`text-[11px] font-mono ${isUser ? "text-indigo-200" : "text-slate-400"}`}>
                           {m.timestamp}
                         </span>
                       )}
@@ -287,7 +287,7 @@ export default function AiCopilotModule() {
 
             {loading && (
               <div className="flex justify-start">
-                <div className="bg-white border border-brand-border rounded-2xl rounded-bl-none p-4 text-xs text-brand-text-secondary flex items-center gap-2.5 shadow-xs">
+                <div className="bg-white border border-brand-border rounded-xl rounded-bl-none p-4 text-xs text-brand-text-secondary flex items-center gap-2.5 shadow-xs">
                   <Loader2 size={16} className="animate-spin text-brand-purple" />
                   <span>Synthesizing enterprise records & running estimation calculations...</span>
                 </div>

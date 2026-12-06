@@ -352,7 +352,7 @@ export default function RequirementForm() {
         />
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-2">
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
                 <FileText size={22} />
               </div>
@@ -376,8 +376,8 @@ export default function RequirementForm() {
       <div className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Demand Fulfilment Pipeline</span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Demand Fulfilment Pipeline</span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
               KSA Labor Deployment Stage 1
             </span>
           </div>
@@ -389,10 +389,10 @@ export default function RequirementForm() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Requisition Authority & Client Scope */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <Building2 size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               1. Requisition Authority & Client Scope
             </h2>
           </div>
@@ -489,10 +489,10 @@ export default function RequirementForm() {
         </div>
 
         {/* Section 2: Worksite Location & Shift Parameters */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <MapPin size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               2. Worksite Location & Shift Parameters
             </h2>
           </div>
@@ -616,11 +616,11 @@ export default function RequirementForm() {
         </div>
 
         {/* Section 3: Trade Demands & Billable Rate Matrix */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <Layers size={16} className="text-brand-purple" />
-              <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
                 3. Trade Demands & Billable Rate Matrix (SAR)
               </h2>
             </div>
@@ -638,7 +638,7 @@ export default function RequirementForm() {
             {lines.map((line, idx) => (
               <div key={idx} className="p-4 bg-slate-50/70 border border-slate-200 rounded-xl space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand-purple">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-purple">
                     Trade Position #{idx + 1}
                   </span>
                   {lines.length > 1 && (

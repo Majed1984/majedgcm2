@@ -403,7 +403,7 @@ export default function WeeklyMusterMatrix({
                 { label: "Weekly Muster Matrix" },
               ]}
             />
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
               <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
                 <CalendarClock size={22} />
               </div>
@@ -490,7 +490,7 @@ export default function WeeklyMusterMatrix({
       </SummaryCardGrid>
 
       {/* Controls Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-4">
+      <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
           {/* Crew Selector */}
           <div className="lg:col-span-5">
@@ -610,7 +610,7 @@ export default function WeeklyMusterMatrix({
       )}
 
       {/* 7-Day Matrix Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {loadingMatrix ? (
           <div className="p-12 text-center text-slate-500 flex flex-col items-center gap-2">
             <div className="w-8 h-8 border-3 border-brand-purple border-t-transparent rounded-full animate-spin" />
@@ -635,7 +635,7 @@ export default function WeeklyMusterMatrix({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[10px] font-bold uppercase tracking-wider">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px] font-bold uppercase tracking-wider">
                 <tr>
                   <th className="py-3 px-4 min-w-[200px] sticky left-0 bg-slate-50 z-10 border-r border-slate-200">
                     Craftsman & Trade
@@ -649,8 +649,8 @@ export default function WeeklyMusterMatrix({
                           h.isWeekend ? "bg-amber-50/60 text-amber-800" : ""
                         }`}
                       >
-                        <div className="font-black">{h.dow}</div>
-                        <div className="text-[10px] font-mono opacity-80">{h.label}</div>
+                        <div className="font-semibold">{h.dow}</div>
+                        <div className="text-[11px] font-mono opacity-80">{h.label}</div>
                       </th>
                     );
                   })}
@@ -678,7 +678,7 @@ export default function WeeklyMusterMatrix({
                     <tr key={wId} className="hover:bg-slate-50/50">
                       <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-200">
                         <div className="font-bold text-slate-900 leading-tight">{workerName}</div>
-                        <div className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
                           <span className="font-mono text-brand-purple font-bold">
                             {w.code || "WRK"}
                           </span>
@@ -710,7 +710,7 @@ export default function WeeklyMusterMatrix({
                                 type="button"
                                 onClick={() => cycleStatus(wId, iso)}
                                 title={`Status: ${meta.label} (click to cycle)`}
-                                className={`w-full py-0.5 px-1.5 rounded border text-[10px] font-black transition-all cursor-pointer ${meta.badgeClass}`}
+                                className={`w-full py-0.5 px-1.5 rounded border text-[11px] font-semibold transition-all cursor-pointer ${meta.badgeClass}`}
                               >
                                 {meta.short} · {meta.label.split(" ")[0]}
                               </button>
@@ -752,8 +752,8 @@ export default function WeeklyMusterMatrix({
                       })}
 
                       <td className="py-3 px-3 text-right font-mono border-l border-slate-200">
-                        <div className="font-black text-slate-900">{rowReg.toFixed(1)}h</div>
-                        <div className="text-[10px] font-bold text-amber-700">
+                        <div className="font-semibold text-slate-900">{rowReg.toFixed(1)}h</div>
+                        <div className="text-[11px] font-bold text-amber-700">
                           +{rowOt.toFixed(1)}h OT
                         </div>
                       </td>

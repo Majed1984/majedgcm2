@@ -109,18 +109,18 @@ export default function ProposalsList() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-brand-border shadow-xs">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[{ label: "Commercial & Contracts" }, { label: "Proposals Matrix" }]} />
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-sm shadow-indigo-100 shrink-0">
-              <FileCode2 size={20} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <FileCode2 size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 Commercial Proposals & Bids Matrix
               </h1>
-              <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Manage comprehensive tender quotations, executive margin approvals, client submissions, and contract transitions
               </p>
             </div>
@@ -170,21 +170,21 @@ export default function ProposalsList() {
       </SummaryCardGrid>
 
       {/* Search & Segmented Filtering Panel */}
-      <div className="bg-brand-card rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="p-4 border-b border-brand-border bg-slate-50/50 space-y-3">
-          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
             <div className="relative flex-1 max-w-md w-full">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" size={16} />
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by code, title, or client entity name..."
-                className="w-full pl-10 pr-4 py-2 bg-white border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary placeholder-brand-text-secondary focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple transition-all shadow-xs"
+                className="w-full h-9 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-[13px] font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
-            <div className="text-xs font-bold text-brand-text-secondary">
-              Showing <span className="text-brand-text-primary font-black">{filteredProposals.length}</span> of {totalItems || proposals.length} records
+            <div className="text-xs font-medium text-slate-500">
+              Showing <span className="text-slate-900 font-semibold">{filteredProposals.length}</span> of {totalItems || proposals.length} records
             </div>
           </div>
 
@@ -202,10 +202,10 @@ export default function ProposalsList() {
                 key={tab.id}
                 onClick={() => setStatusFilter(tab.id)}
                 className={clsx(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
+                  "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer border",
                   statusFilter === tab.id
-                    ? "bg-brand-purple text-white shadow-xs"
-                    : "bg-white text-brand-text-secondary hover:text-brand-text-primary hover:bg-slate-100 border border-brand-border"
+                    ? "bg-brand-purple text-white border-brand-purple shadow-xs"
+                    : "bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-brand-border"
                 )}
               >
                 {tab.label}
@@ -216,43 +216,43 @@ export default function ProposalsList() {
 
         {/* Proposals Data Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-brand-border">
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider whitespace-nowrap">Proposal Code</th>
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">Project / Quotation Title</th>
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">Client Partner</th>
-                <th className="px-5 py-3.5 text-center text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">Target Margin</th>
-                <th className="px-5 py-3.5 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">Total Value (SAR)</th>
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">Status</th>
-                <th className="px-5 py-3.5 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">Pipeline Actions</th>
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3 text-start whitespace-nowrap">Proposal Code</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Project / Quotation Title</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Client Partner</th>
+                <th className="px-4 py-3 text-center whitespace-nowrap">Target Margin</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Total Value (SAR)</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Status</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Pipeline Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border">
+            <tbody className="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <div className="animate-spin text-brand-purple w-6 h-6 border-2 border-current border-t-transparent rounded-full" />
-                      <p className="text-brand-text-secondary font-medium text-xs">Loading commercial proposals...</p>
+                      <p className="text-slate-500 font-medium text-xs">Loading commercial proposals...</p>
                     </div>
                   </td>
                 </tr>
               ) : error ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-8 text-center text-red-600 bg-red-50 text-xs font-semibold">
+                  <td colSpan={7} className="px-6 py-8 text-center text-rose-600 bg-rose-50/50 text-xs font-semibold">
                     {error}
                   </td>
                 </tr>
               ) : filteredProposals.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-16 text-center">
+                  <td colSpan={7} className="px-6 py-14 text-center">
                     <div className="flex flex-col items-center justify-center">
-                      <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center text-brand-text-secondary mb-3">
-                        <FileCode2 size={24} />
+                      <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center text-slate-500 mb-3">
+                        <FileCode2 size={22} />
                       </div>
-                      <h3 className="text-brand-text-primary font-bold text-sm mb-1">No Proposals Found</h3>
-                      <p className="text-brand-text-secondary text-xs max-w-sm mx-auto mb-4">
+                      <h3 className="text-slate-900 font-semibold text-sm mb-1">No Proposals Found</h3>
+                      <p className="text-slate-500 text-xs max-w-sm mx-auto mb-4">
                         No proposals match your search or active filter. Create a new quotation to get started.
                       </p>
                       <ActionButton variant="primary" icon={Plus} onClick={() => navigate("/proposals/new")}>
@@ -265,58 +265,58 @@ export default function ProposalsList() {
                 filteredProposals.map((prop) => (
                   <tr 
                     key={prop.id} 
-                    className="hover:bg-slate-50/80 transition-colors group cursor-pointer"
+                    className="hover:bg-slate-50/70 transition-colors group cursor-pointer"
                     onClick={() => navigate(`/proposals/${prop.id}`)}
                   >
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <span className="text-xs font-extrabold text-brand-purple font-mono bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className="text-xs font-semibold text-brand-purple font-mono bg-indigo-50/70 px-2 py-0.5 rounded-md border border-indigo-100">
                         {prop.code}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5">
-                      <span className="font-bold text-brand-text-primary text-xs group-hover:text-brand-purple transition-colors block">
+                    <td className="px-4 py-3.5">
+                      <span className="font-semibold text-slate-900 text-xs sm:text-sm group-hover:text-brand-purple transition-colors block">
                         {prop.title}
                       </span>
                       {prop.description && (
-                        <span className="text-[11px] text-brand-text-secondary truncate block max-w-xs mt-0.5">
+                        <span className="text-[11px] text-slate-500 truncate block max-w-xs mt-0.5">
                           {prop.description}
                         </span>
                       )}
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
-                        <Building2 size={13} className="text-brand-text-secondary shrink-0" />
-                        <span className="text-xs font-semibold text-brand-text-primary">
+                        <Building2 size={13} className="text-slate-400 shrink-0" />
+                        <span className="text-xs font-semibold text-slate-800">
                           {prop.client?.name || "Corporate Client"}
                         </span>
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 text-center">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700">
+                    <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-700">
                         {prop.targetMargin ? `${prop.targetMargin}%` : "—"}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-primary tabular-nums whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-end font-mono font-semibold text-xs text-slate-900 tabular-nums whitespace-nowrap">
                       SAR {(prop.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <StatusBadge 
                         status={prop.status.replace(/_/g, " ")} 
                         variant={getStatusBadgeVariant(prop.status)} 
                       />
                     </td>
-                    <td className="px-5 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-4 py-3.5 text-end whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
                         <Link
                           to={`/proposals/${prop.id}`}
-                          className="px-2 py-1 text-[11px] font-bold text-brand-purple hover:bg-indigo-50 rounded-md border border-brand-border transition-colors"
+                          className="px-2.5 py-1 text-xs font-semibold text-brand-purple bg-indigo-50/70 hover:bg-indigo-100 rounded-lg border border-indigo-100 transition-colors"
                           title="View Dossier"
                         >
                           Dossier
                         </Link>
                         <Link
                           to={`/proposals/${prop.id}/approval`}
-                          className="px-2 py-1 text-[11px] font-bold text-brand-text-secondary hover:text-amber-700 hover:bg-amber-50 rounded-md border border-brand-border transition-colors"
+                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-amber-800 hover:bg-amber-50 rounded-lg border border-brand-border transition-colors"
                           title="Executive Approval"
                         >
                           Approval
@@ -324,14 +324,14 @@ export default function ProposalsList() {
                         {["WON", "ACCEPTED"].includes(prop.status) ? (
                           <Link
                             to={`/proposals/${prop.id}/convert-to-contract`}
-                            className="px-2 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-md border border-emerald-200 transition-colors flex items-center gap-1"
+                            className="px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors inline-flex items-center gap-1"
                           >
                             Contract <ArrowRight size={11} />
                           </Link>
                         ) : (
                           <Link
                             to={`/proposals/${prop.id}/submission`}
-                            className="px-2 py-1 text-[11px] font-bold text-brand-text-secondary hover:text-blue-700 hover:bg-blue-50 rounded-md border border-brand-border transition-colors"
+                            className="px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-blue-700 hover:bg-blue-50 rounded-lg border border-brand-border transition-colors"
                             title="Dispatch Submission"
                           >
                             Submit

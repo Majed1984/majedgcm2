@@ -185,21 +185,27 @@ export default function PayrollModule() {
       <FormError message={formError} />
 
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb 
             items={[
               { label: "Logistics & HR", href: "/payroll" },
               { label: "Payroll & Compensation" }
             ]} 
           />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Banknote className="text-brand-purple" size={26} />
-            Payroll & Compensation
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Timesheet aggregation, executive DOA review, individual payslip PDF vouchers, and Saudi MHRSD / Wage Protection System (WPS SIF) compliance.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Banknote size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Payroll & Compensation
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Timesheet aggregation, executive DOA review, individual payslip PDF vouchers, and Saudi MHRSD / Wage Protection System (WPS SIF) compliance.
+              </p>
+            </div>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Link to="/hr">
@@ -257,7 +263,7 @@ export default function PayrollModule() {
 
       {/* Pre-Run Payroll Readiness Checklist Banner */}
       {readiness && (
-        <div className={`rounded-2xl border p-4 shadow-xs space-y-3 ${
+        <div className={`rounded-xl border p-4 shadow-xs space-y-3 ${
           readiness.readyForRun
             ? "bg-emerald-50/60 border-emerald-200"
             : "bg-amber-50/70 border-amber-200"
@@ -296,26 +302,26 @@ export default function PayrollModule() {
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
             <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Approved Timesheets</div>
-              <div className="font-mono font-extrabold text-sm text-brand-purple mt-0.5">{readiness.approvedTimesheetsPending ?? 0}</div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">Approved Timesheets</div>
+              <div className="font-mono font-semibold text-sm text-brand-purple mt-0.5">{readiness.approvedTimesheetsPending ?? 0}</div>
             </div>
             <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Pending Leaves</div>
-              <div className={`font-mono font-extrabold text-sm mt-0.5 ${(readiness.pendingLeaveRequests || 0) > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+              <div className="text-[11px] font-bold uppercase text-slate-500">Pending Leaves</div>
+              <div className={`font-mono font-semibold text-sm mt-0.5 ${(readiness.pendingLeaveRequests || 0) > 0 ? "text-amber-700" : "text-emerald-700"}`}>
                 {readiness.pendingLeaveRequests ?? 0}
               </div>
             </div>
             <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Queued Adjustments</div>
-              <div className="font-mono font-extrabold text-sm text-slate-900 mt-0.5">{readiness.pendingAdjustmentsCount ?? 0}</div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">Queued Adjustments</div>
+              <div className="font-mono font-semibold text-sm text-slate-900 mt-0.5">{readiness.pendingAdjustmentsCount ?? 0}</div>
             </div>
             <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Active Loans (1250)</div>
-              <div className="font-mono font-extrabold text-sm text-blue-700 mt-0.5">{readiness.activeLoansCount ?? 0}</div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">Active Loans (1250)</div>
+              <div className="font-mono font-semibold text-sm text-blue-700 mt-0.5">{readiness.activeLoansCount ?? 0}</div>
             </div>
             <div className="bg-white/90 rounded-xl border border-slate-200/80 p-2.5">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Missing IBANs</div>
-              <div className={`font-mono font-extrabold text-sm mt-0.5 ${(readiness.activeWorkersMissingIban || 0) > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+              <div className="text-[11px] font-bold uppercase text-slate-500">Missing IBANs</div>
+              <div className={`font-mono font-semibold text-sm mt-0.5 ${(readiness.activeWorkersMissingIban || 0) > 0 ? "text-rose-700" : "text-emerald-700"}`}>
                 {readiness.activeWorkersMissingIban ?? 0} / {readiness.activeWorkersCount ?? 0}
               </div>
             </div>
@@ -324,14 +330,14 @@ export default function PayrollModule() {
       )}
 
       {/* Segmented Multi-Tab Workspace Header */}
-      <div className="flex items-center justify-between border-b border-brand-border pb-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto">
           <button
             onClick={() => setActiveTab("BATCHES")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === "BATCHES"
-                ? "bg-brand-purple text-white shadow-xs shadow-indigo-200"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Landmark size={14} />
@@ -339,10 +345,10 @@ export default function PayrollModule() {
           </button>
           <button
             onClick={() => setActiveTab("READY_QUEUE")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === "READY_QUEUE"
-                ? "bg-brand-purple text-white shadow-xs shadow-indigo-200"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Clock size={14} />
@@ -361,7 +367,7 @@ export default function PayrollModule() {
 
       {/* TAB 1: COMPILED PAYROLL BATCHES */}
       {activeTab === "BATCHES" && (
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             {/* Status Segmented Filter Pills */}
             <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/80 rounded-xl border border-slate-200">
@@ -422,9 +428,9 @@ export default function PayrollModule() {
 
           {/* Batches Table */}
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                   <th className="p-3.5">Batch Code</th>
                   <th className="p-3.5">Batch Name & Period</th>
                   <th className="p-3.5">Headcount & Payslips</th>
@@ -474,7 +480,7 @@ export default function PayrollModule() {
                             <Landmark size={14} className="text-slate-400" />
                             {b.code}
                           </Link>
-                          <span className="block text-[10px] text-brand-text-secondary font-mono mt-0.5">
+                          <span className="block text-[11px] text-brand-text-secondary font-mono mt-0.5">
                             {formatSafe(b.createdAt, "yyyy-MM-dd HH:mm")}
                           </span>
                         </td>
@@ -490,7 +496,7 @@ export default function PayrollModule() {
                           <span className="font-mono font-bold text-slate-800 text-xs">
                             {slipCount} Workers
                           </span>
-                          <span className="block text-[10px] text-slate-500 font-mono">
+                          <span className="block text-[11px] text-slate-500 font-mono">
                             Individual Payslip Records
                           </span>
                         </td>
@@ -548,7 +554,7 @@ export default function PayrollModule() {
 
       {/* TAB 2: TIMESHEET READY QUEUE */}
       {activeTab === "READY_QUEUE" && (
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border pb-3">
             <div>
               <h3 className="font-bold text-sm text-brand-text-primary flex items-center gap-2">
@@ -569,9 +575,9 @@ export default function PayrollModule() {
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                   <th className="p-3.5">Timesheet Code</th>
                   <th className="p-3.5">Period Dates</th>
                   <th className="p-3.5">Crew Headcount</th>
@@ -612,7 +618,7 @@ export default function PayrollModule() {
                         <td className="p-3.5 font-mono font-bold text-amber-700">
                           {t.total_approved_overtime_hours || 0} hrs
                         </td>
-                        <td className="p-3.5 font-mono font-extrabold text-brand-purple">
+                        <td className="p-3.5 font-mono font-semibold text-brand-purple">
                           {totalHours} hrs
                         </td>
                         <td className="p-3.5 text-right">
@@ -744,7 +750,7 @@ function CompileBatchForm({
       <FormError message={localError} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -780,7 +786,7 @@ function CompileBatchForm({
 
       <form onSubmit={handleCompile} className="space-y-6">
         {/* Section 1: Batch Identification & Disbursing Entity */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -835,7 +841,7 @@ function CompileBatchForm({
         </div>
 
         {/* Section 2: Approved Timesheets Selection & Hours Aggregation */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
@@ -865,26 +871,26 @@ function CompileBatchForm({
           {/* Live Computed Summary Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 bg-indigo-50/70 border border-indigo-100 rounded-xl">
             <div>
-              <span className="text-[10px] font-bold text-slate-500 uppercase block">Selected Timesheets</span>
-              <span className="font-mono font-extrabold text-base text-brand-purple">
+              <span className="text-[11px] font-bold text-slate-500 uppercase block">Selected Timesheets</span>
+              <span className="font-mono font-semibold text-base text-brand-purple">
                 {selectedTimesheets.length} of {approvedTimesheets.length}
               </span>
             </div>
             <div>
-              <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Regular Hours</span>
-              <span className="font-mono font-extrabold text-base text-slate-900">
+              <span className="text-[11px] font-bold text-slate-500 uppercase block">Total Regular Hours</span>
+              <span className="font-mono font-semibold text-base text-slate-900">
                 {totalRegHours.toLocaleString()} hrs
               </span>
             </div>
             <div>
-              <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Overtime Hours</span>
-              <span className="font-mono font-extrabold text-base text-amber-700">
+              <span className="text-[11px] font-bold text-slate-500 uppercase block">Total Overtime Hours</span>
+              <span className="font-mono font-semibold text-base text-amber-700">
                 {totalOtHours.toLocaleString()} hrs
               </span>
             </div>
             <div>
-              <span className="text-[10px] font-bold text-slate-500 uppercase block">Est. Workforce Headcount</span>
-              <span className="font-mono font-extrabold text-base text-emerald-800">
+              <span className="text-[11px] font-bold text-slate-500 uppercase block">Est. Workforce Headcount</span>
+              <span className="font-mono font-semibold text-base text-emerald-800">
                 ~{totalEstimatedCrew} Workers
               </span>
             </div>
@@ -892,9 +898,9 @@ function CompileBatchForm({
 
           {/* Multi-Select Table */}
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                   <th className="p-3 w-10 text-center">Select</th>
                   <th className="p-3">Timesheet Code</th>
                   <th className="p-3">Worksite / Period Dates</th>
@@ -958,7 +964,7 @@ function CompileBatchForm({
         </div>
 
         {/* Section 3: Compilation Notes & Compliance Declaration */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1195,7 +1201,7 @@ function BatchDetails({
 
       {batch.companySources?.length > 0 && <section className="p-4 border border-indigo-200 bg-indigo-50 rounded-xl space-y-2"><h2 className="font-bold">Company monthly salaries — {batch.companySources[0].period}</h2><p>Basis: reviewed monthly salaries and HR adjustments. A different authorized approver must approve this run.</p><p className="whitespace-pre-wrap">HR review: {batch.companySources[0].reviewNote}</p></section>}
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -1349,7 +1355,7 @@ function BatchDetails({
       </SummaryCardGrid>
 
       {/* Individual Worker Payslips Disbursals Table */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
           <div>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1374,9 +1380,9 @@ function BatchDetails({
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-brand-border">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                 <th className="p-3.5">Payslip Code</th>
                 <th className="p-3.5">Worker Name & Title</th>
                 <th className="p-3.5">Hours (Reg / OT)</th>
@@ -1405,7 +1411,7 @@ function BatchDetails({
                       <div className="font-bold text-brand-text-primary text-xs">
                         {ps.worker?.full_name || "Employee"}
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono">
+                      <div className="text-[11px] text-slate-400 font-mono">
                         {ps.worker?.job_title || "Worker"} • Iqama: {ps.worker?.iqama_number || "N/A"}
                       </div>
                     </td>
@@ -1428,7 +1434,7 @@ function BatchDetails({
                         <div>
                           <div>{formatSAR(Number(ps.deductions || 0))}</div>
                           {(Number(ps.gosiEmployee || 0) > 0 || Number(ps.loanDeduction || 0) > 0 || Number(ps.penaltyDeduction || 0) > 0) && (
-                            <div className="text-[10px] text-slate-500 mt-0.5">
+                            <div className="text-[11px] text-slate-500 mt-0.5">
                               {Number(ps.gosiEmployee || 0) > 0 ? `GOSI ${Number(ps.gosiEmployee).toFixed(0)} ` : ""}
                               {Number(ps.loanDeduction || 0) > 0 ? `Loan ${Number(ps.loanDeduction).toFixed(0)} ` : ""}
                               {Number(ps.penaltyDeduction || 0) > 0 ? `Pen ${Number(ps.penaltyDeduction).toFixed(0)}` : ""}
@@ -1438,7 +1444,7 @@ function BatchDetails({
                       )}
                     </td>
 
-                    <td className="p-3.5 font-mono font-extrabold tabular-nums text-emerald-700">
+                    <td className="p-3.5 font-mono font-semibold tabular-nums text-emerald-700">
                       {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(ps.netSalary || 0))}
                     </td>
 
@@ -1454,7 +1460,7 @@ function BatchDetails({
                             setErrorMsg(e?.response?.data?.error || "Failed to generate secure payslip download link.");
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-200 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all shadow-xs cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-200 rounded-lg text-[11px] font-bold uppercase tracking-wider transition-all shadow-xs cursor-pointer"
                       >
                         <Download size={12} /> Download PDF
                       </button>
@@ -1588,7 +1594,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
       <FormError message={exportError} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -1631,7 +1637,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
       />
 
       {/* Section 1: MHRSD & SAMA Header Parameters (SCR) */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
         <div className="border-b border-brand-border pb-3 flex items-center gap-2">
           <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
           <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1641,35 +1647,35 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
 
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Employer CR</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">Employer CR</span>
             <span className="font-mono font-bold text-brand-purple text-sm block mt-0.5">{employerCr}</span>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Bank Identifier</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">Bank Identifier</span>
             <span className="font-mono font-bold text-slate-800 text-sm block mt-0.5">{bankCode} (Riyad Bank)</span>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">File Timestamp</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">File Timestamp</span>
             <span className="font-mono font-bold text-slate-800 text-sm block mt-0.5">{fileDate} {fileTime}</span>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Total Net Salary</span>
-            <span className="font-mono font-extrabold text-emerald-700 text-sm block mt-0.5">{formatSAR(Number(totalSalaries))}</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">Total Net Salary</span>
+            <span className="font-mono font-semibold text-emerald-700 text-sm block mt-0.5">{formatSAR(Number(totalSalaries))}</span>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Total Employees</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">Total Employees</span>
             <span className="font-mono font-bold text-slate-800 text-sm block mt-0.5">{employeeCount} Workers</span>
           </div>
         </div>
 
         <div className="p-3 bg-slate-900 rounded-xl text-slate-200 font-mono text-xs overflow-x-auto select-all">
-          <span className="text-slate-500 block text-[10px] mb-1">// Raw SCR Header Record:</span>
+          <span className="text-slate-500 block text-[11px] mb-1">// Raw SCR Header Record:</span>
           {headerRecord}
         </div>
       </div>
 
       {/* Section 2: Worker Banking & IBAN Compliance Audit Table (SDR) */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
         <div className="border-b border-brand-border pb-3 flex items-center gap-2">
           <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
           <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1678,9 +1684,9 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-brand-border">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                 <th className="p-3.5">Worker Full Name</th>
                 <th className="p-3.5">National / Iqama ID</th>
                 <th className="p-3.5">Bank Routing Code</th>
@@ -1729,7 +1735,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
       </div>
 
       {/* Section 3: MHRSD SIF File Preview & Direct Bank Export */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
         <div className="border-b border-brand-border pb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
@@ -1747,7 +1753,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
         </div>
 
         {/* Monospace Code Terminal Preview */}
-        <div className="bg-slate-900 text-emerald-400 p-5 rounded-2xl font-mono text-[11px] leading-relaxed select-all whitespace-pre-wrap overflow-x-auto max-h-72 border border-slate-800">
+        <div className="bg-slate-900 text-emerald-400 p-5 rounded-xl font-mono text-[11px] leading-relaxed select-all whitespace-pre-wrap overflow-x-auto max-h-72 border border-slate-800">
           <div className="text-slate-500 border-b border-slate-800 pb-2 mb-3 flex items-center justify-between">
             <span>// GCM_WPS_BATCH_{batch.code}.sif — Pipe-Delimited Bank Upload Format</span>
             <span className="text-slate-400">{employeeCount + 1} Lines</span>

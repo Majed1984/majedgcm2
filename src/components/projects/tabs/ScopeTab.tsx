@@ -188,7 +188,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
     <div className="space-y-6 w-full animate-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <Layers size={18} className="text-brand-purple" />
             <span>Project Work Breakdown & Scope Items</span>
           </h3>
@@ -196,7 +196,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
         </div>
         <div className="flex items-center gap-3">
           <div className="text-end hidden sm:block">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Scope Allocation</span>
+            <span className="text-[11px] uppercase font-bold text-slate-400 block">Total Scope Allocation</span>
             <span className="text-sm font-mono font-bold text-slate-800">
               {isFinancialMasked ? "***" : `SAR ${totalScopeValue.toLocaleString()}`}
             </span>
@@ -353,7 +353,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
       )}
 
       {/* Scope Items Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {(!project.scopes || project.scopes.length === 0) ? (
           <EmptyState
             title="No Scope Items Defined"
@@ -372,7 +372,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5">Title & Description</th>
                   <th className="px-5 py-3.5">Quantity</th>
@@ -387,7 +387,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                     <td className="px-5 py-3.5">
                       <p className="font-bold text-slate-900">{s.title}</p>
                       {s.description && <p className="text-[11px] text-slate-500 mt-0.5">{s.description}</p>}
-                      {s.notes && <span className="inline-block mt-1 text-[10px] text-brand-purple bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded font-medium">{s.notes}</span>}
+                      {s.notes && <span className="inline-block mt-1 text-[11px] text-brand-purple bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded font-medium">{s.notes}</span>}
                     </td>
                     <td className="px-5 py-3.5 font-mono font-semibold text-slate-700">{s.quantity}</td>
                     <td className="px-5 py-3.5 text-slate-600 font-medium">{s.unit}</td>
@@ -415,10 +415,10 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
       </div>
 
       {/* Wave P4: Itemized Bill of Quantities (BOQ) & Quantity Measurement Workbench */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h4 className="text-sm font-black text-slate-800 flex items-center gap-2">
+            <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
               <Ruler size={16} className="text-brand-purple" />
               <span>Bill of Quantities (BOQ) &amp; Certified Measurement</span>
             </h4>
@@ -428,8 +428,8 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
           </div>
           <div className="flex items-center gap-3">
             <div className="text-end hidden md:block">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Certified BOQ Value</span>
-              <span className="text-xs font-mono font-black text-emerald-700">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Certified BOQ Value</span>
+              <span className="text-xs font-mono font-semibold text-emerald-700">
                 {isFinancialMasked ? "***" : `SAR ${Number(boqData.summary?.totalCertifiedValue || 0).toLocaleString()} (${boqData.summary?.boqProgressPct ?? 0}%)`}
               </span>
             </div>
@@ -569,7 +569,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-start border-collapse text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Item No &amp; Section</th>
                   <th className="px-4 py-3">Description</th>
@@ -586,7 +586,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                     <tr className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <span className="font-mono font-bold text-brand-purple block">{it.itemNo}</span>
-                        <span className="text-[10px] text-slate-400 font-semibold">{it.section} · {it.costCode}</span>
+                        <span className="text-[11px] text-slate-400 font-semibold">{it.section} · {it.costCode}</span>
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-900">
                         <div>{it.description}</div>
@@ -630,7 +630,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                         <td colSpan={7} className="px-4 py-3">
                           <div className="flex flex-wrap items-end gap-3">
                             <div>
-                              <label className="block text-[10px] font-bold text-slate-600 mb-1">Add Certified Qty ({it.unit})</label>
+                              <label className="block text-[11px] font-bold text-slate-600 mb-1">Add Certified Qty ({it.unit})</label>
                               <input
                                 type="number"
                                 step="any"
@@ -642,7 +642,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                               />
                             </div>
                             <div className="flex-1 min-w-[200px]">
-                              <label className="block text-[10px] font-bold text-slate-600 mb-1">Measurement Sheet Ref / Notes</label>
+                              <label className="block text-[11px] font-bold text-slate-600 mb-1">Measurement Sheet Ref / Notes</label>
                               <input
                                 type="text"
                                 value={measureNotes}

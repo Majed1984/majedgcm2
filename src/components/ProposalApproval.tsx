@@ -221,25 +221,25 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
       />
 
       <FormError message={error} />
-      {error && <ActionButton variant="secondary" icon={RefreshCw} onClick={fetchProposalDetails} disabled={saving}>Refresh for review</ActionButton>}
+      {error && <ActionButton variant="outline" icon={RefreshCw} onClick={fetchProposalDetails} disabled={saving}>Refresh for review</ActionButton>}
 
       {/* Header Overview Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shadow-xs shrink-0">
-            <ShieldCheck size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+            <ShieldCheck size={24} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge status={proposal.status.replace(/_/g, " ")} variant="purple" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1">
               Executive Approval Gate: {proposal.title}
             </h1>
-            <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Dual-control risk check, segregation of duties validation, and commercial profitability sign-off
             </p>
           </div>
@@ -290,14 +290,14 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
 
       {/* Segregation of Duties Warning if creator */}
       {isRequester && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex items-start gap-3.5 shadow-xs">
+        <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-5 flex items-start gap-3.5 shadow-xs">
           <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div>
-            <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider">
+            <h4 className="text-xs font-semibold text-amber-950">
               Segregation of Duties Compliance Notice
             </h4>
             <p className="text-xs text-amber-800 mt-1 leading-relaxed">
-              You originally authored this proposal as <span className="font-bold">{creatorRole}</span>. 
+              You originally authored this proposal as <span className="font-semibold">{creatorRole}</span>. 
               Under enterprise internal audit controls, an independent Manager or Director must sign off on this commercial proposal. 
               You may request revisions or review, but cannot self-approve.
             </p>
@@ -306,11 +306,11 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
       )}
 
       {/* Required Approval Slots Matrix */}
-      <div className="bg-white p-5 rounded-2xl border border-brand-border shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck className="text-brand-purple" size={18} />
-            <h3 className="text-xs font-bold text-brand-text-primary uppercase tracking-wider">
+            <h3 className="text-sm font-semibold text-slate-900">
               Dual-Signoff Approval Matrix & Revision Verification
             </h3>
           </div>
@@ -331,13 +331,13 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
                     ? "bg-emerald-50/50 border-emerald-200"
                     : isRejected
                     ? "bg-rose-50/50 border-rose-200"
-                    : "bg-slate-50/70 border-slate-200"
+                    : "bg-slate-50/70 border-brand-border"
                 }`}
               >
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-800">{slotRole} Sign-off Slot</span>
+                  <span className="text-xs font-semibold text-slate-800">{slotRole} Sign-off Slot</span>
                   <span
-                    className={`text-2xs font-extrabold px-2 py-0.5 rounded-full ${
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
                       isApproved
                         ? "bg-emerald-100 text-emerald-800"
                         : isRejected
@@ -350,17 +350,17 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
                 </div>
                 <div className="text-xs text-slate-600 space-y-1">
                   <div>
-                    <span className="text-slate-400">Approver: </span>
-                    <span className="font-semibold text-slate-700">{slot?.approvedBy || "Awaiting Sign-off"}</span>
+                    <span className="text-slate-500">Approver: </span>
+                    <span className="font-semibold text-slate-800">{slot?.approvedBy || "Awaiting Sign-off"}</span>
                   </div>
                   {slot?.approvedAt && (
                     <div>
-                      <span className="text-slate-400">Date: </span>
+                      <span className="text-slate-500">Date: </span>
                       <span className="font-medium text-slate-700">{new Date(slot.approvedAt).toLocaleString()}</span>
                     </div>
                   )}
                   {slot?.comments && (
-                    <div className="text-slate-500 italic text-2xs truncate">
+                    <div className="text-slate-500 italic text-[11px] truncate">
                       "{slot.comments}"
                     </div>
                   )}
@@ -374,14 +374,14 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
       {/* Decision Panels */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Gate 1: Formal Sign-off */}
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col justify-between space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between space-y-4">
           <div>
             <div className="flex items-center gap-2 text-emerald-600 mb-2">
-              <CheckCircle2 size={20} />
-              <h3 className="text-sm font-bold text-brand-text-primary">1. Grant Executive Approval</h3>
+              <CheckCircle2 size={18} />
+              <h3 className="text-sm font-semibold text-slate-900">1. Grant Executive Approval</h3>
             </div>
-            <p className="text-xs text-brand-text-secondary leading-relaxed">
-              Record your approval of the reviewed terms. Two distinct authorized approvers must sign before the proposal becomes <span className="font-bold text-emerald-700">READY FOR SUBMISSION</span>.
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Record your approval of the reviewed terms. Two distinct authorized approvers must sign before the proposal becomes <span className="font-semibold text-emerald-700">READY FOR SUBMISSION</span>.
             </p>
           </div>
           <ActionButton
@@ -397,13 +397,13 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
         </div>
 
         {/* Gate 2: Request Revisions */}
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col justify-between space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between space-y-4">
           <div>
             <div className="flex items-center gap-2 text-amber-600 mb-2">
-              <RefreshCw size={20} />
-              <h3 className="text-sm font-bold text-brand-text-primary">2. Request Cost/BoQ Revisions</h3>
+              <RefreshCw size={18} />
+              <h3 className="text-sm font-semibold text-slate-900">2. Request Cost/BoQ Revisions</h3>
             </div>
-            <p className="text-xs text-brand-text-secondary mb-3 leading-relaxed">
+            <p className="text-xs text-slate-600 mb-3 leading-relaxed">
               Return to the estimating team for pricing or rate corrections.
             </p>
             <textarea
@@ -411,7 +411,7 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
               value={revisionComments}
               onChange={(e) => setRevisionComments(e.target.value)}
               placeholder="Specify revisions required (e.g. increase margin by 3%, verify crane rental sub-tier)..."
-              className="w-full p-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full p-2.5 bg-white border border-brand-border rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
             />
           </div>
           <ActionButton
@@ -427,13 +427,13 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
         </div>
 
         {/* Gate 3: Reject Bid */}
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col justify-between space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between space-y-4">
           <div>
-            <div className="flex items-center gap-2 text-red-600 mb-2">
-              <XCircle size={20} />
-              <h3 className="text-sm font-bold text-brand-text-primary">3. Reject Commercial Bid</h3>
+            <div className="flex items-center gap-2 text-rose-600 mb-2">
+              <XCircle size={18} />
+              <h3 className="text-sm font-semibold text-slate-900">3. Reject Commercial Bid</h3>
             </div>
-            <p className="text-xs text-brand-text-secondary mb-3 leading-relaxed">
+            <p className="text-xs text-slate-600 mb-3 leading-relaxed">
               Reject the proposal entirely (unprofitable, unacceptable legal risk, or unfeasible timeline).
             </p>
             <textarea
@@ -441,7 +441,7 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="Formal rejection justification for compliance audit..."
-              className="w-full p-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full p-2.5 bg-white border border-brand-border rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
             />
           </div>
           <ActionButton

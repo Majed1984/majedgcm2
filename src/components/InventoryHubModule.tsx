@@ -213,25 +213,25 @@ export default function InventoryHubModule() {
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[{ label: "Operations & Logistics" }, { label: "Multi-Warehouse Inventory & Valuation" }]} />
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-700 shadow-xs">
-              <WarehouseIcon size={20} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <WarehouseIcon size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 Multi-Warehouse Inventory, Transfers &amp; WAC Valuation
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Real-time multi-location availability, inter-warehouse transfers, GL-integrated stock adjustments &amp; cycle counts.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Link to="/materials">
             <ActionButton variant="outline" icon={ExternalLink}>Materials Master &amp; Issuance</ActionButton>
           </Link>
@@ -251,7 +251,7 @@ export default function InventoryHubModule() {
       </SummaryCardGrid>
 
       {showWhForm && (
-        <form onSubmit={handleCreateWarehouse} className="bg-white border border-blue-200 rounded-2xl p-5 flex flex-wrap gap-3 items-end">
+        <form onSubmit={handleCreateWarehouse} className="bg-white border border-blue-200 rounded-xl p-5 flex flex-wrap gap-3 items-end">
           <div className="flex-1 min-w-[200px]">
             <label className="block text-[11px] font-bold text-slate-600 mb-1">Warehouse Name *</label>
             <input required value={whName} onChange={(e) => setWhName(e.target.value)} placeholder="e.g., Riyadh Regional Hub" className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs" />
@@ -265,7 +265,7 @@ export default function InventoryHubModule() {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-brand-border pb-3">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto">
         {[
           { id: "stock", label: `Real-Time Stock (${items.length})`, icon: Package },
           { id: "transfers", label: `Warehouse Transfers (${transfers.length})`, icon: ArrowLeftRight },
@@ -276,8 +276,8 @@ export default function InventoryHubModule() {
             key={t.id}
             type="button"
             onClick={() => setActiveTab(t.id as any)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer ${
-              activeTab === t.id ? "bg-brand-purple text-white shadow-xs" : "bg-white border border-brand-border text-brand-text-secondary hover:bg-slate-50"
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === t.id ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <t.icon size={14} /> {t.label}
@@ -302,10 +302,10 @@ export default function InventoryHubModule() {
             </select>
           </div>
 
-          <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-slate-50 border-b border-brand-border text-xs font-semibold text-slate-600">
                   <tr>
                     <th className="p-3.5">SKU</th>
                     <th className="p-3.5">Item</th>
@@ -325,7 +325,7 @@ export default function InventoryHubModule() {
                       </td>
                       <td className="p-3.5 font-sans font-bold text-slate-800">
                         {it.name}
-                        {it.isLowStock && <span className="ml-2 text-[10px] font-bold bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded border border-rose-200">Low Stock</span>}
+                        {it.isLowStock && <span className="ml-2 text-[11px] font-bold bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded border border-rose-200">Low Stock</span>}
                       </td>
                       <td className="p-3.5 text-right">{it.onHandQty} {it.unit}</td>
                       <td className="p-3.5 text-right text-amber-700">{it.reservedQty}</td>
@@ -364,7 +364,7 @@ export default function InventoryHubModule() {
       {/* TAB 2: TRANSFERS */}
       {activeTab === "transfers" && (
         <div className="space-y-4">
-          <form onSubmit={handleCreateTransfer} className="bg-white border border-brand-border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+          <form onSubmit={handleCreateTransfer} className="bg-white border border-brand-border rounded-xl p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
             <div className="md:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Item SKU *</label>
               <select required value={trMaterialId} onChange={(e) => setTrMaterialId(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs bg-white">
@@ -393,9 +393,10 @@ export default function InventoryHubModule() {
             <ActionButton variant="primary" type="submit">Transfer Stock</ActionButton>
           </form>
 
-          <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+            <table className="w-full text-start text-xs">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="p-3.5">Transfer #</th>
                   <th className="p-3.5">Item</th>
@@ -417,6 +418,7 @@ export default function InventoryHubModule() {
                 {transfers.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No inter-warehouse transfers recorded yet.</td></tr>}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -424,7 +426,7 @@ export default function InventoryHubModule() {
       {/* TAB 3: ADJUSTMENTS */}
       {activeTab === "adjustments" && (
         <div className="space-y-4">
-          <form onSubmit={handleCreateAdjustment} className="bg-white border border-brand-border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-7 gap-3 items-end">
+          <form onSubmit={handleCreateAdjustment} className="bg-white border border-brand-border rounded-xl p-5 grid grid-cols-1 md:grid-cols-7 gap-3 items-end">
             <div className="md:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Item SKU *</label>
               <select required value={adjMaterialId} onChange={(e) => setAdjMaterialId(e.target.value)} className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs bg-white">
@@ -461,9 +463,10 @@ export default function InventoryHubModule() {
             <ActionButton variant="primary" type="submit">Post Adjustment &amp; GL</ActionButton>
           </form>
 
-          <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+            <table className="w-full text-start text-xs">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="p-3.5">Adj #</th>
                   <th className="p-3.5">Item</th>
@@ -491,6 +494,7 @@ export default function InventoryHubModule() {
                 {adjustments.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-400">No stock adjustments posted yet.</td></tr>}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -520,7 +524,7 @@ export default function InventoryHubModule() {
           {showCycleForm && (
             <form
               onSubmit={handleCreateCycleCount}
-              className="bg-white border border-brand-border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
+              className="bg-white border border-brand-border rounded-xl p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
             >
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">Warehouse *</label>
@@ -579,9 +583,10 @@ export default function InventoryHubModule() {
             </form>
           )}
 
-          <div className="bg-white rounded-2xl border border-brand-border overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+            <table className="w-full text-start text-xs">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="p-3.5">Cycle Count #</th>
                   <th className="p-3.5">Warehouse</th>
@@ -613,6 +618,7 @@ export default function InventoryHubModule() {
                 {cycleCounts.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No warehouse cycle counts recorded yet.</td></tr>}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}

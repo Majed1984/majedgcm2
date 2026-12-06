@@ -86,27 +86,33 @@ export default function FleetView() {
   return (
     <div className="w-full space-y-6 animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
       {/* Top Header with Breadcrumbs & Action Buttons */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb
             items={[
               { label: isRtl ? 'اللوجستيات والموارد' : 'Logistics & Resources' },
               { label: isRtl ? 'الأسطول والمعدات الثقيلة' : 'Fleet & Heavy Machinery' },
             ]}
           />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Truck className="text-brand-purple shrink-0" size={26} />
-            {isRtl ? 'الأسطول والمعدات الثقيلة' : 'Fleet & Heavy Machinery'}
-          </h1>
-          <p className="text-sm text-brand-text-secondary mt-1">
-            {isRtl
-              ? 'سجل الأصول الثقيلة 360°، طلبات المشاريع، التحريك والتأجير، كشوف التشغيل، صيانة الورش وقطع الغيار، الوقود والإهلاك الشهري'
-              : 'Asset 360° registry, project requisitions, mobilization & rentals, consolidated plant timesheets, workshop PM & spare parts, fuel & CapEx depreciation P&L'}
-          </p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Truck size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl leading-tight font-semibold tracking-tight text-slate-900">
+                {isRtl ? 'الأسطول والمعدات الثقيلة' : 'Fleet & Heavy Machinery'}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                {isRtl
+                  ? 'سجل الأصول الثقيلة 360°، طلبات المشاريع، التحريك والتأجير، كشوف التشغيل، صيانة الورش وقطع الغيار، الوقود والإهلاك الشهري'
+                  : 'Asset 360° registry, project requisitions, mobilization & rentals, consolidated plant timesheets, workshop PM & spare parts, fuel & CapEx depreciation P&L'}
+              </p>
+            </div>
+          </div>
         </div>
 
         {canCreate && (
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <ActionButton variant="outline" icon={Plus} onClick={handleRegisterClick}>
               {isRtl ? 'تسجيل معدة جديدة' : 'Register Equipment'}
             </ActionButton>
@@ -119,7 +125,7 @@ export default function FleetView() {
       </div>
 
       {/* Enterprise Sub-Module Navigation Bar */}
-      <div className="bg-slate-50/80 border border-slate-200/80 p-1.5 rounded-2xl overflow-x-auto">
+      <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -132,13 +138,13 @@ export default function FleetView() {
                   setActiveTab(tab.id);
                   setInitialAction(null);
                 }}
-                className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'bg-white text-brand-purple shadow-2xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Icon size={15} />
+                <Icon size={14} />
                 {isRtl ? tab.labelAr : tab.labelEn}
               </button>
             );

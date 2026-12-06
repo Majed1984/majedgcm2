@@ -124,22 +124,22 @@ export default function ProposalConvertToContract({ role: propRole }: { role?: s
       )}
 
       {/* Header Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shadow-xs shrink-0">
-            <Briefcase size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+            <Briefcase size={24} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge status={proposal.status.replace(/_/g, " ")} variant={isWon ? "success" : "purple"} />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1">
               Convert Proposal to Binding Contract: {proposal.title}
             </h1>
-            <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Generate official Legal Contract master, inherit agreed scope & pricing, and initialize project mobilization
             </p>
           </div>
@@ -189,21 +189,21 @@ export default function ProposalConvertToContract({ role: propRole }: { role?: s
       </SummaryCardGrid>
 
       {/* Conversion Action Card */}
-      <div className="bg-white p-8 rounded-2xl border border-brand-border shadow-xs text-center max-w-2xl mx-auto space-y-4">
+      <div className="bg-white p-6 sm:p-8 rounded-xl border border-brand-border shadow-xs text-center max-w-2xl mx-auto space-y-4">
         {proposal.contract ? (
           <div>
-            <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-200">
-              <CheckCircle2 size={32} />
+            <div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-200">
+              <CheckCircle2 size={28} />
             </div>
-            <h2 className="text-lg font-bold text-brand-text-primary">Contract Successfully Generated</h2>
-            <p className="text-xs text-brand-text-secondary mt-1 max-w-md mx-auto">
-              This proposal has been converted to contract <span className="font-mono font-bold text-brand-purple">{proposal.contract.code}</span>. 
+            <h2 className="text-lg font-semibold text-slate-900">Contract Successfully Generated</h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto">
+              This proposal has been converted to contract <span className="font-mono font-semibold text-brand-purple">{proposal.contract.code}</span>. 
               The commercial terms are now binding under the contracts management registry.
             </p>
             <div className="mt-6 flex justify-center gap-3">
               <Link
                 to={`/contracts/${proposal.contract.id}`}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-xs transition-colors"
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs inline-flex items-center gap-2 shadow-xs transition-colors"
               >
                 Open Contract Dossier <ArrowRight size={14} />
               </Link>
@@ -211,11 +211,11 @@ export default function ProposalConvertToContract({ role: propRole }: { role?: s
           </div>
         ) : (
           <div>
-            <div className="w-16 h-16 bg-indigo-50 text-brand-purple rounded-full flex items-center justify-center mx-auto mb-4 border border-indigo-100">
-              <Briefcase size={32} />
+            <div className="w-14 h-14 bg-indigo-50 text-brand-purple rounded-full flex items-center justify-center mx-auto mb-4 border border-indigo-100">
+              <Briefcase size={28} />
             </div>
-            <h2 className="text-lg font-bold text-brand-text-primary">Initialize Legal Master Contract</h2>
-            <p className="text-xs text-brand-text-secondary mt-1 max-w-md mx-auto leading-relaxed">
+            <h2 className="text-lg font-semibold text-slate-900">Initialize Legal Master Contract</h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto leading-relaxed">
               Converting this proposal will auto-generate contract clauses, inherit the itemized BoQ lines from the quotation ledger, and open contract approval and scope routing workflows.
             </p>
 

@@ -3,7 +3,7 @@ import { statusTone, statusLabel } from "../lib/statusPresentation";
 import { Link } from "react-router-dom";
 import { 
   Search, ShieldAlert, EyeOff, Loader2, AlertCircle, CheckCircle, Download, Trash2, FileText, 
-  ChevronRight, Calendar, ArrowUpRight, ArrowDownRight, UploadCloud 
+  ChevronRight, Calendar, ArrowUpRight, ArrowDownRight, UploadCloud, X 
 } from "lucide-react";
 import clsx from "clsx";
 import { useLanguage, translateTerm } from "../lib/i18n";
@@ -24,19 +24,19 @@ export function PageBreadcrumb({ items }: PageBreadcrumbProps) {
   const { language, isRtl } = useLanguage();
   if (!items || items.length === 0) return null;
   return (
-    <nav aria-label={isRtl ? "مسار التنقل" : "Breadcrumb"} className="flex flex-wrap items-center gap-2 text-xs font-medium text-brand-text-secondary mb-3">
+    <nav aria-label={isRtl ? "مسار التنقل" : "Breadcrumb"} className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-500 mb-2">
       <Link to="/" className="hover:text-brand-purple transition-colors">
         {isRtl ? "الرئيسية" : "ERP"}
       </Link>
       {items.map((item, idx) => (
         <React.Fragment key={idx}>
-          <ChevronRight size={12} className={clsx("text-brand-border shrink-0", isRtl && "rotate-180")} />
+          <ChevronRight size={12} className={clsx("text-slate-300 shrink-0", isRtl && "rotate-180")} />
           {item.href ? (
             <Link to={item.href} className="hover:text-brand-purple transition-colors">
               {translateTerm(item.label, language)}
             </Link>
           ) : (
-            <span aria-current={idx === items.length - 1 ? "page" : undefined} className="text-brand-text-primary font-semibold">
+            <span aria-current={idx === items.length - 1 ? "page" : undefined} className="text-slate-800 font-semibold">
               {translateTerm(item.label, language)}
             </span>
           )}
@@ -54,22 +54,36 @@ interface ModuleHeaderProps {
   subtitle?: string;
   breadcrumb?: BreadcrumbItem[];
   actions?: React.ReactNode;
+  icon?: React.ComponentType<any>;
+  badge?: React.ReactNode;
 }
 
-export function ModuleHeader({ title, subtitle, breadcrumb, actions }: ModuleHeaderProps) {
+export function ModuleHeader({ title, subtitle, breadcrumb, actions, icon: Icon, badge }: ModuleHeaderProps) {
   const { language, isRtl } = useLanguage();
   return (
-    <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-brand-border pb-5 mb-6">
-      <div>
+    <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="min-w-0">
         <PageBreadcrumb items={breadcrumb} />
-        <h1 className="text-2xl md:text-[28px] leading-tight font-semibold tracking-tight text-brand-text-primary">
-          {isRtl ? translateTerm(title, language) : title}
-        </h1>
-        {subtitle && (
-          <p className="text-sm text-brand-text-secondary mt-1">
-            {isRtl ? translateTerm(subtitle, language) : subtitle}
-          </p>
-        )}
+        <div className="flex items-center gap-3 flex-wrap">
+          {Icon && (
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Icon size={18} />
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl leading-tight font-semibold tracking-tight text-slate-900">
+                {isRtl ? translateTerm(title, language) : title}
+              </h1>
+              {badge}
+            </div>
+            {subtitle && (
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                {isRtl ? translateTerm(subtitle, language) : subtitle}
+              </p>
+            )}
+          </div>
+        </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
     </div>
@@ -84,13 +98,15 @@ interface ModulePageProps {
   subtitle?: string;
   breadcrumb?: BreadcrumbItem[];
   actions?: React.ReactNode;
+  icon?: React.ComponentType<any>;
+  badge?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export function ModulePage({ title, subtitle, breadcrumb, actions, children }: ModulePageProps) {
+export function ModulePage({ title, subtitle, breadcrumb, actions, icon, badge, children }: ModulePageProps) {
   return (
     <div className="animate-fade-in space-y-6">
-      <ModuleHeader title={title} subtitle={subtitle} breadcrumb={breadcrumb} actions={actions} />
+      <ModuleHeader title={title} subtitle={subtitle} breadcrumb={breadcrumb} actions={actions} icon={icon} badge={badge} />
       <div className="space-y-6">
         {children}
       </div>
@@ -109,35 +125,41 @@ interface SummaryCardProps {
     value: string;
     isPositive: boolean;
   };
-  color?: "purple" | "blue" | "green" | "amber" | "slate";
+  color?: "purple" | "blue" | "green" | "amber" | "slate" | "rose";
+  subtitle?: string;
 }
 
-export function SummaryCard({ title, value, icon: Icon, trend, color = "purple" }: SummaryCardProps) {
+export function SummaryCard({ title, value, icon: Icon, trend, color = "purple", subtitle }: SummaryCardProps) {
   const { language, isRtl } = useLanguage();
   const colorMap = {
     purple: {
-      bg: "bg-indigo-50",
+      bg: "bg-indigo-50/90",
       text: "text-brand-purple",
       border: "border-indigo-100",
     },
     blue: {
-      bg: "bg-blue-50",
+      bg: "bg-blue-50/90",
       text: "text-brand-blue",
       border: "border-blue-100",
     },
     green: {
-      bg: "bg-emerald-50",
+      bg: "bg-emerald-50/90",
       text: "text-emerald-600",
       border: "border-emerald-100",
     },
     amber: {
-      bg: "bg-amber-50",
+      bg: "bg-amber-50/90",
       text: "text-amber-600",
       border: "border-amber-100",
     },
+    rose: {
+      bg: "bg-rose-50/90",
+      text: "text-rose-600",
+      border: "border-rose-100",
+    },
     slate: {
-      bg: "bg-slate-100",
-      text: "text-brand-text-primary",
+      bg: "bg-slate-100/90",
+      text: "text-slate-700",
       border: "border-slate-200",
     },
   };
@@ -145,34 +167,35 @@ export function SummaryCard({ title, value, icon: Icon, trend, color = "purple" 
   const scheme = colorMap[color] || colorMap.purple;
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-xs flex items-start justify-between hover:border-indigo-200 transition-all">
-      <div className="space-y-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-brand-text-secondary">
+    <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs flex items-start justify-between gap-3 hover:border-slate-300 transition-colors">
+      <div className="space-y-1.5 min-w-0">
+        <span className="text-xs font-medium text-slate-500 block truncate">
           {translateTerm(title, language)}
         </span>
-        <div className="text-2xl font-semibold tabular-nums tracking-tight text-brand-text-primary">{value}</div>
-        
+        <div className="text-2xl font-semibold tabular-nums tracking-tight text-slate-900 truncate">{value}</div>
+
+        {subtitle && !trend && (
+          <p className="text-xs text-slate-500 truncate">{isRtl ? translateTerm(subtitle, language) : subtitle}</p>
+        )}
+
         {trend && (
-          <div className="flex items-center gap-1.5 mt-1">
+          <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
             {trend.isPositive ? (
-              <span className="flex items-center gap-0.5 text-xs font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded">
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-md">
                 <ArrowUpRight size={12} className={clsx(isRtl && "rotate-90")} /> {trend.value}
               </span>
             ) : (
-              <span className="flex items-center gap-0.5 text-xs font-bold text-red-600 bg-red-50 px-1.5 py-0.5 rounded">
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-md">
                 <ArrowDownRight size={12} className={clsx(isRtl && "rotate-90")} /> {trend.value}
               </span>
             )}
-            <span className="text-[10px] text-brand-text-secondary">
-              {isRtl ? "مقارنة بالشهر الماضي" : "vs last month"}
-            </span>
           </div>
         )}
       </div>
 
       {Icon && (
-        <div className={clsx("p-2.5 rounded-lg border", scheme.bg, scheme.text, scheme.border)}>
-          <Icon size={20} />
+        <div className={clsx("w-9 h-9 rounded-lg border flex items-center justify-center shrink-0", scheme.bg, scheme.text, scheme.border)}>
+          <Icon size={18} />
         </div>
       )}
     </div>
@@ -188,7 +211,7 @@ interface SummaryCardGridProps {
 
 export function SummaryCardGrid({ children }: SummaryCardGridProps) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {children}
     </div>
   );
@@ -200,7 +223,8 @@ export function SummaryCardGrid({ children }: SummaryCardGridProps) {
 interface ActionButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   children?: React.ReactNode;
   label?: string;
-  variant?: "primary" | "secondary" | "danger" | "outline";
+  variant?: "primary" | "secondary" | "danger" | "outline" | "ghost";
+  size?: "sm" | "md";
   icon?: React.ComponentType<any>;
   loading?: boolean;
 }
@@ -209,6 +233,7 @@ export function ActionButton({
   children, 
   label,
   variant = "primary", 
+  size = "md",
   icon: Icon, 
   loading, 
   className, 
@@ -216,13 +241,15 @@ export function ActionButton({
   ...props 
 }: ActionButtonProps) {
   const { language, isRtl } = useLanguage();
-  const baseStyle = "inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+  const sizeClass = size === "sm" ? "px-3 py-1.5 text-xs" : "px-4 py-2 text-xs sm:text-[13px]";
+  const baseStyle = "inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition-all shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
   
   const variants = {
-    primary: "bg-brand-purple hover:bg-indigo-700 text-white shadow-sm shadow-indigo-200",
-    secondary: "bg-brand-blue hover:bg-blue-600 text-white shadow-sm shadow-blue-200",
-    outline: "border border-brand-border bg-white text-brand-text-primary hover:bg-slate-50 hover:text-brand-purple",
-    danger: "bg-red-600 hover:bg-red-700 text-white shadow-sm shadow-red-200",
+    primary: "bg-brand-purple hover:bg-indigo-700 text-white shadow-xs",
+    secondary: "bg-slate-900 hover:bg-slate-800 text-white shadow-xs",
+    outline: "border border-brand-border bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 hover:text-slate-900 shadow-2xs",
+    ghost: "bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+    danger: "bg-rose-600 hover:bg-rose-700 text-white shadow-xs",
   };
 
   const rawText = label || (typeof children === "string" ? children : null);
@@ -232,7 +259,7 @@ export function ActionButton({
     <button
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={clsx(baseStyle, variants[variant], className)}
+      className={clsx(baseStyle, sizeClass, variants[variant], className)}
       {...props}
     >
       {loading ? (
@@ -277,18 +304,18 @@ export function SearchFilterBar({
     : searchPlaceholder;
 
   return (
-    <div className="bg-brand-card rounded-xl border border-brand-border p-4 shadow-xs flex flex-col lg:flex-row gap-4 items-center justify-between">
-      <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto flex-1">
+    <div className="bg-white rounded-xl border border-brand-border p-3.5 shadow-xs flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+      <div className="flex flex-col sm:flex-row gap-2.5 w-full lg:w-auto flex-1">
         <div className="relative flex-1 max-w-md">
-          <Search size={16} className={clsx("absolute top-1/2 -translate-y-1/2 text-brand-text-secondary", isRtl ? "right-3.5" : "left-3.5")} />
+          <Search size={15} className={clsx("absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none", isRtl ? "right-3" : "left-3")} />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={displayPlaceholder}
             className={clsx(
-              "w-full py-2 border border-brand-border rounded-lg text-xs font-medium text-brand-text-primary placeholder-brand-text-secondary bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple",
-              isRtl ? "pr-10 pl-4" : "pl-10 pr-4"
+              "w-full h-9 border border-brand-border rounded-lg text-xs sm:text-[13px] font-medium text-slate-900 placeholder-slate-400 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all",
+              isRtl ? "pr-9 pl-3" : "pl-9 pr-3"
             )}
           />
         </div>
@@ -298,7 +325,7 @@ export function SearchFilterBar({
             key={filter.name}
             value={filter.value}
             onChange={(e) => onFilterChange && onFilterChange(filter.name, e.target.value)}
-            className="border border-brand-border rounded-lg px-3 py-2 text-xs font-semibold text-brand-text-primary bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple cursor-pointer"
+            className="h-9 border border-brand-border rounded-lg px-3 text-xs sm:text-[13px] font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer transition-colors"
           >
             {filter.options.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -309,7 +336,7 @@ export function SearchFilterBar({
         ))}
       </div>
 
-      {actions && <div className="flex items-center gap-2.5 w-full lg:w-auto justify-end shrink-0">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-end shrink-0">{actions}</div>}
     </div>
   );
 }
@@ -328,25 +355,25 @@ interface DataTableProps {
 export function DataTable({ headers, data, renderRow, loading, emptyMessage = "No matching records found." }: DataTableProps) {
   const { language, isRtl } = useLanguage();
   return (
-    <div className="bg-brand-card rounded-xl border border-brand-border shadow-xs overflow-hidden">
+    <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
       <div className="overflow-x-auto">
         <table aria-busy={loading || undefined} className="w-full text-start border-collapse">
           <thead>
-            <tr className="bg-slate-50 border-b border-brand-border">
+            <tr className="bg-slate-50/90 border-b border-brand-border">
               {headers.map((header, idx) => (
-                <th key={idx} scope="col" className="px-6 py-3.5 text-xs font-semibold text-brand-text-secondary uppercase tracking-wider text-start">
+                <th key={idx} scope="col" className="px-4 py-3 text-xs font-semibold text-slate-600 text-start whitespace-nowrap">
                   {isRtl ? translateTerm(header, language) : header}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-brand-border">
+          <tbody className="divide-y divide-slate-100 text-sm text-slate-700">
             {loading ? (
               <tr>
                 <td colSpan={headers.length} className="px-6 py-12 text-center">
                   <div className="flex flex-col items-center justify-center gap-2">
-                    <Loader2 className="animate-spin text-brand-purple shrink-0" size={24} />
-                    <span className="text-xs font-semibold text-brand-text-secondary">
+                    <Loader2 className="animate-spin text-brand-purple shrink-0" size={22} />
+                    <span className="text-xs font-medium text-slate-500">
                       {isRtl ? "جاري تحميل السجلات..." : "Loading records..."}
                     </span>
                   </div>
@@ -354,7 +381,7 @@ export function DataTable({ headers, data, renderRow, loading, emptyMessage = "N
               </tr>
             ) : data.length === 0 ? (
               <tr>
-                <td colSpan={headers.length} className="px-6 py-12 text-center text-xs font-semibold text-brand-text-secondary">
+                <td colSpan={headers.length} className="px-6 py-12 text-center text-xs font-medium text-slate-500">
                   {isRtl ? translateTerm(emptyMessage, language) : emptyMessage}
                 </td>
               </tr>
@@ -378,23 +405,33 @@ interface StatusBadgeProps {
 
 export function StatusBadge({ status, variant }: StatusBadgeProps) {
   const { language, isRtl } = useLanguage();
+  const tone = variant || statusTone(status);
   const styles = {
-    success: "bg-emerald-50 text-emerald-700 border-emerald-100",
-    warning: "bg-amber-50 text-amber-700 border-amber-100",
-    error: "bg-red-50 text-red-700 border-red-100",
-    info: "bg-blue-50 text-blue-700 border-blue-100",
-    purple: "bg-indigo-50 text-brand-purple border-indigo-100",
-    neutral: "bg-slate-100 text-brand-text-primary border-slate-200",
+    success: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+    warning: "bg-amber-50 text-amber-800 border-amber-200/80",
+    error: "bg-rose-50 text-rose-700 border-rose-200/80",
+    info: "bg-blue-50 text-blue-700 border-blue-200/80",
+    purple: "bg-indigo-50 text-indigo-700 border-indigo-200/80",
+    neutral: "bg-slate-100 text-slate-700 border-slate-200",
+  };
+  const dotStyles = {
+    success: "bg-emerald-500",
+    warning: "bg-amber-500",
+    error: "bg-rose-500",
+    info: "bg-blue-500",
+    purple: "bg-indigo-500",
+    neutral: "bg-slate-400",
   };
 
   return (
     <span
       title={status}
       className={clsx(
-        "inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border",
-        styles[variant || statusTone(status)] || styles.neutral
+        "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-tight border whitespace-nowrap",
+        styles[tone] || styles.neutral
       )}
     >
+      <span className={clsx("w-1.5 h-1.5 rounded-full shrink-0", dotStyles[tone] || dotStyles.neutral)} aria-hidden="true" />
       {isRtl ? translateTerm(status, language) : statusLabel(status)}
     </span>
   );
@@ -411,20 +448,20 @@ interface PermissionGuardProps {
 }
 
 export function PermissionGuard({ allowedRoles, currentRole, children, fallback }: PermissionGuardProps) {
-  const { language, isRtl } = useLanguage();
+  const { isRtl } = useLanguage();
   const hasPermission = allowedRoles.includes(currentRole);
   if (!hasPermission) {
     if (fallback !== undefined) return <>{fallback}</>;
     return (
-      <div className="bg-red-50 border border-red-100 rounded-xl p-6 text-center max-w-lg mx-auto">
-        <ShieldAlert className="text-red-600 mx-auto mb-3" size={32} />
-        <h3 className="text-sm font-bold text-red-950">
+      <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-6 text-center max-w-lg mx-auto">
+        <ShieldAlert className="text-rose-600 mx-auto mb-3" size={28} />
+        <h3 className="text-sm font-semibold text-rose-950">
           {isRtl ? "الوصول محظور" : "Access Restricted"}
         </h3>
-        <p className="text-xs text-red-700 mt-1">
+        <p className="text-xs text-rose-700 mt-1 leading-relaxed">
           {isRtl
-            ? `دورك النشط الحالي (${currentRole}) لا يمتلك الصلاحية لعرض أو إدارة هذا القسم. يمكنك استخدام محاكي الأدوار في الشريط الجانبي لتغيير الدور.`
-            : `Your current active role (${currentRole}) does not have permission to view or manage this module. Please use the Role Simulator in the sidebar to change roles.`}
+            ? `دورك المعتمد الحالي (${currentRole}) لا يمتلك الصلاحية لعرض أو إدارة هذا القسم. تواصل مع مدير النظام لتحديث صلاحياتك.`
+            : `Your authenticated role (${currentRole}) does not have permission to view or manage this module. Contact your System Administrator if you need additional access.`}
         </p>
       </div>
     );
@@ -450,12 +487,175 @@ export function RestrictedValue({ value, allowedRoles, currentRole, mask = "[RES
       ? (mask === "[RESTRICTED]" ? "[محظور]" : translateTerm(mask, language))
       : mask;
     return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-red-600 bg-red-50 px-1.5 py-0.5 rounded border border-red-100">
+      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200/70">
         <EyeOff size={11} /> {displayMask}
       </span>
     );
   }
   return <>{value}</>;
+}
+
+// ==========================================
+// 11b. SectionCard, SegmentedTabs & ModalDialog
+// ==========================================
+interface SectionCardProps {
+  title?: string;
+  subtitle?: string;
+  icon?: React.ComponentType<any>;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+  bodyClassName?: string;
+}
+
+export function SectionCard({ title, subtitle, icon: Icon, actions, children, className, bodyClassName }: SectionCardProps) {
+  const { language, isRtl } = useLanguage();
+  return (
+    <section className={clsx("bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden", className)}>
+      {(title || actions) && (
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {Icon && (
+              <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-200/80 text-brand-purple flex items-center justify-center shrink-0">
+                <Icon size={16} />
+              </div>
+            )}
+            <div className="min-w-0">
+              {title && (
+                <h2 className="text-sm font-semibold text-slate-900 truncate">
+                  {isRtl ? translateTerm(title, language) : title}
+                </h2>
+              )}
+              {subtitle && (
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {isRtl ? translateTerm(subtitle, language) : subtitle}
+                </p>
+              )}
+            </div>
+          </div>
+          {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+        </div>
+      )}
+      <div className={clsx("p-5", bodyClassName)}>{children}</div>
+    </section>
+  );
+}
+
+export interface SegmentedTabItem {
+  id: string;
+  label: string;
+  count?: number;
+  icon?: React.ComponentType<any>;
+}
+
+export function SegmentedTabs({
+  tabs,
+  activeTab,
+  onChange,
+  className,
+}: {
+  tabs: SegmentedTabItem[];
+  activeTab: string;
+  onChange: (id: string) => void;
+  className?: string;
+}) {
+  const { language, isRtl } = useLanguage();
+  return (
+    <div
+      role="tablist"
+      className={clsx(
+        "inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto",
+        className
+      )}
+    >
+      {tabs.map((tab) => {
+        const active = tab.id === activeTab;
+        const Icon = tab.icon;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(tab.id)}
+            className={clsx(
+              "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer",
+              active
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
+            )}
+          >
+            {Icon && <Icon size={14} />}
+            <span>{isRtl ? translateTerm(tab.label, language) : tab.label}</span>
+            {typeof tab.count === "number" && (
+              <span
+                className={clsx(
+                  "px-1.5 py-0.2 rounded-full text-[11px] font-semibold tabular-nums",
+                  active ? "bg-indigo-50 text-brand-purple" : "bg-slate-200/80 text-slate-600"
+                )}
+              >
+                {tab.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ModalDialog({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  maxWidth = "max-w-lg",
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
+  maxWidth?: string;
+}) {
+  const { language, isRtl } = useLanguage();
+  if (!open) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        className={clsx("w-full bg-white rounded-xl border border-brand-border shadow-xl overflow-hidden", maxWidth)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 truncate">
+              {isRtl ? translateTerm(title, language) : title}
+            </h3>
+            {subtitle && (
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                {isRtl ? translateTerm(subtitle, language) : subtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isRtl ? "إغلاق" : "Close"}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="p-5 max-h-[80vh] overflow-y-auto">{children}</div>
+      </div>
+    </div>
+  );
 }
 
 // ==========================================
@@ -874,26 +1074,26 @@ export function Pagination({ currentPage, totalPages, totalItems, pageSize, onPa
   const endItem = Math.min(currentPage * pageSize, totalItems);
 
   return (
-    <div className="flex flex-wrap gap-3 items-center justify-between px-5 py-4 border-t border-brand-border bg-white rounded-b-2xl">
-      <div className="text-xs text-brand-text-secondary">
+    <div className="flex flex-wrap gap-3 items-center justify-between px-5 py-3.5 border-t border-brand-border bg-white rounded-b-xl">
+      <div className="text-xs text-slate-500">
         {isRtl ? (
-          <>عرض <span className="font-bold text-brand-text-primary">{startItem}</span> إلى <span className="font-bold text-brand-text-primary">{endItem}</span> من أصل <span className="font-bold text-brand-text-primary">{totalItems}</span> سجل</>
+          <>عرض <span className="font-semibold text-slate-900 tabular-nums">{startItem}</span> إلى <span className="font-semibold text-slate-900 tabular-nums">{endItem}</span> من أصل <span className="font-semibold text-slate-900 tabular-nums">{totalItems}</span> سجل</>
         ) : (
-          <>Showing <span className="font-bold text-brand-text-primary">{startItem}</span> to <span className="font-bold text-brand-text-primary">{endItem}</span> of <span className="font-bold text-brand-text-primary">{totalItems}</span> results</>
+          <>Showing <span className="font-semibold text-slate-900 tabular-nums">{startItem}</span> to <span className="font-semibold text-slate-900 tabular-nums">{endItem}</span> of <span className="font-semibold text-slate-900 tabular-nums">{totalItems}</span> results</>
         )}
       </div>
       <div className="flex gap-2">
         <button
           onClick={() => onPageChange(Math.max(1, currentPage - 1))}
           disabled={currentPage <= 1}
-          className="px-3 py-1.5 text-xs font-bold text-brand-text-primary bg-white border border-brand-border rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           {isRtl ? "السابق" : "Previous"}
         </button>
         <button
           onClick={() => onPageChange(currentPage + 1)}
           disabled={currentPage >= totalPages}
-          className="px-3 py-1.5 text-xs font-bold text-brand-text-primary bg-white border border-brand-border rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           {isRtl ? "التالي" : "Next"}
         </button>
@@ -908,17 +1108,17 @@ export function Pagination({ currentPage, totalPages, totalItems, pageSize, onPa
 export function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <div role="alert" className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-100 rounded-lg text-red-700 text-xs font-semibold">
-      <AlertCircle size={14} className="shrink-0" />
-      {message}
+    <div role="alert" className="flex items-center gap-2.5 px-4 py-3 bg-rose-50 border border-rose-200/80 rounded-xl text-rose-700 text-xs font-medium">
+      <AlertCircle size={15} className="shrink-0 text-rose-600" />
+      <span>{message}</span>
     </div>
   );
 }
 export function FormSuccess({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <div role="status" aria-live="polite" className="flex items-start gap-2 px-4 py-3 bg-emerald-50 border border-emerald-100 rounded-lg text-emerald-700 text-xs font-semibold whitespace-pre-wrap select-text">
-      <CheckCircle size={14} className="shrink-0 mt-0.5" />
+    <div role="status" aria-live="polite" className="flex items-start gap-2.5 px-4 py-3 bg-emerald-50 border border-emerald-200/80 rounded-xl text-emerald-800 text-xs font-medium whitespace-pre-wrap select-text">
+      <CheckCircle size={15} className="shrink-0 mt-0.5 text-emerald-600" />
       <div className="flex-1">{message}</div>
     </div>
   );
@@ -953,19 +1153,19 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
   const totalSteps = steps.length;
 
   return (
-    <div className={clsx("w-full bg-white border border-brand-border rounded-2xl p-4 shadow-xs", className)}>
+    <div className={clsx("w-full bg-white border border-brand-border rounded-xl p-4 shadow-xs", className)}>
       {title && (
-        <div className="flex items-center justify-between pb-3 mb-3 border-b border-brand-border/60">
-          <span className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary">
+        <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+          <span className="text-xs font-semibold text-slate-600">
             {isRtl ? translateTerm(title, language) : title}
           </span>
-          <span className="text-xs text-brand-text-secondary font-medium">
+          <span className="text-xs text-slate-500 font-medium tabular-nums">
             {completedCount} {isRtl ? "من أصل" : "of"} {totalSteps} {isRtl ? "خطوات مكتملة" : "Steps Complete"}
           </span>
         </div>
       )}
-      <div className="w-full overflow-x-auto pb-1">
-        <ol className="flex items-center min-w-max gap-2 sm:gap-3 w-full">
+      <div className="w-full overflow-x-auto pb-0.5">
+        <ol className="flex items-center min-w-max gap-2 w-full">
           {steps.map((step, idx) => {
             const stepNum = step.stepNumber ?? (idx + 1);
             const rawStepText = step.label || step.title || (isRtl ? `خطوة ${stepNum}` : `Step ${stepNum}`);
@@ -989,17 +1189,17 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
             const content = (
               <div
                 className={clsx(
-                  "flex items-center gap-3 px-3.5 py-2.5 rounded-xl border transition-all text-start",
-                  isCurrent && "bg-brand-purple/5 border-brand-purple ring-2 ring-brand-purple/20 shadow-xs",
-                  isCompleted && "bg-emerald-50/60 border-emerald-200 text-emerald-900 hover:bg-emerald-50",
+                  "flex items-center gap-2.5 px-3 py-2 rounded-lg border transition-all text-start",
+                  isCurrent && "bg-indigo-50/70 border-brand-purple/60 ring-2 ring-indigo-500/15",
+                  isCompleted && "bg-emerald-50/50 border-emerald-200/80 text-emerald-900 hover:bg-emerald-50",
                   isRejected && "bg-rose-50/60 border-rose-200 text-rose-900",
-                  isUpcoming && "bg-slate-50/80 border-slate-200 text-slate-600 hover:bg-slate-100 hover:border-slate-300"
+                  isUpcoming && "bg-slate-50/70 border-slate-200/80 text-slate-600 hover:bg-slate-100/80"
                 )}
               >
                 <div
                   className={clsx(
-                    "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0",
-                    isCurrent && "bg-brand-purple text-white shadow-xs",
+                    "w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0",
+                    isCurrent && "bg-brand-purple text-white",
                     isCompleted && "bg-emerald-600 text-white",
                     isRejected && "bg-rose-600 text-white",
                     isUpcoming && "bg-white border border-slate-300 text-slate-500"
@@ -1008,10 +1208,10 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
                   {isCompleted ? "✓" : isRejected ? "✕" : stepNum}
                 </div>
                 <div className="min-w-0 pr-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <span
                       className={clsx(
-                        "text-xs font-bold truncate",
+                        "text-xs font-semibold truncate",
                         isCurrent && "text-brand-purple",
                         isCompleted && "text-emerald-800",
                         isRejected && "text-rose-800",
@@ -1022,18 +1222,18 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
                     </span>
                     <span
                       className={clsx(
-                        "px-1.5 py-0.5 text-[10px] font-bold rounded-md uppercase tracking-tight",
-                        isCurrent && "bg-brand-purple/15 text-brand-purple",
+                        "px-1.5 py-0.2 text-[10px] font-semibold rounded-md",
+                        isCurrent && "bg-indigo-100 text-brand-purple",
                         isCompleted && "bg-emerald-100 text-emerald-700",
                         isRejected && "bg-rose-100 text-rose-700",
-                        isUpcoming && "bg-slate-200 text-slate-600"
+                        isUpcoming && "bg-slate-200/70 text-slate-500"
                       )}
                     >
                       {stateBadgeText}
                     </span>
                   </div>
                   {stepSub && (
-                    <p className="text-[11px] text-brand-text-secondary truncate max-w-[200px] mt-0.5">
+                    <p className="text-[11px] text-slate-500 truncate max-w-[180px] mt-0.5">
                       {stepSub}
                     </p>
                   )}
@@ -1042,13 +1242,13 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
             );
 
             return (
-              <li key={step.id || idx} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2 sm:gap-3 flex-1">
+              <li key={step.id || idx} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2 flex-1">
                 {step.href ? (
-                  <Link to={step.href} className="block w-full focus:outline-none focus:ring-2 focus:ring-brand-purple/30 rounded-xl">
+                  <Link to={step.href} className="block w-full focus:outline-none focus:ring-2 focus:ring-brand-purple/30 rounded-lg">
                     {content}
                   </Link>
                 ) : step.onClick ? (
-                  <button type="button" onClick={step.onClick} className="block w-full text-start focus:outline-none focus:ring-2 focus:ring-brand-purple/30 rounded-xl">
+                  <button type="button" onClick={step.onClick} className="block w-full text-start focus:outline-none focus:ring-2 focus:ring-brand-purple/30 rounded-lg cursor-pointer">
                     {content}
                   </button>
                 ) : (

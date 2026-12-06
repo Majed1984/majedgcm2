@@ -125,7 +125,7 @@ export default function ReportTab({ project }: ReportTabProps) {
     <div className="space-y-6 w-full animate-fade-in">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <FileArchive size={18} className="text-brand-purple" />
             <span>Project Reports & Official PDF Dossier</span>
           </h3>
@@ -153,7 +153,7 @@ export default function ReportTab({ project }: ReportTabProps) {
                   <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center">
                     <Icon size={18} />
                   </div>
-                  <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 rounded-full">
+                  <span className="px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 rounded-full">
                     {report.badge}
                   </span>
                 </div>

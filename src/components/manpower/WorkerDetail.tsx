@@ -217,8 +217,8 @@ export default function WorkerDetail() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb
             items={[
               { label: "Logistics & Resources" },
@@ -226,9 +226,9 @@ export default function WorkerDetail() {
               { label: worker.code || worker.full_name },
             ]}
           />
-          <div className="flex items-center gap-3 mt-1.5">
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2">
-              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-sm">
+          <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 flex flex-wrap items-center gap-2">
+              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-xs sm:text-sm font-semibold">
                 {worker.code}
               </span>
               <span>{worker.full_name}</span>
@@ -248,12 +248,12 @@ export default function WorkerDetail() {
               <StatusBadge status="Cert Expiring" variant="warning" />
             )}
           </div>
-          <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-            Nationality: <strong className="text-slate-800">{worker.nationality || "Expat"}</strong> • Trade: <strong className="text-slate-800">{worker.trade || "Tradesman"}</strong> • Skill: <strong className="text-slate-800">{worker.skill_level || "Skilled"}</strong>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            Nationality: <strong className="text-slate-800 font-semibold">{worker.nationality || "Expat"}</strong> • Trade: <strong className="text-slate-800 font-semibold">{worker.trade || "Tradesman"}</strong> • Skill: <strong className="text-slate-800 font-semibold">{worker.skill_level || "Skilled"}</strong>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <ActionButton
             icon={ArrowLeft}
             variant="outline"
@@ -263,7 +263,7 @@ export default function WorkerDetail() {
           </ActionButton>
           <ActionButton
             icon={Edit2}
-            variant="secondary"
+            variant="outline"
             onClick={() => navigate(`/manpower/workers/${worker.id}/edit`)}
           >
             Edit Profile
@@ -309,15 +309,15 @@ export default function WorkerDetail() {
       </div>
 
       {/* Worker Profile Header Card */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-brand-purple text-white font-black text-xl flex items-center justify-center shadow-md shadow-indigo-100 shrink-0">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-brand-purple text-white font-semibold text-xl flex items-center justify-center shadow-md shadow-indigo-100 shrink-0">
             {initials}
           </div>
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-bold text-slate-900">{worker.full_name}</h2>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                 {worker.job_title || worker.trade}
               </span>
             </div>
@@ -331,14 +331,14 @@ export default function WorkerDetail() {
 
         <div className="flex items-center gap-6 border-t sm:border-t-0 sm:border-l border-slate-100 pt-4 sm:pt-0 sm:pl-6 text-xs">
           <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Base Hourly Rate</span>
-            <span className="text-base font-black font-mono text-brand-purple">
+            <span className="text-[11px] uppercase font-bold text-slate-400 block">Base Hourly Rate</span>
+            <span className="text-base font-semibold font-mono text-brand-purple">
               {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.hourly_rate || 0).toFixed(2)}`}
             </span>
           </div>
           <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Basic Monthly Salary</span>
-            <span className="text-base font-black font-mono text-slate-900">
+            <span className="text-[11px] uppercase font-bold text-slate-400 block">Basic Monthly Salary</span>
+            <span className="text-base font-semibold font-mono text-slate-900">
               {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.base_salary || 0).toFixed(2)}`}
             </span>
           </div>
@@ -346,64 +346,66 @@ export default function WorkerDetail() {
       </div>
 
       {/* 5-Tab Segmented Workspace Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-        <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/70 p-2 gap-1.5 scrollbar-thin">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                  isActive
-                    ? "bg-brand-purple text-white shadow-xs font-black"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-                }`}
-              >
-                <Icon size={14} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+      <div className="space-y-4">
+        <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Tab Views */}
-        <div className="p-6 bg-slate-50/40 min-h-[400px]">
+        <div className="min-w-0">
           {activeTab === "kyc" && (
-            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Master Personal & Emergency Information</h3>
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">Master Personal & Emergency Information</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Full Legal Name</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Full Legal Name</span>
                   <p className="font-bold text-slate-900 mt-1">{worker.full_name}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Nationality</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Nationality</span>
                   <p className="font-bold text-slate-800 mt-1">{worker.nationality || "Saudi / Expat"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Date of Birth / Age</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Date of Birth / Age</span>
                   <p className="font-bold text-slate-800 mt-1">{formatSafe(worker.date_of_birth, "MMM d, yyyy") || "—"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Gender & Blood Group</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Gender & Blood Group</span>
                   <p className="font-bold text-slate-800 mt-1">{worker.gender || "MALE"} • {worker.blood_group || "O+"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Official Mobile Phone</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Official Mobile Phone</span>
                   <p className="font-mono font-bold text-slate-800 mt-1">{worker.phone || "—"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Email Address</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Email Address</span>
                   <p className="font-medium text-slate-800 mt-1">{worker.email || "—"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Emergency Contact Name</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Emergency Contact Name</span>
                   <p className="font-bold text-slate-800 mt-1">{worker.emergency_contact_name || "—"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Emergency Phone</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Emergency Phone</span>
                   <p className="font-mono font-bold text-slate-800 mt-1">{worker.emergency_contact_phone || "—"}</p>
                 </div>
               </div>
@@ -412,20 +414,20 @@ export default function WorkerDetail() {
 
           {activeTab === "iqama" && (
             <div className="space-y-5">
-              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Primary Identity Documents</h3>
+              <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">Primary Identity Documents</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Saudi Residence Permit (Iqama)</span>
-                    <p className="text-lg font-mono font-black text-slate-900">{worker.iqama_number || "Not on file"}</p>
+                    <span className="text-[11px] uppercase font-bold text-slate-400 block">Saudi Residence Permit (Iqama)</span>
+                    <p className="text-lg font-mono font-semibold text-slate-900">{worker.iqama_number || "Not on file"}</p>
                     <p className="text-xs text-slate-600">
                       Expiry Date: <strong>{formatSafe(worker.iqama_expiry, "MMM d, yyyy") || "—"}</strong>
                     </p>
                   </div>
 
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">International Passport</span>
-                    <p className="text-lg font-mono font-black text-slate-900">{worker.passport_number || "Not on file"}</p>
+                    <span className="text-[11px] uppercase font-bold text-slate-400 block">International Passport</span>
+                    <p className="text-lg font-mono font-semibold text-slate-900">{worker.passport_number || "Not on file"}</p>
                     <p className="text-xs text-slate-600">
                       Expiry Date: <strong>{formatSafe(worker.passport_expiry, "MMM d, yyyy") || "—"}</strong>
                     </p>
@@ -434,10 +436,10 @@ export default function WorkerDetail() {
               </div>
 
               {/* KSA Compliance & Site Certifications Ledger */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
                 <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <div>
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
                       KSA Statutory &amp; Plant Certifications (Ajeer, Aramco/SABIC Gate Pass, Medical, H2S, TUV)
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
@@ -465,7 +467,7 @@ export default function WorkerDetail() {
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
-                      <thead className="bg-slate-50/70 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-500">
+                      <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                         <tr>
                           <th className="py-3 px-4">Certification Type</th>
                           <th className="py-3 px-4">Number / Ref</th>
@@ -519,8 +521,8 @@ export default function WorkerDetail() {
               </div>
 
               {showCertModal && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-                  <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+                <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+                  <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md overflow-hidden">
                     <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
                       <h4 className="text-sm font-bold text-slate-900">Add KSA Compliance Certification</h4>
                       <button
@@ -618,30 +620,30 @@ export default function WorkerDetail() {
           )}
 
           {activeTab === "trade" && (
-            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Trade Skill Classification & Standard Rates</h3>
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">Trade Skill Classification & Standard Rates</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Primary Trade Skill</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Primary Trade Skill</span>
                   <p className="font-bold text-slate-900 mt-1 text-sm">{worker.trade}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Skill Classification Tier</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Skill Classification Tier</span>
                   <p className="font-bold text-brand-purple mt-1 text-sm">{worker.skill_level || "Certified Skilled"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Job Title Description</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Job Title Description</span>
                   <p className="font-bold text-slate-800 mt-1 text-sm">{worker.job_title || worker.trade}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Regular Hourly Rate</span>
-                  <p className="font-mono font-black text-slate-900 text-sm mt-1">
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Regular Hourly Rate</span>
+                  <p className="font-mono font-semibold text-slate-900 text-sm mt-1">
                     {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.hourly_rate || 0).toFixed(2)}`}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Overtime Hourly Rate</span>
-                  <p className="font-mono font-black text-slate-900 text-sm mt-1">
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Overtime Hourly Rate</span>
+                  <p className="font-mono font-semibold text-slate-900 text-sm mt-1">
                     {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.overtime_rate || 0).toFixed(2)}`}
                   </p>
                 </div>
@@ -650,7 +652,7 @@ export default function WorkerDetail() {
           )}
 
           {activeTab === "placement" && (
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
               <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">Historical & Active Worksite Placements</h4>
               </div>
@@ -661,19 +663,20 @@ export default function WorkerDetail() {
                   icon={Building2}
                 />
               ) : (
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-400 font-bold uppercase text-[10px]">
+                <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs border-collapse">
+                  <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <tr>
-                      <th className="px-5 py-3">Crew / Deployment Group</th>
-                      <th className="px-5 py-3">Requisition Link</th>
-                      <th className="px-5 py-3">Start Date</th>
-                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-start">Crew / Deployment Group</th>
+                      <th className="px-5 py-3 text-start">Requisition Link</th>
+                      <th className="px-5 py-3 text-start">Start Date</th>
+                      <th className="px-5 py-3 text-start">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {worker.assignments.map((a: any) => (
                       <tr key={a.id} className="hover:bg-slate-50">
-                        <td className="px-5 py-3.5 font-bold text-slate-900">
+                        <td className="px-5 py-3.5 font-semibold text-slate-900">
                           {a.deployment_group?.name || "General Crew"}
                         </td>
                         <td className="px-5 py-3.5 font-mono text-brand-purple">
@@ -689,36 +692,37 @@ export default function WorkerDetail() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           )}
 
           {activeTab === "wps" && (
-            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Saudi Wage Protection System (WPS) & Banking</h3>
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">Saudi Wage Protection System (WPS) & Banking</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Designated Bank Name</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Designated Bank Name</span>
                   <p className="font-bold text-slate-900 mt-1">{worker.bank_name || "Al Rajhi Bank"}</p>
                 </div>
                 <div className="md:col-span-2">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">IBAN Number</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">IBAN Number</span>
                   <p className="font-mono font-bold text-brand-purple text-sm mt-1">{worker.iban || "Not configured"}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Basic Monthly Salary</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Basic Monthly Salary</span>
                   <p className="font-mono font-bold text-slate-900 text-sm mt-1">
                     {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.base_salary || 0).toFixed(2)}`}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Housing Allowance</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Housing Allowance</span>
                   <p className="font-mono font-bold text-slate-900 text-sm mt-1">
                     {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.housing_allowance || 0).toFixed(2)}`}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Transportation Allowance</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-400 block">Transportation Allowance</span>
                   <p className="font-mono font-bold text-slate-900 text-sm mt-1">
                     {isFinancialMasked ? "***" : `SAR ${parseFloat(worker.transportation_allowance || 0).toFixed(2)}`}
                   </p>

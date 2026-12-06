@@ -236,8 +236,8 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Breadcrumb & Actions Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb
             items={[
               { label: "Operations & Projects" },
@@ -245,9 +245,9 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               { label: project.code || "Project Detail" },
             ]}
           />
-          <div className="flex items-center gap-3 mt-1.5">
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2">
-              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-sm">
+          <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 flex flex-wrap items-center gap-2">
+              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-xs sm:text-sm font-semibold">
                 {project.code || "PRJ-TBD"}
               </span>
               <span>{project.title}</span>
@@ -257,17 +257,17 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               variant={mapProjectStatusVariant(project.status)}
             />
             {project.billingModel && (
-              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                 {BILLING_MODEL_LABELS[project.billingModel] || project.billingModel}
               </span>
             )}
           </div>
-          <p className="text-xs text-brand-text-secondary mt-1 font-medium">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             {project.description || "Project work breakdown structure (WBS), physical milestones, cost attribution, and invoicing."}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <ActionButton
             icon={ArrowLeft}
             variant="outline"
@@ -278,7 +278,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
           {canEditProject && (
             <ActionButton
               icon={Edit}
-              variant="secondary"
+              variant="outline"
               onClick={() => navigate(`/projects/${project.id}/edit`)}
             >
               Edit Project
@@ -296,36 +296,36 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         </div>
       </div>
 
-      {/* Synchronized 6-Step Workflow Stepper */}
-      <div className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+      {/* Project Operations Execution Summary */}
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700">
               Project Operations Execution Lifecycle
             </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
               Interactive Stage Control
             </span>
           </div>
-          <span className="text-[11px] font-semibold text-slate-500">
-            Active Workspace: <span className="text-brand-purple uppercase font-bold">{activeWorkspace}</span>
+          <span className="text-xs font-medium text-slate-500">
+            Active Workspace: <span className="text-brand-purple uppercase font-semibold">{activeWorkspace}</span>
           </span>
         </div>
-        <p className="text-sm text-slate-600">Project workspaces · Review Actions &amp; Governance for evidence-based readiness and blockers.</p>
+        <p className="text-xs sm:text-sm text-slate-600">Project workspaces · Review Actions &amp; Governance for evidence-based readiness and blockers.</p>
       </div>
 
       {/* Project Meta Summary Header Card */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Physical Progress */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Physical Progress</span>
-              <Activity size={14} className="text-indigo-600" />
+              <span className="text-xs font-medium text-slate-500">Physical Progress</span>
+              <Activity size={15} className="text-brand-purple" />
             </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-brand-purple">{progressPercent}%</span>
-              <span className="text-[10px] text-slate-500 font-semibold">WBS Completion</span>
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl font-semibold tabular-nums text-brand-purple">{progressPercent}%</span>
+              <span className="text-[11px] text-slate-500 font-medium">WBS Completion</span>
             </div>
           </div>
           <div className="w-full bg-slate-100 rounded-full h-2 mt-3 overflow-hidden">
@@ -334,7 +334,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 progressPercent >= 100
                   ? "bg-emerald-500"
                   : progressPercent >= 60
-                  ? "bg-indigo-600"
+                  ? "bg-brand-purple"
                   : progressPercent >= 30
                   ? "bg-blue-500"
                   : "bg-amber-500"
@@ -345,107 +345,108 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         </div>
 
         {/* Contract Commitment Value */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Contract Commitment</span>
-              <DollarSign size={14} className="text-emerald-600" />
+              <span className="text-xs font-medium text-slate-500">Contract Commitment</span>
+              <DollarSign size={15} className="text-emerald-600" />
             </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-emerald-600 font-mono">
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl font-semibold tabular-nums text-emerald-700 font-mono">
                 {isFinancialMasked || project.contractValue === null || project.contractValue === undefined
                   ? "***"
                   : `SAR ${Number(project.contractValue).toLocaleString()}`}
               </span>
             </div>
           </div>
-          <span className="text-[10px] text-slate-400 mt-2 block">
+          <span className="text-[11px] text-slate-500 mt-2 block">
             {project.contract ? `Linked Contract: ${project.contract.code}` : "Direct operational delivery"}
           </span>
         </div>
 
         {/* Internal Estimated Budget */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Estimated Cost</span>
-              <TrendingUp size={14} className="text-blue-600" />
+              <span className="text-xs font-medium text-slate-500">Estimated Cost</span>
+              <TrendingUp size={15} className="text-blue-600" />
             </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-slate-800 font-mono">
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl font-semibold tabular-nums text-slate-900 font-mono">
                 {isFinancialMasked || project.estimatedCost === null || project.estimatedCost === undefined
                   ? "***"
                   : `SAR ${Number(project.estimatedCost).toLocaleString()}`}
               </span>
             </div>
           </div>
-          <span className="text-[10px] text-slate-400 mt-2 block">
+          <span className="text-[11px] text-slate-500 mt-2 block">
             Labor, equipment & subcontractor allocations
           </span>
         </div>
 
         {/* Key Operational Authority & Lead */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Project Leadership</span>
-              <HardHat size={14} className="text-amber-600" />
+              <span className="text-xs font-medium text-slate-500">Project Leadership</span>
+              <HardHat size={15} className="text-amber-600" />
             </div>
-            <div className="mt-1">
-              <span className="text-sm font-bold text-slate-900 block truncate">
+            <div className="mt-1.5">
+              <span className="text-sm font-semibold text-slate-900 block truncate">
                 {project.projectManager || "Unassigned PM"}
               </span>
-              <span className="text-[10px] text-slate-500 font-semibold block truncate">
+              <span className="text-xs text-slate-500 block truncate mt-0.5">
                 Site: {project.site || project.location || "Industrial Site"}
               </span>
             </div>
           </div>
-          <div className="text-[10px] text-slate-400 mt-2 flex items-center gap-1">
-            <Calendar size={11} />
+          <div className="text-[11px] text-slate-500 mt-2 flex items-center gap-1">
+            <Calendar size={12} />
             <span>Target End: {formatSafe(project.targetEndDate, "MMM d, yyyy") || "Open-ended"}</span>
           </div>
         </div>
       </div>
 
-      {/* Consolidated 6-Workspace Navigation Bar & Contextual Sub-Switchers */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-        {/* Primary 6 Workspaces */}
-        <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/70 p-2 gap-1.5 scrollbar-thin">
-          {workspaces.map((ws) => {
-            const isActive = activeWorkspace === ws.id;
-            return (
-              <button
-                key={ws.id}
-                type="button"
-                onClick={() => setActiveTab(ws.id)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                  isActive
-                    ? "bg-brand-purple text-white shadow-xs font-black"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-                }`}
-              >
-                {ws.icon}
-                <span>{ws.label}</span>
-                {typeof ws.badge === "number" && ws.badge > 0 && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
-                    isActive ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"
-                  }`}>
-                    {ws.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+      {/* Consolidated Workspace Navigation Bar & Contextual Sub-Switchers */}
+      <div className="space-y-4">
+        <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {workspaces.map((ws) => {
+              const isActive = activeWorkspace === ws.id;
+              return (
+                <button
+                  key={ws.id}
+                  type="button"
+                  onClick={() => setActiveTab(ws.id)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {ws.icon}
+                  <span>{ws.label}</span>
+                  {typeof ws.badge === "number" && ws.badge > 0 && (
+                    <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold ${
+                      isActive ? "bg-indigo-50 text-brand-purple" : "bg-amber-100 text-amber-800"
+                    }`}>
+                      {ws.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Contextual Sub-Switcher for Workspace 2 (WBS, BOQ & Schedule) */}
         {activeWorkspace === "wbs" && (
-          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">WBS View:</span>
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">WBS View:</span>
             <button
               type="button"
               onClick={() => setActiveTab("milestones")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 wbsSubTab === "milestones" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -454,7 +455,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             <button
               type="button"
               onClick={() => setActiveTab("scope")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 wbsSubTab === "scope" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -465,12 +466,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Contextual Sub-Switcher for Workspace 4 (IPC Billing & Approvals) */}
         {activeWorkspace === "billing" && (
-          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Billing & Gates:</span>
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">Billing & Gates:</span>
             <button
               type="button"
               onClick={() => setActiveTab("billing")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 billingSubTab === "billing" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -479,7 +480,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             <button
               type="button"
               onClick={() => setActiveTab("approval")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 billingSubTab === "approval" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -490,12 +491,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Contextual Sub-Switcher for Workspace 5 (Documents & PDF Dossier) */}
         {activeWorkspace === "documents" && (
-          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Dossier:</span>
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">Dossier:</span>
             <button
               type="button"
               onClick={() => setActiveTab("documents")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 docsSubTab === "documents" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -504,7 +505,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             <button
               type="button"
               onClick={() => setActiveTab("report")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 docsSubTab === "report" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -515,12 +516,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Contextual Sub-Switcher for Cost Control, Subcontracts & IFRS 15 WIP */}
         {activeWorkspace === "costs" && (
-          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Cost View:</span>
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">Cost View:</span>
             <button
               type="button"
               onClick={() => setActiveTab("costs")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 costsSubTab === "costs" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -529,7 +530,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             <button
               type="button"
               onClick={() => setActiveTab("subcontracts")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 costsSubTab === "subcontracts" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -540,12 +541,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
         {/* Contextual Sub-Switcher for Personnel, Daily Site Reports, RFIs, Snags & DLP */}
         {activeWorkspace === "personnel" && (
-          <div className="px-6 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 me-1">Site Ops:</span>
+          <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 me-1">Site Ops:</span>
             <button
               type="button"
               onClick={() => setActiveTab("personnel")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 personnelSubTab === "personnel" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -554,7 +555,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             <button
               type="button"
               onClick={() => setActiveTab("field")}
-              className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 personnelSubTab === "field" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
@@ -564,9 +565,9 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         )}
 
         {/* Active Workspace Pane */}
-        <div className="p-6 bg-slate-50/40 min-h-[500px] relative">
+        <div className="min-w-0 relative space-y-6">
           {tabRefreshing && (
-            <div className="flex items-center gap-2 text-xs font-bold text-brand-purple mb-3 bg-indigo-50/80 border border-indigo-100 px-3 py-1.5 rounded-lg w-fit">
+            <div className="flex items-center gap-2 text-xs font-semibold text-brand-purple bg-indigo-50/80 border border-indigo-100 px-3 py-1.5 rounded-lg w-fit">
               <RefreshCw size={13} className="animate-spin" />
               <span>Refreshing workspace data...</span>
             </div>
@@ -587,8 +588,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             {activeWorkspace === "documents" && docsSubTab === "report" && <ReportTab project={project} />}
             {activeWorkspace === "timeline" && <TimelineTab project={project} />}
           </Suspense>
-          {project._pagination?.total>50&&<nav aria-label="Project history pages" className="flex gap-3 items-center mt-5"><ActionButton disabled={historyPage===1} onClick={()=>setHistoryPage(p=>p-1)}>Previous records</ActionButton><span>{historyPage} / {Math.ceil(project._pagination.total/50)}</span><ActionButton disabled={historyPage*50>=project._pagination.total} onClick={()=>setHistoryPage(p=>p+1)}>Next records</ActionButton></nav>}
-
+          {project._pagination?.total>50&&<nav aria-label="Project history pages" className="flex flex-wrap gap-3 items-center mt-5"><ActionButton disabled={historyPage===1} onClick={()=>setHistoryPage(p=>p-1)}>Previous records</ActionButton><span className="text-xs font-medium text-slate-600">{historyPage} / {Math.ceil(project._pagination.total/50)}</span><ActionButton disabled={historyPage*50>=project._pagination.total} onClick={()=>setHistoryPage(p=>p+1)}>Next records</ActionButton></nav>}
         </div>
       </div>
     </div>

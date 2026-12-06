@@ -319,35 +319,35 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
-      {/* Breadcrumb Navigation */}
-      <PageBreadcrumb
-        items={[
-          { label: "Commercial & Contracts" },
-          { label: "Contracts & Scope", href: "/contracts" },
-          { label: contract.code, href: `/contracts/${id}` },
-          { label: "Operational Scope Routing" }
-        ]}
-      />
-
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-100 text-brand-purple flex items-center justify-center font-bold">
-            <GitFork size={22} />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Operational Scope Routing Matrix
-            </h1>
-            <p className="text-xs text-brand-text-secondary mt-0.5">
-              Partition master contractual obligations into specialized execution divisions with strict budget caps
-            </p>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <PageBreadcrumb
+            items={[
+              { label: "Commercial & Contracts" },
+              { label: "Contracts & Scope", href: "/contracts" },
+              { label: contract.code, href: `/contracts/${id}` },
+              { label: "Operational Scope Routing" }
+            ]}
+          />
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <GitFork size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+                Operational Scope Routing Matrix
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Partition master contractual obligations into specialized execution divisions with strict budget caps
+              </p>
+            </div>
           </div>
         </div>
 
         <Link
           to={`/contracts/${id}`}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-xs"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-brand-border text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 transition-colors shrink-0 self-start sm:self-auto"
         >
           <ArrowLeft size={14} /> Return to Contract Dossier
         </Link>
@@ -403,10 +403,10 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Cols: Dispatched Scope Divisions */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
-                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <GitFork size={16} className="text-brand-purple" />
                   <span>Dispatched Functional Scopes</span>
                 </h2>
@@ -415,16 +415,16 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                 </p>
               </div>
 
-              <span className="text-xs font-mono font-bold text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-200/60">
+              <span className="text-xs font-mono font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-md border border-slate-200">
                 {routedScopes.length} Scopes Active
               </span>
             </div>
 
             {routedScopes.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50 rounded-xl border border-slate-200/60 space-y-2">
-                <GitFork size={28} className="mx-auto text-slate-300" />
-                <h3 className="font-bold text-slate-800 text-xs">No Operational Scopes Routed</h3>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto font-normal">
+              <div className="p-8 text-center bg-slate-50/70 rounded-xl border border-brand-border space-y-2">
+                <GitFork size={26} className="mx-auto text-slate-300" />
+                <h3 className="font-semibold text-slate-800 text-xs sm:text-sm">No Operational Scopes Routed</h3>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
                   Allocate budget and scope directives on the right to dispatch tasks to Manpower, Fleet, or Procurement.
                 </p>
               </div>
@@ -433,38 +433,38 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                 {routedScopes.map((scope) => (
                   <div
                     key={scope.id}
-                    className="p-4 bg-slate-50 hover:bg-slate-50/80 border border-slate-200/70 rounded-xl space-y-3 transition-colors"
+                    className="p-4 bg-slate-50/70 hover:bg-slate-50 border border-brand-border rounded-xl space-y-3 transition-colors"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-lg bg-white border border-brand-border flex items-center justify-center shrink-0">
                           {getCategoryIcon(scope.category)}
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider bg-purple-50 text-brand-purple border border-purple-100 px-2 py-0.5 rounded-full">
+                            <span className="text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-100 px-2.5 py-0.5 rounded-full">
                               {scope.category}
                             </span>
                           </div>
-                          <h4 className="font-bold text-slate-900 text-xs mt-1">
+                          <h4 className="font-semibold text-slate-900 text-xs sm:text-sm mt-1">
                             {scope.department}
                           </h4>
                         </div>
                       </div>
 
-                      <div className="text-right">
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">
+                      <div className="text-end">
+                        <span className="text-[11px] text-slate-500 font-medium block">
                           Allocated Budget
                         </span>
-                        <span className="font-mono text-xs font-bold text-slate-900">
+                        <span className="font-mono text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
                           {isMasked ? "[RESTRICTED]" : `SAR ${(parseFloat(scope.allocatedValue) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                         </span>
                       </div>
                     </div>
 
                     {scope.notes && (
-                      <p className="text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-slate-200/50 font-normal leading-relaxed">
-                        <strong className="font-bold text-slate-800">Directives:</strong> {scope.notes}
+                      <p className="text-xs text-slate-600 bg-white p-2.5 rounded-lg border border-brand-border leading-relaxed">
+                        <strong className="font-semibold text-slate-800">Directives:</strong> {scope.notes}
                       </p>
                     )}
 
@@ -474,16 +474,16 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                       const DispatchIcon = dispatch.icon;
                       const SecondaryIcon = dispatch.secondaryAction?.icon;
                       return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white border border-slate-200/60 rounded-xl">
-                          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white border border-brand-border rounded-lg">
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                             <span>Downstream Operations:</span>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {dispatch.secondaryAction && SecondaryIcon && (
                               <Link
                                 to={dispatch.secondaryAction.to}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.secondaryAction.badgeClass}`}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.secondaryAction.badgeClass}`}
                               >
                                 <SecondaryIcon size={13} />
                                 <span>{dispatch.secondaryAction.label}</span>
@@ -491,7 +491,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                             )}
                             <Link
                               to={dispatch.to}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.badgeClass}`}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.badgeClass}`}
                             >
                               <DispatchIcon size={13} />
                               <span>{dispatch.label}</span>
@@ -501,11 +501,11 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                       );
                     })()}
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/40 text-[11px] text-slate-400">
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 text-xs text-slate-500">
                       <span>Routed on: {formatSafeDate(scope.createdAt)}</span>
                       <button
                         onClick={() => handleRemoveScope(scope.id)}
-                        className="text-rose-500 hover:text-rose-700 font-bold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        className="text-rose-600 hover:text-rose-700 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         <Trash2 size={12} /> Revoke Routing
                       </button>
@@ -520,14 +520,14 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
         {/* Right 1 Col: Preset & Dispatch Scope Form */}
         <div className="space-y-6">
           {/* Interactive Yanbu Industrial Scope Partition Simulator Widget */}
-          <div className="bg-gradient-to-br from-indigo-50/70 via-white to-purple-50/40 rounded-2xl border border-indigo-200/80 shadow-xs p-5 space-y-4">
+          <div className="bg-white rounded-xl border border-indigo-200/80 shadow-xs p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-indigo-100 text-brand-purple flex items-center justify-center shrink-0 shadow-xs">
-                  <Sparkles size={18} className="text-amber-500" />
+                <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+                  <Sparkles size={18} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 tracking-tight">
+                  <h3 className="text-sm font-semibold text-slate-900 tracking-tight">
                     Yanbu Industrial Scope Partition Preset (40/25/20/15)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
@@ -538,13 +538,13 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
             </div>
 
             {/* Mode Switcher */}
-            <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
+            <div className="flex items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
               <button
                 type="button"
                 onClick={() => setPartitionMode("standard")}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                   partitionMode === "standard"
-                    ? "bg-white text-brand-purple shadow-xs"
+                    ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -553,9 +553,9 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
               <button
                 type="button"
                 onClick={() => setPartitionMode("custom")}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   partitionMode === "custom"
-                    ? "bg-white text-brand-purple shadow-xs"
+                    ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -566,13 +566,13 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
             {/* Visual Segmented Horizontal Stacked Progress Bar */}
             <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-[11px] font-bold">
+              <div className="flex items-center justify-between text-xs font-semibold">
                 <span className="text-slate-600">Visual Allocation Bar:</span>
-                <span className={isRatioValid ? "text-emerald-700 font-mono" : "text-rose-600 font-mono font-extrabold"}>
+                <span className={isRatioValid ? "text-emerald-700 font-mono" : "text-rose-600 font-mono"}>
                   Sum: {ratiosSum}% {isRatioValid ? "✓ Balanced" : "(Must equal 100%)"}
                 </span>
               </div>
-              <div className="h-3.5 w-full bg-slate-200/80 rounded-full overflow-hidden flex shadow-inner border border-slate-200">
+              <div className="h-3 w-full bg-slate-200/80 rounded-full overflow-hidden flex border border-slate-200">
                 <div 
                   style={{ width: `${Math.max(0, activeRatios.civil)}%` }} 
                   className="bg-emerald-500 transition-all duration-300 relative group" 
@@ -580,7 +580,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                 />
                 <div 
                   style={{ width: `${Math.max(0, activeRatios.manpower)}%` }} 
-                  className="bg-purple-500 transition-all duration-300 relative group" 
+                  className="bg-indigo-500 transition-all duration-300 relative group" 
                   title={`Manpower: ${activeRatios.manpower}%`} 
                 />
                 <div 
@@ -594,13 +594,13 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                   title={`Materials: ${activeRatios.materials}%`} 
                 />
               </div>
-              <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold px-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-medium px-0.5">
                 <span className="flex items-center gap-1">
                   <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                   Civil ({activeRatios.civil}%)
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+                  <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
                   Manpower ({activeRatios.manpower}%)
                 </span>
                 <span className="flex items-center gap-1">
@@ -616,38 +616,38 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
             {/* Standard Mode Display Cards */}
             {partitionMode === "standard" ? (
-              <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
-                <div className="p-2.5 bg-white/95 border border-slate-200/70 rounded-xl shadow-2xs">
-                  <span className="font-bold text-slate-500 block text-[10px] uppercase">Civil Sourcing (40%)</span>
-                  <span className="font-mono font-bold text-emerald-700 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 text-xs pt-1">
+                <div className="p-2.5 bg-slate-50/80 border border-brand-border rounded-lg">
+                  <span className="font-medium text-slate-500 block text-[11px]">Civil Sourcing (40%)</span>
+                  <span className="font-mono font-semibold text-emerald-700 text-xs tabular-nums">
                     {isMasked ? "[RESTRICTED]" : `SAR ${simAllocations.civil.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
-                <div className="p-2.5 bg-white/95 border border-slate-200/70 rounded-xl shadow-2xs">
-                  <span className="font-bold text-slate-500 block text-[10px] uppercase">Manpower Supply (25%)</span>
-                  <span className="font-mono font-bold text-purple-700 text-xs">
+                <div className="p-2.5 bg-slate-50/80 border border-brand-border rounded-lg">
+                  <span className="font-medium text-slate-500 block text-[11px]">Manpower Supply (25%)</span>
+                  <span className="font-mono font-semibold text-brand-purple text-xs tabular-nums">
                     {isMasked ? "[RESTRICTED]" : `SAR ${simAllocations.manpower.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
-                <div className="p-2.5 bg-white/95 border border-slate-200/70 rounded-xl shadow-2xs">
-                  <span className="font-bold text-slate-500 block text-[10px] uppercase">Heavy Fleet (20%)</span>
-                  <span className="font-mono font-bold text-amber-700 text-xs">
+                <div className="p-2.5 bg-slate-50/80 border border-brand-border rounded-lg">
+                  <span className="font-medium text-slate-500 block text-[11px]">Heavy Fleet (20%)</span>
+                  <span className="font-mono font-semibold text-amber-700 text-xs tabular-nums">
                     {isMasked ? "[RESTRICTED]" : `SAR ${simAllocations.fleet.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
-                <div className="p-2.5 bg-white/95 border border-slate-200/70 rounded-xl shadow-2xs">
-                  <span className="font-bold text-slate-500 block text-[10px] uppercase">Materials Intake (15%)</span>
-                  <span className="font-mono font-bold text-blue-700 text-xs">
+                <div className="p-2.5 bg-slate-50/80 border border-brand-border rounded-lg">
+                  <span className="font-medium text-slate-500 block text-[11px]">Materials Intake (15%)</span>
+                  <span className="font-mono font-semibold text-blue-700 text-xs tabular-nums">
                     {isMasked ? "[RESTRICTED]" : `SAR ${simAllocations.materials.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
               </div>
             ) : (
               /* Custom Ratio Interactive Range Sliders */
-              <div className="space-y-3 p-3 bg-white/95 border border-slate-200/70 rounded-xl shadow-2xs text-xs">
+              <div className="space-y-3 p-3.5 bg-slate-50/80 border border-brand-border rounded-xl text-xs">
                 {/* Civil */}
                 <div className="space-y-1">
-                  <div className="flex justify-between items-center text-[11px] font-bold">
+                  <div className="flex justify-between items-center text-[11px] font-semibold">
                     <span className="text-emerald-700 flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                       Civil Works Sourcing
@@ -669,9 +669,9 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
                 {/* Manpower */}
                 <div className="space-y-1">
-                  <div className="flex justify-between items-center text-[11px] font-bold">
-                    <span className="text-purple-700 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+                  <div className="flex justify-between items-center text-[11px] font-semibold">
+                    <span className="text-brand-purple flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
                       Manpower Supply
                     </span>
                     <span className="font-mono text-slate-800">
@@ -685,13 +685,13 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                     step="5"
                     value={customRatios.manpower}
                     onChange={(e) => setCustomRatios(prev => ({ ...prev, manpower: parseInt(e.target.value) || 0 }))}
-                    className="w-full accent-purple-600 h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+                    className="w-full accent-indigo-600 h-1.5 bg-slate-200 rounded-lg cursor-pointer"
                   />
                 </div>
 
                 {/* Fleet */}
                 <div className="space-y-1">
-                  <div className="flex justify-between items-center text-[11px] font-bold">
+                  <div className="flex justify-between items-center text-[11px] font-semibold">
                     <span className="text-amber-700 flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                       Heavy Fleet Logistics
@@ -713,7 +713,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
                 {/* Materials */}
                 <div className="space-y-1">
-                  <div className="flex justify-between items-center text-[11px] font-bold">
+                  <div className="flex justify-between items-center text-[11px] font-semibold">
                     <span className="text-blue-700 flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-blue-500"></span>
                       Procurement & Materials
@@ -763,9 +763,9 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-5">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-5">
             <div>
-              <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                 <Plus size={16} className="text-brand-purple" />
                 <span>Dispatch New Scope</span>
               </h2>
@@ -775,43 +775,43 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
             </div>
 
             {error && (
-              <div className="p-3.5 bg-rose-50 border border-rose-100 text-rose-800 text-xs font-semibold rounded-xl flex gap-2">
+              <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex gap-2">
                 <AlertTriangle className="text-rose-600 shrink-0 mt-0.5" size={15} />
                 <span>{error}</span>
               </div>
             )}
 
             {success && (
-              <div className="p-3.5 bg-emerald-50 border border-emerald-100 text-emerald-800 text-xs font-semibold rounded-xl flex gap-2">
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex gap-2">
                 <CheckCircle className="text-emerald-600 shrink-0 mt-0.5" size={15} />
                 <span>{success}</span>
               </div>
             )}
 
             {!isActive ? (
-              <div className="p-5 bg-amber-50 border border-amber-200 rounded-xl space-y-2 text-amber-900 text-xs font-semibold">
-                <AlertTriangle size={20} className="text-amber-600" />
-                <p className="font-bold uppercase tracking-wider text-[11px]">Routing Restricted</p>
-                <p className="font-normal text-slate-600 leading-relaxed">
+              <div className="p-5 bg-amber-50/90 border border-amber-200 rounded-xl space-y-2 text-amber-900 text-xs">
+                <AlertTriangle size={18} className="text-amber-600" />
+                <p className="font-semibold">Routing Restricted</p>
+                <p className="text-slate-600 leading-relaxed">
                   Scope routing is restricted before contract activation. Legal guidelines prevent dispatching manpower or logistics without an activated general ledger status.
                 </p>
                 <div className="pt-1.5">
-                  <Link to={`/contracts/${id}/activate`} className="text-brand-purple hover:underline font-bold">
+                  <Link to={`/contracts/${id}/activate`} className="text-brand-purple hover:underline font-semibold">
                     Activate Contract Now &rarr;
                   </Link>
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleRouteScope} className="space-y-4 text-xs font-semibold">
+              <form onSubmit={handleRouteScope} className="space-y-4 text-xs">
                 {/* Category */}
                 <div className="space-y-1.5">
-                  <label className="block text-slate-700 font-bold uppercase tracking-wider text-[11px]">
+                  <label className="block text-slate-600 font-medium text-xs">
                     Scope Category <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={category}
                     onChange={(e) => handleCategoryChange(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple font-medium"
+                    className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple text-xs sm:text-sm text-slate-900"
                   >
                     <option value="Manpower Supply">Manpower Supply Logistics (توريد قوى عاملة)</option>
                     <option value="Equipment Rental">Heavy Fleet & Equipment (تأجير أسطول ومعدات)</option>
@@ -822,13 +822,13 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
                 {/* Division */}
                 <div className="space-y-1.5">
-                  <label className="block text-slate-700 font-bold uppercase tracking-wider text-[11px]">
+                  <label className="block text-slate-600 font-medium text-xs">
                     Operational Division <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple font-medium"
+                    className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple text-xs sm:text-sm text-slate-900"
                   >
                     <option value="Manpower Operations Division">Manpower Operations Division</option>
                     <option value="Logistics & Fleet Operations">Logistics & Fleet Operations</option>
@@ -839,11 +839,11 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
                 {/* Allocated Budget */}
                 <div className="space-y-1.5">
-                  <label className="block text-slate-700 font-bold uppercase tracking-wider text-[11px]">
+                  <label className="block text-slate-600 font-medium text-xs">
                     Allocated Budget (SAR) <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono font-bold text-xs">
+                    <span className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 font-mono font-semibold text-xs pointer-events-none">
                       SAR
                     </span>
                     <input
@@ -853,11 +853,11 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                       value={allocatedValue}
                       onChange={(e) => setAllocatedValue(e.target.value)}
                       placeholder="e.g. 50000.00"
-                      className="w-full pl-14 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple font-mono font-bold text-slate-900"
+                      className="w-full h-10 ps-12 pe-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple font-mono font-semibold text-xs sm:text-sm text-slate-900"
                     />
                   </div>
                   {isMasked && (
-                    <p className="text-[10px] text-amber-600 font-semibold flex items-center gap-1 bg-amber-50 px-2.5 py-1 rounded-lg">
+                    <p className="text-[11px] text-amber-700 font-medium flex items-center gap-1 bg-amber-50 px-2.5 py-1 rounded-lg">
                       <Info size={11} /> Budget values will be masked for unauthorized viewers.
                     </p>
                   )}
@@ -865,7 +865,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
 
                 {/* Notes */}
                 <div className="space-y-1.5">
-                  <label className="block text-slate-700 font-bold uppercase tracking-wider text-[11px]">
+                  <label className="block text-slate-600 font-medium text-xs">
                     Dispatch Notes / Operational Directives
                   </label>
                   <textarea
@@ -873,7 +873,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                     onChange={(e) => setNotes(e.target.value)}
                     rows={3}
                     placeholder="Provide headcount requirements, machinery specs, delivery schedules..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple resize-none font-normal text-xs"
+                    className="w-full p-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple resize-none text-xs sm:text-sm text-slate-900"
                   />
                 </div>
 
@@ -881,7 +881,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
                 <button
                   type="submit"
                   disabled={saving}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-purple hover:bg-brand-purple/90 text-white rounded-xl font-bold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg font-semibold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
                 >
                   <GitFork size={15} />
                   <span>{saving ? "Routing Division Scope..." : "Dispatch Scope to Operations"}</span>

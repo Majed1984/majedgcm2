@@ -163,46 +163,43 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
     <div className="w-full space-y-6 animate-fade-in">
       {actionError && <FormError message={actionError} />}
 
-      {/* ACTION CENTER HERO BANNER */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-md relative overflow-hidden border border-slate-800">
-        <div className="absolute right-0 top-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 mb-2">
-              <Sparkles size={12} className="text-indigo-400" />
-              Live Plant &amp; Heavy Machinery Control Tower
+      {/* EXECUTIVE CONTROL TOWER HEADER CARD */}
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-100 mb-2">
+            <Sparkles size={12} className="text-brand-purple" />
+            Live Plant &amp; Heavy Machinery Control Tower
+          </div>
+          <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900">
+            Fleet Operations, Billing &amp; Action Center
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
+            Surfacing long-running deployments (&gt;30 days), shift logs awaiting billing/project-cost approval, workshop units, and real-time fleet utilization.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3 bg-slate-50/90 px-4 py-3 rounded-xl border border-brand-border">
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
+              <TrendingUp size={18} />
             </div>
-            <h2 className="text-xl font-bold tracking-tight text-white">
-              Fleet Operations, Billing &amp; Action Center
-            </h2>
-            <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-              Surfacing long-running deployments (&gt;30 days), shift logs awaiting billing/project-cost approval, workshop units, and real-time fleet utilization.
-            </p>
+            <div>
+              <div className="text-xl font-semibold text-slate-900 font-mono tabular-nums leading-none">
+                {utilizationPct}%
+              </div>
+              <div className="text-[11px] text-slate-500 font-medium mt-1">Fleet Utilization</div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-3 rounded-xl border border-white/10">
-              <div className="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300">
-                <TrendingUp size={20} />
-              </div>
-              <div>
-                <div className="text-2xl font-bold text-white font-mono tabular-nums leading-none">
-                  {utilizationPct}%
-                </div>
-                <div className="text-[11px] text-slate-300 font-medium mt-0.5">Fleet Utilization</div>
-              </div>
+          <div className="flex items-center gap-3 bg-slate-50/90 px-4 py-3 rounded-xl border border-brand-border">
+            <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600 shrink-0">
+              <AlertTriangle size={18} />
             </div>
-
-            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-3 rounded-xl border border-white/10">
-              <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                <AlertTriangle size={20} />
+            <div>
+              <div className="text-xl font-semibold text-slate-900 font-mono tabular-nums leading-none">
+                {loadingActions ? '...' : totalPendingActions}
               </div>
-              <div>
-                <div className="text-2xl font-bold text-white font-mono tabular-nums leading-none">
-                  {loadingActions ? '...' : totalPendingActions}
-                </div>
-                <div className="text-[11px] text-slate-300 font-medium mt-0.5">Pending Actions</div>
-              </div>
+              <div className="text-[11px] text-slate-500 font-medium mt-1">Pending Actions</div>
             </div>
           </div>
         </div>
@@ -238,12 +235,12 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
 
       {/* KSA INDUSTRIAL COMPLIANCE ALERTS (ISTIMARA / FAHAS / TUV / INSURANCE) */}
       {compliance && compliance.alerts.length > 0 && (
-        <div className="bg-rose-50/70 border border-rose-200 rounded-2xl p-4 space-y-3">
+        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-4 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldCheck size={18} className="text-rose-600 shrink-0" />
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wide text-rose-950">
+                <h3 className="text-xs font-semibold text-rose-950">
                   KSA Statutory Fleet Compliance Alerts ({compliance.summary.expiredCount} Expired • {compliance.summary.expiringSoonCount} Expiring &lt;30d)
                 </h3>
                 <p className="text-[11px] text-rose-800">
@@ -254,7 +251,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
             <button
               type="button"
               onClick={() => onSelectTab?.('equipment')}
-              className="text-xs font-bold text-rose-700 hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+              className="text-xs font-semibold text-rose-700 hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
             >
               Update in Asset Registry <ChevronRight size={14} />
             </button>
@@ -266,16 +263,16 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                 className="bg-white rounded-xl border border-rose-200/80 px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-900 truncate">
+                  <div className="font-semibold text-slate-900 truncate">
                     {al.equipmentName}{' '}
-                    <span className="font-mono text-[10px] text-brand-purple">{al.equipmentCode}</span>
+                    <span className="font-mono text-[11px] text-brand-purple">{al.equipmentCode}</span>
                   </div>
                   <div className="text-[11px] text-slate-600 truncate">
                     {al.docLabel}{al.plateNumber ? ` • Plate ${al.plateNumber}` : ''}
                   </div>
                 </div>
                 <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
                     al.severity === 'EXPIRED'
                       ? 'bg-rose-100 text-rose-800'
                       : 'bg-amber-100 text-amber-800'
@@ -294,18 +291,18 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
       {/* OPERATIONAL ACTION PANELS (3-COLUMN) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* PANEL 1: LONG-RUNNING ASSIGNMENTS (> 30 DAYS) */}
-        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs flex flex-col overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between bg-amber-50/40">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
                 <Calendar size={16} />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Long-Running (&gt; 30 Days)</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Long-Running (&gt; 30 Days)</h3>
                 <p className="text-[11px] text-slate-500">Review site demobilization or rental renewal</p>
               </div>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
               {actionItems.longRunningAssignments.length}
             </span>
           </div>
@@ -324,7 +321,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                 <div key={item.id} className="py-3 first:pt-0 last:pb-0 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 truncate">{item.equipmentName}</div>
+                      <div className="text-xs font-semibold text-slate-900 truncate">{item.equipmentName}</div>
                       <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
                         <span className="font-mono text-slate-600">{item.equipmentCode}</span>
                         <span>•</span>
@@ -335,7 +332,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                         </span>
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-800 shrink-0">
                       {item.daysActive}d active
                     </span>
                   </div>
@@ -368,18 +365,18 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
         </div>
 
         {/* PANEL 2: PENDING SHIFT USAGE APPROVALS */}
-        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs flex flex-col overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between bg-blue-50/40">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
                 <Clock size={16} />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Pending Shift Approvals</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Pending Shift Approvals</h3>
                 <p className="text-[11px] text-slate-500">Posts Project Cost &amp; ZATCA Invoice Ready</p>
               </div>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
               {actionItems.pendingUsageLogs.length}
             </span>
           </div>
@@ -398,18 +395,18 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                 <div key={u.id} className="py-3 first:pt-0 last:pb-0 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 truncate">{u.equipmentName}</div>
+                      <div className="text-xs font-semibold text-slate-900 truncate">{u.equipmentName}</div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {u.date} • {u.hoursUsed} hrs {u.operatorName ? `• ${u.operatorName}` : ''}
                       </div>
                       {u.targetName && (
-                        <div className="text-[10px] text-indigo-600 font-medium mt-0.5 truncate">
+                        <div className="text-[11px] text-indigo-600 font-medium mt-0.5 truncate">
                           {u.assignmentType === 'Rental' ? 'Client Rental: ' : 'Project: '}
                           {u.targetName}
                         </div>
                       )}
                     </div>
-                    <span className="font-mono text-xs font-bold text-slate-800 shrink-0">
+                    <span className="font-mono text-xs font-semibold text-slate-800 shrink-0">
                       {formatFleetSAR(u.cost, isRateMasked, 2)}
                     </span>
                   </div>
@@ -447,18 +444,18 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
         </div>
 
         {/* PANEL 3: UNAVAILABLE / WORKSHOP UNITS */}
-        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs flex flex-col overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between bg-slate-50">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center">
                 <Layers size={16} />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Deployed &amp; Workshop Units</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Deployed &amp; Workshop Units</h3>
                 <p className="text-[11px] text-slate-500">Assets currently off-yard or in service</p>
               </div>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-200 text-slate-800">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-800">
               {actionItems.unavailableEquipment.length}
             </span>
           </div>
@@ -476,13 +473,13 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
               actionItems.unavailableEquipment.map((eq) => (
                 <div key={eq.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 truncate">{eq.name}</div>
+                    <div className="text-xs font-semibold text-slate-900 truncate">{eq.name}</div>
                     <div className="text-[11px] text-slate-500 truncate mt-0.5">
                       <span className="font-mono">{eq.code}</span>
                       {eq.assignmentInfo ? ` • ${eq.assignmentInfo.target}` : ` • ${eq.type}`}
                     </div>
                   </div>
-                  <div className="text-right shrink-0 space-y-1">
+                  <div className="text-end shrink-0 space-y-1">
                     <StatusBadge
                       status={eq.status}
                       variant={
@@ -493,7 +490,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                             : 'info'
                       }
                     />
-                    <div className="text-[10px] font-mono text-slate-500">
+                    <div className="text-[11px] font-mono text-slate-500">
                       {formatFleetSAR(eq.dailyRate, isRateMasked)}/d
                     </div>
                   </div>
@@ -514,10 +511,10 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
 
       {/* FLEET CATEGORY DISTRIBUTION & QUICK WORKSPACE SHORTCUTS */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-2xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Fleet Composition by Industrial Class</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Fleet Composition by Industrial Class</h3>
               <p className="text-xs text-slate-500">Smart-normalized across Cranes, Earthmoving, Haulage &amp; Power</p>
             </div>
             <ActionButton variant="outline" onClick={() => onSelectTab?.('equipment')}>
@@ -545,9 +542,9 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-2xs space-y-3">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Quick Operational Workspaces</h3>
+            <h3 className="text-sm font-semibold text-slate-900">Quick Operational Workspaces</h3>
             <p className="text-xs text-slate-500">Jump straight to core KSA plant-hire workflows</p>
           </div>
 
@@ -583,7 +580,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                 <button
                   key={card.tab}
                   onClick={() => onSelectTab?.(card.tab)}
-                  className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-brand-purple/50 hover:bg-indigo-50/30 transition-all group cursor-pointer"
+                  className="text-start p-3.5 rounded-xl border border-brand-border hover:border-brand-purple/50 hover:bg-indigo-50/30 transition-all group cursor-pointer"
                 >
                   <div className="flex items-center justify-between">
                     <div className="w-8 h-8 rounded-lg bg-slate-100 group-hover:bg-brand-purple/10 text-slate-600 group-hover:text-brand-purple flex items-center justify-center">
@@ -594,7 +591,7 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                       className="text-slate-400 group-hover:text-brand-purple group-hover:translate-x-0.5 transition-all"
                     />
                   </div>
-                  <div className="text-xs font-bold text-slate-900 mt-2.5">{card.title}</div>
+                  <div className="text-xs font-semibold text-slate-900 mt-2.5">{card.title}</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">{card.desc}</div>
                 </button>
               );

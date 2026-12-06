@@ -87,17 +87,17 @@ export default function RfqChat() {
 
       {/* Persistent 6-step Workflow Stepper */}
       {rfq && (
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs shrink-0">
-          <div className="flex items-center justify-between mb-3">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs shrink-0">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+              <span className="text-xs font-semibold text-slate-700">
                 Commercial Lifecycle
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
                 Step 6 of 6: Operations Collaboration
               </span>
             </div>
-            <span className="text-[11px] font-semibold text-slate-500">
+            <span className="text-xs font-medium text-slate-500">
               Dossier: {rfq.code}
             </span>
           </div>
@@ -108,22 +108,22 @@ export default function RfqChat() {
       )}
 
       {/* Chat Container */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs flex flex-col flex-1 overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs flex flex-col flex-1 overflow-hidden">
         <div className="flex items-center gap-3 border-b border-slate-100 p-4 shrink-0 bg-slate-50/70">
-          <div className="w-10 h-10 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-brand-purple shrink-0">
-            <MessageSquare size={20} />
+          <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-center text-brand-purple shrink-0">
+            <MessageSquare size={18} />
           </div>
           <div>
-            <h2 className="text-base font-black text-slate-900 tracking-tight">Enquiry Operations Room</h2>
+            <h2 className="text-sm sm:text-base font-semibold text-slate-900 tracking-tight">Enquiry Operations Room</h2>
             <p className="text-xs text-slate-500">
               Encrypted collaboration log for <strong className="font-mono text-slate-700">{rfq?.code}</strong> between Sales, Estimators, and Management.
             </p>
           </div>
         </div>
 
-        <div className="flex-1 p-6 overflow-y-auto space-y-4 bg-slate-50/40 min-h-[300px]">
+        <div className="flex-1 p-5 sm:p-6 overflow-y-auto space-y-4 bg-slate-50/40 min-h-[300px]">
           {messages.length === 0 ? (
-            <div className="text-center text-slate-400 text-xs font-semibold py-16">
+            <div className="text-center text-slate-500 text-xs font-medium py-16">
               No communication logged in this room yet. Post directives or scope clarifications below.
             </div>
           ) : (
@@ -131,15 +131,15 @@ export default function RfqChat() {
               const isMe = msg.senderRole === currentRole;
               return (
                 <div key={msg.id} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
-                  <div className="text-[10px] font-bold text-slate-400 mb-1 flex items-center gap-2">
-                    <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-mono">{msg.senderRole}</span>
+                  <div className="text-[11px] font-medium text-slate-500 mb-1 flex items-center gap-2">
+                    <span className="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-mono text-[11px]">{msg.senderRole}</span>
                     <span>•</span>
                     <span>{formatSafe(msg.createdAt, "MMM d, HH:mm")}</span>
                   </div>
-                  <div className={`px-4 py-2.5 rounded-2xl text-xs font-semibold max-w-[80%] leading-relaxed ${
+                  <div className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm max-w-[80%] leading-relaxed ${
                     isMe 
-                      ? "bg-brand-purple text-white rounded-tr-none shadow-xs" 
-                      : "bg-white border border-slate-200 text-slate-800 rounded-tl-none shadow-xs"
+                      ? "bg-brand-purple text-white shadow-xs" 
+                      : "bg-white border border-brand-border text-slate-800 shadow-xs"
                   }`}>
                     {msg.message}
                   </div>
@@ -157,7 +157,7 @@ export default function RfqChat() {
             value={messageText}
             onChange={(e) => setMessageText(e.target.value)}
             placeholder="Type message, specification clarification, or pricing note..."
-            className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+            className="flex-1 h-10 px-3.5 bg-slate-50/70 border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:bg-white focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
           />
           <ActionButton
             type="submit"

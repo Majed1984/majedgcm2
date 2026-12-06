@@ -134,7 +134,7 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
       {/* Header and Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <FolderOpen size={18} className="text-brand-purple" />
             <span>Project Technical Documents & Drawings</span>
           </h3>
@@ -262,7 +262,7 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
       )}
 
       {/* Documents Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {documents.length === 0 ? (
           <EmptyState
             title="No Documents Uploaded"
@@ -281,7 +281,7 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5">Category</th>
                   <th className="px-5 py-3.5">Document Title</th>
@@ -294,7 +294,7 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
                 {documents.map((d: any) => (
                   <tr key={d.id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-5 py-3.5">
-                      <span className="inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded bg-slate-100 text-slate-700">
+                      <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded bg-slate-100 text-slate-700">
                         {d.category || "General"}
                       </span>
                     </td>

@@ -266,28 +266,28 @@ export default function DocumentsModule() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* 1. Header & Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "System & Governance" },
             { label: "Scope Documents & Digital Vault" }
           ]} />
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0 shadow-xs">
-              <FolderOpen size={22} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <FolderOpen size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 Scope Documents & Digital Vault
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Controlled document records, linked project files, audit history and authorized downloads.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -341,7 +341,7 @@ export default function DocumentsModule() {
       {activeStep === "directory" && (
         <div className="space-y-4">
           {/* Segmented Filter Pills & Search */}
-          <div className="bg-brand-card border border-brand-border rounded-xl p-4 shadow-xs space-y-3">
+          <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="relative flex-1">
                 <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
@@ -363,7 +363,7 @@ export default function DocumentsModule() {
             </div>
 
             {/* Segmented Filter Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-brand-border/60">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full">
               {[
                 { id: "ALL", label: "All Vault Files" },
                 { id: "PROJECTS", label: "Projects & Sites" },
@@ -378,10 +378,10 @@ export default function DocumentsModule() {
                     setFilterModule(pill.id);
                     setCurrentPage(1);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                     filterModule === pill.id
-                      ? "bg-brand-purple text-white shadow-xs"
-                      : "bg-slate-100 text-brand-text-secondary hover:bg-slate-200 hover:text-brand-text-primary"
+                      ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   {pill.label}
@@ -410,32 +410,32 @@ export default function DocumentsModule() {
               }
             />
           ) : (
-            <div className="bg-brand-card rounded-xl border border-brand-border overflow-hidden shadow-xs">
+            <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full text-start border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-brand-border">
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                    <tr className="bg-slate-50/90 border-b border-brand-border">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Document Code
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         File Name & Type
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Linked Business Entity
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Vault Size
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Upload Date
                       </th>
-                      <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider text-right">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600 text-right">
                         Actions
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-brand-border">
+                  <tbody className="divide-y divide-slate-100">
                     {paginatedDocs.map((doc) => {
                       const isCad = (doc.name || "").toLowerCase().endsWith(".dwg") || (doc.name || "").toLowerCase().endsWith(".dxf");
                       const isPdf = (doc.name || "").toLowerCase().endsWith(".pdf");
@@ -467,7 +467,7 @@ export default function DocumentsModule() {
                                 <span className="text-xs font-bold text-brand-text-primary block truncate max-w-xs">
                                   {doc.name}
                                 </span>
-                                <span className="text-[10px] text-brand-text-secondary font-mono">
+                                <span className="text-[11px] text-brand-text-secondary font-mono">
                                   {doc.fileType || "application/octet-stream"}
                                 </span>
                               </div>
@@ -480,7 +480,7 @@ export default function DocumentsModule() {
                                 {doc.entityType} #{doc.entityId}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded text-[10px] font-bold border border-amber-200">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded text-[11px] font-bold border border-amber-200">
                                 <AlertTriangle size={10} /> Unlinked Entity
                               </span>
                             )}
@@ -534,7 +534,7 @@ export default function DocumentsModule() {
 
       {/* STEP 2: UNIFIED 3-SECTION UPLOAD CARD */}
       {activeStep === "upload" && (
-        <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
+        <div className="bg-white border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
           <div className="flex items-center justify-between border-b border-brand-border pb-4">
             <div>
               <h2 className="text-base font-bold text-brand-text-primary">
@@ -557,7 +557,7 @@ export default function DocumentsModule() {
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                 <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   Document Identification & Classification
                 </h3>
               </div>
@@ -616,7 +616,7 @@ export default function DocumentsModule() {
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                 <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   Entity Linkage & Anti-Orphan Association
                 </h3>
               </div>
@@ -662,7 +662,7 @@ export default function DocumentsModule() {
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">
                 <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary">
                   File Attachment, Security Verification & Upload
                 </h3>
               </div>
@@ -741,7 +741,7 @@ export default function DocumentsModule() {
 
       {/* STEP 3: COMPLIANCE AUDIT & ACCESS VERIFICATION */}
       {activeStep === "audit" && (
-        <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
+        <div className="bg-white border border-brand-border rounded-xl p-6 shadow-sm space-y-6">
           <div className="flex items-center justify-between border-b border-brand-border pb-4">
             <div>
               <h2 className="text-base font-bold text-brand-text-primary">
@@ -761,26 +761,26 @@ export default function DocumentsModule() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500">Total Audit Checked</span>
+              <span className="text-[11px] uppercase font-bold text-slate-500">Total Audit Checked</span>
               <p className="text-2xl font-bold font-mono text-slate-900">{docs.length}</p>
               <p className="text-[11px] text-emerald-600 font-semibold">100% Cryptographic Verification</p>
             </div>
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1">
-              <span className="text-[10px] uppercase font-bold text-emerald-700">Linked to Active Entities</span>
+              <span className="text-[11px] uppercase font-bold text-emerald-700">Linked to Active Entities</span>
               <p className="text-2xl font-bold font-mono text-emerald-900">{docs.filter(d => Boolean(d.entityId)).length}</p>
               <p className="text-[11px] text-emerald-700 font-semibold">Clean Entity Relationships</p>
             </div>
             <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
-              <span className="text-[10px] uppercase font-bold text-blue-700">Technical Drawings & CAD</span>
+              <span className="text-[11px] uppercase font-bold text-blue-700">Technical Drawings & CAD</span>
               <p className="text-2xl font-bold font-mono text-blue-900">{docs.filter(d => (d.name || "").toLowerCase().endsWith(".dwg")).length}</p>
               <p className="text-[11px] text-blue-700 font-semibold">Architectural Sign-off Valid</p>
             </div>
           </div>
 
           <div className="overflow-x-auto border border-brand-border rounded-xl">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead>
-                <tr className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[9px]">
+                <tr className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px]">
                   <th className="p-3">File Code</th>
                   <th className="p-3">Document Name</th>
                   <th className="p-3">Linked Scope</th>
@@ -794,12 +794,12 @@ export default function DocumentsModule() {
                     <td className="p-3 font-mono font-bold text-brand-purple">{d.code}</td>
                     <td className="p-3 font-semibold text-brand-text-primary">{d.name}</td>
                     <td className="p-3">
-                      <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-mono">
+                      <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-mono">
                         {d.entityType || "Unlinked"} #{d.entityId || "N/A"}
                       </span>
                     </td>
                     <td className="p-3">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                         <ShieldCheck size={12} /> Verified Compliant
                       </span>
                     </td>

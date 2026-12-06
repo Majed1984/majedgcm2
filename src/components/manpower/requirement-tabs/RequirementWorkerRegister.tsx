@@ -137,7 +137,7 @@ export default function RequirementWorkerRegister({ requirementId, lines, onClos
           <button type="button" onClick={(e) => handleSubmit(e, true)} disabled={loading} className="px-4 py-2 bg-indigo-100 text-indigo-700 rounded-lg text-sm font-bold hover:bg-indigo-200">
             Save & Add Another
           </button>
-          <button type="submit" disabled={loading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-bold hover:bg-indigo-700 flex items-center gap-2">
+          <button type="submit" disabled={loading} className="px-4 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-sm font-bold hover:bg-indigo-700 flex items-center gap-2">
             <Save size={16} /> Save Worker
           </button>
         </div>

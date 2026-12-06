@@ -375,8 +375,8 @@ export default function InvoiceDetail() {
       <FormSuccess message={success} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb 
             items={[
               { label: "Finance & Compliance", href: "/finance" },
@@ -384,16 +384,16 @@ export default function InvoiceDetail() {
               { label: invoice.code }
             ]} 
           />
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+          <div className="flex items-center gap-2.5 flex-wrap mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
               Invoice {invoice.code}
             </h1>
-            <span className="font-mono text-xs font-bold bg-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg border border-indigo-200">
+            <span className="font-mono text-xs font-semibold bg-indigo-50 text-brand-purple px-2.5 py-0.5 rounded-lg border border-indigo-200/80">
               {invoice.isIssued ? "OFFICIAL TAX INVOICE" : "DRAFT INVOICE"}
             </span>
           </div>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Customer: <strong className="text-slate-900">{invoice.client?.name || "Corporate Client"}</strong> • Issued: {formatSafe(invoice.createdAt, "PPP")}
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            Customer: <strong className="font-semibold text-slate-900">{invoice.client?.name || "Corporate Client"}</strong> • Issued: {formatSafe(invoice.createdAt, "PPP")}
           </p>
         </div>
 
@@ -534,7 +534,7 @@ export default function InvoiceDetail() {
 
       {/* Inline ZATCA Credit Note (381) / Debit Note (383) Form */}
       {noteModalType && (
-        <form onSubmit={handleIssueAdjustmentNote} className="bg-amber-50/70 border border-amber-300 rounded-2xl p-5 space-y-4 shadow-xs">
+        <form onSubmit={handleIssueAdjustmentNote} className="bg-amber-50/70 border border-amber-300 rounded-xl p-5 space-y-4 shadow-xs">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-amber-950">
               {noteModalType === "381"
@@ -639,7 +639,7 @@ export default function InvoiceDetail() {
 
       {/* Inline Payment Collection Drawer / Form */}
       {showPaymentForm && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 shadow-xs space-y-4 animate-fade-in">
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-6 shadow-xs space-y-4 animate-fade-in">
           <div className="flex items-center justify-between border-b border-emerald-200 pb-3">
             <h3 className="text-sm font-bold text-emerald-950 uppercase tracking-wide flex items-center gap-2">
               <DollarSign size={16} className="text-emerald-700" />
@@ -656,7 +656,7 @@ export default function InvoiceDetail() {
           <form onSubmit={handleRecordPayment} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                <label className="block text-[11px] font-bold text-emerald-900 uppercase mb-1">
                   Payment Amount (SAR) <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -673,7 +673,7 @@ export default function InvoiceDetail() {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                <label className="block text-[11px] font-bold text-emerald-900 uppercase mb-1">
                   Payment Method
                 </label>
                 <select
@@ -689,7 +689,7 @@ export default function InvoiceDetail() {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                <label className="block text-[11px] font-bold text-emerald-900 uppercase mb-1">
                   Deposit Bank Account (Optional)
                 </label>
                 <select
@@ -707,7 +707,7 @@ export default function InvoiceDetail() {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                <label className="block text-[11px] font-bold text-emerald-900 uppercase mb-1">
                   Bank Reference / Wire Transaction ID
                 </label>
                 <input
@@ -720,7 +720,7 @@ export default function InvoiceDetail() {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                <label className="block text-[11px] font-bold text-emerald-900 uppercase mb-1">
                   Payment Date
                 </label>
                 <input
@@ -762,7 +762,7 @@ export default function InvoiceDetail() {
 
       {/* Inline Cancellation Drawer / Form */}
       {showCancelForm && (
-        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 shadow-xs space-y-4 animate-fade-in">
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 shadow-xs space-y-4 animate-fade-in">
           <div className="flex items-center justify-between border-b border-rose-200 pb-3">
             <h3 className="text-sm font-bold text-rose-950 uppercase tracking-wide flex items-center gap-2">
               <Ban size={16} className="text-rose-700" />
@@ -778,7 +778,7 @@ export default function InvoiceDetail() {
 
           <form onSubmit={handleCancelInvoice} className="space-y-4">
             <div>
-              <label className="block text-[10px] font-bold text-rose-900 uppercase mb-1">
+              <label className="block text-[11px] font-bold text-rose-900 uppercase mb-1">
                 Auditor Cancellation Reason <span className="text-red-500">*</span>
               </label>
               <textarea
@@ -819,7 +819,7 @@ export default function InvoiceDetail() {
 
       {/* Inline ZATCA Phase 2 UBL 2.1 XML Inspector Card */}
       {showXmlModal && (
-        <div className="w-full bg-white rounded-2xl border border-brand-border shadow-sm overflow-hidden animate-fade-in space-y-0">
+        <div className="w-full bg-white rounded-xl border border-brand-border shadow-sm overflow-hidden animate-fade-in space-y-0">
           <div className="px-6 py-4 border-b border-brand-border flex items-center justify-between bg-slate-50">
             <div className="flex items-center gap-2">
               <FileCode className="text-emerald-600" size={20} />
@@ -880,16 +880,16 @@ export default function InvoiceDetail() {
         {/* Left Column (2 cols): BoQ Lines & Payment History */}
         <div className="lg:col-span-2 space-y-6">
           {/* Bill of Quantities Line Items Table */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
               <FileText size={16} className="text-brand-purple" />
               Billable Deliverables & Scope of Work (BoQ)
             </h3>
 
             <div className="overflow-x-auto rounded-xl border border-brand-border">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-start text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                     <th className="p-3.5">Deliverable Scope Description</th>
                     <th className="p-3.5">Quantity</th>
                     <th className="p-3.5">Unit Price</th>
@@ -928,7 +928,7 @@ export default function InvoiceDetail() {
                           <td className="p-3.5 font-mono text-slate-600">
                             {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(lineVat)}
                           </td>
-                          <td className="p-3.5 font-mono font-extrabold text-sm text-emerald-800 text-right">
+                          <td className="p-3.5 font-mono font-semibold text-sm text-emerald-800 text-right">
                             {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(lineGross)}
                           </td>
                         </tr>
@@ -946,7 +946,7 @@ export default function InvoiceDetail() {
                       <td className="p-3.5 font-mono text-slate-600">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(vatAmount)}
                       </td>
-                      <td className="p-3.5 font-mono font-extrabold text-sm text-emerald-800 text-right">
+                      <td className="p-3.5 font-mono font-semibold text-sm text-emerald-800 text-right">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalWithVat)}
                       </td>
                     </tr>
@@ -959,12 +959,12 @@ export default function InvoiceDetail() {
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs">
               <div className="flex items-center gap-6">
                 <div>
-                  <span className="text-slate-500 font-sans block text-[10px] uppercase font-bold">Total Paid</span>
-                  <span className="font-extrabold text-emerald-700 text-sm">{formatSAR(totalPaid)}</span>
+                  <span className="text-slate-500 font-sans block text-[11px] uppercase font-bold">Total Paid</span>
+                  <span className="font-semibold text-emerald-700 text-sm">{formatSAR(totalPaid)}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 font-sans block text-[10px] uppercase font-bold">Remaining Balance Due</span>
-                  <span className="font-extrabold text-rose-700 text-sm">{formatSAR(balanceDue)}</span>
+                  <span className="text-slate-500 font-sans block text-[11px] uppercase font-bold">Remaining Balance Due</span>
+                  <span className="font-semibold text-rose-700 text-sm">{formatSAR(balanceDue)}</span>
                 </div>
               </div>
               <span className="font-sans font-bold text-slate-700">
@@ -974,7 +974,7 @@ export default function InvoiceDetail() {
           </div>
 
           {/* Payment Collections History */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
               <CreditCard size={16} className="text-brand-purple" />
               Collections & SAMA Wire Receipts History
@@ -986,9 +986,9 @@ export default function InvoiceDetail() {
               </div>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-brand-border">
-                <table className="w-full text-left text-xs border-collapse">
+                <table className="w-full text-start text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                    <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                       <th className="p-3.5">Receipt Code</th>
                       <th className="p-3.5">Payment Method</th>
                       <th className="p-3.5">Collected Amount</th>
@@ -1004,7 +1004,7 @@ export default function InvoiceDetail() {
                         <td className="p-3.5 font-bold text-slate-800">
                           {p.paymentMethod || "Bank Wire Transfer"}
                         </td>
-                        <td className="p-3.5 font-mono font-extrabold text-emerald-700">
+                        <td className="p-3.5 font-mono font-semibold text-emerald-700">
                           {formatSAR(Number(p.amount || 0))}
                         </td>
                         <td className="p-3.5 font-mono text-slate-500 text-right">
@@ -1022,22 +1022,22 @@ export default function InvoiceDetail() {
         {/* Right Column (1 col): ZATCA Stamp & QR Card + Partner Metadata */}
         <div className="space-y-6">
           {/* ZATCA Phase 2 Cryptographic Stamp & QR Card */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="border-b border-brand-border pb-3 flex items-center justify-between">
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
                 <FileCode size={16} className="text-emerald-700" />
                 ZATCA Phase 2 Fatoorah
               </h3>
               {invoice.zatcaClearanceStatus === "CLEARED" ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                   <CheckCircle2 size={11} /> Phase 2 Cleared
                 </span>
               ) : invoice.isIssued ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                   <ShieldCheck size={11} /> Cryptographic TLV
                 </span>
               ) : (
-                <span className="text-[10px] font-bold text-slate-400">Pre-Issuance</span>
+                <span className="text-[11px] font-bold text-slate-400">Pre-Issuance</span>
               )}
             </div>
 
@@ -1054,26 +1054,26 @@ export default function InvoiceDetail() {
                   <QrCode size={40} />
                 </div>
               )}
-              <span className="text-[10px] font-mono font-bold text-slate-600 block">
+              <span className="text-[11px] font-mono font-bold text-slate-600 block">
                 {qrCodeDataUrl ? "ZATCA Cryptographic TLV Stamp" : "Pending ZATCA Signing"}
               </span>
-              <span className="text-[9px] text-slate-400 font-mono">
+              <span className="text-[11px] text-slate-400 font-mono">
                 Seller VAT: {invoice.company?.vatNumber || "Not Configured"}
               </span>
             </div>
 
             {/* Cryptographic Hash Snippet */}
             <div className="space-y-2 text-xs font-mono">
-              <div className="p-2.5 bg-slate-900 rounded-lg text-slate-200 overflow-x-auto text-[10px] leading-relaxed">
-                <span className="text-slate-500 block text-[9px] uppercase font-sans font-bold mb-1">
+              <div className="p-2.5 bg-slate-900 rounded-lg text-slate-200 overflow-x-auto text-[11px] leading-relaxed">
+                <span className="text-slate-500 block text-[11px] uppercase font-sans font-bold mb-1">
                   SHA-256 Invoice Hash (PIH Chain):
                 </span>
                 {invoice.zatcaInvoiceHash || "Not signed yet — issue invoice to compute cryptographic hash"}
               </div>
 
               {invoice.zatcaUuid && (
-                <div className="p-2 bg-slate-100 rounded-lg text-slate-700 text-[10px] break-all">
-                  <span className="text-slate-500 font-sans block text-[9px] font-bold">ZATCA UUID:</span>
+                <div className="p-2 bg-slate-100 rounded-lg text-slate-700 text-[11px] break-all">
+                  <span className="text-slate-500 font-sans block text-[11px] font-bold">ZATCA UUID:</span>
                   {invoice.zatcaUuid}
                 </div>
               )}
@@ -1099,7 +1099,7 @@ export default function InvoiceDetail() {
           </div>
 
           {/* Customer Client Entity Details Card */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
               <Building2 size={16} className="text-brand-purple" />
               Customer Commercial Record
@@ -1127,7 +1127,7 @@ export default function InvoiceDetail() {
 
           {/* Actual Posted General Ledger Entries */}
           {Array.isArray(invoice.journalEntries) && invoice.journalEntries.length > 0 && (
-            <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-3">
+            <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-3">
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
                 <Receipt size={16} className="text-emerald-600" />
                 Posted General Ledger Vouchers ({invoice.journalEntries.length})
@@ -1137,10 +1137,10 @@ export default function InvoiceDetail() {
                   <div key={jv.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
                     <div className="flex items-center justify-between font-mono">
                       <span className="font-bold text-brand-purple">{jv.code}</span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">{jv.status}</span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">{jv.status}</span>
                     </div>
                     <div className="text-[11px] text-slate-600">{jv.description}</div>
-                    <div className="space-y-0.5 pt-1 border-t border-slate-200/70 font-mono text-[10px]">
+                    <div className="space-y-0.5 pt-1 border-t border-slate-200/70 font-mono text-[11px]">
                       {(jv.lines || []).map((l: any) => (
                         <div key={l.id} className="flex justify-between text-slate-700">
                           <span>{l.account?.code} {l.account?.name}</span>
@@ -1157,7 +1157,7 @@ export default function InvoiceDetail() {
           )}
 
           {/* Statutory SOCPA Audit Trail Timeline */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2 border-b border-brand-border pb-3">
               <ShieldCheck size={16} className="text-brand-purple" />
               Statutory SOCPA Audit Trail
@@ -1167,14 +1167,14 @@ export default function InvoiceDetail() {
               <div className="relative">
                 <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-600 ring-4 ring-white"></span>
                 <span className="font-bold text-slate-900 block">Invoice Created</span>
-                <span className="text-[10px] text-slate-400 font-mono">{formatSafe(invoice.createdAt, "yyyy-MM-dd HH:mm")}</span>
+                <span className="text-[11px] text-slate-400 font-mono">{formatSafe(invoice.createdAt, "yyyy-MM-dd HH:mm")}</span>
               </div>
 
               {invoice.isIssued && (
                 <div className="relative">
                   <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-white"></span>
                   <span className="font-bold text-slate-900 block">ZATCA Phase 2 Cleared & GL Posted</span>
-                  <span className="text-[10px] text-slate-400 font-mono">{formatSafe(invoice.updatedAt, "yyyy-MM-dd HH:mm")}</span>
+                  <span className="text-[11px] text-slate-400 font-mono">{formatSafe(invoice.updatedAt, "yyyy-MM-dd HH:mm")}</span>
                 </div>
               )}
 
@@ -1182,7 +1182,7 @@ export default function InvoiceDetail() {
                 <div className="relative">
                   <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-600 ring-4 ring-white"></span>
                   <span className="font-bold text-slate-900 block">Payment Collection Logged ({formatSAR(totalPaid)})</span>
-                  <span className="text-[10px] text-slate-400 font-mono">{formatSafe(new Date(), "yyyy-MM-dd")}</span>
+                  <span className="text-[11px] text-slate-400 font-mono">{formatSafe(new Date(), "yyyy-MM-dd")}</span>
                 </div>
               )}
 
@@ -1190,7 +1190,7 @@ export default function InvoiceDetail() {
                 <div className="relative">
                   <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-rose-600 ring-4 ring-white"></span>
                   <span className="font-bold text-rose-800 block">Invoice Cancelled & Voided</span>
-                  <span className="text-[10px] text-rose-500 font-mono">{invoice.cancelReason || "Audit void"}</span>
+                  <span className="text-[11px] text-rose-500 font-mono">{invoice.cancelReason || "Audit void"}</span>
                 </div>
               )}
             </div>

@@ -218,8 +218,8 @@ export default function RequirementDetail() {
         <Link className="underline ml-2" to={`/manpower/deployment-groups?manpower_requirement_id=${id}`}>Open crew register</Link>
       </div>}
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb
             items={[
               { label: "Logistics & Resources" },
@@ -227,9 +227,9 @@ export default function RequirementDetail() {
               { label: req.code || "Requisition Dossier" },
             ]}
           />
-          <div className="flex items-center gap-3 mt-1.5">
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2">
-              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-sm">
+          <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 flex flex-wrap items-center gap-2">
+              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-xs sm:text-sm font-semibold">
                 {req.code}
               </span>
               <span>{req.request_title}</span>
@@ -238,7 +238,7 @@ export default function RequirementDetail() {
               status={req.status || "DRAFT"}
               variant={mapStatusVariant(req.status)}
             />
-            <span className={`inline-block px-2.5 py-0.5 rounded text-[10px] font-bold ${
+            <span className={`inline-block px-2.5 py-0.5 rounded text-[11px] font-semibold ${
               (req.priority || '').toUpperCase() === 'CRITICAL'
                 ? 'bg-rose-50 text-rose-700 border border-rose-200'
                 : (req.priority || '').toUpperCase() === 'HIGH'
@@ -248,12 +248,12 @@ export default function RequirementDetail() {
               {req.priority || 'NORMAL'}
             </span>
           </div>
-          <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-            Client: <strong className="text-slate-800">{req.client?.name || "Direct Client"}</strong> • Worksite: <strong className="text-slate-800">{req.site_location || "KSA Industrial Zone"}</strong>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            Client: <strong className="text-slate-800 font-semibold">{req.client?.name || "Direct Client"}</strong> • Worksite: <strong className="text-slate-800 font-semibold">{req.site_location || "KSA Industrial Zone"}</strong>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <ActionButton
             icon={ArrowLeft}
             variant="outline"
@@ -263,7 +263,7 @@ export default function RequirementDetail() {
           </ActionButton>
           <ActionButton
             icon={Edit2}
-            variant="secondary"
+            variant="outline"
             onClick={() => navigate(`/manpower/requirements/${req.id}/edit`)}
           >
             Edit Dossier
@@ -375,10 +375,10 @@ export default function RequirementDetail() {
       <div className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Manpower Demand Fulfilment Lifecycle
             </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
               Interactive Stage Control
             </span>
           </div>
@@ -391,25 +391,25 @@ export default function RequirementDetail() {
 
       {/* KPI Headcount & Progress Summary Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Required Headcount</span>
-          <div className="text-2xl font-black font-mono text-slate-900 mt-1">
+        <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Required Headcount</span>
+          <div className="text-2xl font-semibold font-mono text-slate-900 mt-1">
             {totalHeadcountRequired} <span className="text-xs text-slate-400 font-sans font-semibold">workers</span>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">Trade-certified requirement</span>
+          <span className="text-[11px] text-slate-400 mt-1 block">Trade-certified requirement</span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Mobilized / Assigned</span>
-          <div className="text-2xl font-black font-mono text-indigo-700 mt-1">
+        <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Mobilized / Assigned</span>
+          <div className="text-2xl font-semibold font-mono text-indigo-700 mt-1">
             {totalHeadcountMobilized} <span className="text-xs text-slate-400 font-sans font-semibold">allocated</span>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">Active deployments</span>
+          <span className="text-[11px] text-slate-400 mt-1 block">Active deployments</span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Fulfillment Rate</span>
-          <div className="text-2xl font-black font-mono text-emerald-600 mt-1">
+        <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Fulfillment Rate</span>
+          <div className="text-2xl font-semibold font-mono text-emerald-600 mt-1">
             {fulfillmentPercentage}%
           </div>
           <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2 overflow-hidden">
@@ -420,89 +420,91 @@ export default function RequirementDetail() {
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Mobilization Date</span>
+        <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Mobilization Date</span>
           <div className="text-base font-bold text-slate-800 mt-1 flex items-center gap-1.5">
             <Calendar size={14} className="text-slate-400" />
             <span>{formatSafe(req.required_start_date, "MMM d, yyyy") || "Immediate"}</span>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">Shift: {req.shift_type || "DAY"} ({req.standard_hours_per_day || 8}h/day)</span>
+          <span className="text-[11px] text-slate-400 mt-1 block">Shift: {req.shift_type || "DAY"} ({req.standard_hours_per_day || 8}h/day)</span>
         </div>
       </div>
 
       {/* Styled 8-Tab Segmented Pill Navigation Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-        <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/70 p-2 gap-1.5 scrollbar-thin">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                  isActive
-                    ? "bg-brand-purple text-white shadow-xs font-black"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-                }`}
-              >
-                <Icon size={14} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+      <div className="space-y-4">
+        <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Tab Views */}
-        <div className="p-6 bg-slate-50/40 min-h-[500px]">
+        <div className="min-w-0">
           {activeTab === "OVERVIEW" && (
             <div className="space-y-6 animate-fade-in">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                     <Building2 size={15} className="text-brand-purple" />
                     <span>Commercial & Client Scope</span>
                   </h3>
                   <div className="grid grid-cols-2 gap-4 text-xs">
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Client Partner</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Client Partner</p>
                       <p className="font-bold text-slate-900 mt-0.5">{req.client?.name || "Direct Client"}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Linked Contract</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Linked Contract</p>
                       <p className="font-mono font-bold text-slate-800 mt-0.5">{req.contract?.code || "Direct SOW"}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Linked Project</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Linked Project</p>
                       <p className="font-bold text-slate-800 mt-0.5">{req.project?.title || "Operational Pool"}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Site Location</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Site Location</p>
                       <p className="font-bold text-slate-800 mt-0.5">{req.site_location || "Worksite TBD"}</p>
                     </div>
                   </div>
                 </div>
 
-                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                     <Clock size={15} className="text-brand-purple" />
                     <span>Shift Parameters & Schedule</span>
                   </h3>
                   <div className="grid grid-cols-2 gap-4 text-xs">
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Shift Type</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Shift Type</p>
                       <p className="font-bold text-slate-900 mt-0.5">{req.shift_type || "DAY"}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Standard Hours</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Standard Hours</p>
                       <p className="font-mono font-bold text-slate-800 mt-0.5">{req.standard_hours_per_day || 8} hrs/day</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Working Days</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Working Days</p>
                       <p className="font-mono font-bold text-slate-800 mt-0.5">{req.standard_days_per_week || 6} days/wk</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Target Mobilization</p>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase">Target Mobilization</p>
                       <p className="font-bold text-slate-800 mt-0.5">{formatSafe(req.required_start_date, "MMM d, yyyy")}</p>
                     </div>
                   </div>
@@ -510,7 +512,7 @@ export default function RequirementDetail() {
               </div>
 
               {/* Trade Line Items BoQ */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
                 <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                     <Layers size={14} className="text-brand-purple" />
@@ -525,7 +527,7 @@ export default function RequirementDetail() {
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-400 font-bold uppercase text-[10px]">
+                    <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                       <tr>
                         <th className="px-5 py-3">Trade Skill</th>
                         <th className="px-5 py-3">Required Headcount</th>

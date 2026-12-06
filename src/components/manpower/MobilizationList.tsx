@@ -193,7 +193,7 @@ export default function MobilizationList() {
     return (
       <span
         title={`${label}: ${st || 'PENDING'}`}
-        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+        className={`px-1.5 py-0.5 rounded text-[11px] font-semibold border ${
           isApproved
             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
             : "bg-slate-50 text-slate-500 border-slate-200"
@@ -207,7 +207,7 @@ export default function MobilizationList() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs">
         <div className="space-y-1">
           <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Mobilization & Gate Clearances" }]} />
           <div className="flex items-center gap-3">
@@ -490,7 +490,7 @@ export default function MobilizationList() {
         {/* Data Table */}
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold uppercase tracking-wider">
+            <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
               <tr>
                 <th className="py-3 px-4">Pass / Clearance Code</th>
                 <th className="py-3 px-4">Worker & Trade</th>

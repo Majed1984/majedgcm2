@@ -116,7 +116,7 @@ export default function RequirementList() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>
           <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Manpower Requirements" }]} />
-          <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
             <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
               <FileText size={22} />
             </div>
@@ -164,7 +164,7 @@ export default function RequirementList() {
       </SummaryCardGrid>
 
       {/* Search & Segmented Filtering Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
+      <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Search Input */}
           <div className="relative flex-1 max-w-md">
@@ -186,7 +186,7 @@ export default function RequirementList() {
                 onClick={() => setStatusFilter(tab.value)}
                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap ${
                   statusFilter === tab.value
-                    ? "bg-white text-brand-purple shadow-xs font-black"
+                    ? "bg-white text-brand-purple shadow-xs font-semibold"
                     : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
                 }`}
               >
@@ -198,7 +198,7 @@ export default function RequirementList() {
       </div>
 
       {/* Standardized Requisitions Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-slate-500 flex flex-col items-center justify-center gap-2">
             <div className="w-8 h-8 border-3 border-brand-purple border-t-transparent rounded-full animate-spin" />
@@ -222,7 +222,7 @@ export default function RequirementList() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="py-3.5 px-4">Code</th>
                   <th className="py-3.5 px-4">Title & Worksite</th>
@@ -263,7 +263,7 @@ export default function RequirementList() {
                         >
                           {r.request_title}
                         </Link>
-                        <span className="text-[10px] text-slate-400 block mt-0.5">
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
                           {r.site_location || "Worksite not specified"}
                         </span>
                       </td>
@@ -275,7 +275,7 @@ export default function RequirementList() {
                           <span className="line-clamp-1">{r.client?.name || "Corporate Client"}</span>
                         </div>
                         {r.contract && (
-                          <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                          <span className="text-[11px] text-slate-400 font-mono block mt-0.5">
                             {r.contract.code}
                           </span>
                         )}
@@ -284,12 +284,12 @@ export default function RequirementList() {
                       {/* Headcount Breakdown */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-black text-slate-800 text-xs">
+                          <span className="font-mono font-semibold text-slate-800 text-xs">
                             {requiredCount || 0}
                           </span>
-                          <span className="text-[10px] text-slate-400">required</span>
+                          <span className="text-[11px] text-slate-400">required</span>
                           {mobilizedCount > 0 && (
-                            <span className="font-mono text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">
+                            <span className="font-mono text-[11px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">
                               {mobilizedCount} assigned ({fillPct}%)
                             </span>
                           )}
@@ -298,7 +298,7 @@ export default function RequirementList() {
 
                       {/* Priority */}
                       <td className="py-3.5 px-4">
-                        <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                        <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
                           (r.priority || '').toUpperCase() === 'CRITICAL'
                             ? 'bg-rose-50 text-rose-700 border border-rose-200'
                             : (r.priority || '').toUpperCase() === 'HIGH'

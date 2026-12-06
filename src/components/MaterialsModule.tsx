@@ -211,21 +211,27 @@ export default function MaterialsModule() {
       <FormSuccess message={formSuccess} />
 
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb 
             items={[
               { label: "Logistics & Supply Chain", href: "/materials" },
               { label: "Materials & Stock Inventory" }
             ]} 
           />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Package className="text-brand-purple" size={26} />
-            Materials & Stock Inventory
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Master raw materials catalog, strict append-only stock intakes, project job dispatches, and Yanbu depot reorder thresholds.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Package size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Materials & Stock Inventory
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Master raw materials catalog, strict append-only stock intakes, project job dispatches, and Yanbu depot reorder thresholds.
+              </p>
+            </div>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Link to="/inventory">
@@ -281,7 +287,7 @@ export default function MaterialsModule() {
       </SummaryCardGrid>
 
       {/* Search & Segmented Status Filtering */}
-      <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Segmented Status Tabs */}
           <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/80 rounded-xl border border-slate-200">
@@ -343,9 +349,9 @@ export default function MaterialsModule() {
 
         {/* Standardized Material Table */}
         <div className="overflow-x-auto rounded-xl border border-brand-border">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                 <th className="p-3.5">Material SKU</th>
                 <th className="p-3.5">Name & Specification</th>
                 <th className="p-3.5">Current Balance</th>
@@ -425,16 +431,16 @@ export default function MaterialsModule() {
                           <span className="font-mono font-bold text-slate-900 text-sm">
                             {m.quantity.toLocaleString()}
                           </span>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">
+                          <span className="text-[11px] font-bold text-slate-500 uppercase">
                             {m.unit}
                           </span>
                         </div>
                         {isOut ? (
-                          <span className="inline-block mt-0.5 text-[9px] font-extrabold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.2 rounded">
+                          <span className="inline-block mt-0.5 text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.2 rounded">
                             DEPLETED
                           </span>
                         ) : isLow ? (
-                          <span className="inline-block mt-0.5 text-[9px] font-extrabold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">
+                          <span className="inline-block mt-0.5 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">
                             BELOW THRESHOLD
                           </span>
                         ) : null}
@@ -453,7 +459,7 @@ export default function MaterialsModule() {
                           {!costAvailable ? "SAR [RESTRICTED]" : formatSAR(itemValuation)}
                         </span>
                         {costAvailable && (
-                          <div className="text-[10px] text-slate-400 font-mono">
+                          <div className="text-[11px] text-slate-400 font-mono">
                             @{formatSAR(numericCost)} / {m.unit}
                           </div>
                         )}
@@ -527,17 +533,17 @@ export default function MaterialsModule() {
 
       {/* Edit Material SKU Modal */}
       {editingSku && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-brand-border shadow-xl w-full max-w-lg p-6 space-y-4 animate-fade-in">
-            <div className="flex items-center justify-between border-b border-brand-border pb-3">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-brand-purple">{editingSku.code}</span>
-                <h3 className="text-base font-bold text-brand-text-primary">Edit Material SKU Specifications</h3>
+                <span className="text-[11px] font-mono font-semibold uppercase text-brand-purple">{editingSku.code}</span>
+                <h3 className="text-base font-semibold text-slate-900">Edit Material SKU Specifications</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingSku(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -765,7 +771,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
       <FormError message={formError} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -801,7 +807,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Material Identification & Specification */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -879,7 +885,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
         </div>
 
         {/* Section 2: Inventory Thresholds & Storage Depot */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -901,7 +907,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
                 onChange={e => setMinStock(parseFloat(e.target.value) || 0)}
                 className="w-full border border-brand-border bg-slate-50/50 rounded-xl px-3.5 py-2.5 text-xs font-bold font-mono focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
               />
-              <span className="text-[10px] text-brand-text-secondary mt-1 block">
+              <span className="text-[11px] text-brand-text-secondary mt-1 block">
                 Triggers procurement warning when balance drops below this amount.
               </span>
             </div>
@@ -940,7 +946,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
         </div>
 
         {/* Section 3: Initial Balance & Commercial Valuation */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -984,7 +990,7 @@ function NewMaterialForm({ onDone }: { onDone: () => void }) {
               </label>
               <div className="border border-emerald-200 bg-emerald-50 rounded-xl px-3.5 py-2.5 text-emerald-800 font-mono font-bold text-sm tabular-nums flex items-center justify-between">
                 <span>{formatSAR(initialValuation)}</span>
-                <span className="text-[10px] uppercase font-sans font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                <span className="text-[11px] uppercase font-sans font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
                   GL ASSET
                 </span>
               </div>
@@ -1168,7 +1174,7 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
       <FormError message={formError} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -1204,28 +1210,28 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
       />
 
       {/* Material SKU Summary Banner */}
-      <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="p-3 bg-emerald-600 text-white rounded-xl shadow-xs">
             <Package size={22} />
           </div>
           <div>
-            <span className="text-[10px] font-mono font-bold text-emerald-800 uppercase tracking-wider block">
+            <span className="text-[11px] font-mono font-bold text-emerald-800 uppercase tracking-wider block">
               TARGET SKU: {material.code}
             </span>
-            <h2 className="text-base font-extrabold text-slate-900">{material.name}</h2>
+            <h2 className="text-base font-semibold text-slate-900">{material.name}</h2>
             <p className="text-xs text-slate-600 mt-0.5">{material.description || "General construction material"}</p>
           </div>
         </div>
         <div className="flex items-center gap-6 border-t md:border-t-0 md:border-l border-emerald-200 pt-3 md:pt-0 md:pl-6 shrink-0">
           <div>
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Current Stock</span>
-            <span className="font-mono font-extrabold text-slate-900 text-base">
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">Current Stock</span>
+            <span className="font-mono font-semibold text-slate-900 text-base">
               {material.quantity.toLocaleString()} {material.unit}
             </span>
           </div>
           <div>
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Alert Threshold</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 block">Alert Threshold</span>
             <span className="font-mono font-bold text-amber-700 text-base">
               {material.minStock} {material.unit}
             </span>
@@ -1235,7 +1241,7 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
       <form onSubmit={handleSubmitIntake} className="space-y-6">
         {/* Section 1: Inbound Shipment & Delivery Manifest */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">1</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1304,7 +1310,7 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
         </div>
 
         {/* Section 2: Quantity Intake & Unit Cost Verification */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">2</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1341,9 +1347,9 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
               <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
                 Projected New Physical Balance
               </label>
-              <div className="border border-indigo-200 bg-indigo-50/60 rounded-xl px-3.5 py-2.5 font-mono font-extrabold text-sm text-brand-purple flex items-center justify-between">
+              <div className="border border-indigo-200 bg-indigo-50/60 rounded-xl px-3.5 py-2.5 font-mono font-semibold text-sm text-brand-purple flex items-center justify-between">
                 <span>{projectedBalance.toLocaleString()} {material.unit}</span>
-                <span className="text-[10px] font-sans font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                <span className="text-[11px] font-sans font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
                   +{quantity} {material.unit}
                 </span>
               </div>
@@ -1352,7 +1358,7 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
         </div>
 
         {/* Section 3: Physical Inspection Acceptance & Signoff */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">3</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1551,7 +1557,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
       <FormError message={formError} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -1587,7 +1593,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
       />
 
       {/* Available Balance Alert Banner */}
-      <div className={`rounded-2xl p-5 border flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+      <div className={`rounded-xl p-5 border flex flex-col md:flex-row md:items-center justify-between gap-4 ${
         material.quantity <= 0 
           ? "bg-red-50 border-red-200 text-red-950"
           : "bg-indigo-50/60 border-indigo-200 text-slate-900"
@@ -1599,10 +1605,10 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
             <Boxes size={22} />
           </div>
           <div>
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider block opacity-75">
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider block opacity-75">
               SOURCE SKU: {material.code}
             </span>
-            <h2 className="text-base font-extrabold">{material.name}</h2>
+            <h2 className="text-base font-semibold">{material.name}</h2>
             <p className="text-xs opacity-80 mt-0.5">
               Current Available On-Hand: <strong className="font-mono">{material.quantity.toLocaleString()} {material.unit}</strong>
             </p>
@@ -1618,7 +1624,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
 
       <form onSubmit={handleSubmitOuttake} className="space-y-6">
         {/* Section 1: Outbound Allocation & Project Target */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">1</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1706,7 +1712,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
         </div>
 
         {/* Section 2: Dispatch Quantity & Balance Verification */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">2</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1743,7 +1749,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
                 }`}
               />
               {isOverLimit && (
-                <span className="text-[10px] text-red-600 font-bold mt-1 block">
+                <span className="text-[11px] text-red-600 font-bold mt-1 block">
                   Exceeds maximum available stock!
                 </span>
               )}
@@ -1753,14 +1759,14 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
               <label className="block text-xs font-bold text-brand-text-secondary uppercase mb-1">
                 Remaining Depot Balance Preview
               </label>
-              <div className={`border rounded-xl px-3.5 py-2.5 font-mono font-extrabold text-sm flex items-center justify-between ${
+              <div className={`border rounded-xl px-3.5 py-2.5 font-mono font-semibold text-sm flex items-center justify-between ${
                 remainingBalance <= material.minStock 
                   ? "border-amber-300 bg-amber-50 text-amber-900"
                   : "border-emerald-300 bg-emerald-50 text-emerald-900"
               }`}>
                 <span>{remainingBalance.toLocaleString()} {material.unit}</span>
                 {remainingBalance <= material.minStock && (
-                  <span className="text-[9px] font-sans font-bold text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded">
+                  <span className="text-[11px] font-sans font-bold text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded">
                     LOW STOCK WARNING
                   </span>
                 )}
@@ -1770,7 +1776,7 @@ function StockOuttakeForm({ id, onDone }: { id: string; onDone: () => void }) {
         </div>
 
         {/* Section 3: Site Authorization & Gate Pass */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="border-b border-brand-border pb-3 flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-brand-purple text-white text-xs font-bold flex items-center justify-center">3</span>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
@@ -1919,7 +1925,7 @@ function MaterialDetailsView({
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb 
             items={[
@@ -2004,8 +2010,8 @@ function MaterialDetailsView({
       </SummaryCardGrid>
 
       {/* Material Master Specifications Card */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
-        <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary border-b border-brand-border pb-2.5">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-secondary border-b border-brand-border pb-2.5">
           Master Inventory Dossier Specifications
         </h3>
 
@@ -2045,7 +2051,7 @@ function MaterialDetailsView({
       </div>
 
       {/* Full-width Append-Only Movement Ledger Table */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
           <div>
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -2079,9 +2085,9 @@ function MaterialDetailsView({
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-brand-border">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                 <th className="p-3.5">Movement Code</th>
                 <th className="p-3.5">Operation Type</th>
                 <th className="p-3.5">Transacted Quantity</th>
@@ -2121,11 +2127,11 @@ function MaterialDetailsView({
                       {/* Operation Type */}
                       <td className="p-3.5">
                         {isReceive ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-bold uppercase font-mono">
+                          <span className="inline-flex items-center gap-1 text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-bold uppercase font-mono">
                             <ArrowDownLeft size={11} /> INTAKE
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] bg-indigo-50 text-brand-purple border border-indigo-200 px-2 py-0.5 rounded-md font-bold uppercase font-mono">
+                          <span className="inline-flex items-center gap-1 text-[11px] bg-indigo-50 text-brand-purple border border-indigo-200 px-2 py-0.5 rounded-md font-bold uppercase font-mono">
                             <ArrowUpRight size={11} /> OUTTAKE
                           </span>
                         )}
@@ -2157,7 +2163,7 @@ function MaterialDetailsView({
                         <span className="font-semibold text-slate-700 block">
                           {m.createdBy || "Authorized Storekeeper"}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-mono">
+                        <span className="text-[11px] text-slate-400 font-mono">
                           ID: {m.id.slice(0, 8)}
                         </span>
                       </td>

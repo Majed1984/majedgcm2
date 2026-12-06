@@ -160,19 +160,28 @@ export default function TreasuryGovernanceModule() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[{ label: "Finance & Compliance", href: "/finance" }, { label: "Treasury & Fiscal Governance" }]} />
-          <h1 className="text-2xl font-extrabold text-brand-text-primary tracking-tight mt-1">
-            Treasury, Multi-Currency FX, Fiscal Closing & Retention Hub
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Bank Reconciliation • PDC Register • COD Settlement • Customer Refunds • FX Gain/Loss • Period Locks • Budget vs. Actual • IPC Retention
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Landmark size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+                Treasury, Multi-Currency FX, Fiscal Closing & Retention Hub
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Bank Reconciliation • PDC Register • COD Settlement • Customer Refunds • FX Gain/Loss • Period Locks • Budget vs. Actual • IPC Retention
+              </p>
+            </div>
+          </div>
         </div>
-        <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll}>
-          Refresh Treasury
-        </ActionButton>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll}>
+            Refresh Treasury
+          </ActionButton>
+        </div>
       </div>
 
       <FormError message={error} />
@@ -190,15 +199,15 @@ export default function TreasuryGovernanceModule() {
         />
       </SummaryCardGrid>
 
-      <div className="flex flex-wrap gap-2 border-b border-brand-border pb-3">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto">
         {tabs.map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.id}
               onClick={() => setActiveTab(t.id)}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeTab === t.id ? "bg-brand-purple text-white shadow-xs" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                activeTab === t.id ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
               }`}
             >
               <Icon size={14} /> {t.label}
@@ -217,7 +226,7 @@ export default function TreasuryGovernanceModule() {
           {/* TAB 1: BANKS & RECONCILIATION */}
           {activeTab === "BANKS" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <Landmark size={16} className="text-brand-purple" /> Corporate Bank Accounts
                 </h3>
@@ -255,13 +264,13 @@ export default function TreasuryGovernanceModule() {
                         <div className="font-bold"><span className="font-mono text-brand-purple">{b.code}</span> • {b.bankName} — {b.accountName}</div>
                         <div className="text-[11px] font-mono text-slate-500">{b.iban || b.accountNumber} • {b.currency}</div>
                       </div>
-                      <div className="text-right font-mono font-extrabold text-emerald-700">{formatSAR(b.currentBalance)}</div>
+                      <div className="text-right font-mono font-semibold text-emerald-700">{formatSAR(b.currentBalance)}</div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <Scale size={16} className="text-brand-purple" /> Bank Statement Reconciliation
                 </h3>
@@ -331,7 +340,7 @@ export default function TreasuryGovernanceModule() {
                             const res = await axios.post(`/api/treasury/reconciliations/${r.id}/finalize`, {});
                             return `Finalized ${r.code}${res.data.journalEntry ? ` with GL ${res.data.journalEntry.code}` : ""}.`;
                           })}
-                          className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-bold hover:bg-emerald-700 cursor-pointer shrink-0"
+                          className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer shrink-0"
                         >
                           Finalize Verified Reconciliation
                         </button>
@@ -357,7 +366,7 @@ export default function TreasuryGovernanceModule() {
                     return `Registered ${res.data.pdc.direction} PDC ${res.data.pdc.code} (GL: ${res.data.journalEntry.code}).`;
                   });
                 }}
-                className="bg-white rounded-2xl border border-brand-border p-5 space-y-3 h-fit text-xs"
+                className="bg-white rounded-xl border border-brand-border p-5 space-y-3 h-fit text-xs"
               >
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <FileCheck size={16} className="text-brand-purple" /> Register Post-Dated Cheque
@@ -378,11 +387,11 @@ export default function TreasuryGovernanceModule() {
                 <ActionButton type="submit" variant="primary" className="w-full justify-center">Register PDC & Post GL</ActionButton>
               </form>
 
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="lg:col-span-2 bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase">PDC Maturity & Clearing Register</h3>
                 <div className="overflow-x-auto rounded-xl border border-brand-border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b text-[10px] uppercase text-slate-500">
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-slate-50 border-b text-[11px] uppercase text-slate-500">
                       <tr>
                         <th className="p-3">Code / Cheque #</th>
                         <th className="p-3">Type & Party</th>
@@ -395,8 +404,8 @@ export default function TreasuryGovernanceModule() {
                     <tbody className="divide-y divide-slate-100">
                       {pdcs.map((p) => (
                         <tr key={p.id} className="hover:bg-slate-50">
-                          <td className="p-3"><div className="font-mono font-bold text-brand-purple">{p.code}</div><div className="text-[10px] text-slate-500">#{p.chequeNumber} • {p.bankName}</div></td>
-                          <td className="p-3"><div className="font-bold">{p.partyName}</div><div className="text-[10px] font-mono text-slate-500">{p.direction}</div></td>
+                          <td className="p-3"><div className="font-mono font-bold text-brand-purple">{p.code}</div><div className="text-[11px] text-slate-500">#{p.chequeNumber} • {p.bankName}</div></td>
+                          <td className="p-3"><div className="font-bold">{p.partyName}</div><div className="text-[11px] font-mono text-slate-500">{p.direction}</div></td>
                           <td className="p-3 font-mono">{formatSafe(p.maturityDate, "yyyy-MM-dd")}</td>
                           <td className="p-3 font-mono font-bold">{formatSAR(p.amount)}</td>
                           <td className="p-3">
@@ -405,8 +414,8 @@ export default function TreasuryGovernanceModule() {
                           <td className="p-3 text-right space-x-1">
                             {!["CLEARED", "BOUNCED", "CANCELLED"].includes(p.status) && (
                               <>
-                                <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "CLEARED" }); return `PDC ${p.code} cleared (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[10px] font-bold cursor-pointer">Clear</button>
-                                <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "BOUNCED" }); return `PDC ${p.code} marked BOUNCED & reversed (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[10px] font-bold cursor-pointer">Bounce</button>
+                                <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "CLEARED" }); return `PDC ${p.code} cleared (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer">Clear</button>
+                                <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "BOUNCED" }); return `PDC ${p.code} marked BOUNCED & reversed (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[11px] font-bold cursor-pointer">Bounce</button>
                               </>
                             )}
                           </td>
@@ -422,7 +431,7 @@ export default function TreasuryGovernanceModule() {
           {/* TAB 3: COD & CUSTOMER REFUNDS / VENDOR ADJUSTMENTS */}
           {activeTab === "COD_ADJ" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <Truck size={16} className="text-brand-purple" /> Cash on Delivery (COD) Collection & Settlement
                 </h3>
@@ -453,7 +462,7 @@ export default function TreasuryGovernanceModule() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         {c.status === "PENDING_COLLECTION" && (
-                          <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/cod/${c.id}/collect`, {}); return `COD ${c.code} collected (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-blue-600 text-white rounded-lg text-[10px] font-bold cursor-pointer">Mark Collected</button>
+                          <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/cod/${c.id}/collect`, {}); return `COD ${c.code} collected (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold cursor-pointer">Mark Collected</button>
                         )}
                         {c.status === "COLLECTED_BY_COURIER" && (
                           <div className="flex items-center gap-1">
@@ -465,7 +474,7 @@ export default function TreasuryGovernanceModule() {
                               title="Courier Fee (SAR)"
                               value={codSettleFees[c.id] ?? "0"}
                               onChange={(e) => setCodSettleFees((prev) => ({ ...prev, [c.id]: e.target.value }))}
-                              className="w-20 px-1.5 py-1 border rounded-lg text-[10px] font-mono bg-white"
+                              className="w-20 px-1.5 py-1 border rounded-lg text-[11px] font-mono bg-white"
                             />
                             <button
                               onClick={() =>
@@ -478,7 +487,7 @@ export default function TreasuryGovernanceModule() {
                                   return `COD ${c.code} settled to bank (${r.data.journalEntry?.code}).`;
                                 })
                               }
-                              className="px-2 py-1 bg-emerald-600 text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                              className="px-2 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold cursor-pointer"
                             >
                               Settle to Bank
                             </button>
@@ -491,7 +500,7 @@ export default function TreasuryGovernanceModule() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <ArrowLeftRight size={16} className="text-brand-purple" /> Customer Refunds & Vendor Adjustments
                 </h3>
@@ -534,7 +543,7 @@ export default function TreasuryGovernanceModule() {
           {/* TAB 4: MULTI-CURRENCY & FX GAIN/LOSS */}
           {activeTab === "FX" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <Globe size={16} className="text-brand-purple" /> Multi-Currency Exchange Rates (vs SAR)
                 </h3>
@@ -557,14 +566,14 @@ export default function TreasuryGovernanceModule() {
                 <div className="space-y-2">
                   {fxData.rates.map((r) => (
                     <div key={r.id} className="p-3 bg-slate-50 rounded-xl border text-xs flex justify-between items-center">
-                      <div><span className="font-mono font-extrabold text-brand-purple">{r.currencyCode}</span> — {r.currencyName}</div>
+                      <div><span className="font-mono font-semibold text-brand-purple">{r.currencyCode}</span> — {r.currencyName}</div>
                       <div className="font-mono font-bold">1 {r.currencyCode} = {Number(r.rateToSar).toFixed(4)} SAR</div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <DollarSign size={16} className="text-brand-purple" /> Foreign Currency Settlement & Realized FX Gain/Loss
                 </h3>
@@ -616,7 +625,7 @@ export default function TreasuryGovernanceModule() {
           {/* TAB 5: FISCAL YEARS, PERIOD LOCKING & BUDGET VS ACTUAL */}
           {activeTab === "FISCAL_BUDGET" && (
             <div className="space-y-6">
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                     <Lock size={16} className="text-brand-purple" /> Fiscal Years & Monthly Period Locks
@@ -640,7 +649,7 @@ export default function TreasuryGovernanceModule() {
                   <div key={fy.id} className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
                     <div className="flex flex-wrap justify-between items-center gap-2">
                       <div>
-                        <span className="font-mono font-extrabold text-brand-purple text-sm">{fy.code}</span> — <strong>{fy.name}</strong>
+                        <span className="font-mono font-semibold text-brand-purple text-sm">{fy.code}</span> — <strong>{fy.name}</strong>
                       </div>
                       <div className="flex items-center gap-2">
                         <StatusBadge status={fy.status} variant={fy.status === "OPEN" ? "success" : "neutral"} />
@@ -683,7 +692,7 @@ export default function TreasuryGovernanceModule() {
               </div>
 
               {/* Budget vs Actual */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <BarChart3 size={16} className="text-brand-purple" /> GL Budget vs. Actual Variance Report
                 </h3>
@@ -710,8 +719,8 @@ export default function TreasuryGovernanceModule() {
                 </form>
 
                 <div className="overflow-x-auto rounded-xl border border-brand-border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b text-[10px] uppercase text-slate-500">
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-slate-50 border-b text-[11px] uppercase text-slate-500">
                       <tr>
                         <th className="p-3">GL Account</th>
                         <th className="p-3">Annual Budget</th>
@@ -742,7 +751,7 @@ export default function TreasuryGovernanceModule() {
           {/* TAB 6: TAX CODES & CONTRACT ADVANCES / IPC / RETENTION */}
           {activeTab === "TAX_RETENTION" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <Receipt size={16} className="text-brand-purple" /> Configurable Saudi Tax Codes (VAT / WHT / Zakat)
                 </h3>
@@ -772,7 +781,7 @@ export default function TreasuryGovernanceModule() {
                     <div key={tc.id} className="p-2.5 bg-slate-50 rounded-xl border text-xs flex justify-between items-center">
                       <div>
                         <span className="font-mono font-bold text-brand-purple">{tc.code}</span> • {tc.name}
-                        <span className="ml-2 text-[10px] text-slate-500">({tc.taxType}{tc.zatcaCategory ? ` • ZATCA ${tc.zatcaCategory}` : ""})</span>
+                        <span className="ml-2 text-[11px] text-slate-500">({tc.taxType}{tc.zatcaCategory ? ` • ZATCA ${tc.zatcaCategory}` : ""})</span>
                       </div>
                       <span className="font-mono font-bold">{(Number(tc.rate) * 100).toFixed(2)}%</span>
                     </div>
@@ -780,7 +789,7 @@ export default function TreasuryGovernanceModule() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <FileCheck size={16} className="text-brand-purple" /> Advance Payments, IPC Progress Billing & Retention Sub-Ledger
                 </h3>

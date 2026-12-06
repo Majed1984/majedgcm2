@@ -417,9 +417,9 @@ export default function TransactionDetail() {
             { label: "Enterprise Quotes & Costing", href: "/transactions" }
           ]}
         />
-        <div className="p-8 text-center bg-red-50 text-red-700 rounded-2xl max-w-xl mx-auto border border-red-200">
-          <AlertCircle className="mx-auto mb-2 text-red-600" size={32} />
-          <h3 className="font-extrabold text-sm">Quotation Not Found</h3>
+        <div className="p-8 text-center bg-red-50/70 text-red-700 rounded-xl max-w-xl mx-auto border border-red-200 shadow-xs">
+          <AlertCircle className="mx-auto mb-2 text-red-600" size={28} />
+          <h3 className="font-semibold text-sm">Quotation Not Found</h3>
           <div className="mt-4">
             <ActionButton variant="outline" onClick={() => navigate("/transactions")}>
               Back to Transactions
@@ -523,7 +523,7 @@ export default function TransactionDetail() {
       <FormError message={formError} />
 
       {successBanner && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center justify-between shadow-2xs">
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-medium flex items-center justify-between shadow-xs">
           <div className="flex items-center gap-2">
             <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
             <span>{successBanner}</span>
@@ -538,103 +538,138 @@ export default function TransactionDetail() {
       )}
 
       {/* Header & Governance Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shadow-xs shrink-0">
-              <Receipt size={28} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
-                  {tx.code}
-                </span>
-                <span className="text-[11px] font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md border border-slate-200 flex items-center gap-1">
-                  <GitBranch size={11} /> Rev {tx.revisionCount || 0}
-                </span>
-                <StatusBadge
-                  status={tx.status || "Draft"}
-                  variant={
-                    tx.status === "Approved" || tx.status === "Converted"
-                      ? "success"
-                      : tx.status === "Rejected" || tx.status === "Expired"
-                      ? "error"
-                      : tx.status === "Pending Approval"
-                      ? "warning"
-                      : "purple"
-                  }
-                />
-                {isLocked && (
-                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                    <Lock size={10} /> BoQ Locked
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+                <Receipt size={22} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                    {tx.code}
                   </span>
-                )}
+                  <span className="text-[11px] font-mono font-medium bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md border border-slate-200 inline-flex items-center gap-1">
+                    <GitBranch size={11} /> Rev {tx.revisionCount || 0}
+                  </span>
+                  <StatusBadge
+                    status={tx.status || "Draft"}
+                    variant={
+                      tx.status === "Approved" || tx.status === "Converted"
+                        ? "success"
+                        : tx.status === "Rejected" || tx.status === "Expired"
+                        ? "error"
+                        : tx.status === "Pending Approval"
+                        ? "warning"
+                        : "purple"
+                    }
+                  />
+                  {isLocked && (
+                    <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                      <Lock size={11} /> BoQ Locked
+                    </span>
+                  )}
+                </div>
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1.5">
+                  {tx.subject || "Quotation & Bill of Quantities"}
+                </h1>
+                <div className="flex items-center gap-3.5 text-xs text-slate-500 mt-1 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                    <Building2 size={13} className="text-slate-400" />
+                    {tx.client?.name || "Corporate Client"}
+                  </span>
+                  {tx.rfq && (
+                    <Link
+                      to={`/rfqs/${tx.rfq.id}`}
+                      className="hover:text-brand-purple font-mono underline font-medium"
+                    >
+                      RFQ: {tx.rfq.code} ({tx.rfq.status})
+                    </Link>
+                  )}
+                  {tx.proposal && (
+                    <Link
+                      to={`/proposals/${tx.proposal.id}`}
+                      className="hover:text-brand-purple font-mono underline font-medium text-indigo-700"
+                    >
+                      Proposal: {tx.proposal.code} ({tx.proposal.status})
+                    </Link>
+                  )}
+                  {Array.isArray(tx.salesOrders) && tx.salesOrders.map((so: any) => (
+                    <Link
+                      key={so.id}
+                      to={`/sales?orderId=${so.id}`}
+                      className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-medium hover:bg-emerald-100"
+                    >
+                      Sales Order: {so.code} ({so.status})
+                    </Link>
+                  ))}
+                  <span className="text-xs text-slate-400">
+                    Created by: <strong className="font-medium text-slate-600">{tx.createdBy || "Commercial Desk"}</strong>
+                  </span>
+                </div>
               </div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
-                {tx.subject || "Quotation & Bill of Quantities"}
-              </h1>
-              <div className="flex items-center gap-4 text-xs text-brand-text-secondary mt-1 flex-wrap">
-                <span className="flex items-center gap-1.5 font-semibold text-brand-text-primary">
-                  <Building2 size={13} className="text-brand-text-secondary" />
-                  {tx.client?.name || "Corporate Client"}
-                </span>
-                {tx.rfq && (
-                  <Link
-                    to={`/rfqs/${tx.rfq.id}`}
-                    className="hover:text-brand-purple font-mono underline font-semibold"
-                  >
-                    RFQ: {tx.rfq.code} ({tx.rfq.status})
-                  </Link>
-                )}
-                {tx.proposal && (
-                  <Link
-                    to={`/proposals/${tx.proposal.id}`}
-                    className="hover:text-brand-purple font-mono underline font-semibold text-indigo-700"
-                  >
-                    Proposal: {tx.proposal.code} ({tx.proposal.status})
-                  </Link>
-                )}
-                {Array.isArray(tx.salesOrders) && tx.salesOrders.map((so: any) => (
-                  <Link
-                    key={so.id}
-                    to={`/sales?orderId=${so.id}`}
-                    className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold hover:bg-emerald-100"
-                  >
-                    Sales Order: {so.code} ({so.status})
-                  </Link>
-                ))}
-                <span className="text-[11px] text-slate-400">
-                  Created by: <strong className="text-slate-600">{tx.createdBy || "Commercial Desk"}</strong>
-                </span>
-              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              {tx.proposalId && (
+                <Link
+                  to={`/proposals/${tx.proposalId}`}
+                  className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-200 rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors text-xs"
+                >
+                  <FileCode2 size={14} /> Open Proposal Dossier →
+                </Link>
+              )}
+              <ActionButton
+                variant="outline"
+                icon={ArrowLeft}
+                onClick={() => navigate("/transactions")}
+              >
+                Back to Quotes
+              </ActionButton>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {tx.proposalId && (
-              <Link
-                to={`/proposals/${tx.proposalId}`}
-                className="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-200 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
-              >
-                <FileCode2 size={14} /> Open Proposal Dossier →
-              </Link>
-            )}
-            <ActionButton
-              variant="outline"
-              icon={ArrowLeft}
-              onClick={() => navigate("/transactions")}
+          {showCreateSoBar && (
+            <form
+              onSubmit={handleCreateSalesOrderFromQuote}
+              className="mt-4 p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-end justify-between gap-3"
             >
-              Back to Quotes
-            </ActionButton>
-          </div>
+              <div className="flex-1">
+                <div className="text-xs sm:text-sm font-semibold text-emerald-950">
+                  Convert Approved Quote to Itemized Sales Order (Material Supply Chain)
+                </div>
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  Carries all {tx.lineItems?.length || 0} BoQ items, Material SKUs, Preferred Suppliers, and unit cost baselines directly into Sales Order fulfillment &amp; Back-to-Back PO automation.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={clientPoNumber}
+                  onChange={(e) => setClientPoNumber(e.target.value)}
+                  placeholder="Client PO # (Optional)"
+                  className="h-9 px-3 bg-white border border-emerald-300 rounded-lg text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                />
+                <ActionButton
+                  type="submit"
+                  variant="primary"
+                  icon={ShoppingCart}
+                  loading={creatingSalesOrder}
+                >
+                  Confirm &amp; Open Sales Order →
+                </ActionButton>
+              </div>
+            </form>
+          )}
         </div>
 
         {/* Workflow Governance Action Bar */}
-        <div className="pt-4 border-t border-brand-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70 -mx-6 -mb-6 p-4 rounded-b-2xl">
-          <div className="flex items-center gap-2 text-xs text-brand-text-secondary">
+        <div className="px-5 py-3.5 sm:px-6 border-t border-brand-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+          <div className="flex items-center gap-2 text-xs text-slate-600">
             <ShieldCheck size={16} className="text-brand-purple shrink-0" />
             <span>
-              <strong>Quotation Governance:</strong>{" "}
+              <strong className="font-semibold text-slate-800">Quotation Governance:</strong>{" "}
               {tx.status === "Draft" &&
                 "Formulate BoQ line items & commercial terms, then submit for approval."}
               {tx.status === "Pending Approval" &&
@@ -650,7 +685,7 @@ export default function TransactionDetail() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {(tx.status === "Draft" || tx.status === "Rejected") && (
               <ActionButton
                 variant="primary"
@@ -722,39 +757,6 @@ export default function TransactionDetail() {
             )}
           </div>
         </div>
-
-        {showCreateSoBar && (
-          <form
-            onSubmit={handleCreateSalesOrderFromQuote}
-            className="mt-4 p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-end justify-between gap-3"
-          >
-            <div className="flex-1">
-              <div className="text-xs font-extrabold text-emerald-950">
-                Convert Approved Quote to Itemized Sales Order (Material Supply Chain)
-              </div>
-              <p className="text-[11px] text-emerald-800 mt-0.5">
-                Carries all {tx.lineItems?.length || 0} BoQ items, Material SKUs, Preferred Suppliers, and unit cost baselines directly into Sales Order fulfillment &amp; Back-to-Back PO automation.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={clientPoNumber}
-                onChange={(e) => setClientPoNumber(e.target.value)}
-                placeholder="Client PO # (Optional)"
-                className="px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-mono font-semibold"
-              />
-              <ActionButton
-                type="submit"
-                variant="primary"
-                icon={ShoppingCart}
-                loading={creatingSalesOrder}
-              >
-                Confirm &amp; Open Sales Order →
-              </ActionButton>
-            </div>
-          </form>
-        )}
       </div>
 
       {/* 4-Card Financial Summary Grid */}
@@ -807,18 +809,18 @@ export default function TransactionDetail() {
       </SummaryCardGrid>
 
       {/* Step 2: Interactive Bill of Quantities (BoQ) Table */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-brand-border bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="px-5 py-4 border-b border-brand-border bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-brand-text-primary">
+            <h3 className="text-sm font-semibold text-slate-900">
               Step 2: Itemized Bill of Quantities (BoQ) & Rate Card Breakdown
             </h3>
-            <p className="text-xs text-brand-text-secondary mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5">
               Line-by-line technical specification, direct unit cost, client selling rate, markup %, gross margin %, and 15% VAT
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-lg">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-semibold text-brand-purple bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-lg">
               {tx.lineItems?.length || 0} Line Items
             </span>
           </div>
@@ -826,43 +828,43 @@ export default function TransactionDetail() {
 
         {/* Line Items Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-brand-border">
-                <th className="px-4 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">#</th>
-                <th className="px-4 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3 text-start">#</th>
+                <th className="px-4 py-3 text-start">
                   Description / Specification
                 </th>
-                <th className="px-4 py-3 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-end">
                   Qty
                 </th>
-                <th className="px-4 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-start">
                   Unit
                 </th>
-                <th className="px-4 py-3 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Unit Cost (SAR)
                 </th>
-                <th className="px-4 py-3 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Unit Sell (SAR)
                 </th>
-                <th className="px-4 py-3 text-center text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-center whitespace-nowrap">
                   Margin / Markup
                 </th>
-                <th className="px-4 py-3 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Total Ex-VAT (SAR)
                 </th>
-                <th className="px-4 py-3 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Total Incl. 15% VAT
                 </th>
-                <th className="px-4 py-3 text-center text-[10px] font-extrabold text-brand-text-secondary uppercase">
+                <th className="px-4 py-3 text-center">
                   Actions
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border text-xs">
+            <tbody className="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
               {!tx.lineItems || tx.lineItems.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-6 py-12 text-center text-brand-text-secondary">
+                  <td colSpan={10} className="px-6 py-12 text-center text-slate-500 text-xs sm:text-sm">
                     No BoQ line items added yet. Use the formulation form below to add itemized costs and selling rates.
                   </td>
                 </tr>
@@ -881,7 +883,7 @@ export default function TransactionDetail() {
                   if (isEditingThis) {
                     return (
                       <tr key={li.id || idx} className="bg-indigo-50/40">
-                        <td className="px-4 py-2.5 font-mono font-bold text-brand-text-secondary">
+                        <td className="px-4 py-2.5 font-mono font-semibold text-slate-500">
                           {idx + 1}
                         </td>
                         <td className="px-4 py-2.5">
@@ -891,7 +893,7 @@ export default function TransactionDetail() {
                             onChange={(e) =>
                               setEditLineDraft({ ...editLineDraft, description: e.target.value })
                             }
-                            className="w-full px-2.5 py-1.5 bg-white border border-brand-border rounded-lg text-xs font-semibold"
+                            className="w-full h-9 px-2.5 bg-white border border-brand-border rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                           />
                         </td>
                         <td className="px-4 py-2.5">
@@ -906,7 +908,7 @@ export default function TransactionDetail() {
                                 quantity: Number(e.target.value)
                               })
                             }
-                            className="w-20 px-2 py-1.5 bg-white border border-brand-border rounded-lg text-xs font-mono text-right"
+                            className="w-20 h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-mono text-end focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                           />
                         </td>
                         <td className="px-4 py-2.5">
@@ -915,7 +917,7 @@ export default function TransactionDetail() {
                             onChange={(e) =>
                               setEditLineDraft({ ...editLineDraft, unit: e.target.value })
                             }
-                            className="px-2 py-1.5 bg-white border border-brand-border rounded-lg text-xs font-semibold"
+                            className="h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                           >
                             <option value="PCS">PCS</option>
                             <option value="HOURS">HOURS</option>
@@ -937,7 +939,7 @@ export default function TransactionDetail() {
                                 costPricePerUnitExVat: Number(e.target.value)
                               })
                             }
-                            className="w-28 px-2 py-1.5 bg-white border border-brand-border rounded-lg text-xs font-mono text-right"
+                            className="w-28 h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-mono text-end focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                           />
                         </td>
                         <td className="px-4 py-2.5">
@@ -951,20 +953,20 @@ export default function TransactionDetail() {
                                 sellingPricePerUnitExVat: Number(e.target.value)
                               })
                             }
-                            className="w-28 px-2 py-1.5 bg-white border border-brand-border rounded-lg text-xs font-mono text-right font-bold"
+                            className="w-28 h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-mono text-end font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                           />
                         </td>
-                        <td className="px-4 py-2.5 text-center text-[10px] text-slate-500 font-mono">
+                        <td className="px-4 py-2.5 text-center text-[11px] text-slate-500 font-mono">
                           Auto
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono font-bold">
+                        <td className="px-4 py-2.5 text-end font-mono font-semibold tabular-nums whitespace-nowrap">
                           SAR{" "}
                           {(
                             (Number(editLineDraft.sellingPricePerUnitExVat) || 0) *
                             (Number(editLineDraft.quantity) || 1)
                           ).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono text-brand-purple font-bold">
+                        <td className="px-4 py-2.5 text-end font-mono text-brand-purple font-semibold tabular-nums whitespace-nowrap">
                           SAR{" "}
                           {(
                             (Number(editLineDraft.sellingPricePerUnitExVat) || 0) *
@@ -973,7 +975,7 @@ export default function TransactionDetail() {
                           ).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </td>
                         <td className="px-4 py-2.5 text-center">
-                          <div className="flex items-center justify-center gap-1">
+                          <div className="inline-flex items-center justify-center gap-1">
                             <button
                               type="button"
                               disabled={savingLineEdit}
@@ -998,38 +1000,38 @@ export default function TransactionDetail() {
                   }
 
                   return (
-                    <tr key={li.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-4 py-3 font-mono font-bold text-brand-text-secondary">
+                    <tr key={li.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="px-4 py-3 font-mono font-medium text-slate-500">
                         {li.itemNumber || idx + 1}
                       </td>
-                      <td className="px-4 py-3 font-semibold text-brand-text-primary">
+                      <td className="px-4 py-3 font-medium text-slate-900">
                         <div>{li.description}</div>
                         {(li.material || li.preferredVendor) && (
                           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                             {li.material && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-mono font-bold">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[11px] font-mono font-medium">
                                 <Package size={10} /> {li.material.code}
                               </span>
                             )}
                             {li.preferredVendor && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 text-[10px] font-bold">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 text-[11px] font-medium">
                                 Vendor: {li.preferredVendor.name}
                               </span>
                             )}
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono">{li.quantity}</td>
-                      <td className="px-4 py-3 font-mono text-brand-text-secondary uppercase">
+                      <td className="px-4 py-3 text-end font-mono tabular-nums">{li.quantity}</td>
+                      <td className="px-4 py-3 font-mono text-slate-500 uppercase text-xs">
                         {li.unit || "PCS"}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
+                      <td className="px-4 py-3 text-end font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         SAR{" "}
                         {Number(li.costPricePerUnitExVat || 0).toLocaleString(undefined, {
                           minimumFractionDigits: 2
                         })}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-brand-text-primary">
+                      <td className="px-4 py-3 text-end font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                         SAR{" "}
                         {Number(li.sellingPricePerUnitExVat || 0).toLocaleString(undefined, {
                           minimumFractionDigits: 2
@@ -1037,21 +1039,21 @@ export default function TransactionDetail() {
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="inline-flex flex-col items-center">
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                             {lineMargin}% GM
                           </span>
-                          <span className="text-[9px] font-mono text-slate-400 mt-0.5">
+                          <span className="text-[11px] font-mono text-slate-400 mt-0.5">
                             +{lineMarkup}% Markup
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-brand-text-primary">
+                      <td className="px-4 py-3 text-end font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                         SAR{" "}
                         {Number(lineSell).toLocaleString(undefined, {
                           minimumFractionDigits: 2
                         })}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-black text-brand-purple">
+                      <td className="px-4 py-3 text-end font-mono tabular-nums font-semibold text-brand-purple whitespace-nowrap">
                         SAR{" "}
                         {Number(lineIncVat).toLocaleString(undefined, {
                           minimumFractionDigits: 2
@@ -1059,13 +1061,13 @@ export default function TransactionDetail() {
                       </td>
                       <td className="px-4 py-3 text-center">
                         {isLocked ? (
-                          <span className="text-[10px] text-slate-400 font-semibold">Locked</span>
+                          <span className="text-[11px] text-slate-400 font-medium">Locked</span>
                         ) : (
-                          <div className="flex items-center justify-center gap-1">
+                          <div className="inline-flex items-center justify-center gap-1">
                             <button
                               type="button"
                               onClick={() => startEditLineItem(li)}
-                              className="p-1 hover:text-brand-purple text-brand-text-secondary transition-colors cursor-pointer"
+                              className="p-1 hover:text-brand-purple text-slate-500 transition-colors cursor-pointer"
                               title="Edit Line Item"
                             >
                               <Edit3 size={14} />
@@ -1073,7 +1075,7 @@ export default function TransactionDetail() {
                             <button
                               type="button"
                               onClick={() => handleDeleteLineItem(li.id)}
-                              className="p-1 hover:text-red-600 text-brand-text-secondary transition-colors cursor-pointer"
+                              className="p-1 hover:text-red-600 text-slate-500 transition-colors cursor-pointer"
                               title="Remove Line Item"
                             >
                               <Trash2 size={14} />
@@ -1088,19 +1090,19 @@ export default function TransactionDetail() {
             </tbody>
             {hasLineItems && (
               <tfoot>
-                <tr className="bg-slate-50/90 border-t-2 border-brand-border font-mono text-xs font-extrabold">
-                  <td colSpan={4} className="px-4 py-3 text-right uppercase text-brand-text-secondary">
+                <tr className="bg-slate-50/90 border-t border-brand-border font-mono text-xs sm:text-sm font-semibold tabular-nums">
+                  <td colSpan={4} className="px-4 py-3 text-end font-sans text-xs font-semibold text-slate-600">
                     Quotation BoQ Subtotals:
                   </td>
-                  <td className="px-4 py-3 text-right text-slate-700">
+                  <td className="px-4 py-3 text-end text-slate-700 whitespace-nowrap">
                     SAR {Number(totalCost).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
-                  <td className="px-4 py-3 text-right text-slate-500">—</td>
+                  <td className="px-4 py-3 text-end text-slate-400">—</td>
                   <td className="px-4 py-3 text-center text-emerald-700">{grossMargin}% GM</td>
-                  <td className="px-4 py-3 text-right text-brand-text-primary">
+                  <td className="px-4 py-3 text-end text-slate-900 whitespace-nowrap">
                     SAR {Number(totalSell).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
-                  <td className="px-4 py-3 text-right text-brand-purple">
+                  <td className="px-4 py-3 text-end text-brand-purple whitespace-nowrap">
                     SAR {Number(grandTotal).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
                   <td></td>
@@ -1112,8 +1114,8 @@ export default function TransactionDetail() {
 
         {/* Add Line Item Subform */}
         {!isLocked && (
-          <div className="p-5 bg-slate-50 border-t border-brand-border">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-brand-text-primary mb-3">
+          <div className="p-5 bg-slate-50/70 border-t border-brand-border">
+            <h4 className="text-xs sm:text-sm font-semibold text-slate-900 mb-3">
               + Add Bill of Quantities (BoQ) Line Item
             </h4>
             <form
@@ -1122,7 +1124,7 @@ export default function TransactionDetail() {
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-brand-text-secondary">
+                  <label className="text-xs font-medium text-slate-700">
                     Catalog Material SKU (Optional — Auto-fills Cost &amp; Unit)
                   </label>
                   <select
@@ -1141,7 +1143,7 @@ export default function TransactionDetail() {
                           : prev.sellingPricePerUnitExVat,
                       }));
                     }}
-                    className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   >
                     <option value="">Custom / Non-Catalog Line Item</option>
                     {materials.map((m) => (
@@ -1153,13 +1155,13 @@ export default function TransactionDetail() {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-brand-text-secondary">
+                  <label className="text-xs font-medium text-slate-700">
                     Preferred Supplier (Optional — Used for Back-to-Back POs)
                   </label>
                   <select
                     value={newLineItem.preferredVendorId}
                     onChange={(e) => setNewLineItem({ ...newLineItem, preferredVendorId: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   >
                     <option value="">Auto / Select Later in Procurement</option>
                     {suppliers.map((s) => (
@@ -1172,102 +1174,102 @@ export default function TransactionDetail() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
-              <div className="sm:col-span-2 space-y-1">
-                <label className="text-[11px] font-bold text-brand-text-secondary">
-                  Description *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newLineItem.description}
-                  onChange={(e) =>
-                    setNewLineItem({ ...newLineItem, description: e.target.value })
-                  }
-                  placeholder="e.g. Heavy Crawler Crane 250T (Daily Shift)"
-                  className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
-                />
-              </div>
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Description *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newLineItem.description}
+                    onChange={(e) =>
+                      setNewLineItem({ ...newLineItem, description: e.target.value })
+                    }
+                    placeholder="e.g. Heavy Crawler Crane 250T (Daily Shift)"
+                    className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                  />
+                </div>
 
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-brand-text-secondary">Quantity</label>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  required
-                  value={newLineItem.quantity}
-                  onChange={(e) =>
-                    setNewLineItem({ ...newLineItem, quantity: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-mono font-bold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
-                />
-              </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Quantity</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    value={newLineItem.quantity}
+                    onChange={(e) =>
+                      setNewLineItem({ ...newLineItem, quantity: Number(e.target.value) })
+                    }
+                    className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                  />
+                </div>
 
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-brand-text-secondary">Unit</label>
-                <select
-                  value={newLineItem.unit}
-                  onChange={(e) => setNewLineItem({ ...newLineItem, unit: e.target.value })}
-                  className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
-                >
-                  <option value="PCS">PCS</option>
-                  <option value="HOURS">HOURS</option>
-                  <option value="DAYS">DAYS</option>
-                  <option value="MONTHS">MONTHS</option>
-                  <option value="LOT">LOT</option>
-                  <option value="TRIPS">TRIPS</option>
-                </select>
-              </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Unit</label>
+                  <select
+                    value={newLineItem.unit}
+                    onChange={(e) => setNewLineItem({ ...newLineItem, unit: e.target.value })}
+                    className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                  >
+                    <option value="PCS">PCS</option>
+                    <option value="HOURS">HOURS</option>
+                    <option value="DAYS">DAYS</option>
+                    <option value="MONTHS">MONTHS</option>
+                    <option value="LOT">LOT</option>
+                    <option value="TRIPS">TRIPS</option>
+                  </select>
+                </div>
 
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-brand-text-secondary">
-                  Cost Price (SAR)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={newLineItem.costPricePerUnitExVat}
-                  onChange={(e) =>
-                    setNewLineItem({
-                      ...newLineItem,
-                      costPricePerUnitExVat: Number(e.target.value)
-                    })
-                  }
-                  placeholder="0.00"
-                  className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-mono font-bold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-brand-text-secondary">
-                  Selling Price (SAR) *
-                </label>
-                <div className="flex gap-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Cost Price (SAR)
+                  </label>
                   <input
                     type="number"
                     step="0.01"
-                    required
-                    value={newLineItem.sellingPricePerUnitExVat}
+                    value={newLineItem.costPricePerUnitExVat}
                     onChange={(e) =>
                       setNewLineItem({
                         ...newLineItem,
-                        sellingPricePerUnitExVat: Number(e.target.value)
+                        costPricePerUnitExVat: Number(e.target.value)
                       })
                     }
                     placeholder="0.00"
-                    className="w-full px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-mono font-bold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   />
-                  <ActionButton
-                    type="submit"
-                    variant="primary"
-                    icon={Plus}
-                    loading={addingLine}
-                    className="shrink-0"
-                  >
-                    Add
-                  </ActionButton>
                 </div>
-              </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Selling Price (SAR) *
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      value={newLineItem.sellingPricePerUnitExVat}
+                      onChange={(e) =>
+                        setNewLineItem({
+                          ...newLineItem,
+                          sellingPricePerUnitExVat: Number(e.target.value)
+                        })
+                      }
+                      placeholder="0.00"
+                      className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                    />
+                    <ActionButton
+                      type="submit"
+                      variant="primary"
+                      icon={Plus}
+                      loading={addingLine}
+                      className="shrink-0"
+                    >
+                      Add
+                    </ActionButton>
+                  </div>
+                </div>
               </div>
             </form>
           </div>
@@ -1277,15 +1279,15 @@ export default function TransactionDetail() {
       {/* Step 3: Commercial Terms, Delivery Schedule & Client Responsibilities */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Commercial Terms & Delivery Windows (7 cols) */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-brand-border shadow-xs p-6 space-y-4">
+        <div className="lg:col-span-7 bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border pb-3">
-            <div className="flex items-center gap-2">
-              <Truck size={18} className="text-brand-purple" />
+            <div className="flex items-center gap-2.5">
+              <Truck size={17} className="text-brand-purple shrink-0" />
               <div>
-                <h3 className="text-sm font-bold text-brand-text-primary">
+                <h3 className="text-sm font-semibold text-slate-900">
                   Step 3A: Commercial Terms & Mobilization Delivery Windows
                 </h3>
-                <p className="text-[11px] text-brand-text-secondary">
+                <p className="text-xs text-slate-500">
                   Payment milestones, quote validity period, and site mobilization lead times
                 </p>
               </div>
@@ -1295,7 +1297,7 @@ export default function TransactionDetail() {
           <form onSubmit={handleSaveTerms} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="block font-bold text-brand-text-secondary">
+                <label className="block font-medium text-slate-700">
                   Quote Validity (Days)
                 </label>
                 <input
@@ -1305,12 +1307,12 @@ export default function TransactionDetail() {
                   onChange={(e) =>
                     setTermsForm({ ...termsForm, quoteValidityDays: Number(e.target.value) })
                   }
-                  className="w-full px-3 py-2 bg-slate-50 border border-brand-border rounded-xl font-mono font-bold"
+                  className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="block font-bold text-brand-text-secondary">
+                <label className="block font-medium text-slate-700">
                   Mobilization Logistics Mode
                 </label>
                 <select
@@ -1318,7 +1320,7 @@ export default function TransactionDetail() {
                   onChange={(e) =>
                     setTermsForm({ ...termsForm, subVendorDeliveryType: e.target.value })
                   }
-                  className="w-full px-3 py-2 bg-slate-50 border border-brand-border rounded-xl font-semibold"
+                  className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 >
                   <option value="DIRECT_TO_SITE">Direct to Project Site (توصيل للموقع)</option>
                   <option value="GCM_CENTRAL_YARD">Via GCM Central Yard (مستودع الشركة)</option>
@@ -1327,7 +1329,7 @@ export default function TransactionDetail() {
               </div>
 
               <div className="space-y-1">
-                <label className="block font-bold text-brand-text-secondary">
+                <label className="block font-medium text-slate-700">
                   Delivery Window (Min–Max Days)
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -1342,7 +1344,7 @@ export default function TransactionDetail() {
                         clientFacingDeliveryMinDays: Number(e.target.value)
                       })
                     }
-                    className="w-full px-2.5 py-2 bg-slate-50 border border-brand-border rounded-xl font-mono font-bold text-center"
+                    className="w-full h-9 px-2.5 bg-white border border-brand-border rounded-lg font-mono font-medium text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                     title="Min Days"
                   />
                   <input
@@ -1356,7 +1358,7 @@ export default function TransactionDetail() {
                         clientFacingDeliveryMaxDays: Number(e.target.value)
                       })
                     }
-                    className="w-full px-2.5 py-2 bg-slate-50 border border-brand-border rounded-xl font-mono font-bold text-center"
+                    className="w-full h-9 px-2.5 bg-white border border-brand-border rounded-lg font-mono font-medium text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                     title="Max Days"
                   />
                 </div>
@@ -1364,20 +1366,20 @@ export default function TransactionDetail() {
             </div>
 
             <div className="space-y-1">
-              <label className="block font-bold text-brand-text-secondary">
+              <label className="block font-medium text-slate-700">
                 Payment Terms & Milestone Schedule
               </label>
               <input
                 type="text"
                 value={termsForm.paymentTerms}
                 onChange={(e) => setTermsForm({ ...termsForm, paymentTerms: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-brand-border rounded-xl font-semibold"
+                className="w-full h-9 px-3 bg-white border border-brand-border rounded-lg font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="block font-bold text-brand-text-secondary">
+                <label className="block font-medium text-slate-700">
                   Cancellation & Demobilization Policy
                 </label>
                 <textarea
@@ -1386,19 +1388,19 @@ export default function TransactionDetail() {
                   onChange={(e) =>
                     setTermsForm({ ...termsForm, cancellationPolicy: e.target.value })
                   }
-                  className="w-full px-3 py-2 bg-slate-50 border border-brand-border rounded-xl font-medium"
+                  className="w-full px-3 py-2 bg-white border border-brand-border rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="block font-bold text-brand-text-secondary">
+                <label className="block font-medium text-slate-700">
                   Commercial Notes & Clarifications
                 </label>
                 <textarea
                   rows={2}
                   value={termsForm.notes}
                   onChange={(e) => setTermsForm({ ...termsForm, notes: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-brand-border rounded-xl font-medium"
+                  className="w-full px-3 py-2 bg-white border border-brand-border rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                 />
               </div>
             </div>
@@ -1417,26 +1419,26 @@ export default function TransactionDetail() {
         </div>
 
         {/* Client Site Responsibilities & Exclusions (5 cols) */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-brand-border shadow-xs p-6 flex flex-col justify-between space-y-4">
+        <div className="lg:col-span-5 bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 flex flex-col justify-between space-y-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border pb-3">
-              <div className="flex items-center gap-2">
-                <ClipboardCheck size={18} className="text-brand-purple" />
+              <div className="flex items-center gap-2.5">
+                <ClipboardCheck size={17} className="text-brand-purple shrink-0" />
                 <div>
-                  <h3 className="text-sm font-bold text-brand-text-primary">
+                  <h3 className="text-sm font-semibold text-slate-900">
                     Step 3B: Client Site Responsibilities
                   </h3>
-                  <p className="text-[11px] text-brand-text-secondary">
+                  <p className="text-xs text-slate-500">
                     Mandatory client obligations & site readiness conditions
                   </p>
                 </div>
               </div>
-              <span className="text-[11px] font-bold bg-indigo-50 text-brand-purple px-2.5 py-0.5 rounded-full">
+              <span className="text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-100 px-2.5 py-0.5 rounded-full shrink-0">
                 {tx.responsibilities?.length || 0} Items
               </span>
             </div>
 
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-60 overflow-y-auto pe-1">
               {(!tx.responsibilities || tx.responsibilities.length === 0) ? (
                 <p className="text-xs text-slate-400 italic py-4 text-center">
                   No client responsibilities specified yet.
@@ -1445,21 +1447,21 @@ export default function TransactionDetail() {
                 tx.responsibilities.map((resp: any) => (
                   <div
                     key={resp.id}
-                    className="p-2.5 rounded-xl border border-brand-border bg-slate-50/70 flex items-start justify-between gap-2 text-xs"
+                    className="p-2.5 rounded-lg border border-brand-border bg-slate-50/70 flex items-start justify-between gap-2 text-xs"
                   >
                     <div className="flex items-start gap-2">
                       <button
                         type="button"
                         onClick={() => handleToggleResponsibility(resp)}
-                        className={`mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase cursor-pointer shrink-0 ${
+                        className={`mt-0.5 px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer shrink-0 ${
                           resp.isRequired
-                            ? "bg-amber-100 text-amber-800 border border-amber-200"
-                            : "bg-slate-200 text-slate-600"
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : "bg-slate-200/80 text-slate-600"
                         }`}
                       >
                         {resp.isRequired ? "Mandatory" : "Optional"}
                       </button>
-                      <span className="font-medium text-brand-text-primary leading-snug">
+                      <span className="font-medium text-slate-800 leading-snug">
                         {resp.responsibilityText}
                       </span>
                     </div>
@@ -1478,7 +1480,7 @@ export default function TransactionDetail() {
           </div>
 
           <form onSubmit={handleAddResponsibility} className="pt-3 border-t border-brand-border space-y-2">
-            <label className="block text-[11px] font-bold text-brand-text-secondary">
+            <label className="block text-xs font-medium text-slate-700">
               + Add Client Site Obligation / Exclusion
             </label>
             <div className="flex gap-2">
@@ -1487,7 +1489,7 @@ export default function TransactionDetail() {
                 value={newResponsibilityText}
                 onChange={(e) => setNewResponsibilityText(e.target.value)}
                 placeholder="e.g. Provide fuel, gate passes, and crane rigging permits..."
-                className="flex-1 px-3 py-2 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium"
+                className="flex-1 h-9 px-3 bg-white border border-brand-border rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
               <ActionButton
                 type="submit"
@@ -1505,15 +1507,15 @@ export default function TransactionDetail() {
       {/* Step 4: Proposal Handover, Contracting Parties & Revision Ledger */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Step 4: Proposal Binding & Conversion Card (6 cols) */}
-        <div className="lg:col-span-6 bg-white rounded-2xl border border-brand-border shadow-xs p-6 space-y-4">
+        <div className="lg:col-span-6 bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border pb-3">
-            <div className="flex items-center gap-2">
-              <FileCode2 size={18} className="text-brand-purple" />
+            <div className="flex items-center gap-2.5">
+              <FileCode2 size={17} className="text-brand-purple shrink-0" />
               <div>
-                <h3 className="text-sm font-bold text-brand-text-primary">
+                <h3 className="text-sm font-semibold text-slate-900">
                   Step 4: Commercial Proposal Handover & Binding
                 </h3>
-                <p className="text-[11px] text-brand-text-secondary">
+                <p className="text-xs text-slate-500">
                   Convert this BoQ quotation into a formal Proposal Dossier or sync with an existing Proposal
                 </p>
               </div>
@@ -1521,19 +1523,19 @@ export default function TransactionDetail() {
           </div>
 
           {tx.proposal ? (
-            <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 block">
+                <span className="text-[11px] font-semibold text-indigo-700 block">
                   Linked Commercial Proposal Dossier
                 </span>
                 <div className="flex items-center gap-2 mt-1">
-                  <span className="font-mono font-black text-sm text-brand-purple">
+                  <span className="font-mono font-semibold text-sm text-brand-purple">
                     {tx.proposal.code}
                   </span>
                   <StatusBadge status={tx.proposal.status} variant="purple" />
                 </div>
-                <p className="text-xs font-semibold text-slate-700 mt-1">{tx.proposal.title}</p>
-                <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                <p className="text-xs font-medium text-slate-800 mt-1">{tx.proposal.title}</p>
+                <p className="text-xs font-mono text-slate-500 mt-0.5 tabular-nums">
                   Synced Proposal Value (Ex-VAT): SAR{" "}
                   {Number(tx.proposal.value || totalSell).toLocaleString(undefined, {
                     minimumFractionDigits: 2
@@ -1543,7 +1545,7 @@ export default function TransactionDetail() {
               <div className="flex flex-col gap-2 shrink-0">
                 <Link
                   to={`/proposals/${tx.proposal.id}`}
-                  className="px-4 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                  className="px-4 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg font-medium text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
                 >
                   Open Proposal Dossier <ArrowRight size={13} />
                 </Link>
@@ -1559,13 +1561,13 @@ export default function TransactionDetail() {
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-slate-50 border border-brand-border space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="p-4 rounded-xl bg-slate-50/80 border border-brand-border space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-xs font-bold text-brand-text-primary">
+                    <h4 className="text-xs sm:text-sm font-semibold text-slate-900">
                       Option A: Auto-Generate New Proposal Dossier
                     </h4>
-                    <p className="text-[11px] text-brand-text-secondary">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       Creates a new Proposal for {tx.client?.name} pre-populated with SAR{" "}
                       {Number(totalSell).toLocaleString(undefined, { minimumFractionDigits: 2 })}{" "}
                       (Ex-VAT)
@@ -1582,15 +1584,15 @@ export default function TransactionDetail() {
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-brand-border space-y-2">
-                <h4 className="text-xs font-bold text-brand-text-primary">
+              <div className="p-4 rounded-xl bg-slate-50/80 border border-brand-border space-y-2.5">
+                <h4 className="text-xs sm:text-sm font-semibold text-slate-900">
                   Option B: Bind & Sync to Existing Proposal
                 </h4>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <select
                     value={selectedProposalToBind}
                     onChange={(e) => setSelectedProposalToBind(e.target.value)}
-                    className="flex-1 px-3 py-2 bg-white border border-brand-border rounded-xl text-xs font-semibold"
+                    className="flex-1 h-9 px-3 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   >
                     <option value="">Select existing Proposal dossier...</option>
                     {proposals
@@ -1615,21 +1617,21 @@ export default function TransactionDetail() {
           )}
 
           {/* Version History Ledger */}
-          <div className="pt-3 border-t border-brand-border space-y-2">
-            <h4 className="text-xs font-bold text-brand-text-primary flex items-center gap-1.5">
+          <div className="pt-3 border-t border-brand-border space-y-2.5">
+            <h4 className="text-xs sm:text-sm font-semibold text-slate-900 flex items-center gap-1.5">
               <GitBranch size={14} className="text-brand-purple" /> Quotation Revision & Audit Snapshot History
             </h4>
             <div className="overflow-x-auto border border-brand-border rounded-xl">
-              <table className="w-full text-left border-collapse text-[11px]">
+              <table className="w-full text-start border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-brand-border text-brand-text-secondary uppercase">
-                    <th className="px-3 py-2 font-extrabold">Version Code</th>
-                    <th className="px-3 py-2 font-extrabold">Rev #</th>
-                    <th className="px-3 py-2 font-extrabold">Status</th>
-                    <th className="px-3 py-2 font-extrabold">Created By</th>
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-slate-600 font-semibold">
+                    <th className="px-3 py-2 text-start">Version Code</th>
+                    <th className="px-3 py-2 text-start">Rev #</th>
+                    <th className="px-3 py-2 text-start">Status</th>
+                    <th className="px-3 py-2 text-start">Created By</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-brand-border">
+                <tbody className="divide-y divide-slate-100 text-slate-700">
                   {(!tx.versions || tx.versions.length === 0) ? (
                     <tr>
                       <td colSpan={4} className="px-3 py-3 text-center text-slate-400">
@@ -1638,15 +1640,15 @@ export default function TransactionDetail() {
                     </tr>
                   ) : (
                     tx.versions.map((v: any) => (
-                      <tr key={v.id}>
-                        <td className="px-3 py-2 font-mono font-bold text-brand-purple">
+                      <tr key={v.id} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2 font-mono font-semibold text-brand-purple">
                           {v.versionCode}
                         </td>
                         <td className="px-3 py-2 font-mono">Rev {v.revisionNumber}</td>
                         <td className="px-3 py-2">
-                          <span className="font-bold text-slate-700">{v.status}</span>
+                          <span className="font-medium text-slate-800">{v.status}</span>
                           {v.isLocked && (
-                            <span className="ml-1.5 text-[9px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                            <span className="ms-1.5 text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
                               Locked
                             </span>
                           )}
@@ -1662,28 +1664,28 @@ export default function TransactionDetail() {
         </div>
 
         {/* Contracting Parties & Stakeholders (6 cols) */}
-        <div className="lg:col-span-6 bg-white rounded-2xl border border-brand-border shadow-xs p-6 flex flex-col justify-between space-y-4">
+        <div className="lg:col-span-6 bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 flex flex-col justify-between space-y-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border pb-3">
-              <div className="flex items-center gap-2">
-                <Users size={18} className="text-brand-purple" />
+              <div className="flex items-center gap-2.5">
+                <Users size={17} className="text-brand-purple shrink-0" />
                 <div>
-                  <h3 className="text-sm font-bold text-brand-text-primary">
+                  <h3 className="text-sm font-semibold text-slate-900">
                     Contracting Parties & Sub-Vendor Entities
                   </h3>
-                  <p className="text-[11px] text-brand-text-secondary">
+                  <p className="text-xs text-slate-500">
                     Client, Seller (GCM), and nominated Sub-Vendor / Third-Party inspection stakeholders
                   </p>
                 </div>
               </div>
-              <span className="text-[11px] font-bold bg-indigo-50 text-brand-purple px-2.5 py-0.5 rounded-full">
+              <span className="text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-100 px-2.5 py-0.5 rounded-full shrink-0">
                 {tx.parties?.length || 0} Parties
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(!tx.parties || tx.parties.length === 0) ? (
-                <div className="sm:col-span-2 p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                <div className="sm:col-span-2 p-4 text-center text-xs text-slate-400 bg-slate-50/80 rounded-xl border border-brand-border">
                   Primary Client: {tx.client?.name || "Corporate Client"}
                 </div>
               ) : (
@@ -1693,7 +1695,7 @@ export default function TransactionDetail() {
                     className="p-3.5 rounded-xl border border-brand-border bg-slate-50/70 space-y-1 relative"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-100 text-brand-purple">
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-brand-purple border border-indigo-100">
                         {party.partyType}
                       </span>
                       {party.partyType !== "CLIENT" && party.partyType !== "SELLER" && (
@@ -1703,23 +1705,23 @@ export default function TransactionDetail() {
                           className="text-slate-400 hover:text-red-600 cursor-pointer"
                           title="Remove Party"
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={13} />
                         </button>
                       )}
                     </div>
-                    <h4 className="text-xs font-bold text-brand-text-primary pt-1">{party.name}</h4>
+                    <h4 className="text-xs sm:text-sm font-semibold text-slate-900 pt-1">{party.name}</h4>
                     {party.contactName && (
-                      <p className="text-[11px] text-brand-text-secondary">
+                      <p className="text-xs text-slate-500">
                         Attn: {party.contactName}
                       </p>
                     )}
                     {party.vatNumber && (
-                      <p className="text-[10px] font-mono text-slate-500">
+                      <p className="text-[11px] font-mono text-slate-500">
                         VAT: {party.vatNumber}
                       </p>
                     )}
                     {party.phone && (
-                      <p className="text-[10px] font-mono text-slate-500">{party.phone}</p>
+                      <p className="text-[11px] font-mono text-slate-500">{party.phone}</p>
                     )}
                   </div>
                 ))
@@ -1728,14 +1730,14 @@ export default function TransactionDetail() {
           </div>
 
           <form onSubmit={handleAddParty} className="pt-3 border-t border-brand-border space-y-2.5">
-            <label className="block text-[11px] font-bold text-brand-text-secondary">
+            <label className="block text-xs font-medium text-slate-700">
               + Register Sub-Vendor / Consultant Stakeholder
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <select
                 value={newParty.partyType}
                 onChange={(e) => setNewParty({ ...newParty, partyType: e.target.value })}
-                className="px-2.5 py-2 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold"
+                className="h-9 px-2.5 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="SUB_VENDOR">SUB_VENDOR</option>
                 <option value="CONSULTANT">CONSULTANT</option>
@@ -1746,7 +1748,7 @@ export default function TransactionDetail() {
                 value={newParty.name}
                 onChange={(e) => setNewParty({ ...newParty, name: e.target.value })}
                 placeholder="Entity Name *"
-                className="sm:col-span-2 px-3 py-2 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium"
+                className="sm:col-span-2 h-9 px-3 bg-white border border-brand-border rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
               <ActionButton
                 type="submit"

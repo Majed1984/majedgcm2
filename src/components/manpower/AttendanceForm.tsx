@@ -156,9 +156,9 @@ export default function AttendanceForm() {
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs">
         <div className="space-y-1">
           <PageBreadcrumb items={[
             { label: "Logistics & Resources", href: "/manpower" },
@@ -205,7 +205,7 @@ export default function AttendanceForm() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Crew & Shift Selection */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
             <Users className="w-5 h-5 text-purple-700" />
             <div>
@@ -246,7 +246,7 @@ export default function AttendanceForm() {
         </div>
 
         {/* Section 2: Worker Muster Roster */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
               <Clock className="w-5 h-5 text-purple-700" />
@@ -278,7 +278,7 @@ export default function AttendanceForm() {
 
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold uppercase tracking-wider">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="py-3 px-4">Craftsman Profile</th>
                   <th className="py-3 px-4">Trade Scope</th>

@@ -187,10 +187,10 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
       )}
 
       {/* Subcontractor Agreements & IPCs */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
               <Briefcase size={16} className="text-brand-purple" />
               <span>Subcontractor Agreements, IPCs &amp; Retention (2160)</span>
             </h3>
@@ -213,26 +213,26 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
         {/* Summary Strip */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 border-b border-slate-100 bg-slate-50/40 text-xs">
           <div className="p-3 bg-white rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Subcontracts</span>
-            <span className="text-sm font-mono font-black text-slate-900">
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Total Subcontracts</span>
+            <span className="text-sm font-mono font-semibold text-slate-900">
               {isFinancialMasked ? "***" : `SAR ${Number(data.summary.totalContractValue || 0).toLocaleString()}`}
             </span>
           </div>
           <div className="p-3 bg-white rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Certified Sub-IPCs</span>
-            <span className="text-sm font-mono font-black text-brand-purple">
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Certified Sub-IPCs</span>
+            <span className="text-sm font-mono font-semibold text-brand-purple">
               {isFinancialMasked ? "***" : `SAR ${Number(data.summary.totalCertified || 0).toLocaleString()}`}
             </span>
           </div>
           <div className="p-3 bg-white rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Open Sub-Commitment</span>
-            <span className="text-sm font-mono font-black text-amber-700">
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Open Sub-Commitment</span>
+            <span className="text-sm font-mono font-semibold text-amber-700">
               {isFinancialMasked ? "***" : `SAR ${Number(data.summary.totalRemainingCommitment || 0).toLocaleString()}`}
             </span>
           </div>
           <div className="p-3 bg-white rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Sub-Retention Held (2160)</span>
-            <span className="text-sm font-mono font-black text-emerald-700">
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Sub-Retention Held (2160)</span>
+            <span className="text-sm font-mono font-semibold text-emerald-700">
               {isFinancialMasked ? "***" : `SAR ${Number(data.summary.totalRetentionHeld || 0).toLocaleString()}`}
             </span>
           </div>
@@ -363,7 +363,7 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
                 {activeBcSubId === sub.id && (
                   <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg flex flex-wrap items-end gap-3">
                     <div className="flex-1 min-w-[200px]">
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Backcharge Description *</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Backcharge Description *</label>
                       <input
                         type="text"
                         value={bcForm.description}
@@ -373,7 +373,7 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Amount (SAR) *</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Amount (SAR) *</label>
                       <input
                         type="number"
                         step="any"
@@ -389,7 +389,7 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
                 {activeIpcSubId === sub.id && (
                   <div className="p-3 bg-indigo-50/60 border border-indigo-200 rounded-lg flex flex-wrap items-end gap-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Period (YYYY-MM)</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Period (YYYY-MM)</label>
                       <input
                         type="month"
                         value={ipcForm.periodLabel}
@@ -398,7 +398,7 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Cumulative Certified (SAR) *</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Cumulative Certified (SAR) *</label>
                       <input
                         type="number"
                         step="any"
@@ -414,7 +414,7 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
                 {(sub.ipcs || []).length > 0 && (
                   <div className="overflow-x-auto border border-slate-200 rounded-lg">
                     <table className="w-full text-start text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-400">
+                      <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                         <tr>
                           <th className="px-3 py-2">Sub-IPC</th>
                           <th className="px-3 py-2">Period</th>
@@ -466,10 +466,10 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
       </div>
 
       {/* Monthly IFRS 15 / PoC WIP Revenue Recognition */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
               <TrendingUp size={16} className="text-brand-purple" />
               <span>IFRS 15 / Percentage-of-Completion (PoC) WIP Recognition</span>
             </h3>
@@ -498,7 +498,7 @@ export default function SubcontractsAndWipPanel({ project, onUpdate }: { project
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-400">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-2.5">Run Code</th>
                   <th className="px-4 py-2.5">Period</th>

@@ -223,30 +223,33 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
   const showDemoQuickPicker = !previewMode && !needsInitialAdmin;
 
-  if (mfaStep) return <div className="min-h-screen bg-slate-50 p-6"><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
+  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center"><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" dir={isRtl ? "rtl" : "ltr"}>
-      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-lg border border-slate-200 relative">
-        {/* Top-Right Language Toggle */}
+    <div
+      className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#EEF2FF_0%,_#F8FAFC_55%,_#F8FAFC_100%)] flex items-center justify-center p-4 sm:p-6"
+      dir={isRtl ? "rtl" : "ltr"}
+    >
+      <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm w-full max-w-[460px] border border-brand-border relative animate-fade-in">
+        {/* Top Corner Language Toggle */}
         <div className={`absolute top-5 ${isRtl ? "left-5" : "right-5"}`}>
           <button
             type="button"
             data-testid="login-language-toggle"
             onClick={toggleLanguage}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-brand-border bg-slate-50/80 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
             title={language === "en" ? "التبديل إلى اللغة العربية" : "Switch to English"}
           >
-            <Globe size={14} className="text-indigo-600" />
+            <Globe size={14} className="text-brand-purple" />
             <span>{language === "en" ? "العربية" : "English"}</span>
           </button>
         </div>
 
-        <div className="flex flex-col items-center mb-5 pt-2">
-          <div className="w-12 h-12 bg-indigo-600 rounded-xl flex items-center justify-center mb-3 shadow-md shadow-indigo-200">
-            <ShieldCheck size={24} className="text-white" />
+        <div className="flex flex-col items-center mb-6 pt-2">
+          <div className="w-11 h-11 bg-brand-purple rounded-xl flex items-center justify-center mb-3 shadow-xs">
+            <ShieldCheck size={22} className="text-white" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">GCM Smart ERP</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">GCM Smart ERP</h1>
           <p className="text-xs text-slate-500 mt-1 font-medium text-center">
             {showAuthorizedBootstrapForm
               ? isRtl
@@ -266,9 +269,9 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
         {previewMode && (
           <div
             data-testid="login-preview-banner"
-            className="mb-4 p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 leading-relaxed"
+            className="mb-4 p-3.5 bg-amber-50/90 border border-amber-200 rounded-xl text-xs text-amber-950 leading-relaxed"
           >
-            <div className="flex items-center gap-2 font-bold text-amber-900 mb-1">
+            <div className="flex items-center gap-2 font-semibold text-amber-900 mb-1">
               <AlertTriangle size={15} className="text-amber-600 shrink-0" />
               <span>
                 {isRtl
@@ -288,7 +291,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
           <div
             data-testid="login-error-alert"
             role="alert"
-            className="mb-4 p-3 bg-red-50 text-red-700 text-xs font-semibold rounded-lg border border-red-200"
+            className="mb-4 p-3 bg-rose-50 text-rose-700 text-xs font-medium rounded-xl border border-rose-200"
           >
             {error}
           </div>
@@ -296,9 +299,9 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
 
         {showAuthorizedBootstrapForm ? (
           <form onSubmit={handleBootstrapAdmin} noValidate data-testid="authorized-bootstrap-form" className="space-y-3.5">
-            <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-950 leading-relaxed">
-              <div className="flex items-center gap-1.5 font-bold text-indigo-900 mb-1">
-                <Lock size={14} className="text-indigo-600 shrink-0" />
+            <div className="p-3.5 bg-indigo-50/70 border border-indigo-200/80 rounded-xl text-xs text-indigo-950 leading-relaxed">
+              <div className="flex items-center gap-1.5 font-semibold text-indigo-900 mb-1">
+                <Lock size={14} className="text-brand-purple shrink-0" />
                 <span>
                   {isRtl ? "التحقق من صلاحية المشغّل مطلوب" : "Operator Authorization Required"}
                 </span>
@@ -310,7 +313,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
               </p>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "رمز الإعداد المصرح به (Setup Credential)" : "Operator Setup Credential"}
               </label>
               <input
@@ -321,12 +324,12 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                 autoComplete="off"
                 value={setupToken}
                 onChange={(e) => setSetupToken(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
                 placeholder={isRtl ? "أدخل رمز الإعداد من بيئة النشر" : "Enter deployment setup credential"}
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "الاسم الكامل" : "Full Name"}
               </label>
               <input
@@ -336,11 +339,11 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                 required
                 value={setupName}
                 onChange={(e) => setSetupName(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "البريد الإلكتروني للمدير" : "Administrator Email"}
               </label>
               <input
@@ -350,12 +353,12 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                 required
                 value={setupEmail}
                 onChange={(e) => setSetupEmail(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
                 placeholder="director@company.sa"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl
                   ? "كلمة المرور (12 حرفاً على الأقل: كبير، صغير، رقم، رمز)"
                   : "Strong Password (12+ chars: upper, lower, digit, symbol)"}
@@ -369,11 +372,11 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                 autoComplete="new-password"
                 value={setupPassword}
                 onChange={(e) => setSetupPassword(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "تأكيد كلمة المرور" : "Confirm Password"}
               </label>
               <input
@@ -385,14 +388,14 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                 autoComplete="new-password"
                 value={setupConfirmPassword}
                 onChange={(e) => setSetupConfirmPassword(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
               />
             </div>
             <button
               type="submit"
               data-testid="bootstrap-submit-btn"
               disabled={loading}
-              className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm cursor-pointer"
+              className="w-full h-10 px-4 bg-brand-purple hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-xs cursor-pointer"
             >
               {loading ? (
                 <>
@@ -412,10 +415,10 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
             {showBootstrapDisabledNotice && (
               <div
                 data-testid="bootstrap-disabled-notice"
-                className="mb-5 p-4 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 space-y-2 leading-relaxed"
+                className="mb-5 p-4 bg-slate-50 border border-brand-border rounded-xl text-xs text-slate-800 space-y-2 leading-relaxed"
               >
-                <div className="flex items-center gap-2 font-bold text-slate-900">
-                  <Terminal size={15} className="text-indigo-600 shrink-0" />
+                <div className="flex items-center gap-2 font-semibold text-slate-900">
+                  <Terminal size={15} className="text-brand-purple shrink-0" />
                   <span>
                     {isRtl
                       ? "الإعداد الأولي عبر المتصفح معطّل افتراضياً"
@@ -440,32 +443,32 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
 
             {/* Demo Credentials Quick Picker (local development only) */}
             {showDemoQuickPicker && (
-              <div className="mb-6 p-4 bg-indigo-50/70 rounded-xl border border-indigo-100">
-                <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
-                    <KeyRound size={13} className="text-indigo-600" />
+              <div className="mb-5 p-3.5 bg-slate-50/90 rounded-xl border border-brand-border">
+                <div className="flex items-center justify-between mb-2.5 gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                    <KeyRound size={13} className="text-brand-purple" />
                     {isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}
                   </span>
-                  <span className="text-[11px] font-medium text-indigo-600 bg-white px-2 py-0.5 rounded border border-indigo-200">
+                  <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded-md border border-brand-border">
                     {isRtl ? "كلمة المرور: Password123!" : "Password: Password123!"}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {DEMO_ACCOUNTS.map((acc) => (
                     <button
                       key={acc.email}
                       type="button"
                       onClick={() => selectDemoAccount(acc)}
-                      className={`text-start px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      className={`text-start px-2.5 py-2 rounded-lg text-xs border transition-all cursor-pointer ${
                         email === acc.email
-                          ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                          : "bg-white text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50"
+                          ? "bg-brand-purple text-white border-brand-purple shadow-2xs"
+                          : "bg-white text-slate-700 border-brand-border hover:border-indigo-300 hover:bg-indigo-50/40"
                       }`}
                     >
-                      <div className="truncate font-bold">
+                      <div className="truncate font-semibold">
                         {isRtl ? translateTerm(acc.label, language) : acc.label}
                       </div>
-                      <div className={`text-[10px] truncate ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
+                      <div className={`text-[10px] truncate mt-0.5 ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
                         {acc.email}
                       </div>
                     </button>
@@ -476,7 +479,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
 
             <form onSubmit={handleSubmit} noValidate data-testid="standard-login-form" className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {isRtl ? "البريد الإلكتروني" : "Email Address"}
                 </label>
                 <input
@@ -484,12 +487,12 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                  className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
                   placeholder={isRtl ? "مثال: director@company.sa" : "e.g. director@company.sa"}
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {isRtl ? "كلمة المرور" : "Password"}
                 </label>
                 <input
@@ -497,14 +500,14 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 bg-slate-50/50 focus:bg-white"
+                  className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
                   placeholder={isRtl ? "أدخل كلمة المرور" : "Enter your password"}
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm cursor-pointer"
+                className="w-full h-10 px-4 bg-brand-purple hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-xs cursor-pointer"
               >
                 {loading ? (
                   <>

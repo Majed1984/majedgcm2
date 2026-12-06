@@ -87,34 +87,34 @@ export default function ProposalVersionHistory() {
       <FormError message={error} />
 
       {/* Header Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shadow-xs shrink-0">
-            <History size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+            <History size={22} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge status={proposal.status.replace(/_/g, " ")} variant="purple" />
-              <span className="text-[11px] font-bold text-brand-text-secondary">
+              <span className="text-xs font-medium text-slate-500">
                 Active: v{proposal.version || 1}
               </span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1">
               Version History & Snapshots: {proposal.title}
             </h1>
-            <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Complete audit ledger of pricing changes, quotation revisions, and submission milestones
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <Link
             to={`/proposals/${proposal.id}/revision`}
-            className="px-4 py-2 bg-brand-purple hover:bg-brand-purple/90 text-white rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-4 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors text-xs shadow-xs"
           >
             <RefreshCw size={14} /> Request New Revision
           </Link>
@@ -161,57 +161,57 @@ export default function ProposalVersionHistory() {
       </SummaryCardGrid>
 
       {/* Version Snapshots Table */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-brand-border bg-slate-50/50 flex items-center justify-between">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="px-5 py-4 border-b border-brand-border bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-brand-text-primary">Archived Version Ledger</h3>
-            <p className="text-xs text-brand-text-secondary mt-0.5">
+            <h3 className="text-sm font-semibold text-slate-900">Archived Version Ledger</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
               Every revision retains an immutable snapshot of quoted values, terms, and reasons
             </p>
           </div>
-          <span className="text-xs font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-lg">
+          <span className="text-xs font-semibold text-brand-purple bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-lg">
             {versions.length} Version{versions.length !== 1 ? "s" : ""} Recorded
           </span>
         </div>
 
         {versions.length === 0 ? (
-          <div className="p-12 text-center text-xs text-brand-text-secondary">
-            <History size={32} className="mx-auto mb-2 text-slate-300" />
-            <p className="font-bold text-brand-text-primary">No previous revisions logged</p>
+          <div className="p-12 text-center text-xs text-slate-500">
+            <History size={28} className="mx-auto mb-2 text-slate-300" />
+            <p className="font-semibold text-slate-900">No previous revisions logged</p>
             <p className="mt-1">This proposal is currently on its baseline release (v{proposal.version || 1}).</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-brand-border">
-                  <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Version</th>
-                  <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Snapshot Date</th>
-                  <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase text-right">Value (SAR)</th>
-                  <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Revision Reason / Scope Changes</th>
-                  <th className="px-5 py-3 text-[10px] font-extrabold text-brand-text-secondary uppercase">Triggered By</th>
+                <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                  <th className="px-4 py-3 text-start whitespace-nowrap">Version</th>
+                  <th className="px-4 py-3 text-start whitespace-nowrap">Snapshot Date</th>
+                  <th className="px-4 py-3 text-end whitespace-nowrap">Value (SAR)</th>
+                  <th className="px-4 py-3 text-start whitespace-nowrap">Revision Reason / Scope Changes</th>
+                  <th className="px-4 py-3 text-start whitespace-nowrap">Triggered By</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-brand-border">
+              <tbody className="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
                 {versions.map((ver, idx) => (
-                  <tr key={ver.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                  <tr key={ver.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/70 px-2 py-0.5 rounded-md border border-indigo-100">
                         {ver.versionNumber || `v${ver.revisionNumber ?? ver.version ?? idx + 1}`}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-brand-text-secondary">
+                    <td className="px-4 py-3.5 whitespace-nowrap text-xs text-slate-500">
                       <div className="flex items-center gap-1.5">
                         <Clock size={12} />
                         {ver.createdAt ? new Date(ver.createdAt).toLocaleString() : "—"}
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-primary whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-end font-mono font-semibold text-xs text-slate-900 whitespace-nowrap tabular-nums">
                       {(ver.value ?? proposal.value) === "Restricted"
                         ? "SAR [RESTRICTED]"
                         : `SAR ${Number(ver.value ?? proposal.value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-brand-text-primary">
+                    <td className="px-4 py-3.5 text-xs text-slate-700">
                       <p className="max-w-md line-clamp-2">
                         {ver.revisionNotes ||
                           ver.reason ||
@@ -220,9 +220,9 @@ export default function ProposalVersionHistory() {
                             : "Baseline version initial release")}
                       </p>
                     </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-brand-text-secondary">
+                    <td className="px-4 py-3.5 whitespace-nowrap text-xs text-slate-600">
                       <div className="flex items-center gap-1.5">
-                        <User size={12} />
+                        <User size={12} className="text-slate-400" />
                         {ver.uploadedBy || ver.createdBy || "System"}
                       </div>
                     </td>

@@ -328,14 +328,14 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
       </SummaryCardGrid>
 
       {/* MODE TOGGLE & FILTER BAR */}
-      <div className="bg-white rounded-2xl border border-brand-border p-4 shadow-2xs space-y-3">
+      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <div className="inline-flex items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl max-w-full overflow-x-auto">
             <button
               onClick={() => setSubMode('DAILY')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 subMode === 'DAILY'
-                  ? 'bg-white text-brand-purple shadow-2xs'
+                  ? 'bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -343,9 +343,9 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
             </button>
             <button
               onClick={() => setSubMode('TIMESHEETS')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 subMode === 'TIMESHEETS'
-                  ? 'bg-white text-brand-purple shadow-2xs'
+                  ? 'bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -388,7 +388,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                   onClick={() => setStatusFilter(st)}
                   className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     statusFilter === st
-                      ? 'bg-brand-purple text-white shadow-2xs'
+                      ? 'bg-brand-purple text-white shadow-xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -402,7 +402,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
 
       {/* CONSOLIDATED PLANT TIMESHEETS TABLE */}
       {subMode === 'TIMESHEETS' && (
-        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="px-5 py-3.5 border-b border-brand-border bg-slate-50 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
@@ -416,7 +416,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                   <th className="py-3.5 px-4">Timesheet &amp; Period</th>
                   <th className="py-3.5 px-4">Asset &amp; Deployment</th>
                   <th className="py-3.5 px-4 text-right">Hours Breakdown</th>
@@ -444,7 +444,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                             {ts.periodStart.slice(0, 10)} → {ts.periodEnd.slice(0, 10)}
                           </div>
                           {ts.clientSignedRef && (
-                            <div className="text-[10px] text-slate-400">Ref: {ts.clientSignedRef}</div>
+                            <div className="text-[11px] text-slate-400">Ref: {ts.clientSignedRef}</div>
                           )}
                         </td>
                         <td className="py-3.5 px-4">
@@ -457,7 +457,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                         </td>
                         <td className="py-3.5 px-4 text-right font-mono text-xs">
                           <div className="font-bold text-slate-800">{ts.totalWorkingHours}h work</div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="text-[11px] text-slate-500">
                             +{ts.totalOvertimeHours}h OT • {ts.totalStandbyHours}h stby • {ts.totalBreakdownHours}h bkdwn
                           </div>
                         </td>
@@ -517,11 +517,11 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
 
       {/* DAILY USAGE TABLE */}
       {subMode === 'DAILY' && (
-      <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <th className="py-3.5 px-4">Date &amp; Ref</th>
                 <th className="py-3.5 px-4">Equipment Asset</th>
                 <th className="py-3.5 px-4">Billing Track &amp; Target</th>
@@ -562,7 +562,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
                               u.assignmentType === 'Rental'
                                 ? 'bg-emerald-50 text-emerald-700'
                                 : 'bg-indigo-50 text-indigo-700'
@@ -590,7 +590,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                         {((u.overtimeHours || 0) > 0 ||
                           (u.standbyHours || 0) > 0 ||
                           (u.breakdownHours || 0) > 0) && (
-                          <div className="text-[10px] font-normal text-slate-500 flex justify-end gap-1.5 flex-wrap">
+                          <div className="text-[11px] font-normal text-slate-500 flex justify-end gap-1.5 flex-wrap">
                             {(u.overtimeHours || 0) > 0 && (
                               <span className="text-indigo-600">+{u.overtimeHours}h OT</span>
                             )}
@@ -606,7 +606,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                           u.meterStart !== undefined &&
                           u.meterEnd !== null &&
                           u.meterEnd !== undefined && (
-                            <div className="text-[10px] font-normal text-slate-400">
+                            <div className="text-[11px] font-normal text-slate-400">
                               {u.meterStart}→{u.meterEnd}h
                             </div>
                           )}
@@ -617,7 +617,7 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
                           typeof u.billableAmount === 'number' &&
                           typeof u.internalCostAmount === 'number' &&
                           u.billableAmount !== u.internalCostAmount && (
-                            <div className="text-[10px] font-normal text-emerald-700">
+                            <div className="text-[11px] font-normal text-emerald-700">
                               Bill: {formatFleetSAR(u.billableAmount, false, 2)}
                             </div>
                           )}
@@ -670,8 +670,8 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
 
       {/* CONSOLIDATE PERIOD PLANT TIMESHEET MODAL */}
       {showTsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Consolidate Period Plant Timesheet</h3>
@@ -776,8 +776,8 @@ export default function UsageTab({ initialAction, onActionConsumed }: UsageTabPr
 
       {/* LOG DAILY SHIFT MODAL */}
       {showLogForm && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Log Equipment Daily Shift</h3>

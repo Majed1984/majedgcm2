@@ -154,7 +154,7 @@ export default function TimelineTab({ requirementId }: { requirementId: string }
       </div>
 
       {/* Timeline Stream */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs p-6">
         {loading ? (
           <div className="p-8 text-center text-slate-500 text-sm">Loading requirement timeline...</div>
         ) : events.length === 0 ? (

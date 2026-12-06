@@ -109,7 +109,7 @@ export default function ManpowerAnalyticsHub({
         ? "bg-amber-50 text-amber-700 border-amber-200"
         : "bg-rose-50 text-rose-700 border-rose-200";
     return (
-      <span className={`px-2 py-0.5 rounded border font-mono text-[11px] font-black ${cls}`}>
+      <span className={`px-2 py-0.5 rounded border font-mono text-[11px] font-semibold ${cls}`}>
         {pct.toFixed(1)}%
       </span>
     );
@@ -118,15 +118,15 @@ export default function ManpowerAnalyticsHub({
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Sub-Navigation Pills for Workspace 6 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-brand-border shadow-xs">
+        <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
           <button
             type="button"
             onClick={() => setActiveTab("margin")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "margin"
-                ? "bg-brand-purple text-white shadow-xs"
-                : "text-slate-600 hover:bg-white hover:text-slate-900"
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <TrendingUp size={14} />
@@ -135,10 +135,10 @@ export default function ManpowerAnalyticsHub({
           <button
             type="button"
             onClick={() => setActiveTab("processing")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "processing"
-                ? "bg-brand-purple text-white shadow-xs"
-                : "text-slate-600 hover:bg-white hover:text-slate-900"
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Calculator size={14} />
@@ -147,10 +147,10 @@ export default function ManpowerAnalyticsHub({
           <button
             type="button"
             onClick={() => setActiveTab("reports")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "reports"
-                ? "bg-brand-purple text-white shadow-xs"
-                : "text-slate-600 hover:bg-white hover:text-slate-900"
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <BarChart3 size={14} />
@@ -161,7 +161,7 @@ export default function ManpowerAnalyticsHub({
           <button
             type="button"
             onClick={fetchMarginAnalytics}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:text-brand-purple hover:border-brand-purple transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-brand-border text-xs font-semibold text-slate-700 hover:text-brand-purple hover:border-brand-purple transition-colors cursor-pointer"
           >
             <RefreshCw size={13} />
             Refresh
@@ -175,7 +175,7 @@ export default function ManpowerAnalyticsHub({
       {activeTab === "margin" && (
         <div className="space-y-6">
           {/* Header */}
-          <div className="border-b border-brand-border pb-4">
+          <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
             <PageBreadcrumb
               items={[
                 { label: "Manpower" },
@@ -183,15 +183,19 @@ export default function ManpowerAnalyticsHub({
                 { label: "Gross Margin & Utilization" },
               ]}
             />
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
-              <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
-                <TrendingUp size={22} />
+            <div className="flex items-center gap-3 mt-1">
+              <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+                <TrendingUp size={18} />
               </div>
-              <span>Manpower Profitability, Utilization & Bench Cost</span>
-            </h1>
-            <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-              Estimated fully-loaded labor cost (direct wage + pro-rata housing/transport + GOSI employer + EOSB accrual) versus client billings
-            </p>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                  Manpower Profitability, Utilization & Bench Cost
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                  Estimated fully-loaded labor cost (direct wage + pro-rata housing/transport + GOSI employer + EOSB accrual) versus client billings
+                </p>
+              </div>
+            </div>
           </div>
 
           {loading ? (
@@ -252,10 +256,10 @@ export default function ManpowerAnalyticsHub({
               </SummaryCardGrid>
 
               {/* Breakdown Table Card */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
                 <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+                    <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
                       Fully-Loaded Gross Margin Breakdown
                     </h2>
                     <p className="text-[11px] text-slate-500 mt-0.5">
@@ -311,7 +315,7 @@ export default function ManpowerAnalyticsHub({
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+                      <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                         <tr>
                           <th className="py-3 px-4">
                             {dimension === "client"
@@ -341,7 +345,7 @@ export default function ManpowerAnalyticsHub({
                                     {r.crewCode}
                                   </Link>
                                   <span>{r.crewName}</span>
-                                  <div className="text-[10px] text-slate-400 font-normal">
+                                  <div className="text-[11px] text-slate-400 font-normal">
                                     {r.clientName}
                                   </div>
                                 </div>
@@ -357,7 +361,7 @@ export default function ManpowerAnalyticsHub({
                             <td className="py-3 px-4 text-right font-mono text-slate-700">
                               {formatSar(r.cost)}
                             </td>
-                            <td className="py-3 px-4 text-right font-mono font-black text-emerald-700">
+                            <td className="py-3 px-4 text-right font-mono font-semibold text-emerald-700">
                               {formatSar(r.margin)}
                             </td>
                             <td className="py-3 px-4 text-right">

@@ -202,17 +202,17 @@ export default function RfqSourcing() {
 
       {/* Persistent 6-step Workflow Stepper */}
       {rfq && (
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+              <span className="text-xs font-semibold text-slate-700">
                 Commercial Lifecycle
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
                 Step 4 of 6: Vendor Sourcing &amp; Bids Matrix
               </span>
             </div>
-            <span className="text-[11px] font-semibold text-slate-500">
+            <span className="text-xs font-medium text-slate-500">
               Dossier: {rfq.code}
             </span>
           </div>
@@ -221,14 +221,14 @@ export default function RfqSourcing() {
       )}
 
       {/* Supplier Bids Comparison Matrix Card */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs p-6 space-y-6">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-brand-purple shrink-0">
-              <Award size={20} />
+            <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-center text-brand-purple shrink-0">
+              <Award size={18} />
             </div>
             <div>
-              <h2 className="text-lg font-black text-slate-900 tracking-tight">
+              <h2 className="text-base sm:text-lg font-semibold text-slate-900 tracking-tight">
                 Supplier Quotes &amp; Bids Comparison Matrix
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -237,8 +237,8 @@ export default function RfqSourcing() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 bg-indigo-50/70 border border-indigo-200 rounded-xl p-2">
-            <label className="text-[11px] font-bold text-indigo-900 pl-1">Markup %</label>
+          <div className="flex items-center gap-2 bg-indigo-50/70 border border-indigo-100 rounded-xl p-2 shrink-0 flex-wrap">
+            <label className="text-xs font-semibold text-indigo-900 ps-1">Markup %</label>
             <input
               type="number"
               min="0"
@@ -246,7 +246,7 @@ export default function RfqSourcing() {
               step="1"
               value={markupPct}
               onChange={(e) => setMarkupPct(Number(e.target.value))}
-              className="w-16 px-2 py-1 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold text-right"
+              className="w-16 h-9 px-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-semibold text-end focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
             />
             <ActionButton
               type="button"
@@ -262,17 +262,17 @@ export default function RfqSourcing() {
         </div>
 
         {/* Add Supplier Bid Form */}
-        <form onSubmit={handleAddBid} className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-          <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+        <form onSubmit={handleAddBid} className="p-4 bg-slate-50/70 border border-brand-border rounded-xl space-y-3">
+          <div className="text-xs font-semibold text-slate-700">
             + Record Supplier Quotation Bid
           </div>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
             <div className="md:col-span-3">
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Material SKU (Optional)</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Material SKU (Optional)</label>
               <select
                 value={newBid.materialId}
                 onChange={(e) => handleMaterialPick(e.target.value)}
-                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+                className="w-full h-9 px-2.5 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="">Custom / Non-Catalog Item</option>
                 {materials.map((m) => (
@@ -283,22 +283,22 @@ export default function RfqSourcing() {
               </select>
             </div>
             <div className="md:col-span-3">
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Item Description *</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Item Description *</label>
               <input
                 required
                 value={newBid.description}
                 onChange={(e) => setNewBid({ ...newBid, description: e.target.value })}
                 placeholder="e.g. Steel Rebar 16mm Grade 60"
-                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+                className="w-full h-9 px-2.5 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Supplier / Vendor *</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Supplier / Vendor *</label>
               <select
                 required
                 value={newBid.vendorId}
                 onChange={(e) => setNewBid({ ...newBid, vendorId: e.target.value })}
-                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+                className="w-full h-9 px-2.5 bg-white border border-brand-border rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="">Select Supplier...</option>
                 {suppliers.map((s) => (
@@ -309,7 +309,7 @@ export default function RfqSourcing() {
               </select>
             </div>
             <div className="md:col-span-1">
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Qty *</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Qty *</label>
               <input
                 type="number"
                 required
@@ -317,11 +317,11 @@ export default function RfqSourcing() {
                 step="any"
                 value={newBid.quantity}
                 onChange={(e) => setNewBid({ ...newBid, quantity: Number(e.target.value) })}
-                className="w-full px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-right"
+                className="w-full h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-mono font-semibold text-end focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
             <div className="md:col-span-1">
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Unit Cost *</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Unit Cost *</label>
               <input
                 type="number"
                 required
@@ -329,21 +329,21 @@ export default function RfqSourcing() {
                 step="0.01"
                 value={newBid.unitCost}
                 onChange={(e) => setNewBid({ ...newBid, unitCost: Number(e.target.value) })}
-                className="w-full px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-right"
+                className="w-full h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-mono font-semibold text-end focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
             <div className="md:col-span-1">
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Lead (d)</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Lead (d)</label>
               <input
                 type="number"
                 min="0"
                 value={newBid.leadTimeDays}
                 onChange={(e) => setNewBid({ ...newBid, leadTimeDays: Number(e.target.value) })}
-                className="w-full px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono text-right"
+                className="w-full h-9 px-2 bg-white border border-brand-border rounded-lg text-xs font-mono text-end focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
             <div className="md:col-span-1">
-              <ActionButton type="submit" variant="primary" icon={Plus} loading={addingBid} className="w-full justify-center">
+              <ActionButton type="submit" variant="primary" icon={Plus} loading={addingBid} className="w-full h-9 justify-center">
                 Add
               </ActionButton>
             </div>
@@ -351,73 +351,73 @@ export default function RfqSourcing() {
         </form>
 
         {/* Bids Matrix Table */}
-        <div className="overflow-x-auto border border-slate-200 rounded-xl">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-600">
+        <div className="overflow-x-auto border border-brand-border rounded-xl">
+          <table className="w-full text-start text-xs sm:text-sm">
+            <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
               <tr>
-                <th className="p-3">Bid #</th>
-                <th className="p-3">Material / Description</th>
-                <th className="p-3">Supplier</th>
-                <th className="p-3 text-right">Qty / Unit</th>
-                <th className="p-3 text-right">Unit Cost (SAR)</th>
-                <th className="p-3 text-right">Total Cost (SAR)</th>
-                <th className="p-3 text-center">Lead Time</th>
-                <th className="p-3 text-right">Selection</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Bid #</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Material / Description</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Supplier</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Qty / Unit</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Unit Cost (SAR)</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Total Cost (SAR)</th>
+                <th className="px-4 py-3 text-center whitespace-nowrap">Lead Time</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Selection</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 text-slate-700">
               {bids.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                  <td colSpan={8} className="p-8 text-center text-xs text-slate-500">
                     No supplier quotes recorded yet. Add 2+ competing vendor bids above to compare rates and select the winning supplier.
                   </td>
                 </tr>
               ) : (
                 bids.map((bid) => (
-                  <tr key={bid.id} className={bid.isSelected ? "bg-emerald-50/50" : "hover:bg-slate-50"}>
-                    <td className="p-3 font-mono font-bold text-slate-600">{bid.code}</td>
-                    <td className="p-3">
-                      <div className="font-bold text-slate-900">{bid.description}</div>
+                  <tr key={bid.id} className={bid.isSelected ? "bg-emerald-50/50" : "hover:bg-slate-50/70 transition-colors"}>
+                    <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-600">{bid.code}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">{bid.description}</div>
                       {bid.material && (
-                        <span className="inline-block mt-0.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100">
+                        <span className="inline-block mt-0.5 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100">
                           SKU: {bid.material.code}
                         </span>
                       )}
                     </td>
-                    <td className="p-3">
-                      <div className="font-bold text-slate-800 flex items-center gap-1">
-                        <Building2 size={12} className="text-slate-400" />
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                        <Building2 size={12} className="text-slate-400 shrink-0" />
                         {bid.vendor?.name || "—"}
                       </div>
-                      <div className="text-[10px] font-mono text-slate-400">{bid.vendor?.code || ""}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{bid.vendor?.code || ""}</div>
                     </td>
-                    <td className="p-3 text-right font-mono">
+                    <td className="px-4 py-3 text-end font-mono text-xs">
                       {bid.quantity} <span className="text-slate-400">{bid.unit}</span>
                     </td>
-                    <td className="p-3 text-right font-mono font-bold text-slate-900">
+                    <td className="px-4 py-3 text-end font-mono text-xs font-semibold text-slate-900 tabular-nums">
                       SAR {Number(bid.unitCost || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       {bid.isLowestBid && (
-                        <span className="block text-[9px] font-extrabold text-emerald-700 uppercase">
+                        <span className="block text-[11px] font-semibold text-emerald-700 font-sans">
                           ★ Lowest Cost
                         </span>
                       )}
                     </td>
-                    <td className="p-3 text-right font-mono font-bold text-brand-purple">
+                    <td className="px-4 py-3 text-end font-mono text-xs font-semibold text-brand-purple tabular-nums">
                       SAR {Number(bid.totalCost || bid.quantity * bid.unitCost).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </td>
-                    <td className="p-3 text-center font-mono text-slate-600">
+                    <td className="px-4 py-3 text-center font-mono text-xs text-slate-600">
                       {bid.leadTimeDays ? `${bid.leadTimeDays}d` : "—"}
                     </td>
-                    <td className="p-3 text-right">
+                    <td className="px-4 py-3 text-end whitespace-nowrap">
                       {bid.isSelected ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[11px] border border-emerald-200">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold text-xs border border-emerald-200">
                           <CheckCircle2 size={13} /> Selected Winner
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => handleSelectWinner(bid.id)}
-                          className="px-2.5 py-1 rounded-lg bg-white border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-bold text-[11px] cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-brand-purple hover:bg-indigo-50 font-semibold text-xs cursor-pointer transition-colors"
                         >
                           Select Winner
                         </button>
@@ -432,37 +432,37 @@ export default function RfqSourcing() {
 
         {/* Sourcing Directives Reference Strip */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-2 text-indigo-700 font-extrabold text-xs uppercase tracking-wider">
+          <div className="p-4 bg-slate-50/80 border border-brand-border rounded-xl space-y-1.5">
+            <div className="flex items-center gap-2 text-brand-purple font-semibold text-xs">
               <Truck size={15} /> Heavy Fleet &amp; Mobilization
             </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-600 leading-relaxed">
               Verify lowbed transport, crane mobilization, and delivery lead-time commitments from Yanbu / Jubail hubs.
             </p>
           </div>
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-2 text-blue-700 font-extrabold text-xs uppercase tracking-wider">
+          <div className="p-4 bg-slate-50/80 border border-brand-border rounded-xl space-y-1.5">
+            <div className="flex items-center gap-2 text-blue-700 font-semibold text-xs">
               <Users size={15} /> Certified Manpower Logistics
             </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-600 leading-relaxed">
               Confirm Aramco-certified crews, scaffolding supervisors, and shift rate cards before quotation lock.
             </p>
           </div>
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-2 text-emerald-700 font-extrabold text-xs uppercase tracking-wider">
+          <div className="p-4 bg-slate-50/80 border border-brand-border rounded-xl space-y-1.5">
+            <div className="flex items-center gap-2 text-emerald-700 font-semibold text-xs">
               <Package size={15} /> Back-to-Back Material Supply
             </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-600 leading-relaxed">
               Selected supplier bids automatically carry Material SKU &amp; Preferred Vendor into BoQ Quotes → Sales Orders → Back-to-Back POs.
             </p>
           </div>
         </div>
 
-        <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <Link to={`/rfqs/${id}/transaction`}>
             <button
               type="button"
-              className="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Open Existing Quotation Sheet
             </button>

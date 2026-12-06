@@ -83,15 +83,16 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 border-b border-slate-200">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+        <table className="w-full text-sm text-start">
+          <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
             <tr>
-              <th className="px-6 py-4 font-bold text-slate-700">Type</th>
-              <th className="px-6 py-4 font-bold text-slate-700">Reference</th>
-              <th className="px-6 py-4 font-bold text-slate-700">Details</th>
-              <th className="px-6 py-4 font-bold text-slate-700">Status</th>
-              <th className="px-6 py-4 font-bold text-slate-700 text-right">Actions</th>
+              <th className="px-5 py-3.5 text-start">Type</th>
+              <th className="px-5 py-3.5 text-start">Reference</th>
+              <th className="px-5 py-3.5 text-start">Details</th>
+              <th className="px-5 py-3.5 text-start">Status</th>
+              <th className="px-5 py-3.5 text-end">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -136,6 +137,7 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
             )}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   );

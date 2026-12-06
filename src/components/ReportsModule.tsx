@@ -207,28 +207,28 @@ export default function ReportsModule() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* 1. Header & Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "System & Governance" },
             { label: "Executive Reports & BI Analytics" }
           ]} />
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0 shadow-xs">
-              <BarChart2 size={22} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <BarChart2 size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 Executive Reports & BI Analytics
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Cross-module operational intelligence, automated financial consolidation, and SOCPA audit-ready export ledgers.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -280,28 +280,28 @@ export default function ReportsModule() {
       </SummaryCardGrid>
 
       {/* 4. Domain Category Segmented Navigation */}
-      <div className="bg-brand-card border border-brand-border rounded-xl p-4 shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
+      <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-slate-600">
             Select Domain Category
           </span>
-          <div className="flex gap-2">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
             <button
               onClick={() => setActiveTab("live")}
-              className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                activeTab === "live" 
-                  ? "bg-brand-purple text-white shadow-xs" 
-                  : "bg-slate-100 text-brand-text-secondary hover:bg-slate-200"
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                activeTab === "live"
+                  ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Live Ledger Console
             </button>
             <button
               onClick={() => setActiveTab("history")}
-              className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                activeTab === "history" 
-                  ? "bg-brand-purple text-white shadow-xs" 
-                  : "bg-slate-100 text-brand-text-secondary hover:bg-slate-200"
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                activeTab === "history"
+                  ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Export Audit History ({exportHistory.length})
@@ -338,9 +338,9 @@ export default function ReportsModule() {
       {activeTab === "live" ? (
         <div className="space-y-6">
           {/* 5. Live Parameterization & Report Generation Console */}
-          <div className="bg-brand-card border border-brand-border rounded-xl p-5 shadow-xs space-y-4">
+          <div className="bg-white border border-brand-border rounded-xl p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
                 <Filter size={14} className="text-brand-purple" />
                 Live Parameterization & Scope Filtering
               </h2>
@@ -432,17 +432,17 @@ export default function ReportsModule() {
           {/* Data Preview Table */}
           {selectedDomain === "manpower" ? (
             <div className="space-y-3">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-1.5">
                 <Eye size={14} className="text-brand-purple" /> Manpower Analytics & Deployment Preview
               </h3>
-              <div className="bg-brand-card rounded-xl border border-brand-border p-5 shadow-xs">
+              <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
                 <ManpowerReportsView />
               </div>
             </div>
           ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-1.5">
                   <Eye size={14} className="text-brand-purple" /> Real-Time Live Ledger Preview
                 </h3>
                 <span className="text-xs text-brand-text-secondary font-mono">
@@ -464,19 +464,19 @@ export default function ReportsModule() {
                   }
                 />
               ) : (
-                <div className="bg-brand-card rounded-xl border border-brand-border overflow-hidden shadow-xs">
+                <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
+                    <table className="w-full text-start border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 border-b border-brand-border">
+                        <tr className="bg-slate-50/90 border-b border-brand-border">
                           {getHeaders().map((h, idx) => (
-                            <th key={idx} className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                            <th key={idx} className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                               {h}
                             </th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-brand-border">
+                      <tbody className="divide-y divide-slate-100">
                         {paginatedRows.map((row: any, idx: number) => {
                           const code = row.code || row.id || `REC-${idx + 1}`;
                           const status = row.status || "ACTIVE";
@@ -598,9 +598,9 @@ export default function ReportsModule() {
         </div>
       ) : (
         /* Report Export Audit History Tab */
-        <div className="bg-brand-card rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
               <History size={14} className="text-brand-purple" />
               Statutory SOCPA Export Audit Ledger
             </h3>
@@ -617,9 +617,9 @@ export default function ReportsModule() {
             />
           ) : (
             <div className="overflow-x-auto border border-brand-border rounded-xl">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-start text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[9px]">
+                  <tr className="bg-slate-50 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px]">
                     <th className="p-3">Log Code</th>
                     <th className="p-3">Export Action</th>
                     <th className="p-3">Target Entity</th>

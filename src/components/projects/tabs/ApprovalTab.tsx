@@ -129,7 +129,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <Settings size={18} className="text-brand-purple" />
             <span>Project Baseline & Gate Sign-Off Center</span>
           </h3>
@@ -158,7 +158,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
       )}
 
       {/* Section 1: Stage Progress Approvals */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
           <div className="flex items-center gap-2">
             <Clock size={16} className="text-brand-purple" />
@@ -194,10 +194,10 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
 
                 <div className="flex items-center gap-6">
                   <div className="text-right">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">Approved vs Claimed</div>
+                    <div className="text-[11px] uppercase font-bold text-slate-400">Approved vs Claimed</div>
                     <div className="text-xs font-bold text-slate-700">
                       <span className="text-slate-400 font-mono">{stage.approvedProgress || 0}%</span> →{" "}
-                      <span className="text-brand-purple font-mono font-extrabold">{stage.progress}%</span>
+                      <span className="text-brand-purple font-mono font-semibold">{stage.progress}%</span>
                     </div>
                   </div>
 
@@ -217,7 +217,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
       </div>
 
       {/* Section 2: Invoice Request Approvals */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
           <div className="flex items-center gap-2">
             <ShieldCheck size={16} className="text-brand-purple" />
@@ -243,7 +243,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                     <span className="font-mono text-[11px] font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded">
                       {inv.code}
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded font-bold">
+                    <span className="text-[11px] px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded font-bold">
                       {inv.requestType || "PROGRESS_BILLING"}
                     </span>
                     <span className="text-[11px] text-slate-400">{formatSafe(inv.createdAt, "MMM d, yyyy")}</span>
@@ -256,7 +256,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
 
                 <div className="flex items-center gap-6">
                   <div className="text-right">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">Requested Amount</div>
+                    <div className="text-[11px] uppercase font-bold text-slate-400">Requested Amount</div>
                     <div className="text-sm font-mono font-bold text-slate-900">
                       {isFinancialMasked ? "***" : `SAR ${Number(inv.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
                     </div>
@@ -291,7 +291,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
       </div>
 
       {/* Section 3: Pending Variation Orders */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
           <div className="flex items-center gap-2">
             <FileDiff size={16} className="text-brand-purple" />
@@ -317,7 +317,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                     <span className="font-mono text-[11px] font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded">
                       {amd.code}
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-700 rounded font-bold">
+                    <span className="text-[11px] px-2 py-0.5 bg-slate-100 text-slate-700 rounded font-bold">
                       {amd.type}
                     </span>
                   </div>
@@ -327,7 +327,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
 
                 <div className="flex items-center gap-4">
                   <div className="text-right">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">Value Delta</div>
+                    <div className="text-[11px] uppercase font-bold text-slate-400">Value Delta</div>
                     <div className={`text-sm font-mono font-bold ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                       {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
                     </div>

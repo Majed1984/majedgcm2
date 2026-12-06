@@ -117,7 +117,7 @@ export default function CampRosterView() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+          <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
             <BedDouble className="text-brand-purple" size={20} />
             Labor Camps &amp; Bed Roster
           </h2>
@@ -283,7 +283,7 @@ export default function CampRosterView() {
                           Room {room.roomNumber} {room.building ? `(${room.building})` : ""}
                         </span>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                             room.assignments.length >= room.capacity
                               ? "bg-rose-100 text-rose-700"
                               : "bg-emerald-100 text-emerald-700"
@@ -298,7 +298,7 @@ export default function CampRosterView() {
                           <div key={asg.id} className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
                             <div>
                               <span className="font-semibold text-slate-800">{asg.worker?.full_name}</span>
-                              <span className="text-[10px] text-slate-400 ml-1.5">{asg.bedNumber}</span>
+                              <span className="text-[11px] text-slate-400 ml-1.5">{asg.bedNumber}</span>
                             </div>
                             <button
                               type="button"

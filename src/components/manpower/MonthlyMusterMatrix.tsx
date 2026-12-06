@@ -456,7 +456,7 @@ export default function MonthlyMusterMatrix({
                 { label: "Monthly Muster Matrix" },
               ]}
             />
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
               <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
                 <Calendar size={22} />
               </div>
@@ -547,11 +547,11 @@ export default function MonthlyMusterMatrix({
       )}
 
       {/* Toolbar: Crew Selector, Month Picker, Quick-Fill Presets */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs space-y-3">
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+              <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
                 Deployment Crew
               </label>
               <select
@@ -573,7 +573,7 @@ export default function MonthlyMusterMatrix({
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+              <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
                 Muster Month
               </label>
               <div className="flex items-center gap-1">
@@ -604,7 +604,7 @@ export default function MonthlyMusterMatrix({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-bold uppercase text-slate-400 mr-1">KSA Quick-Fill:</span>
+            <span className="text-[11px] font-bold uppercase text-slate-400 mr-1">KSA Quick-Fill:</span>
             <button
               type="button"
               onClick={() => applyQuickFill([0, 1, 2, 3, 4], 8, 0)}
@@ -709,7 +709,7 @@ export default function MonthlyMusterMatrix({
       </div>
 
       {/* Full-Month Horizontal Grid */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         {loadingMatrix ? (
           <div className="p-12 text-center text-xs text-slate-500">
             Loading monthly muster matrix for {formatMonthLabel(monthYm)}...
@@ -746,8 +746,8 @@ export default function MonthlyMusterMatrix({
                               : ""
                         }`}
                       >
-                        <div className="text-[10px] leading-tight">{dayNum}</div>
-                        <div className="text-[9px] font-medium opacity-75">{dowShort}</div>
+                        <div className="text-[11px] leading-tight">{dayNum}</div>
+                        <div className="text-[11px] font-medium opacity-75">{dowShort}</div>
                       </th>
                     );
                   })}
@@ -775,7 +775,7 @@ export default function MonthlyMusterMatrix({
                         <div className="font-bold text-slate-900 truncate max-w-[165px]">
                           {worker.full_name || "Worker"}
                         </div>
-                        <div className="text-[10px] text-slate-500 font-mono truncate max-w-[165px]">
+                        <div className="text-[11px] text-slate-500 font-mono truncate max-w-[165px]">
                           {worker.code} • {dgw.trade || worker.trade || "Trade"}
                         </div>
                       </td>
@@ -805,7 +805,7 @@ export default function MonthlyMusterMatrix({
                               type="button"
                               onClick={() => cycleStatus(wId, iso)}
                               title={`${meta.label} — click to cycle status`}
-                              className={`w-7 h-5 rounded text-[10px] font-black border cursor-pointer transition-all ${meta.badgeClass}`}
+                              className={`w-7 h-5 rounded text-[11px] font-semibold border cursor-pointer transition-all ${meta.badgeClass}`}
                             >
                               {meta.short}
                             </button>
@@ -813,7 +813,7 @@ export default function MonthlyMusterMatrix({
                               type="button"
                               onClick={() => setEditingCell({ workerId: wId, iso })}
                               title="Click to edit Reg & OT hours"
-                              className="block w-full mt-0.5 text-[9px] font-mono text-slate-600 hover:text-indigo-700 cursor-pointer leading-tight"
+                              className="block w-full mt-0.5 text-[11px] font-mono text-slate-600 hover:text-indigo-700 cursor-pointer leading-tight"
                             >
                               {cell.regular_hours > 0 || cell.overtime_hours > 0
                                 ? `${cell.regular_hours}${cell.overtime_hours > 0 ? `+${cell.overtime_hours}` : ""}`
@@ -825,7 +825,7 @@ export default function MonthlyMusterMatrix({
 
                       <td className="py-2 px-3 text-right font-mono sticky right-0 z-10 bg-white border-l border-slate-200 whitespace-nowrap">
                         <div className="font-bold text-slate-900">{rowTot}h</div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[11px] text-slate-500">
                           {rowReg}r {rowOt > 0 ? `+ ${rowOt}ot` : ""}
                         </div>
                       </td>
@@ -844,7 +844,7 @@ export default function MonthlyMusterMatrix({
           {STATUS_CYCLE.map((st) => (
             <span key={st} className="inline-flex items-center gap-1">
               <span
-                className={`inline-flex items-center justify-center w-5 h-4 rounded text-[9px] font-black border ${STATUS_META[st].badgeClass}`}
+                className={`inline-flex items-center justify-center w-5 h-4 rounded text-[11px] font-semibold border ${STATUS_META[st].badgeClass}`}
               >
                 {STATUS_META[st].short}
               </span>

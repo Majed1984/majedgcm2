@@ -226,8 +226,8 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
             <Receipt size={18} />
           </div>
           <div>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Requested</p>
-            <h4 className="text-lg font-black font-mono text-slate-900 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Requested</p>
+            <h4 className="text-lg font-semibold font-mono text-slate-900 mt-0.5">
               {isFinancialMasked ? "***" : `SAR ${totalBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
             </h4>
           </div>
@@ -238,8 +238,8 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
             <AlertCircle size={18} />
           </div>
           <div>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pending Review</p>
-            <h4 className="text-lg font-black font-mono text-amber-700 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Pending Review</p>
+            <h4 className="text-lg font-semibold font-mono text-amber-700 mt-0.5">
               {isFinancialMasked ? "***" : `SAR ${pendingBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
             </h4>
           </div>
@@ -250,8 +250,8 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
             <CheckCircle2 size={18} />
           </div>
           <div>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Approved for Invoicing</p>
-            <h4 className="text-lg font-black font-mono text-emerald-700 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Approved for Invoicing</p>
+            <h4 className="text-lg font-semibold font-mono text-emerald-700 mt-0.5">
               {isFinancialMasked ? "***" : `SAR ${approvedBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
             </h4>
           </div>
@@ -262,8 +262,8 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
             <DollarSign size={18} />
           </div>
           <div>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Contract Commitment</p>
-            <h4 className="text-lg font-black font-mono text-brand-purple mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Contract Commitment</p>
+            <h4 className="text-lg font-semibold font-mono text-brand-purple mt-0.5">
               {isFinancialMasked ? "***" : `SAR ${(project.contractValue || project.budget || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
             </h4>
           </div>
@@ -273,7 +273,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       {/* Header and Add Button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <Receipt size={18} className="text-brand-purple" />
             <span>Billing Claims & Operational Invoicing</span>
           </h3>
@@ -386,7 +386,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                     onChange={(e) => setFormData({ ...formData, cumulativeWorkVal: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                   />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
+                  <span className="text-[11px] text-slate-400 mt-0.5 block">
                     Previous certified cumulative: <strong className="text-slate-700">{isFinancialMasked?"Finance calculates this value":`SAR ${previousCumulativeVal.toLocaleString()}`}</strong>
                   </span>
                 </div>
@@ -403,7 +403,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                     onChange={(e) => setFormData({ ...formData, retentionRate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                   />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">Contract-specific retention; confirm with Finance</span>
+                  <span className="text-[11px] text-slate-400 mt-0.5 block">Contract-specific retention; confirm with Finance</span>
                 </div>
 
                 <div>
@@ -417,7 +417,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                     onChange={(e) => setFormData({ ...formData, advanceDeducted: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                   />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">Deduction against mobilization advance</span>
+                  <span className="text-[11px] text-slate-400 mt-0.5 block">Deduction against mobilization advance</span>
                 </div>
               </>
             ) : (
@@ -470,12 +470,12 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                 <h5 className="text-xs font-bold text-brand-purple uppercase tracking-wider flex items-center gap-1.5">
                   <Receipt size={15} /> Cumulative Interim Payment Certificate (IPC) Formula Breakdown
                 </h5>
-                <span className="text-[10px] font-mono font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">
+                <span className="text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">
                   FIDIC Red Book / Standard EPC Formula
                 </span>
               </div>
 
-              <div className="bg-white p-3.5 rounded-xl border border-indigo-100 font-mono text-xs space-y-1.5 shadow-2xs">
+              <div className="bg-white p-3.5 rounded-xl border border-indigo-100 font-mono text-xs space-y-1.5 shadow-xs">
                 <div className="flex justify-between items-center text-slate-700">
                   <span>Gross Cumulative Work:</span>
                   <strong className="text-slate-900">SAR {cumValNum.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
@@ -496,7 +496,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                   <span>Less: Advance Payment Recovery:</span>
                   <span>- SAR {advanceDeducted.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                 </div>
-                <div className="flex justify-between items-center text-emerald-700 font-extrabold text-sm border-t-2 border-indigo-100 pt-2 bg-emerald-50/60 p-2 rounded-lg">
+                <div className="flex justify-between items-center text-emerald-700 font-semibold text-sm border-t-2 border-indigo-100 pt-2 bg-emerald-50/60 p-2 rounded-lg">
                   <span>= Net Billed Amount (SAR):</span>
                   <span>SAR {ipcNetPayable.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                 </div>
@@ -565,7 +565,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                   Phase 2 QR Generated
                 </div>
               )}
-              <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-full">
+              <span className="text-[11px] font-mono font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-full">
                 9-Tag Standard Phase 2 TLV QR Code
               </span>
             </div>
@@ -603,7 +603,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
       )}
 
       {/* Invoice Requests Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {invoiceRequests.length === 0 ? (
           <EmptyState
             title="No Billing Requests Logged"
@@ -622,7 +622,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5">Code</th>
                   <th className="px-5 py-3.5">Description</th>
@@ -646,7 +646,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                         <div className="flex items-center gap-2">
                           <span>{r.description || "Progress Billing"}</span>
                           {r.cumulativeWorkVal > 0 && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-50 text-brand-purple border border-indigo-200">
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-bold bg-indigo-50 text-brand-purple border border-indigo-200">
                               IPC Claim
                             </span>
                           )}
@@ -657,7 +657,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                             <button
                               type="button"
                               onClick={() => toggleIpcExpand(r.id)}
-                              className="text-[10px] font-mono font-bold text-brand-purple hover:underline inline-flex items-center gap-1 cursor-pointer"
+                              className="text-[11px] font-mono font-bold text-brand-purple hover:underline inline-flex items-center gap-1 cursor-pointer"
                             >
                               <span>{isExpanded ? "Hide IPC Formula" : "View IPC Formula Breakdown"}</span>
                               {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
@@ -690,7 +690,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                                     <span>- SAR {Number(r.advanceDeducted).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                   </div>
                                 )}
-                                <div className="flex justify-between text-emerald-700 font-extrabold border-t border-indigo-200 pt-1 text-xs bg-emerald-50/50 p-1.5 rounded">
+                                <div className="flex justify-between text-emerald-700 font-semibold border-t border-indigo-200 pt-1 text-xs bg-emerald-50/50 p-1.5 rounded">
                                   <span>= Net Billed Amount (SAR):</span>
                                   <span>SAR {Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                 </div>
@@ -698,7 +698,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                             )}
                           </div>
                         ) : r.progressPercent ? (
-                          <span className="text-[10px] text-slate-400 font-mono block">({r.progressPercent}% progress)</span>
+                          <span className="text-[11px] text-slate-400 font-mono block">({r.progressPercent}% progress)</span>
                         ) : null}
                       </td>
                       <td className="px-5 py-3.5 text-slate-600">
@@ -736,7 +736,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                               <button
                                 type="button"
                                 onClick={() => handleZatcaSign(inv.id)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold shadow-2xs transition-colors cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
                                 title="Click to view Phase 2 TLV QR Code"
                               >
                                 <ShieldCheck size={13} className="text-emerald-600" />

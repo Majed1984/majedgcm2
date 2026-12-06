@@ -144,32 +144,32 @@ export default function ProposalFollowUp() {
       <FormSuccess message={success} />
 
       {/* Header Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shadow-xs shrink-0">
-            <Clock size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+            <Clock size={24} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge status={proposal.status.replace(/_/g, " ")} variant="purple" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1">
               Follow-Up & Win/Loss Outcome: {proposal.title}
             </h1>
-            <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Record client evaluation results, competitor pricing insights, or trigger contract handover
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {proposal.status === "WON" && (
             <Link
               to={`/proposals/${proposal.id}/convert-to-contract`}
-              className="px-4 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm hover:bg-emerald-700 transition-colors"
+              className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 shadow-xs hover:bg-emerald-700 transition-colors"
             >
               <Briefcase size={14} /> Convert to Contract →
             </Link>
@@ -217,25 +217,25 @@ export default function ProposalFollowUp() {
       </SummaryCardGrid>
 
       {/* Form: Record Outcome */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-6">
-        <div className="border-b border-brand-border pb-4">
-          <h3 className="text-sm font-bold text-brand-text-primary">Record Commercial Award Determination</h3>
-          <p className="text-xs text-brand-text-secondary mt-0.5">
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-6">
+        <div className="border-b border-slate-100 pb-4">
+          <h3 className="text-sm font-semibold text-slate-900">Record Commercial Award Determination</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
             Select the definitive status outcome and log commercial negotiation intelligence
           </p>
         </div>
 
         <form onSubmit={handleSaveOutcome} className="space-y-5">
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-brand-text-primary">
+            <label className="block text-xs font-medium text-slate-600">
               Commercial Outcome Decision *
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label 
                 className={`p-4 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
                   outcome === "WON" 
-                    ? "bg-emerald-50 border-emerald-300 ring-2 ring-emerald-400/20" 
-                    : "bg-slate-50 border-brand-border hover:bg-slate-100"
+                    ? "bg-emerald-50/70 border-emerald-300 ring-2 ring-emerald-400/20" 
+                    : "bg-slate-50/70 border-brand-border hover:bg-slate-100/70"
                 }`}
               >
                 <input
@@ -246,18 +246,18 @@ export default function ProposalFollowUp() {
                   onChange={() => setOutcome("WON")}
                   className="hidden"
                 />
-                <CheckCircle2 size={20} className={outcome === "WON" ? "text-emerald-600" : "text-brand-text-secondary"} />
+                <CheckCircle2 size={20} className={outcome === "WON" ? "text-emerald-600 shrink-0" : "text-slate-400 shrink-0"} />
                 <div>
-                  <span className="text-xs font-bold text-brand-text-primary block">WON / Contract Awarded</span>
-                  <span className="text-[11px] text-brand-text-secondary">Client accepted offer. Ready for contract or sales order.</span>
+                  <span className="text-xs sm:text-sm font-semibold text-slate-900 block">WON / Contract Awarded</span>
+                  <span className="text-xs text-slate-500">Client accepted offer. Ready for contract or sales order.</span>
                 </div>
               </label>
 
               <label 
                 className={`p-4 rounded-xl border flex items-center gap-3 cursor-pointer transition-all ${
                   outcome === "LOST" 
-                    ? "bg-rose-50 border-rose-300 ring-2 ring-rose-400/20" 
-                    : "bg-slate-50 border-brand-border hover:bg-slate-100"
+                    ? "bg-rose-50/70 border-rose-300 ring-2 ring-rose-400/20" 
+                    : "bg-slate-50/70 border-brand-border hover:bg-slate-100/70"
                 }`}
               >
                 <input
@@ -268,22 +268,22 @@ export default function ProposalFollowUp() {
                   onChange={() => setOutcome("LOST")}
                   className="hidden"
                 />
-                <XCircle size={20} className={outcome === "LOST" ? "text-rose-600" : "text-brand-text-secondary"} />
+                <XCircle size={20} className={outcome === "LOST" ? "text-rose-600 shrink-0" : "text-slate-400 shrink-0"} />
                 <div>
-                  <span className="text-xs font-bold text-brand-text-primary block">LOST / Tender Unsuccessful</span>
-                  <span className="text-[11px] text-brand-text-secondary">Client rejected or chose competitor.</span>
+                  <span className="text-xs sm:text-sm font-semibold text-slate-900 block">LOST / Tender Unsuccessful</span>
+                  <span className="text-xs text-slate-500">Client rejected or chose competitor.</span>
                 </div>
               </label>
             </div>
           </div>
 
           {outcome === "WON" && (
-            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3">
-              <h4 className="text-xs font-bold text-emerald-950 uppercase tracking-wider">
+            <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-3">
+              <h4 className="text-xs font-semibold text-emerald-950">
                 Client Award &amp; Purchase Order Reference
               </h4>
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-brand-text-primary">
+                <label className="block text-xs font-medium text-slate-700">
                   Client PO / Award Reference Number (Optional)
                 </label>
                 <input
@@ -291,9 +291,9 @@ export default function ProposalFollowUp() {
                   value={awardReference}
                   onChange={(e) => setAwardReference(e.target.value)}
                   placeholder="e.g. PO-2026-88412 or LOA-NEOM-019"
-                  className="w-full px-3.5 py-2.5 bg-white border border-emerald-200 rounded-xl text-xs font-mono font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  className="w-full h-10 px-3 bg-white border border-emerald-200 rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
-                <p className="text-[11px] text-emerald-800">
+                <p className="text-xs text-emerald-800">
                   Recorded into the SOCPA audit trail and proposal notes to authorize contract conversion.
                 </p>
               </div>
@@ -301,20 +301,20 @@ export default function ProposalFollowUp() {
           )}
 
           {outcome === "LOST" && (
-            <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-4">
-              <h4 className="text-xs font-bold text-rose-950 uppercase tracking-wider">
+            <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-xl space-y-4">
+              <h4 className="text-xs font-semibold text-rose-950">
                 Loss Analysis & Win/Loss Debrief
               </h4>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-brand-text-primary">
+                  <label className="block text-xs font-medium text-slate-700">
                     Primary Loss Factor
                   </label>
                   <select
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   >
                     <option value="PRICE_COMPETITION">High Pricing vs Competitor</option>
                     <option value="DELIVERY_TIMELINE">Mobilization Lead Time Too Long</option>
@@ -325,7 +325,7 @@ export default function ProposalFollowUp() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-brand-text-primary">
+                  <label className="block text-xs font-medium text-slate-700">
                     Winning Competitor (if disclosed)
                   </label>
                   <input
@@ -333,16 +333,16 @@ export default function ProposalFollowUp() {
                     value={competitorName}
                     onChange={(e) => setCompetitorName(e.target.value)}
                     placeholder="e.g. Al-Bawani, Nesma, etc."
-                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   />
                 </div>
 
                 <div className="space-y-1.5 md:col-span-2">
-                  <label className="block text-xs font-bold text-brand-text-primary">
+                  <label className="block text-xs font-medium text-slate-700">
                     Winning Competitor Price (SAR, if known)
                   </label>
                   <div className="relative max-w-xs">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-brand-text-secondary">
+                    <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-semibold font-mono text-slate-400 pointer-events-none">
                       SAR
                     </span>
                     <input
@@ -351,7 +351,7 @@ export default function ProposalFollowUp() {
                       value={winningValue}
                       onChange={(e) => setWinningValue(e.target.value)}
                       placeholder="0.00"
-                      className="w-full pl-14 pr-4 py-2.5 bg-white border border-brand-border rounded-xl text-xs font-bold font-mono text-brand-text-primary focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                      className="w-full h-10 ps-12 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-semibold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                     />
                   </div>
                 </div>
@@ -360,7 +360,7 @@ export default function ProposalFollowUp() {
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-brand-text-primary">
+            <label className="block text-xs font-medium text-slate-600">
               Negotiation & Feedback Activity Log
             </label>
             <textarea
@@ -368,15 +368,15 @@ export default function ProposalFollowUp() {
               value={feedbackNotes}
               onChange={(e) => setFeedbackNotes(e.target.value)}
               placeholder="Record feedback from client procurement meeting, clarifications requested, or terms discussed..."
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-brand-border">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={() => navigate(`/proposals/${proposal.id}`)}
-              className="px-4 py-2 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Cancel
             </button>

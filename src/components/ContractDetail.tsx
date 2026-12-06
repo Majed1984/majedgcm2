@@ -201,17 +201,17 @@ export default function ContractDetail() {
       />
 
       {/* Header Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
-        <div className="flex items-start gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-purple-100 text-brand-purple flex items-center justify-center shrink-0">
-            <Briefcase size={28} />
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs">
+        <div className="flex items-start gap-4 min-w-0">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+            <Briefcase size={24} />
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono font-bold text-xs text-brand-purple bg-purple-50 px-2.5 py-0.5 rounded-md border border-purple-100">
+              <span className="font-mono font-semibold text-xs text-brand-purple bg-indigo-50/80 px-2.5 py-0.5 rounded-md border border-indigo-100">
                 {contract.code}
               </span>
-              <span className="text-[11px] font-bold uppercase tracking-wider bg-slate-100 px-2.5 py-0.5 rounded text-slate-700">
+              <span className="text-[11px] font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full text-slate-700 border border-slate-200/80">
                 {contract.type || "Project"}
               </span>
               <StatusBadge
@@ -219,19 +219,19 @@ export default function ContractDetail() {
                 status={(contract.status || "DRAFT").replace(/_/g, " ")}
               />
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
               {contract.title}
             </h1>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
               <Link
                 to={`/clients/${contract.clientId}`}
-                className="flex items-center gap-1.5 font-semibold text-slate-700 hover:text-brand-purple transition-colors"
+                className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-brand-purple transition-colors"
               >
                 <Building2 size={13} className="text-slate-400" />
                 <span>{contract.client?.name || "Corporate Client"}</span>
               </Link>
               {contract.startDate && (
-                <span className="flex items-center gap-1">
+                <span className="inline-flex items-center gap-1">
                   <Calendar size={13} className="text-slate-400" />
                   <span>Effective: {formatSafeDate(contract.startDate)}</span>
                   {contract.endDate && <span>→ {formatSafeDate(contract.endDate)}</span>}
@@ -247,7 +247,7 @@ export default function ContractDetail() {
             <button
               onClick={() => updateStatus("PENDING_APPROVAL")}
               disabled={actionLoading}
-              className="px-3.5 py-2 bg-brand-purple text-white rounded-xl hover:bg-brand-purple/90 font-bold text-xs transition-colors shadow-xs flex items-center gap-1.5"
+              className="px-3.5 py-2 bg-brand-purple text-white rounded-lg hover:bg-indigo-700 font-semibold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <CheckCircle size={14} /> Submit for Approval
             </button>
@@ -257,7 +257,7 @@ export default function ContractDetail() {
             <button
               onClick={() => updateStatus("ACTIVE")}
               disabled={actionLoading}
-              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs transition-colors shadow-xs flex items-center gap-1.5"
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Play size={14} /> Direct Activate (Admin)
             </button>
@@ -265,28 +265,28 @@ export default function ContractDetail() {
 
           <Link
             to={`/contracts/${contract.id}/approval`}
-            className="px-3 py-2 bg-white border border-slate-200 text-amber-700 hover:bg-amber-50 font-bold rounded-xl flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-amber-800 hover:bg-amber-50 font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs"
           >
             <ShieldCheck size={14} /> Approval Gate
           </Link>
 
           <Link
             to={`/contracts/${contract.id}/activate`}
-            className="px-3 py-2 bg-white border border-slate-200 text-emerald-700 hover:bg-emerald-50 font-bold rounded-xl flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-emerald-700 hover:bg-emerald-50 font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs"
           >
             <CheckCircle size={14} /> Activation
           </Link>
 
           <Link
             to={`/contracts/${contract.id}/scope-routing`}
-            className="px-3 py-2 bg-white border border-slate-200 text-blue-700 hover:bg-blue-50 font-bold rounded-xl flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-blue-700 hover:bg-blue-50 font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs"
           >
             <GitFork size={14} /> Scope Routing
           </Link>
 
           <Link
             to={`/projects/new?contractId=${contract.id}`}
-            className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3.5 py-2 bg-brand-purple hover:bg-indigo-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs shadow-xs"
           >
             <HardHat size={14} /> Launch Project
           </Link>
@@ -294,7 +294,7 @@ export default function ContractDetail() {
           <button
             type="button"
             onClick={handleDownloadPdf}
-            className="p-2 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors shadow-xs cursor-pointer"
+            className="p-2 text-slate-500 hover:text-brand-purple hover:bg-slate-50 rounded-lg border border-brand-border transition-colors cursor-pointer"
             title="Download Official PDF"
           >
             <Download size={16} />
@@ -302,7 +302,7 @@ export default function ContractDetail() {
 
           <Link
             to={`/contracts/${contract.id}/edit`}
-            className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors shadow-xs"
+            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg border border-brand-border transition-colors"
             title="Edit Contract Terms"
           >
             <Edit size={16} />
@@ -357,7 +357,7 @@ export default function ContractDetail() {
       </SummaryCardGrid>
 
       {/* Segmented Workspace Navigation Tabs */}
-      <div className="flex items-center gap-1 bg-slate-100/80 p-1 rounded-2xl w-fit overflow-x-auto">
+      <div className="inline-flex items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl max-w-full overflow-x-auto">
         {[
           { id: "overview", label: "Overview & Terms" },
           { id: "scopes", label: `Scope Allocations (${routedScopes.length})` },
@@ -368,9 +368,9 @@ export default function ContractDetail() {
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id as any)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
               activeTab === tab.id
-                ? "bg-white text-brand-purple shadow-xs"
+                ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
@@ -384,29 +384,29 @@ export default function ContractDetail() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
             {/* Commercial Master Specifications */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <FileText size={18} className="text-brand-purple" />
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <FileText size={16} className="text-brand-purple" />
                 <span>Commercial Terms & Scope of Work</span>
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-medium">
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Contract Code</span>
-                  <span className="font-mono font-bold text-slate-900 text-sm">{contract.code}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm">
+                <div className="p-3.5 bg-slate-50/80 rounded-lg border border-slate-200/80">
+                  <span className="text-slate-500 text-xs block mb-1">Contract Code</span>
+                  <span className="font-mono font-semibold text-slate-900">{contract.code}</span>
                 </div>
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Contract Classification</span>
-                  <span className="font-bold text-slate-900 text-sm">{contract.type || "Project Contract"}</span>
+                <div className="p-3.5 bg-slate-50/80 rounded-lg border border-slate-200/80">
+                  <span className="text-slate-500 text-xs block mb-1">Contract Classification</span>
+                  <span className="font-semibold text-slate-900">{contract.type || "Project Contract"}</span>
                 </div>
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Total Agreed Value (SAR)</span>
-                  <span className="font-mono font-extrabold text-brand-purple text-base">
+                <div className="p-3.5 bg-slate-50/80 rounded-lg border border-slate-200/80">
+                  <span className="text-slate-500 text-xs block mb-1">Total Agreed Value (SAR)</span>
+                  <span className="font-mono font-semibold text-brand-purple text-base tabular-nums">
                     {isMasked ? "[RESTRICTED]" : `SAR ${contractValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Contract Status</span>
+                <div className="p-3.5 bg-slate-50/80 rounded-lg border border-slate-200/80">
+                  <span className="text-slate-500 text-xs block mb-1">Contract Status</span>
                   <StatusBadge
                     variant={getBadgeVariant(contract.status)}
                     status={(contract.status || "DRAFT").replace(/_/g, " ")}
@@ -416,8 +416,8 @@ export default function ContractDetail() {
 
               {contract.description && (
                 <div className="pt-2">
-                  <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Scope Summary</h4>
-                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 text-xs text-slate-700 leading-relaxed font-normal">
+                  <h4 className="text-xs font-semibold text-slate-600 mb-2">Scope Summary</h4>
+                  <div className="p-4 bg-slate-50/80 rounded-lg border border-brand-border text-xs sm:text-sm text-slate-700 leading-relaxed">
                     {contract.description}
                   </div>
                 </div>
@@ -425,8 +425,8 @@ export default function ContractDetail() {
 
               {contract.rejectReason && (
                 <div className="pt-2">
-                  <div className="p-4 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 space-y-1">
-                    <span className="font-bold uppercase tracking-wider text-rose-950 block">Rejection Justification</span>
+                  <div className="p-4 bg-rose-50/80 rounded-xl border border-rose-200 text-xs text-rose-800 space-y-1">
+                    <span className="font-semibold text-rose-950 block">Rejection Justification</span>
                     <p className="font-medium leading-relaxed">{contract.rejectReason}</p>
                   </div>
                 </div>
@@ -434,11 +434,11 @@ export default function ContractDetail() {
             </div>
 
             {/* Quick Actions Panel */}
-            <div className="bg-gradient-to-r from-purple-50 to-indigo-50/50 p-6 rounded-2xl border border-purple-100 space-y-3">
-              <h3 className="text-xs font-bold text-brand-purple uppercase tracking-wider">
+            <div className="bg-indigo-50/50 p-5 sm:p-6 rounded-xl border border-indigo-100 space-y-3">
+              <h3 className="text-xs font-semibold text-brand-purple">
                 Next Stage Operational Directives
               </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                 {contract.status === "DRAFT"
                   ? "This contract is in draft state. Complete legal terms and dispatch to executive leadership for formal approval."
                   : contract.status === "PENDING_APPROVAL"
@@ -451,7 +451,7 @@ export default function ContractDetail() {
                 {contract.status === "DRAFT" && (
                   <button
                     onClick={() => updateStatus("PENDING_APPROVAL")}
-                    className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-all shadow-xs"
+                    className="px-4 py-2 bg-brand-purple text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 transition-all shadow-xs cursor-pointer"
                   >
                     Submit for Legal Approval →
                   </button>
@@ -459,7 +459,7 @@ export default function ContractDetail() {
                 {contract.status === "PENDING_APPROVAL" && (
                   <Link
                     to={`/contracts/${contract.id}/approval`}
-                    className="px-4 py-2 bg-amber-600 text-white text-xs font-bold rounded-xl hover:bg-amber-700 transition-all shadow-xs"
+                    className="px-4 py-2 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 transition-all shadow-xs"
                   >
                     Review Legal Approval Dossier →
                   </Link>
@@ -467,7 +467,7 @@ export default function ContractDetail() {
                 {contract.status === "APPROVED" && (
                   <Link
                     to={`/contracts/${contract.id}/activate`}
-                    className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition-all shadow-xs"
+                    className="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-lg hover:bg-emerald-700 transition-all shadow-xs"
                   >
                     Proceed to Contract Activation →
                   </Link>
@@ -476,13 +476,13 @@ export default function ContractDetail() {
                   <>
                     <Link
                       to={`/contracts/${contract.id}/scope-routing`}
-                      className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-all shadow-xs"
+                      className="px-4 py-2 bg-brand-purple text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 transition-all shadow-xs"
                     >
                       Route Operational Scope →
                     </Link>
                     <Link
                       to={`/projects/new?contractId=${contract.id}`}
-                      className="px-4 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl hover:bg-slate-800 transition-all shadow-xs"
+                      className="px-4 py-2 bg-white border border-brand-border text-slate-800 text-xs font-semibold rounded-lg hover:bg-slate-50 transition-all"
                     >
                       Create Linked Project →
                     </Link>
@@ -495,37 +495,37 @@ export default function ContractDetail() {
           {/* Right Column: References & Stakeholders */}
           <div className="space-y-6">
             {/* Stakeholder & Client Profile */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
                 <Building2 size={16} className="text-slate-400" />
                 <span>Partner Relationship</span>
               </h3>
 
               <div className="space-y-3">
                 <div>
-                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                  <span className="text-xs font-medium text-slate-500 block mb-1">
                     Corporate Partner
                   </span>
                   <Link
                     to={`/clients/${contract.clientId}`}
-                    className="block p-3 bg-slate-50 rounded-xl border border-slate-200/60 hover:border-brand-purple/40 hover:bg-purple-50/20 transition-all"
+                    className="block p-3 bg-slate-50/80 rounded-lg border border-brand-border hover:border-indigo-200 hover:bg-indigo-50/40 transition-all"
                   >
-                    <p className="font-bold text-slate-900 text-xs">{contract.client?.name}</p>
-                    <p className="text-[11px] font-mono text-slate-400 mt-0.5">{contract.client?.code}</p>
+                    <p className="font-semibold text-slate-900 text-xs sm:text-sm">{contract.client?.name}</p>
+                    <p className="text-[11px] font-mono text-slate-500 mt-0.5">{contract.client?.code}</p>
                   </Link>
                 </div>
 
                 {contract.proposalId && (
                   <div>
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                    <span className="text-xs font-medium text-slate-500 block mb-1">
                       Originating Proposal
                     </span>
                     <Link
                       to={`/proposals/${contract.proposalId}`}
-                      className="block p-3 bg-slate-50 rounded-xl border border-slate-200/60 hover:border-brand-purple/40 hover:bg-purple-50/20 transition-all"
+                      className="block p-3 bg-slate-50/80 rounded-lg border border-brand-border hover:border-indigo-200 hover:bg-indigo-50/40 transition-all"
                     >
-                      <p className="font-bold text-slate-900 text-xs">{contract.proposal?.title || "Originating Proposal"}</p>
-                      <p className="text-[11px] font-mono text-slate-400 mt-0.5">{contract.proposal?.code}</p>
+                      <p className="font-semibold text-slate-900 text-xs sm:text-sm">{contract.proposal?.title || "Originating Proposal"}</p>
+                      <p className="text-[11px] font-mono text-slate-500 mt-0.5">{contract.proposal?.code}</p>
                     </Link>
                   </div>
                 )}
@@ -533,24 +533,24 @@ export default function ContractDetail() {
             </div>
 
             {/* Contract Timeline */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
                 <Calendar size={16} className="text-slate-400" />
                 <span>Execution Timeline</span>
               </h3>
 
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span className="text-slate-500 font-medium">Effective Start Date</span>
-                  <span className="font-bold text-slate-800">{contract.startDate ? formatSafeDate(contract.startDate) : "Pending Execution"}</span>
+              <div className="space-y-2 text-xs sm:text-sm">
+                <div className="flex justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-500">Effective Start Date</span>
+                  <span className="font-semibold text-slate-900">{contract.startDate ? formatSafeDate(contract.startDate) : "Pending Execution"}</span>
                 </div>
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span className="text-slate-500 font-medium">Expiration / Completion</span>
-                  <span className="font-bold text-slate-800">{contract.endDate ? formatSafeDate(contract.endDate) : "Open Ended"}</span>
+                <div className="flex justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-500">Expiration / Completion</span>
+                  <span className="font-semibold text-slate-900">{contract.endDate ? formatSafeDate(contract.endDate) : "Open Ended"}</span>
                 </div>
-                <div className="flex justify-between py-1">
-                  <span className="text-slate-500 font-medium">Registered Date</span>
-                  <span className="font-bold text-slate-800">{formatSafeDate(contract.createdAt)}</span>
+                <div className="flex justify-between py-1.5">
+                  <span className="text-slate-500">Registered Date</span>
+                  <span className="font-semibold text-slate-900">{formatSafeDate(contract.createdAt)}</span>
                 </div>
               </div>
             </div>
@@ -561,11 +561,11 @@ export default function ContractDetail() {
       {/* Scope Allocations Tab */}
       {activeTab === "scopes" && (
         <div className="space-y-6">
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <GitFork size={18} className="text-brand-purple" />
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <GitFork size={16} className="text-brand-purple" />
                   <span>Dispatched Operational Divisions</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -575,22 +575,22 @@ export default function ContractDetail() {
 
               <Link
                 to={`/contracts/${contract.id}/scope-routing`}
-                className="px-3.5 py-2 bg-brand-purple text-white font-bold text-xs rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-brand-purple text-white font-semibold text-xs rounded-lg hover:bg-indigo-700 transition-colors shadow-xs inline-flex items-center gap-1.5"
               >
                 <Plus size={14} /> Manage Scope Routing
               </Link>
             </div>
 
             {routedScopes.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50 rounded-xl border border-slate-200/60 space-y-2">
-                <p className="text-xs font-bold text-slate-700">No Operational Scopes Routed Yet</p>
-                <p className="text-xs text-slate-400 max-w-sm mx-auto">
+              <div className="p-8 text-center bg-slate-50/70 rounded-xl border border-brand-border space-y-2">
+                <p className="text-xs font-semibold text-slate-700">No Operational Scopes Routed Yet</p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
                   Allocate budget and scope directives to Manpower Operations, Heavy Fleet Logistics, or Civil Sourcing.
                 </p>
                 <div className="pt-2">
                   <Link
                     to={`/contracts/${contract.id}/scope-routing`}
-                    className="text-xs font-bold text-brand-purple hover:underline"
+                    className="text-xs font-semibold text-brand-purple hover:underline"
                   >
                     Open Scope Routing Matrix &rarr;
                   </Link>
@@ -604,29 +604,29 @@ export default function ContractDetail() {
                   return (
                     <div
                       key={scope.id}
-                      className="p-4 bg-slate-50 rounded-xl border border-slate-200/60 space-y-3"
+                      className="p-4 bg-slate-50/80 rounded-xl border border-brand-border space-y-3"
                     >
-                      <div className="flex justify-between items-start">
-                        <span className="text-[10px] font-bold uppercase tracking-wider bg-purple-50 text-brand-purple border border-purple-100 px-2.5 py-0.5 rounded-full">
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-100 px-2.5 py-0.5 rounded-full">
                           {scope.category}
                         </span>
-                        <span className="font-mono font-bold text-xs text-slate-900">
+                        <span className="font-mono font-semibold text-xs text-slate-900 tabular-nums">
                           {isMasked ? "[RESTRICTED]" : `SAR ${(parseFloat(scope.allocatedValue) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                         </span>
                       </div>
-                      <h4 className="font-bold text-slate-900 text-xs">{scope.department}</h4>
+                      <h4 className="font-semibold text-slate-900 text-xs sm:text-sm">{scope.department}</h4>
                       {scope.notes && (
-                        <p className="text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-slate-200/40 leading-relaxed font-normal">
-                          <strong className="font-bold text-slate-800">Directives:</strong> {scope.notes}
+                        <p className="text-xs text-slate-600 bg-white p-2.5 rounded-lg border border-brand-border leading-relaxed">
+                          <strong className="font-semibold text-slate-800">Directives:</strong> {scope.notes}
                         </p>
                       )}
 
                       {/* Operational Dispatch Action Trigger */}
-                      <div className="pt-2 border-t border-slate-200/50 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold uppercase text-slate-400">Dispatch:</span>
+                      <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-500">Dispatch:</span>
                         <Link
                           to={dispatch.to}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.badgeClass}`}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-xs cursor-pointer ${dispatch.badgeClass}`}
                         >
                           <DispatchIcon size={13} />
                           <span>{dispatch.label}</span>
@@ -644,11 +644,11 @@ export default function ContractDetail() {
       {/* Linked Flight Projects Tab */}
       {activeTab === "projects" && (
         <div className="space-y-6">
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <HardHat size={18} className="text-brand-purple" />
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <HardHat size={16} className="text-brand-purple" />
                   <span>Execution Projects</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -658,22 +658,22 @@ export default function ContractDetail() {
 
               <Link
                 to={`/projects/new?contractId=${contract.id}`}
-                className="px-3.5 py-2 bg-slate-900 text-white font-bold text-xs rounded-xl hover:bg-slate-800 transition-colors shadow-xs flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-brand-purple text-white font-semibold text-xs rounded-lg hover:bg-indigo-700 transition-colors shadow-xs inline-flex items-center gap-1.5"
               >
                 <Plus size={14} /> Launch Execution Project
               </Link>
             </div>
 
             {(!contract.projects || contract.projects.length === 0) ? (
-              <div className="p-8 text-center bg-slate-50 rounded-xl border border-slate-200/60 space-y-2">
-                <p className="text-xs font-bold text-slate-700">No Projects Linked to this Contract</p>
-                <p className="text-xs text-slate-400 max-w-sm mx-auto">
+              <div className="p-8 text-center bg-slate-50/70 rounded-xl border border-brand-border space-y-2">
+                <p className="text-xs font-semibold text-slate-700">No Projects Linked to this Contract</p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
                   Launch a project to manage task milestones, engineer assignments, and field progress billings.
                 </p>
                 <div className="pt-2">
                   <Link
                     to={`/projects/new?contractId=${contract.id}`}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-brand-purple hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand-purple hover:underline"
                   >
                     Create First Project &rarr;
                   </Link>
@@ -685,24 +685,24 @@ export default function ContractDetail() {
                   <div
                     key={project.id}
                     onClick={() => navigate(`/projects/${project.id}`)}
-                    className="py-3.5 flex items-center justify-between hover:bg-slate-50/80 px-3 rounded-xl transition-colors cursor-pointer group"
+                    className="py-3.5 flex items-center justify-between hover:bg-slate-50/80 px-3 rounded-lg transition-colors cursor-pointer group"
                   >
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-xs text-brand-purple bg-purple-50 px-2 py-0.5 rounded border border-purple-100">
+                        <span className="font-mono font-semibold text-xs text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
                           {project.code}
                         </span>
-                        <span className="font-bold text-slate-900 text-xs group-hover:text-brand-purple transition-colors">
+                        <span className="font-semibold text-slate-900 text-xs sm:text-sm group-hover:text-brand-purple transition-colors">
                           {project.title}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-400">
-                        Status: <span className="font-semibold text-slate-600">{project.status}</span>
+                      <p className="text-xs text-slate-500">
+                        Status: <span className="font-semibold text-slate-700">{project.status}</span>
                       </p>
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <span className="text-xs font-bold text-brand-purple group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
+                      <span className="text-xs font-semibold text-brand-purple group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1">
                         View Project <ArrowUpRight size={14} />
                       </span>
                     </div>
@@ -716,31 +716,31 @@ export default function ContractDetail() {
 
       {/* Compliance & Governance Tab */}
       {activeTab === "compliance" && (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
-          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <ShieldCheck size={18} className="text-emerald-600" />
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5">
+          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <ShieldCheck size={16} className="text-emerald-600" />
             <span>Corporate Governance & Segregation of Duties (SOD)</span>
           </h3>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/60 space-y-2">
-              <span className="font-bold text-slate-700 block">Drafting Compliance</span>
-              <p className="text-slate-500 leading-relaxed text-[11px]">
+            <div className="p-4 bg-slate-50/80 rounded-xl border border-brand-border space-y-1.5">
+              <span className="font-semibold text-slate-900 block">Drafting Compliance</span>
+              <p className="text-slate-600 leading-relaxed">
                 Contract terms were compiled in accordance with standard Saudi commercial law and GCM corporate policies.
               </p>
             </div>
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/60 space-y-2">
-              <span className="font-bold text-slate-700 block">Sign-off Authority Gate</span>
-              <p className="text-slate-500 leading-relaxed text-[11px]">
+            <div className="p-4 bg-slate-50/80 rounded-xl border border-brand-border space-y-1.5">
+              <span className="font-semibold text-slate-900 block">Sign-off Authority Gate</span>
+              <p className="text-slate-600 leading-relaxed">
                 Strict segregation of duties prevents contract authors from executing self-approvals. Must be signed by designated legal officers.
               </p>
             </div>
           </div>
 
-          <div className="pt-2">
+          <div className="pt-1">
             <Link
               to={`/contracts/${contract.id}/approval`}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-xs font-bold hover:bg-amber-100 transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs font-semibold hover:bg-amber-100 transition-colors"
             >
               <ShieldCheck size={14} /> Access Legal Approval Dossier
             </Link>
@@ -750,16 +750,16 @@ export default function ContractDetail() {
 
       {/* Official Documents Tab */}
       {activeTab === "docs" && (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
-          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <FileCheck size={18} className="text-brand-purple" />
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5">
+          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <FileCheck size={16} className="text-brand-purple" />
             <span>Official Vault & Signed Instruments</span>
           </h3>
 
-          <div className="p-6 bg-purple-50/30 border border-purple-100 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="p-5 bg-indigo-50/40 border border-indigo-100 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <h4 className="text-xs font-bold text-slate-900">Official Master Agreement (PDF)</h4>
-              <p className="text-[11px] text-slate-500">
+              <h4 className="text-xs sm:text-sm font-semibold text-slate-900">Official Master Agreement (PDF)</h4>
+              <p className="text-xs text-slate-600">
                 Generated document containing full contractual terms, financial BoQ schedules, and bilateral signature blocks.
               </p>
             </div>
@@ -767,7 +767,7 @@ export default function ContractDetail() {
             <button
               type="button"
               onClick={handleDownloadPdf}
-              className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
+              className="px-4 py-2 bg-brand-purple text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 transition-colors shadow-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <Download size={14} /> Download Official PDF
             </button>

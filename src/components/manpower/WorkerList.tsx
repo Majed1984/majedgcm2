@@ -118,7 +118,7 @@ export default function WorkerList() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
         <div>
           <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Worker Master Registry" }]} />
-          <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
             <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
               <Users size={22} />
             </div>
@@ -166,7 +166,7 @@ export default function WorkerList() {
       </SummaryCardGrid>
 
       {/* Search & Segmented Filtering Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
+      <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
@@ -198,7 +198,7 @@ export default function WorkerList() {
                   onClick={() => setStatusFilter(tab.value)}
                   className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap ${
                     statusFilter === tab.value
-                      ? "bg-white text-brand-purple shadow-xs font-black"
+                      ? "bg-white text-brand-purple shadow-xs font-semibold"
                       : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
                   }`}
                 >
@@ -211,7 +211,7 @@ export default function WorkerList() {
       </div>
 
       {/* Standardized Workers Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-slate-500 flex flex-col items-center justify-center gap-2">
             <div className="w-8 h-8 border-3 border-brand-purple border-t-transparent rounded-full animate-spin" />
@@ -235,7 +235,7 @@ export default function WorkerList() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="py-3.5 px-4">Code</th>
                   <th className="py-3.5 px-4">Full Name & Nationality</th>
@@ -272,17 +272,17 @@ export default function WorkerList() {
                         >
                           {w.full_name}
                         </Link>
-                        <span className="text-[10px] text-slate-400 block mt-0.5">
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
                           {w.nationality || "Saudi / Expat"}
                         </span>
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-800">
+                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-800">
                           {w.trade || "Tradesman"}
                         </span>
                         {w.skill_level && (
-                          <span className="text-[10px] text-slate-400 font-semibold ml-1.5">
+                          <span className="text-[11px] text-slate-400 font-semibold ml-1.5">
                             {w.skill_level}
                           </span>
                         )}
@@ -293,7 +293,7 @@ export default function WorkerList() {
                           {w.iqama_number || "—"}
                         </span>
                         {w.passport_number && (
-                          <span className="text-[10px] font-mono text-slate-400 block mt-0.5">
+                          <span className="text-[11px] font-mono text-slate-400 block mt-0.5">
                             PPT: {w.passport_number}
                           </span>
                         )}

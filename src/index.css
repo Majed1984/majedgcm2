@@ -1,52 +1,159 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  
-  --color-brand-bg: #F4F6FA;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Unified Executive Neutral + Deep Indigo Palette */
+  --color-brand-bg: #F8FAFC;
   --color-brand-card: #FFFFFF;
-  --color-brand-sidebar: #E6EBF2;
-  --color-brand-border: #DEE4EE;
-  --color-brand-text-primary: #1F2A44;
-  --color-brand-text-secondary: #52627A;
-  --color-brand-purple: #6B3FD4;
-  --color-brand-blue: #2F6BFF;
+  --color-brand-sidebar: #FFFFFF;
+  --color-brand-border: #E2E8F0;
+  --color-brand-text-primary: #0F172A;
+  --color-brand-text-secondary: #475569;
+  --color-brand-purple: #4F46E5;
+  --color-brand-blue: #2563EB;
 }
 
 .font-arabic {
   font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
-@layer base {
-  html { color-scheme: light; }
-  body { margin: 0; -webkit-font-smoothing: antialiased; }
-  button, input, select, textarea { font: inherit; }
-  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 3px solid #5b43c4;
-    outline-offset: 3px;
+@keyframes erpFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
-  ::selection { background: #e3dcff; color: #242040; }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.app-shell { line-height: 1.5; }
-.app-sidebar { box-shadow: 1px 0 0 rgb(24 39 62 / 3%); }
-.app-sidebar nav { scrollbar-width: thin; scrollbar-color: #c6cedb transparent; }
-.app-nav-link { min-height: 42px; }
-.app-content { scroll-behavior: smooth; scroll-padding-block: 1.5rem; }
-.app-content > * { min-width: 0; }
-.skip-link {
-  position: fixed; inset-block-start: .75rem; inset-inline-start: 1rem;
-  z-index: 100; padding: .65rem 1rem; background: #fff; color: #372279;
-  border: 1px solid #cfc4f4; border-radius: .5rem;
-  transform: translateY(-200%);
+.animate-fade-in {
+  animation: erpFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
-.skip-link:focus { transform: translateY(0); }
+
+@layer base {
+  html {
+    color-scheme: light;
+    background-color: var(--color-brand-bg);
+    color: var(--color-brand-text-primary);
+  }
+  body {
+    margin: 0;
+    background-color: var(--color-brand-bg);
+    color: var(--color-brand-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  button, input, select, textarea {
+    font: inherit;
+  }
+  button, a, input, select, textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #4F46E5;
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: #E0E7FF;
+    color: #1E1B4B;
+  }
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Shell & Layout Primitives */
+.app-shell {
+  line-height: 1.5;
+  background-color: var(--color-brand-bg);
+}
+.app-sidebar {
+  background-color: var(--color-brand-sidebar);
+  box-shadow: 1px 0 0 rgb(15 23 42 / 3%);
+}
+.app-sidebar nav {
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+.app-sidebar nav::-webkit-scrollbar {
+  width: 5px;
+}
+.app-sidebar nav::-webkit-scrollbar-thumb {
+  background-color: #CBD5E1;
+  border-radius: 9999px;
+}
+.app-nav-link {
+  min-height: 38px;
+}
+.app-content {
+  scroll-behavior: smooth;
+  scroll-padding-block: 1.5rem;
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+.app-content > * {
+  min-width: 0;
+}
+
+/* Shared Enterprise Utility Classes */
+.erp-card {
+  background-color: var(--color-brand-card);
+  border: 1px solid var(--color-brand-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+}
+.erp-input {
+  width: 100%;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-brand-border);
+  background-color: #FFFFFF;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--color-brand-text-primary);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.erp-input::placeholder {
+  color: #94A3B8;
+}
+.erp-input:focus {
+  border-color: #4F46E5;
+  box-shadow: 0 0 0 3px rgb(79 70 229 / 12%);
+  outline: none;
+}
+
+.skip-link {
+  position: fixed;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 1rem;
+  z-index: 100;
+  padding: 0.6rem 1rem;
+  background: #FFFFFF;
+  color: #3730A3;
+  font-weight: 600;
+  font-size: 0.875rem;
+  border: 1px solid #C7D2FE;
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px rgb(15 23 42 / 10%);
+  transform: translateY(-200%);
+  transition: transform 150ms ease;
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 html[lang="ar"] .app-shell,
@@ -54,4 +161,7 @@ html[lang="ar"] .app-shell .font-sans {
   font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
   letter-spacing: normal;
 }
-html[lang="ar"] .app-nav-link { font-size: .875rem; line-height: 1.7; }
+html[lang="ar"] .app-nav-link {
+  font-size: 0.875rem;
+  line-height: 1.65;
+}

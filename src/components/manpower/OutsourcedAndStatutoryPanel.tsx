@@ -113,7 +113,7 @@ export default function OutsourcedAndStatutoryPanel() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+          <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
             <Landmark className="text-brand-purple" size={20} />
             GOSI Remittance, EOSB Final Settlements &amp; Outsourced Labor AP
           </h2>
@@ -203,18 +203,19 @@ export default function OutsourcedAndStatutoryPanel() {
             </button>
           </form>
 
-          <div className="border border-slate-200 rounded-xl overflow-hidden">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+          <div className="bg-white border border-brand-border rounded-xl shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+            <table className="w-full text-xs text-start">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">Code</th>
-                  <th className="px-4 py-3">Period</th>
-                  <th className="px-4 py-3">Scope</th>
-                  <th className="px-4 py-3 text-right">Employees</th>
-                  <th className="px-4 py-3 text-right">Emp Share</th>
-                  <th className="px-4 py-3 text-right">Employer Share</th>
-                  <th className="px-4 py-3 text-right">Total Remitted</th>
-                  <th className="px-4 py-3">SADAD Ref</th>
+                  <th className="px-4 py-3 text-start">Code</th>
+                  <th className="px-4 py-3 text-start">Period</th>
+                  <th className="px-4 py-3 text-start">Scope</th>
+                  <th className="px-4 py-3 text-end">Employees</th>
+                  <th className="px-4 py-3 text-end">Emp Share</th>
+                  <th className="px-4 py-3 text-end">Employer Share</th>
+                  <th className="px-4 py-3 text-end">Total Remitted</th>
+                  <th className="px-4 py-3 text-start">SADAD Ref</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -223,31 +224,32 @@ export default function OutsourcedAndStatutoryPanel() {
                 ) : (
                   gosiRows.map((g) => (
                     <tr key={g.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-mono font-bold text-slate-800">{g.code}</td>
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-800">{g.code}</td>
                       <td className="px-4 py-3 font-mono">{g.periodMonth}</td>
                       <td className="px-4 py-3">{g.scope}</td>
-                      <td className="px-4 py-3 text-right font-mono">{g.employeeCount}</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatManpowerMoney(g.employeeShare)}</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatManpowerMoney(g.employerShare)}</td>
-                      <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">{formatManpowerMoney(g.totalAmount)}</td>
+                      <td className="px-4 py-3 text-end font-mono">{g.employeeCount}</td>
+                      <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(g.employeeShare)}</td>
+                      <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(g.employerShare)}</td>
+                      <td className="px-4 py-3 text-end font-mono font-semibold text-emerald-700">{formatManpowerMoney(g.totalAmount)}</td>
                       <td className="px-4 py-3 font-mono text-slate-500">{g.sadadReference || "—"}</td>
                     </tr>
                   ))
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       ) : subTab === "EOSB" ? (
         <div className="space-y-4">
-          <form onSubmit={handleCreateSettlement} className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+          <form onSubmit={handleCreateSettlement} className="bg-slate-50 border border-brand-border rounded-xl p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
             <div className="md:col-span-2">
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Worker</label>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Worker</label>
               <select
                 required
                 value={eosbForm.workerId}
                 onChange={(e) => setEosbForm({ ...eosbForm, workerId: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-white border border-brand-border rounded-lg text-xs"
               >
                 <option value="">Select worker...</option>
                 {workers.map((w) => (
@@ -256,11 +258,11 @@ export default function OutsourcedAndStatutoryPanel() {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Exit Type</label>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Exit Type</label>
               <select
                 value={eosbForm.terminationType}
                 onChange={(e) => setEosbForm({ ...eosbForm, terminationType: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-white border border-brand-border rounded-lg text-xs"
               >
                 <option value="TERMINATION">Termination (Art. 84 Full)</option>
                 <option value="CONTRACT_EXPIRY">Contract Expiry (Art. 84 Full)</option>
@@ -268,32 +270,33 @@ export default function OutsourcedAndStatutoryPanel() {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Last Working Day</label>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Last Working Day</label>
               <input
                 type="date"
                 value={eosbForm.lastWorkingDate}
                 onChange={(e) => setEosbForm({ ...eosbForm, lastWorkingDate: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-white border border-brand-border rounded-lg text-xs"
               />
             </div>
-            <button type="submit" className="px-4 py-2 bg-brand-purple text-white rounded-lg text-xs font-bold">
+            <button type="submit" className="px-4 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer">
               Calculate EOSB Draft
             </button>
           </form>
 
-          <div className="border border-slate-200 rounded-xl overflow-hidden">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+          <div className="bg-white border border-brand-border rounded-xl shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+            <table className="w-full text-xs text-start">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">Code</th>
-                  <th className="px-4 py-3">Worker</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3 text-right">EOSB Award</th>
-                  <th className="px-4 py-3 text-right">Leave Pay</th>
-                  <th className="px-4 py-3 text-right">Loan Offset</th>
-                  <th className="px-4 py-3 text-right">Net Payout</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Action</th>
+                  <th className="px-4 py-3 text-start">Code</th>
+                  <th className="px-4 py-3 text-start">Worker</th>
+                  <th className="px-4 py-3 text-start">Type</th>
+                  <th className="px-4 py-3 text-end">EOSB Award</th>
+                  <th className="px-4 py-3 text-end">Leave Pay</th>
+                  <th className="px-4 py-3 text-end">Loan Offset</th>
+                  <th className="px-4 py-3 text-end">Net Payout</th>
+                  <th className="px-4 py-3 text-start">Status</th>
+                  <th className="px-4 py-3 text-end">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -302,19 +305,19 @@ export default function OutsourcedAndStatutoryPanel() {
                 ) : (
                   settlements.map((s) => (
                     <tr key={s.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-mono font-bold text-slate-800">{s.code}</td>
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-800">{s.code}</td>
                       <td className="px-4 py-3 font-semibold">{s.worker?.full_name || s.workerId}</td>
                       <td className="px-4 py-3">{s.terminationType}</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatManpowerMoney(s.eosbAward)}</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatManpowerMoney(s.leaveEncashment)}</td>
-                      <td className="px-4 py-3 text-right font-mono text-amber-700">{formatManpowerMoney(s.loanOffset)}</td>
-                      <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">{formatManpowerMoney(s.netSettlement)}</td>
-                      <td className="px-4 py-3 font-bold">{s.status}</td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(s.eosbAward)}</td>
+                      <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(s.leaveEncashment)}</td>
+                      <td className="px-4 py-3 text-end font-mono text-amber-700">{formatManpowerMoney(s.loanOffset)}</td>
+                      <td className="px-4 py-3 text-end font-mono font-semibold text-emerald-700">{formatManpowerMoney(s.netSettlement)}</td>
+                      <td className="px-4 py-3 font-semibold">{s.status}</td>
+                      <td className="px-4 py-3 text-end">
                         {s.status === "DRAFT" && (
                           <button
                             onClick={() => handleSettlementAction(s.id, "approve")}
-                            className="px-2.5 py-1 bg-indigo-600 text-white rounded text-[11px] font-bold"
+                            className="px-2.5 py-1 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                           >
                             Approve
                           </button>
@@ -322,7 +325,7 @@ export default function OutsourcedAndStatutoryPanel() {
                         {s.status === "APPROVED" && (
                           <button
                             onClick={() => handleSettlementAction(s.id, "pay")}
-                            className="px-2.5 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold"
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                           >
                             Pay &amp; Post GL
                           </button>
@@ -333,21 +336,23 @@ export default function OutsourcedAndStatutoryPanel() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       ) : (
-        <div className="border border-slate-200 rounded-xl overflow-hidden">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+        <div className="bg-white border border-brand-border rounded-xl shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+          <table className="w-full text-xs text-start">
+            <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
               <tr>
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3">Vendor</th>
-                <th className="px-4 py-3">Timesheet</th>
-                <th className="px-4 py-3 text-right">Workers</th>
-                <th className="px-4 py-3 text-right">Subtotal</th>
-                <th className="px-4 py-3 text-right">VAT 15%</th>
-                <th className="px-4 py-3 text-right">Gross AP</th>
-                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-start">Code</th>
+                <th className="px-4 py-3 text-start">Vendor</th>
+                <th className="px-4 py-3 text-start">Timesheet</th>
+                <th className="px-4 py-3 text-end">Workers</th>
+                <th className="px-4 py-3 text-end">Subtotal</th>
+                <th className="px-4 py-3 text-end">VAT 15%</th>
+                <th className="px-4 py-3 text-end">Gross AP</th>
+                <th className="px-4 py-3 text-start">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -356,19 +361,20 @@ export default function OutsourcedAndStatutoryPanel() {
               ) : (
                 accruals.map((a) => (
                   <tr key={a.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-mono font-bold text-slate-800">{a.code}</td>
+                    <td className="px-4 py-3 font-mono font-semibold text-slate-800">{a.code}</td>
                     <td className="px-4 py-3 font-semibold">{a.vendor?.name || a.vendorId}</td>
                     <td className="px-4 py-3 font-mono">{a.groupTimesheet?.code || a.groupTimesheetId}</td>
-                    <td className="px-4 py-3 text-right font-mono">{a.workerCount}</td>
-                    <td className="px-4 py-3 text-right font-mono">{formatManpowerMoney(a.subtotalAmount)}</td>
-                    <td className="px-4 py-3 text-right font-mono">{formatManpowerMoney(a.vatAmount)}</td>
-                    <td className="px-4 py-3 text-right font-mono font-bold text-indigo-700">{formatManpowerMoney(a.grossAmount)}</td>
-                    <td className="px-4 py-3 font-bold text-emerald-700">{a.status}</td>
+                    <td className="px-4 py-3 text-end font-mono">{a.workerCount}</td>
+                    <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(a.subtotalAmount)}</td>
+                    <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(a.vatAmount)}</td>
+                    <td className="px-4 py-3 text-end font-mono font-semibold text-indigo-700">{formatManpowerMoney(a.grossAmount)}</td>
+                    <td className="px-4 py-3 font-semibold text-emerald-700">{a.status}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

@@ -116,23 +116,23 @@ export default function AssetDetailDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex justify-end"
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex justify-end"
       dir={isRtl ? 'rtl' : 'ltr'}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white w-full max-w-2xl h-full shadow-2xl border-s border-slate-200 flex flex-col overflow-hidden"
+        className="bg-white w-full max-w-2xl h-full shadow-xl border-s border-brand-border flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-3 shrink-0">
+        <div className="px-6 py-4 bg-slate-50/80 border-b border-brand-border flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-brand-purple/10 text-brand-purple flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
               <Truck size={20} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-brand-purple/10 text-brand-purple">
+                <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">
                   {equipment.code}
                 </span>
                 <StatusBadge
@@ -148,12 +148,12 @@ export default function AssetDetailDrawer({
                   }
                 />
                 {equipment.complianceStatus === 'NON_COMPLIANT' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-800">
                     <ShieldAlert size={11} /> {isRtl ? 'امتثال منتهي' : 'KSA Blocked'}
                   </span>
                 )}
               </div>
-              <h2 className="text-base font-bold text-slate-900 truncate mt-1">{equipment.name}</h2>
+              <h2 className="text-base font-semibold text-slate-900 truncate mt-1">{equipment.name}</h2>
               <p className="text-xs text-slate-500">
                 {equipment.category} • {equipment.ownershipType === 'RENTED_IN' ? (isRtl ? 'مستأجر من مورد' : 'Rented-In (3rd Party)') : (isRtl ? 'مملوك للشركة' : 'Company Owned')} • {Number(equipment.meterHours || 0).toLocaleString()}h SMU
               </p>
@@ -164,14 +164,14 @@ export default function AssetDetailDrawer({
             {onEdit && (
               <button
                 onClick={() => onEdit(equipment)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-brand-border text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 {isRtl ? 'تعديل' : 'Edit'}
               </button>
             )}
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
               <X size={18} />
             </button>
@@ -179,24 +179,26 @@ export default function AssetDetailDrawer({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="px-4 py-2 bg-white border-b border-slate-200 flex items-center gap-1 overflow-x-auto shrink-0">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                  tab === t.id
-                    ? 'bg-brand-purple text-white shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Icon size={13} />
-                {isRtl ? t.labelAr : t.labelEn}
-              </button>
-            );
-          })}
+        <div className="px-4 py-2.5 bg-white border-b border-brand-border overflow-x-auto shrink-0">
+          <div className="inline-flex items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    tab === t.id
+                      ? 'bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon size={13} />
+                  {isRtl ? t.labelAr : t.labelEn}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Body */}
@@ -212,19 +214,19 @@ export default function AssetDetailDrawer({
                   {/* Identification & Telemetry */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[10px] font-bold uppercase text-slate-500">{isRtl ? 'رقم اللوحة' : 'Plate No.'}</div>
+                      <div className="text-[11px] font-bold uppercase text-slate-500">{isRtl ? 'رقم اللوحة' : 'Plate No.'}</div>
                       <div className="text-xs font-mono font-bold text-slate-900 mt-1">{equipment.plateNumber || '—'}</div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[10px] font-bold uppercase text-slate-500">{isRtl ? 'رقم الهيكل' : 'Chassis / VIN'}</div>
+                      <div className="text-[11px] font-bold uppercase text-slate-500">{isRtl ? 'رقم الهيكل' : 'Chassis / VIN'}</div>
                       <div className="text-xs font-mono font-bold text-slate-900 mt-1 truncate">{equipment.chassisVin || '—'}</div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[10px] font-bold uppercase text-slate-500">{isRtl ? 'ساعات العداد' : 'Meter Hours'}</div>
+                      <div className="text-[11px] font-bold uppercase text-slate-500">{isRtl ? 'ساعات العداد' : 'Meter Hours'}</div>
                       <div className="text-xs font-mono font-bold text-brand-purple mt-1">{Number(equipment.meterHours || 0).toLocaleString()} hrs</div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[10px] font-bold uppercase text-slate-500">{isRtl ? 'ساعات الوردية' : 'Shift Basis'}</div>
+                      <div className="text-[11px] font-bold uppercase text-slate-500">{isRtl ? 'ساعات الوردية' : 'Shift Basis'}</div>
                       <div className="text-xs font-mono font-bold text-slate-900 mt-1">{equipment.standardShiftHours || 8} hrs/day</div>
                     </div>
                   </div>
@@ -236,26 +238,26 @@ export default function AssetDetailDrawer({
                     </div>
                     <div className="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                       <div>
-                        <div className="text-[10px] text-slate-500">{isRtl ? 'سعر التأجير التجاري' : 'Commercial Daily Rate'}</div>
+                        <div className="text-[11px] text-slate-500">{isRtl ? 'سعر التأجير التجاري' : 'Commercial Daily Rate'}</div>
                         <div className="font-mono font-bold text-emerald-700 mt-0.5">
                           {formatFleetSAR(equipment.dailyRentalRate, isRateMasked)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-slate-500">{isRtl ? 'التكلفة الداخلية / يوم' : 'Internal Cost / Day'}</div>
+                        <div className="text-[11px] text-slate-500">{isRtl ? 'التكلفة الداخلية / يوم' : 'Internal Cost / Day'}</div>
                         <div className="font-mono font-bold text-slate-900 mt-0.5">
                           {formatFleetSAR(equipment.internalCostRate, isRateMasked)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-slate-500">{isRtl ? 'ساعة الإضافي / التوقف' : 'OT /Hr • Standby /Day'}</div>
+                        <div className="text-[11px] text-slate-500">{isRtl ? 'ساعة الإضافي / التوقف' : 'OT /Hr • Standby /Day'}</div>
                         <div className="font-mono font-semibold text-slate-700 mt-0.5">
                           {formatFleetSAR(equipment.overtimeHourlyRate, isRateMasked)} / {formatFleetSAR(equipment.standbyDailyRate, isRateMasked)}
                         </div>
                       </div>
                       {equipment.ownershipType === 'RENTED_IN' ? (
                         <div className="col-span-2 sm:col-span-3 pt-2 border-t border-slate-100">
-                          <div className="text-[10px] text-amber-700 font-semibold">{isRtl ? 'معدل استئجار المورد الخارجي' : '3rd-Party Vendor Hire-In Daily Rate'}</div>
+                          <div className="text-[11px] text-amber-700 font-semibold">{isRtl ? 'معدل استئجار المورد الخارجي' : '3rd-Party Vendor Hire-In Daily Rate'}</div>
                           <div className="font-mono font-bold text-amber-800 mt-0.5">
                             {formatFleetSAR(equipment.vendorDailyRate, isRateMasked)} {equipment.vendorName ? `(${equipment.vendorName})` : ''}
                           </div>
@@ -263,19 +265,19 @@ export default function AssetDetailDrawer({
                       ) : (
                         <>
                           <div>
-                            <div className="text-[10px] text-slate-500">{isRtl ? 'قيمة الشراء (CapEx)' : 'Purchase Cost'}</div>
+                            <div className="text-[11px] text-slate-500">{isRtl ? 'قيمة الشراء (CapEx)' : 'Purchase Cost'}</div>
                             <div className="font-mono font-bold text-slate-800 mt-0.5">
                               {formatFleetSAR(equipment.purchaseCost, isRateMasked)}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] text-slate-500">{isRtl ? 'القيمة التخريدية' : 'Salvage Value'}</div>
+                            <div className="text-[11px] text-slate-500">{isRtl ? 'القيمة التخريدية' : 'Salvage Value'}</div>
                             <div className="font-mono font-semibold text-slate-700 mt-0.5">
                               {formatFleetSAR(equipment.salvageValue, isRateMasked)}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] text-slate-500">{isRtl ? 'العمر الإنتاجي' : 'Useful Life'}</div>
+                            <div className="text-[11px] text-slate-500">{isRtl ? 'العمر الإنتاجي' : 'Useful Life'}</div>
                             <div className="font-mono font-semibold text-slate-700 mt-0.5">
                               {equipment.usefulLifeMonths || 60} {isRtl ? 'شهر' : 'months'}
                             </div>
@@ -306,7 +308,7 @@ export default function AssetDetailDrawer({
                             <div className="text-[11px] font-bold">{isRtl ? doc.labelAr : doc.labelEn}</div>
                             <div className="flex items-center justify-between mt-1 text-xs font-mono">
                               <span>{doc.value || '—'}</span>
-                              <span className="font-sans text-[10px] font-bold">
+                              <span className="font-sans text-[11px] font-bold">
                                 {isRtl ? meta.labelAr : meta.labelEn}
                               </span>
                             </div>
@@ -383,7 +385,7 @@ export default function AssetDetailDrawer({
                                 </div>
                               </div>
                             </div>
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${insp.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${insp.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
                               {insp.passed ? 'PASS' : 'FAIL'}
                             </span>
                           </div>
@@ -418,7 +420,7 @@ export default function AssetDetailDrawer({
                             </div>
                             <div className="text-end shrink-0">
                               <div className="font-mono font-bold text-slate-800">{formatFleetSAR(m.totalCost, isRateMasked, 2)}</div>
-                              <span className="text-[10px] font-semibold text-slate-500">{m.status}</span>
+                              <span className="text-[11px] font-semibold text-slate-500">{m.status}</span>
                             </div>
                           </div>
                         ))}
@@ -469,13 +471,13 @@ export default function AssetDetailDrawer({
                 <div className="space-y-5">
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                      <div className="text-[10px] font-bold uppercase text-emerald-700">{isRtl ? 'الإيرادات المكتسبة' : 'Revenue Earned'}</div>
+                      <div className="text-[11px] font-bold uppercase text-emerald-700">{isRtl ? 'الإيرادات المكتسبة' : 'Revenue Earned'}</div>
                       <div className="text-sm font-mono font-bold text-emerald-900 mt-1">
                         {formatFleetSAR(pnlRow?.revenueEarned ?? 0, isRateMasked, 2)}
                       </div>
                     </div>
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
-                      <div className="text-[10px] font-bold uppercase text-amber-700">{isRtl ? 'الصيانة والوقود' : 'Maint. & Fuel'}</div>
+                      <div className="text-[11px] font-bold uppercase text-amber-700">{isRtl ? 'الصيانة والوقود' : 'Maint. & Fuel'}</div>
                       <div className="text-sm font-mono font-bold text-amber-900 mt-1">
                         {isRateMasked
                           ? 'Restricted'
@@ -487,7 +489,7 @@ export default function AssetDetailDrawer({
                       </div>
                     </div>
                     <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
-                      <div className="text-[10px] font-bold uppercase text-indigo-700">{isRtl ? 'صافي المساهمة الحقيقي' : 'True Net Contribution'}</div>
+                      <div className="text-[11px] font-bold uppercase text-indigo-700">{isRtl ? 'صافي المساهمة الحقيقي' : 'True Net Contribution'}</div>
                       <div className="text-sm font-mono font-bold text-indigo-900 mt-1">
                         {formatFleetSAR(trueNet ?? 0, isRateMasked, 2)}
                       </div>
@@ -516,7 +518,7 @@ export default function AssetDetailDrawer({
                             </div>
                             <div className="text-end font-mono">
                               <div className="font-bold text-rose-700">-{formatFleetSAR(d.amount, isRateMasked, 2)}</div>
-                              <span className="text-[10px] text-emerald-700 font-semibold">
+                              <span className="text-[11px] text-emerald-700 font-semibold">
                                 {d.journalEntryId ? 'GL Posted' : 'Recorded'}
                               </span>
                             </div>

@@ -74,7 +74,7 @@ export default function MobilizationTab({ requirementId, activeRole }: { require
           <button onClick={() => handleBulkAction("MARK_TRANSPORT")} disabled={actionLoading || selectedIds.length === 0} className="px-3 py-1.5 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-1"><Car size={12}/> Transport</button>
           <div className="w-px h-6 bg-slate-200 mx-1"></div>
           <button onClick={() => handleBulkAction("MOBILIZE_SELECTED")} disabled={actionLoading || selectedIds.length === 0} className="px-4 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-2"><Truck size={12} /> Mobilize Selected</button>
-          <button onClick={() => handleBulkAction("MOBILIZE_ELIGIBLE")} disabled={actionLoading} className="px-4 py-1.5 bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-2"><Truck size={12} /> Mobilize All Eligible</button>
+          <button onClick={() => handleBulkAction("MOBILIZE_ELIGIBLE")} disabled={actionLoading} className="px-4 py-1.5 bg-brand-purple text-white hover:bg-indigo-700 rounded-lg text-xs font-bold disabled:opacity-50 flex items-center gap-2"><Truck size={12} /> Mobilize All Eligible</button>
         </div>
       </div>
       

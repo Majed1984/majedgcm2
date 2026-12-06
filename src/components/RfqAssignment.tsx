@@ -101,17 +101,17 @@ export default function RfqAssignment() {
       </div>
 
       {/* Persistent 6-step Workflow Stepper */}
-      <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-3">
+      <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+            <span className="text-xs font-semibold text-slate-700">
               Commercial Lifecycle
             </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
               Step 3 of 6: Estimator Assignment
             </span>
           </div>
-          <span className="text-[11px] font-semibold text-slate-500">
+          <span className="text-xs font-medium text-slate-500">
             Dossier: {rfq.code}
           </span>
         </div>
@@ -119,30 +119,30 @@ export default function RfqAssignment() {
       </div>
 
       {/* Full-Width Assignment Card */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs p-6 space-y-6">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-6">
         <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0">
-            <Users size={20} />
+          <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0">
+            <Users size={18} />
           </div>
           <div>
-            <h2 className="text-lg font-black text-slate-900 tracking-tight">Enquiry Team Allocation</h2>
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 tracking-tight">Enquiry Team Allocation</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Assign lead costing engineer and configure sourcing directives for <strong className="font-mono text-slate-700">{rfq.code}</strong>.
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleAssign} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <form onSubmit={handleAssign} className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wide">
+              <label className="block text-xs font-medium text-slate-600">
                 Assign Technical Estimator / Lead *
               </label>
               <select
                 required
                 value={assignee}
                 onChange={(e) => setAssignee(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
               >
                 <option value="Ahmed Al-Mansoor (Sales Manager)">Ahmed Al-Mansoor (Sales Manager)</option>
                 <option value="Sarah Jenkins (Senior Estimator)">Sarah Jenkins (Senior Estimator)</option>
@@ -153,14 +153,14 @@ export default function RfqAssignment() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wide">
+              <label className="block text-xs font-medium text-slate-600">
                 Target Pipeline Stage Transition *
               </label>
               <select
                 required
                 value={nextStatus}
                 onChange={(e) => setNextStatus(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
               >
                 <option value="Assigned">Assigned (Estimator Lead Confirmed)</option>
                 <option value="On Sourcing">On Sourcing (Request Vendor Rates & Logistics)</option>
@@ -170,7 +170,7 @@ export default function RfqAssignment() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wide">
+            <label className="block text-xs font-medium text-slate-600">
               Directives & Sourcing Instructions
             </label>
             <textarea
@@ -178,7 +178,7 @@ export default function RfqAssignment() {
               onChange={(e) => setSourcingScope(e.target.value)}
               rows={4}
               placeholder="Specify supplier quotation deadlines, subcontractor margin requirements, or safety gear parameters..."
-              className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none resize-none"
+              className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none resize-none"
             />
           </div>
 
@@ -186,7 +186,7 @@ export default function RfqAssignment() {
             <Link to={`/rfqs/${id}`}>
               <button
                 type="button"
-                className="px-4 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 Cancel
               </button>

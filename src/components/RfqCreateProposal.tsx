@@ -128,17 +128,17 @@ export default function RfqCreateProposal() {
       </div>
 
       {/* Persistent 6-step Workflow Stepper */}
-      <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-3">
+      <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+            <span className="text-xs font-semibold text-slate-700">
               Commercial Lifecycle
             </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
               Step 6 of 6: Proposal Handover
             </span>
           </div>
-          <span className="text-[11px] font-semibold text-slate-500">
+          <span className="text-xs font-medium text-slate-500">
             Dossier: {rfq.code}
           </span>
         </div>
@@ -148,13 +148,13 @@ export default function RfqCreateProposal() {
       </div>
 
       {/* Main Card */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs p-6 space-y-6">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 sm:p-6 space-y-6">
         <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-          <div className="w-10 h-10 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-brand-purple shrink-0">
-            <FileText size={20} />
+          <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-center text-brand-purple shrink-0">
+            <FileText size={18} />
           </div>
           <div>
-            <h2 className="text-lg font-black text-slate-900 tracking-tight">Generate Proposal Draft</h2>
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 tracking-tight">Generate Proposal Draft</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Configure binding commercial offer responding to <strong className="font-mono text-slate-700">{rfq.code}</strong>.
             </p>
@@ -162,41 +162,41 @@ export default function RfqCreateProposal() {
         </div>
 
         {isDeclined ? (
-          <div className="p-6 bg-red-50 border border-red-200 rounded-2xl space-y-3 text-red-800">
-            <ShieldAlert className="text-red-600" size={28} />
-            <h4 className="font-black text-xs uppercase tracking-wider">Proposal Creation Blocked</h4>
-            <p className="text-xs font-medium leading-relaxed">
+          <div className="p-5 bg-rose-50/80 border border-rose-200 rounded-xl space-y-3 text-rose-900">
+            <ShieldAlert className="text-rose-600" size={24} />
+            <h4 className="font-semibold text-sm">Proposal Creation Blocked</h4>
+            <p className="text-xs leading-relaxed">
               This Enquiry has been marked as <strong>Declined</strong>. GCM commercial governance rules forbid proposal draft creations responding to rejected client enquiries.
             </p>
             {rfq.declineReason && (
-              <div className="p-3 bg-white/70 border border-red-200 rounded-xl text-xs font-semibold mt-2">
+              <div className="p-3 bg-white border border-rose-200 rounded-lg text-xs font-medium mt-2">
                 <span className="text-slate-500 block mb-0.5">Decline Justification:</span>
                 "{rfq.declineReason}"
               </div>
             )}
             <div className="pt-2">
-              <Link to={`/rfqs/${id}`} className="text-xs text-red-700 font-extrabold hover:underline">
+              <Link to={`/rfqs/${id}`} className="text-xs text-rose-700 font-semibold hover:underline">
                 &larr; Return to Enquiry Dossier
               </Link>
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-5">
             {/* Context Info */}
-            <div className="p-4 bg-slate-50/70 border border-slate-200 rounded-xl space-y-2 text-xs">
-              <div className="flex justify-between border-b border-slate-200 pb-2">
-                <span className="text-slate-500 font-bold">Client Account</span>
-                <span className="text-slate-900 font-extrabold">{rfq.client?.name}</span>
+            <div className="p-4 bg-slate-50/70 border border-brand-border rounded-xl space-y-2 text-xs sm:text-sm">
+              <div className="flex justify-between border-b border-brand-border pb-2">
+                <span className="text-slate-500 font-medium">Client Account</span>
+                <span className="text-slate-900 font-semibold">{rfq.client?.name}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500 font-bold">Source Enquiry</span>
-                <span className="text-slate-900 font-extrabold">{rfq.title}</span>
+                <span className="text-slate-500 font-medium">Source Enquiry</span>
+                <span className="text-slate-900 font-semibold">{rfq.title}</span>
               </div>
             </div>
 
             {/* Title */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wide">
+              <label className="block text-xs font-medium text-slate-600">
                 Proposal Document Title *
               </label>
               <input
@@ -205,17 +205,17 @@ export default function RfqCreateProposal() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Master Proposal Bid - Heavy Logistics Package"
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
               />
             </div>
 
             {/* Bid Value with SAR Currency */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wide">
+              <label className="block text-xs font-medium text-slate-600">
                 Commercial Proposal Value (SAR) *
               </label>
               <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono font-bold text-xs">SAR</span>
+                <span className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 font-mono font-semibold text-xs pointer-events-none">SAR</span>
                 <input
                   type="number"
                   step="0.01"
@@ -223,10 +223,10 @@ export default function RfqCreateProposal() {
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                   placeholder="e.g. 150000.00"
-                  className="w-full pl-12 pr-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                  className="w-full h-10 ps-12 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono font-semibold text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
                 />
               </div>
-              <p className="text-[10px] text-slate-400 mt-1">
+              <p className="text-xs text-slate-500 mt-1">
                 Value will be registered on the master general ledger. Access is masked for unauthorized roles.
               </p>
             </div>
@@ -236,7 +236,7 @@ export default function RfqCreateProposal() {
               <Link to={`/rfqs/${id}`}>
                 <button
                   type="button"
-                  className="px-4 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>

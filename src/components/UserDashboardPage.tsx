@@ -171,43 +171,44 @@ export function UserDashboardHeader({
 }) {
   const { language, isRtl } = useLanguage();
   return (
-    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6 bg-white p-6 rounded-2xl border border-brand-border shadow-xs" id="user-header">
+    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-white px-5 py-4 sm:px-6 sm:py-5 rounded-xl border border-brand-border shadow-xs" id="user-header">
       <div>
         <PageBreadcrumb items={[
           { label: "Executive & Governance" },
           { label: "Personal Workspace" }
         ]} />
-        <div className="flex items-center gap-2.5 mt-1">
-          <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-extrabold text-[10px] uppercase tracking-wide border border-indigo-100">
+        <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+          <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-brand-purple font-semibold text-[11px] border border-indigo-100">
             {isRtl ? "مساحة أعمالي" : "My workspace"}
           </span>
-          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
-          <span className="text-[10px] text-emerald-600 font-bold uppercase">
+          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
+          <span className="text-[11px] text-emerald-700 font-medium">
             {isRtl ? "مساحة عمل حسب الصلاحيات" : "Role-based workspace"}
           </span>
         </div>
-        <h2 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1.5">
+        <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1.5">
           {isRtl ? `مرحباً بك مجدداً، ${user.name}` : `Welcome Back, ${user.name}`}
         </h2>
-        <p className="text-brand-text-secondary text-xs mt-0.5">
+        <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
           {isRtl ? "الدور الوظيفي: " : "Role: "}
-          <span className="font-bold text-brand-text-primary">{isRtl ? translateTerm(user.role, language) : user.role}</span>
+          <span className="font-semibold text-slate-800">{isRtl ? translateTerm(user.role, language) : user.role}</span>
           {" • "}
           {isRtl ? "الوصول حسب الدور المعين" : "Access is based on your assigned role"}
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
         {maskedFieldsCount > 0 && (
-          <span className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 text-xs font-bold border border-amber-100 flex items-center gap-1.5">
-            <Lock size={14} /> {isRtl ? `${maskedFieldsCount} فئات مالية محظورة` : `${maskedFieldsCount} Sensitive Categories Masked`}
+          <span className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-medium border border-amber-200/80 flex items-center gap-1.5">
+            <Lock size={13} /> {isRtl ? `${maskedFieldsCount} فئات مالية محظورة` : `${maskedFieldsCount} Sensitive Categories Masked`}
           </span>
         )}
 
         {showExecutiveToggle && (
           <button
+            type="button"
             onClick={onDashboardToggle}
-            className="flex items-center gap-2 px-4 py-2.5 bg-brand-purple text-white hover:bg-indigo-700 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+            className="h-9 inline-flex items-center gap-2 px-4 bg-brand-purple text-white hover:bg-indigo-700 font-semibold text-xs rounded-lg shadow-xs transition-colors cursor-pointer"
           >
             <Building size={14} />
             {isRtl ? "الانتقال إلى لوحة القيادة التنفيذية" : "Switch to Executive Dashboard"}
@@ -223,36 +224,35 @@ export function UserDashboardHeader({
 export function UserRoleSummary({ user }: { user: any }) {
   const { language, isRtl } = useLanguage();
   return (
-    <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs relative overflow-hidden" id="user-role-summary">
-      <div className="absolute top-0 right-0 -mt-8 -mr-8 w-24 h-24 bg-indigo-50 rounded-full blur-xl opacity-60 pointer-events-none"></div>
-      <div className="flex items-start justify-between relative z-10">
+    <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs" id="user-role-summary">
+      <div className="flex items-start justify-between">
         <div>
-          <span className="text-[10px] font-extrabold text-brand-purple uppercase tracking-wider">
+          <span className="text-[11px] font-semibold text-brand-purple">
             {isRtl ? "نطاق الوصول" : "Access Scope"}
           </span>
-          <h3 className="text-base font-bold text-slate-900 mt-1">
+          <h3 className="text-sm font-semibold text-slate-900 mt-0.5">
             {isRtl ? "صلاحيات حسابك" : "Your access"}
           </h3>
         </div>
-        <div className="p-2 bg-indigo-50 border border-indigo-100 rounded-xl">
-          <Shield size={18} className="text-brand-purple" />
+        <div className="w-8 h-8 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-center">
+          <Shield size={16} className="text-brand-purple" />
         </div>
       </div>
 
-      <div className="mt-5 space-y-2.5 text-xs relative z-10">
-        <div className="flex justify-between border-b border-slate-100 pb-2">
-          <span className="text-slate-500 font-medium">{isRtl ? "الحساب:" : "Account:"}</span>
+      <div className="mt-4 space-y-2.5 text-xs">
+        <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+          <span className="text-slate-500">{isRtl ? "الحساب:" : "Account:"}</span>
           <span className="font-medium text-slate-800 break-all text-end max-w-[70%]">{user.email || user.name}</span>
         </div>
-        <div className="flex justify-between border-b border-slate-100 pb-2">
-          <span className="text-slate-500 font-medium">{isRtl ? "الدور المعتمد:" : "Authorized Role:"}</span>
-          <span className="font-bold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded border border-indigo-100/60">
+        <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+          <span className="text-slate-500">{isRtl ? "الدور المعتمد:" : "Authorized Role:"}</span>
+          <span className="font-semibold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
             {isRtl ? translateTerm(user.role, language) : user.role}
           </span>
         </div>
-        <div className="flex justify-between">
-          <span className="text-slate-500 font-medium">{isRtl ? "مستوى الوصول للوحدات:" : "Module Access Level:"}</span>
-          <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-500">{isRtl ? "مستوى الوصول للوحدات:" : "Module Access Level:"}</span>
+          <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/80">
             {isRtl ? `${user.allowedModules?.length || 0} وحدات مصرحة` : `${user.allowedModules?.length || 0} Modules Allowed`}
           </span>
         </div>
@@ -277,23 +277,23 @@ export function UserKpiGrid({ kpis }: { kpis: any[] }) {
           <Link
             key={idx}
             to={kpi.route}
-            className="bg-white p-5 rounded-2xl border border-brand-border hover:border-slate-300 shadow-xs hover:shadow-md transition flex flex-col justify-between group"
+            className="bg-white p-5 rounded-xl border border-brand-border hover:border-slate-300 shadow-xs transition-colors flex flex-col justify-between group"
           >
             <div>
-              <span className="text-[11px] font-semibold text-brand-text-secondary uppercase tracking-wider block">
+              <span className="text-xs font-medium text-slate-500 block">
                 {isRtl ? translateTerm(kpi.title, language) : kpi.title}
               </span>
               <div className="mt-2 flex items-baseline">
                 {isRestricted ? (
                   <UserRestrictedValue />
                 ) : (
-                  <span className="text-2xl tabular-nums font-semibold text-brand-text-primary tracking-tight">
+                  <span className="text-2xl tabular-nums font-semibold text-slate-900 tracking-tight">
                     {displayVal}
                   </span>
                 )}
               </div>
             </div>
-            <p className="text-[11px] text-brand-text-secondary mt-3 pt-3 border-t border-brand-border/60 font-medium">
+            <p className="text-xs text-slate-500 mt-3 pt-2.5 border-t border-slate-100">
               {isRtl ? translateTerm(kpi.description, language) : kpi.description}
             </p>
           </Link>
@@ -485,8 +485,10 @@ export function UserQuickActions({ actions }: { actions: any[] }) {
   if (!actions || actions.length === 0) return null;
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-slate-200/85 shadow-xs" id="user-quick-actions">
-      <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider mb-4">Quick Workflows</h3>
+    <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs" id="user-quick-actions">
+      <h3 className="text-xs font-semibold text-slate-500 mb-3.5">
+        {isRtl ? "الإجراءات السريعة" : "Quick Workflows"}
+      </h3>
       <div className="space-y-2">
         {actions.map((act, idx) => {
           const Icon = getIconComponent(act.icon);
@@ -494,15 +496,15 @@ export function UserQuickActions({ actions }: { actions: any[] }) {
             <Link
               key={idx}
               to={act.route}
-              className="flex items-center justify-between p-3 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50/50 hover:bg-slate-50 group transition text-start"
+              className="flex items-center justify-between p-2.5 rounded-lg border border-slate-100 hover:border-indigo-200 bg-slate-50/50 hover:bg-indigo-50/40 group transition-colors text-start"
             >
-              <div className="flex items-center gap-3 min-w-0 flex-1">
-                <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
                   <Icon size={14} />
                 </div>
-                <span className="text-xs leading-5 font-semibold text-slate-700 whitespace-normal">{translateTerm(act.title, language)}</span>
+                <span className="text-xs leading-5 font-medium text-slate-700 group-hover:text-slate-900 whitespace-normal">{translateTerm(act.title, language)}</span>
               </div>
-              <ArrowRight size={14} className="text-slate-400 group-hover:translate-x-1 transition-transform" />
+              <ArrowRight size={14} className={clsx("text-slate-400 group-hover:text-brand-purple transition-transform shrink-0", isRtl ? "rotate-180 group-hover:-translate-x-0.5" : "group-hover:translate-x-0.5")} />
             </Link>
           );
         })}
@@ -513,26 +515,29 @@ export function UserQuickActions({ actions }: { actions: any[] }) {
 
 // Recent Records Widget
 export function UserRecentRecords({ records }: { records: any[] }) {
+  const { isRtl } = useLanguage();
   if (!records || records.length === 0) return null;
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-slate-200/85 shadow-xs" id="user-recent-records">
-      <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider mb-4">My Recent Workspace Records</h3>
+    <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs" id="user-recent-records">
+      <h3 className="text-xs font-semibold text-slate-500 mb-3.5">
+        {isRtl ? "سجلاتي الأخيرة" : "My Recent Workspace Records"}
+      </h3>
       <div className="divide-y divide-slate-100">
         {records.map((rec, idx) => (
-          <div key={idx} className="py-3 flex items-center justify-between first:pt-0 last:pb-0 gap-3">
-            <div className="truncate">
-              <span className="text-[9px] font-extrabold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200/60 uppercase">
+          <div key={idx} className="py-2.5 flex items-center justify-between first:pt-0 last:pb-0 gap-3">
+            <div className="min-w-0">
+              <span className="text-[10px] font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200/80 uppercase">
                 {rec.type}
               </span>
-              <p className="text-xs font-bold text-slate-800 mt-1 truncate">{rec.name}</p>
-              <p className="text-[10px] font-mono font-bold text-slate-400">{rec.code}</p>
+              <p className="text-xs font-semibold text-slate-800 mt-1 truncate">{rec.name}</p>
+              <p className="text-[11px] font-mono text-slate-400">{rec.code}</p>
             </div>
             <Link
               to={rec.route}
-              className="p-1.5 hover:bg-slate-50 text-indigo-600 rounded-lg shrink-0 transition"
+              className="p-1.5 hover:bg-indigo-50 text-brand-purple rounded-lg shrink-0 transition-colors"
             >
-              <ChevronRight size={16} />
+              <ChevronRight size={16} className={clsx(isRtl && "rotate-180")} />
             </Link>
           </div>
         ))}
@@ -574,7 +579,7 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const isExecutiveAllowed = canAccessExecutiveDashboard(data.user.role);
 
   return (
-    <div className="space-y-8" id="user-dashboard-root">
+    <div className="space-y-6 animate-fade-in" id="user-dashboard-root">
       {/* 1. Header & Quick Switcher */}
       <UserDashboardHeader
         user={data.user}
@@ -584,67 +589,72 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
       />
 
       {/* 2. Body Grid Layout */}
-      <div className="grid grid-cols-1 xl:grid-cols-4 gap-8 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 items-start">
         {/* Left Side (3/4 of desktop view) */}
-        <div className="xl:col-span-3 space-y-8">
+        <div className="xl:col-span-3 space-y-6">
           {/* Bento KPI Hub */}
           {data.kpis && data.kpis.length > 0 && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
-                <TrendingUp size={16} className="text-slate-400" />
-                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">Operational Metrics</h3>
+                <TrendingUp size={15} className="text-brand-purple" />
+                <h3 className="text-xs font-semibold text-slate-600">Operational Metrics</h3>
               </div>
               <UserKpiGrid kpis={data.kpis} />
             </div>
           )}
 
           {/* Action Center Tabs (Overview, Tasks, Approvals, Follow-ups, Alerts) */}
-          <div className="bg-white rounded-2xl border border-slate-200/85 overflow-hidden shadow-xs">
+          <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
             {/* Tab selector */}
-            <div className="flex border-b border-slate-100 bg-slate-50/40 p-1.5 gap-1 overflow-x-auto">
+            <div className="flex border-b border-brand-border bg-slate-50/70 p-1.5 gap-1 overflow-x-auto">
               <button
+                type="button"
                 onClick={() => setActiveSubTab("overview")}
                 className={clsx(
-                  "px-4 py-2 rounded-xl text-xs font-extrabold transition",
-                  activeSubTab === "overview" ? "bg-white text-indigo-700 shadow-xs border border-slate-200/50" : "text-slate-500 hover:text-slate-800"
+                  "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
+                  activeSubTab === "overview" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
                 )}
               >
                 {isRtl ? "نظرة عامة والمقاييس" : "Overview & Metrics"}
               </button>
               <button
+                type="button"
                 onClick={() => setActiveSubTab("tasks")}
                 className={clsx(
-                  "px-4 py-2 rounded-xl text-xs font-extrabold transition",
-                  activeSubTab === "tasks" ? "bg-white text-indigo-700 shadow-xs border border-slate-200/50" : "text-slate-500 hover:text-slate-800"
+                  "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
+                  activeSubTab === "tasks" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
                 )}
               >
                 {isRtl ? "قائمة الإجراءات" : "Action Queue"} ({data.tasks?.length || 0})
               </button>
               <button
+                type="button"
                 onClick={() => setActiveSubTab("approvals")}
                 className={clsx(
-                  "px-4 py-2 rounded-xl text-xs font-extrabold transition",
-                  activeSubTab === "approvals" ? "bg-white text-indigo-700 shadow-xs border border-slate-200/50" : "text-slate-500 hover:text-slate-800"
+                  "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
+                  activeSubTab === "approvals" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
                 )}
               >
                 {isRtl ? "موافقات مطلوبة" : "Approvals Needed"} ({data.approvals?.length || 0})
               </button>
               {data.user.role === "Salesperson" && (
                 <button
+                  type="button"
                   onClick={() => setActiveSubTab("followups")}
                   className={clsx(
-                    "px-4 py-2 rounded-xl text-xs font-extrabold transition",
-                    activeSubTab === "followups" ? "bg-white text-indigo-700 shadow-xs border border-slate-200/50" : "text-slate-500 hover:text-slate-800"
+                    "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
+                    activeSubTab === "followups" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
                   )}
                 >
                   {isRtl ? "متابعات العملاء" : "Client Follow-ups"} ({data.followUps?.length || 0})
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => setActiveSubTab("alerts")}
                 className={clsx(
-                  "px-4 py-2 rounded-xl text-xs font-extrabold transition",
-                  activeSubTab === "alerts" ? "bg-white text-indigo-700 shadow-xs border border-slate-200/50" : "text-slate-500 hover:text-slate-800"
+                  "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
+                  activeSubTab === "alerts" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
                 )}
               >
                 {isRtl ? "تنبيهات الامتثال" : "Compliance Alerts"} ({data.alerts?.length || 0})
@@ -652,22 +662,22 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
             </div>
 
             {/* Tab Panel */}
-            <div className="p-6">
+            <div className="p-5">
               {activeSubTab === "overview" && (
-                <div className="space-y-6">
-                  <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 flex items-center justify-between">
+                <div className="space-y-5">
+                  <div className="bg-indigo-50/60 p-4 rounded-xl border border-indigo-100 flex items-center justify-between gap-3">
                     <div>
-                      <h4 className="text-xs font-bold text-indigo-900 uppercase tracking-wide">Role Scorecard Summary</h4>
-                      <p className="text-xs text-indigo-700 mt-0.5">
+                      <h4 className="text-xs font-semibold text-indigo-950">Role Scorecard Summary</h4>
+                      <p className="text-xs text-indigo-800/80 mt-0.5">
                         {data.user.role} workspace active for {data.user.name || data.user.email}.
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-md text-[10px] font-bold bg-white text-indigo-700 border border-indigo-200 shadow-2xs font-mono">
+                    <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-white text-brand-purple border border-indigo-200/80 font-mono tabular-nums shrink-0">
                       {data.tasks?.length || 0} Action Items
                     </span>
                   </div>
                   <div>
-                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">Priority Action Tasks</h4>
+                    <h4 className="text-xs font-semibold text-slate-600 mb-3">Priority Action Tasks</h4>
                     <UserTaskQueue tasks={(data.tasks || []).slice(0, 3)} />
                   </div>
                 </div>
@@ -679,11 +689,11 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
                 data.alerts?.length > 0 ? (
                   <UserAlertPanel alerts={data.alerts} />
                 ) : (
-                  <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-8 text-center">
-                    <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                      <ShieldCheck className="text-slate-400" size={24} />
+                  <div className="bg-slate-50 border border-dashed border-slate-200 rounded-xl p-8 text-center">
+                    <div className="w-11 h-11 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
+                      <ShieldCheck className="text-slate-400" size={22} />
                     </div>
-                    <h4 className="text-sm font-bold text-slate-800">No Regulatory Violations</h4>
+                    <h4 className="text-sm font-semibold text-slate-800">No Regulatory Violations</h4>
                     <p className="text-slate-500 text-xs mt-1">Your department compliance logs are 100% complete.</p>
                   </div>
                 )
@@ -693,18 +703,18 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
         </div>
 
         {/* Right Side Column (1/4 of desktop view) */}
-        <div className="space-y-6">
+        <div className="space-y-5">
           <UserRoleSummary user={data.user} />
           <UserQuickActions actions={data.quickActions} />
           <UserRecentRecords records={data.recentRecords} />
 
           {/* Masked status summary info */}
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-2">
-            <div className="flex items-center gap-1.5 font-bold text-slate-800">
-              <Bot size={14} className="text-indigo-600" />
+          <div className="bg-slate-50 p-4 rounded-xl border border-brand-border text-xs text-slate-600 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+              <Bot size={14} className="text-brand-purple" />
               <span>GCM Active Security Policies</span>
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-500">
+            <p className="text-xs leading-relaxed text-slate-500">
               Your session role defines which fields are masked. If you need to access payroll, contract pricing, or material costs, please submit a standard role revision request.
             </p>
           </div>

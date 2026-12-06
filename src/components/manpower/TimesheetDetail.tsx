@@ -358,7 +358,7 @@ export default function TimesheetDetail() {
       )}
 
       {/* Header Dossier Card */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <PageBreadcrumb items={[
@@ -616,7 +616,7 @@ export default function TimesheetDetail() {
       )}
 
       {/* Timesheet Line Items Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <FileText className="w-5 h-5 text-purple-700" />
@@ -633,7 +633,7 @@ export default function TimesheetDetail() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold uppercase tracking-wider">
+            <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
               <tr>
                 <th className="py-3 px-4">Craftsman</th>
                 <th className="py-3 px-4">Trade Scope</th>

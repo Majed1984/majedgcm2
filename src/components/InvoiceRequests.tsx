@@ -191,24 +191,30 @@ export default function InvoiceRequests() {
       <FormSuccess message={formSuccess} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb 
             items={[
               { label: "Finance & Compliance", href: "/finance" },
               { label: "Milestone Billing Claims" }
             ]} 
           />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Receipt className="text-brand-purple" size={26} />
-            Milestone Billing Claims Console
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Operations stage claims submitted by project managers for formal finance verification and ZATCA tax invoice release.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Receipt size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Milestone Billing Claims Console
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Operations stage claims submitted by project managers for formal finance verification and ZATCA tax invoice release.
+              </p>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -257,7 +263,7 @@ export default function InvoiceRequests() {
 
       {/* Optional Inline New Claim Submission Card */}
       {showSubmitModal && (
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4 animate-fade-in">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4 animate-fade-in">
           <div className="flex items-center justify-between border-b border-brand-border pb-3">
             <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
               <Plus size={16} className="text-brand-purple" />
@@ -346,7 +352,7 @@ export default function InvoiceRequests() {
       {rejectingClaim && (
         <form
           onSubmit={confirmRejectRequest}
-          className="bg-rose-50/70 rounded-2xl border border-rose-200 p-5 shadow-xs space-y-3 animate-fade-in"
+          className="bg-rose-50/70 rounded-xl border border-rose-200 p-5 shadow-xs space-y-3 animate-fade-in"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold text-rose-800 uppercase tracking-wide flex items-center gap-2">
@@ -386,7 +392,7 @@ export default function InvoiceRequests() {
       )}
 
       {/* Master Claims Workspace Table */}
-      <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
         {/* Search & Status Filters */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 rounded-xl border border-slate-200">
@@ -423,9 +429,9 @@ export default function InvoiceRequests() {
 
         {/* Standardized Claims Table */}
         <div className="overflow-x-auto rounded-xl border border-brand-border">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                 <th className="p-3.5">Claim Code</th>
                 <th className="p-3.5">Project Title & Client</th>
                 <th className="p-3.5">Milestone Description</th>
@@ -476,7 +482,7 @@ export default function InvoiceRequests() {
                     <tr key={req.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3.5 font-mono font-bold text-brand-purple">
                         {req.code}
-                        <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
+                        <span className="block text-[11px] text-slate-400 font-mono mt-0.5">
                           {formatSafe(req.createdAt, "yyyy-MM-dd")}
                         </span>
                       </td>
@@ -486,7 +492,7 @@ export default function InvoiceRequests() {
                         <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
                           <Building2 size={12} className="text-slate-400" />
                           <span>{clientName}</span>
-                          {clientCr && <span className="font-mono text-[10px] text-slate-400">({clientCr})</span>}
+                          {clientCr && <span className="font-mono text-[11px] text-slate-400">({clientCr})</span>}
                         </div>
                       </td>
 
@@ -512,7 +518,7 @@ export default function InvoiceRequests() {
                               {req.createdBySelf && (
                                 <span
                                   title="Separation of duties: A different authorized approver (e.g. Finance Manager) must approve this claim."
-                                  className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg"
+                                  className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg"
                                 >
                                   Needs 2nd Approver (SoD)
                                 </span>

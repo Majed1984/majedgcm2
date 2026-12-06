@@ -192,7 +192,7 @@ export default function MatchWorkers() {
               { label: "Match & Allocate Workers" },
             ]}
           />
-          <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5 mt-1">
             <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
               <Users size={22} />
             </div>
@@ -217,23 +217,23 @@ export default function MatchWorkers() {
 
       <FormError message={formError} />
 
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
+      <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs shadow-xs space-y-3">
         <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-          <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
             <Layers size={14} className="text-brand-purple" />
             <span>Requisition Trade Quota Demands</span>
           </h3>
           <span className="text-xs font-bold text-slate-600">
-            Selected: <strong className="text-brand-purple font-mono font-black">{selectedWorkers.length}</strong> Workers
+            Selected: <strong className="text-brand-purple font-mono font-semibold">{selectedWorkers.length}</strong> Workers
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {(req.lines || []).map((l: any, idx: number) => (
             <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-200/80">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">{l.trade}</span>
-              <p className="text-base font-black font-mono text-slate-800 mt-0.5">{l.required_quantity ?? l.required_headcount ?? 0} needed</p>
-              <span className="text-[10px] text-brand-purple font-mono font-bold block mt-0.5">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block truncate">{l.trade}</span>
+              <p className="text-base font-semibold font-mono text-slate-800 mt-0.5">{l.required_quantity ?? l.required_headcount ?? 0} needed</p>
+              <span className="text-[11px] text-brand-purple font-mono font-bold block mt-0.5">
                 {formatManpowerMoney(l.client_regular_rate, { perHour: true })}
               </span>
             </div>
@@ -242,10 +242,10 @@ export default function MatchWorkers() {
       </div>
 
       <form onSubmit={handleDeploy} className="space-y-6">
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <UserCheck size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               1. Crew Deployment Group Configuration
             </h2>
           </div>
@@ -292,10 +292,10 @@ export default function MatchWorkers() {
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-100">
             <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                 <Users size={16} className="text-brand-purple" />
                 <span>2. Available Workforce Candidate Pool ({candidateWorkers.length})</span>
               </h2>
@@ -308,7 +308,7 @@ export default function MatchWorkers() {
                 onClick={() => setSelectedTradeFilter("ALL")}
                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap ${
                   selectedTradeFilter === "ALL"
-                    ? "bg-white text-brand-purple shadow-xs font-black"
+                    ? "bg-white text-brand-purple shadow-xs font-semibold"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -321,7 +321,7 @@ export default function MatchWorkers() {
                   onClick={() => setSelectedTradeFilter(trade)}
                   className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap ${
                     selectedTradeFilter === trade
-                      ? "bg-white text-brand-purple shadow-xs font-black"
+                      ? "bg-white text-brand-purple shadow-xs font-semibold"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
@@ -365,10 +365,10 @@ export default function MatchWorkers() {
                   >
                     <div className="space-y-1 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-1.5 py-0.2 rounded">
+                        <span className="font-mono text-[11px] font-bold text-brand-purple bg-indigo-50 border border-indigo-100 px-1.5 py-0.2 rounded">
                           {w.code || "WKR"}
                         </span>
-                        <span className="text-[10px] px-2 py-0.2 rounded font-semibold bg-slate-100 text-slate-700">
+                        <span className="text-[11px] px-2 py-0.2 rounded font-semibold bg-slate-100 text-slate-700">
                           {w.trade || "Tradesman"}
                         </span>
                       </div>
@@ -376,7 +376,7 @@ export default function MatchWorkers() {
                       <p className="text-[11px] text-slate-500">
                         Iqama: <strong className="font-mono">{w.iqama_number || "Verified"}</strong> • {w.nationality || "Expat"}
                       </p>
-                      <p className="text-[10px] text-slate-400 font-mono">
+                      <p className="text-[11px] text-slate-400 font-mono">
                         Base: {formatManpowerMoney(w.hourly_rate, { perHour: true })}
                       </p>
                     </div>
@@ -395,9 +395,9 @@ export default function MatchWorkers() {
           )}
         </div>
 
-        <div className="flex items-center justify-between p-4 bg-white rounded-xl border border-slate-200 shadow-xs">
+        <div className="flex items-center justify-between p-4 bg-white rounded-xl border border-brand-border shadow-xs">
           <div className="text-xs font-bold text-slate-700">
-            Selected for Crew: <span className="font-mono text-brand-purple font-black">{selectedWorkers.length}</span> Candidates
+            Selected for Crew: <span className="font-mono text-brand-purple font-semibold">{selectedWorkers.length}</span> Candidates
           </div>
           <div className="flex items-center gap-3">
             <ActionButton

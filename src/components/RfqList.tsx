@@ -99,81 +99,102 @@ export default function RfqList() {
 
   return (
     <div className="w-full space-y-6 animate-fade-in pb-12">
-      <div><label htmlFor="enquiry-category-filter" className="text-sm font-semibold me-3">Enquiry Type</label><select id="enquiry-category-filter" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="p-2 border border-slate-200 rounded-lg"><option value="">All enquiry types</option>{ENQUIRY_CATEGORIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></div>
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "Sales & CRM", href: "/rfqs" },
             { label: "Enquiries & RFQs" }
           ]} />
-          <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <FileText className="text-brand-purple" size={26} />
-            Commercial Enquiries & RFQs
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-            End-to-end management of client RFQ reception, technical screening, sourcing inquiries, and quotation conversion.
-          </p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <FileText size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Commercial Enquiries & RFQs
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                End-to-end management of client RFQ reception, technical screening, sourcing inquiries, and quotation conversion.
+              </p>
+            </div>
+          </div>
         </div>
 
-        <Link to="/rfqs/new">
+        <Link to="/rfqs/new" className="shrink-0">
           <ActionButton variant="primary" icon={Plus}>
             + Log New Enquiry
           </ActionButton>
         </Link>
       </div>
 
-      <p className="text-xs text-slate-500" aria-live="polite">Counts cover all enquiries matching the active filters.</p>
       {/* Metric KPI Cards (SummaryCardGrid & SummaryCard) */}
-      <SummaryCardGrid>
-        <SummaryCard 
-          title="Total Enquiries"
-          value={loading || error ? "—" : kpis.total}
-          icon={FileText}
-          color="purple"
-        />
-        <SummaryCard 
-          title="Pending Qualification"
-          value={loading || error ? "—" : kpis.pending}
-          icon={Clock}
-          color="amber"
-        />
-        <SummaryCard 
-          title="In Sourcing & Costing"
-          value={loading || error ? "—" : kpis.sourcing}
-          icon={Activity}
-          color="blue"
-        />
-        <SummaryCard 
-          title="Closed Won"
-          value={loading || error ? "—" : kpis.won}
-          icon={CheckCircle2}
-          color="green"
-        />
-      </SummaryCardGrid>
+      <div className="space-y-2">
+        <p className="text-xs text-slate-500" aria-live="polite">Counts cover all enquiries matching the active filters.</p>
+        <SummaryCardGrid>
+          <SummaryCard 
+            title="Total Enquiries"
+            value={loading || error ? "—" : kpis.total}
+            icon={FileText}
+            color="purple"
+          />
+          <SummaryCard 
+            title="Pending Qualification"
+            value={loading || error ? "—" : kpis.pending}
+            icon={Clock}
+            color="amber"
+          />
+          <SummaryCard 
+            title="In Sourcing & Costing"
+            value={loading || error ? "—" : kpis.sourcing}
+            icon={Activity}
+            color="blue"
+          />
+          <SummaryCard 
+            title="Closed Won"
+            value={loading || error ? "—" : kpis.won}
+            icon={CheckCircle2}
+            color="green"
+          />
+        </SummaryCardGrid>
+      </div>
 
       {/* Search & Segmented Filtering Bar */}
-      <div className="bg-white rounded-2xl border border-brand-border p-4 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row gap-4 items-center justify-between">
+      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-3.5">
+        <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
           {/* Live Search Input */}
           <div className="relative flex-1 w-full">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" size={16} />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
             <input 
               type="text" 
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Enquiries by tender code, project title, or client partner name..." 
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary placeholder-brand-text-secondary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple"
+              className="w-full h-9 ps-9 pe-3 bg-slate-50/70 border border-brand-border rounded-lg text-xs sm:text-[13px] font-medium text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
             />
           </div>
 
-          <div className="text-xs text-brand-text-secondary font-semibold shrink-0">
-            Showing <strong className="text-brand-text-primary">{filteredRfqs.length}</strong> of {totalItems || rfqs.length} records
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <label htmlFor="enquiry-category-filter" className="text-xs font-semibold text-slate-600 whitespace-nowrap">Enquiry Type</label>
+              <select
+                id="enquiry-category-filter"
+                value={categoryFilter}
+                onChange={e => setCategoryFilter(e.target.value)}
+                className="h-9 px-3 border border-brand-border rounded-lg text-xs sm:text-[13px] font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer transition-colors"
+              >
+                <option value="">All enquiry types</option>
+                {ENQUIRY_CATEGORIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </div>
+            <div className="text-xs text-slate-500 font-medium">
+              Showing <strong className="font-semibold text-slate-900">{filteredRfqs.length}</strong> of {totalItems || rfqs.length} records
+            </div>
           </div>
         </div>
 
         {/* Segmented Type Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto border-t border-slate-100 pt-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 pt-3">
           {[
             { id: "ALL", label: "All Enquiries", count: rfqs.length },
             { id: "INBOUND", label: "Inbound RFQs (استفسارات واردة)", count: rfqs.filter(r => r.type === "INBOUND").length },
@@ -183,15 +204,15 @@ export default function RfqList() {
               key={tab.id}
               type="button"
               onClick={() => setTypeFilter(tab.id as any)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer border ${
                 typeFilter === tab.id
-                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
+                  ? "bg-indigo-50 text-brand-purple border-indigo-200"
+                  : "bg-slate-50/80 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-transparent"
               }`}
             >
               <span>{tab.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                typeFilter === tab.id ? "bg-indigo-600 text-white" : "bg-slate-200 text-slate-700"
+              <span className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold tabular-nums ${
+                typeFilter === tab.id ? "bg-brand-purple text-white" : "bg-slate-200/80 text-slate-700"
               }`}>
                 {tab.count}
               </span>
@@ -214,10 +235,10 @@ export default function RfqList() {
               key={pill.id}
               type="button"
               onClick={() => setStatusFilter(pill.id)}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer border ${
                 statusFilter === pill.id
-                  ? "bg-brand-purple text-white shadow-xs"
-                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  ? "bg-brand-purple text-white border-brand-purple shadow-xs"
+                  : "bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 border-brand-border"
               }`}
             >
               {pill.label}
@@ -227,25 +248,25 @@ export default function RfqList() {
       </div>
 
       {/* Standardized Data Table */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
-              <tr className="bg-slate-50/70 border-b border-brand-border text-[11px] font-bold text-brand-text-secondary uppercase tracking-wider">
-                <th className="px-6 py-4 font-bold">Enquiry Code</th>
-                <th scope="col" className="px-6 py-4 font-bold">Enquiry Type</th>
-                <th className="px-6 py-4 font-bold">Project / Inquiry Title</th>
-                <th className="px-6 py-4 font-bold">Client Partner</th>
-                <th className="px-6 py-4 font-bold">Source Direction</th>
-                <th className="px-6 py-4 font-bold">Workflow Status</th>
-                <th className="px-6 py-4 font-bold">Reception Date</th>
-                <th className="px-6 py-4 font-bold text-right">Workflow Step Actions</th>
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3 font-semibold text-start whitespace-nowrap">Enquiry Code</th>
+                <th scope="col" className="px-4 py-3 font-semibold text-start whitespace-nowrap">Enquiry Type</th>
+                <th className="px-4 py-3 font-semibold text-start whitespace-nowrap">Project / Inquiry Title</th>
+                <th className="px-4 py-3 font-semibold text-start whitespace-nowrap">Client Partner</th>
+                <th className="px-4 py-3 font-semibold text-start whitespace-nowrap">Source Direction</th>
+                <th className="px-4 py-3 font-semibold text-start whitespace-nowrap">Workflow Status</th>
+                <th className="px-4 py-3 font-semibold text-start whitespace-nowrap">Reception Date</th>
+                <th className="px-4 py-3 font-semibold text-end whitespace-nowrap">Workflow Step Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border text-xs">
+            <tbody className="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-xs font-bold text-brand-text-secondary">
+                  <td colSpan={8} className="px-6 py-12 text-center text-xs font-medium text-slate-500">
                     <div className="flex items-center justify-center gap-2">
                       <div className="w-4 h-4 border-2 border-brand-purple border-t-transparent rounded-full animate-spin"></div>
                       Retrieving enquiry pipeline records...
@@ -256,12 +277,12 @@ export default function RfqList() {
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-rose-600 bg-rose-50/50 text-xs font-semibold">
                     {error}
-                    <button type="button" onClick={() => setReloadKey(key => key + 1)} className="ms-3 underline font-semibold">Retry</button>
+                    <button type="button" onClick={() => setReloadKey(key => key + 1)} className="ms-3 underline font-semibold cursor-pointer">Retry</button>
                   </td>
                 </tr>
               ) : filteredRfqs.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-xs font-semibold text-brand-text-secondary italic">
+                  <td colSpan={8} className="px-6 py-12 text-center text-xs font-medium text-slate-500">
                     No commercial enquiries found matching active query or filter criteria.
                   </td>
                 </tr>
@@ -269,28 +290,28 @@ export default function RfqList() {
                 filteredRfqs.map((rfq) => (
                   <tr 
                     key={rfq.id} 
-                    className="hover:bg-slate-50/60 transition-colors group cursor-pointer"
+                    className="hover:bg-slate-50/70 transition-colors group cursor-pointer"
                     onClick={() => navigate(`/rfqs/${rfq.id}`)}
                   >
                     {/* Code Monospace Badge */}
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <Link 
                         to={`/rfqs/${rfq.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="font-mono text-xs font-black text-brand-purple hover:underline inline-flex items-center gap-1 bg-indigo-50/60 border border-indigo-100 px-2 py-0.5 rounded-md"
+                        className="font-mono text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1 bg-indigo-50/70 border border-indigo-100 px-2 py-0.5 rounded-md"
                       >
-                        <Hash size={12} className="text-brand-purple/60" />
+                        <Hash size={12} className="text-brand-purple/70" />
                         {rfq.code}
                       </Link>
                     </td>
 
                     {/* Classification remains visible without opening the enquiry. */}
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                        rfq.enquiryCategory === 'MANPOWER' ? 'bg-blue-50 text-blue-800 border-blue-200'
-                        : rfq.enquiryCategory === 'EQUIPMENT' ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : rfq.enquiryCategory === 'MATERIAL' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : rfq.enquiryCategory === 'PROJECT' ? 'bg-violet-50 text-violet-800 border-violet-200'
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                        rfq.enquiryCategory === 'MANPOWER' ? 'bg-blue-50 text-blue-800 border-blue-200/80'
+                        : rfq.enquiryCategory === 'EQUIPMENT' ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                        : rfq.enquiryCategory === 'MATERIAL' ? 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
+                        : rfq.enquiryCategory === 'PROJECT' ? 'bg-violet-50 text-violet-800 border-violet-200/80'
                         : 'bg-slate-50 text-slate-700 border-slate-200'
                       }`}>
                         {enquiryClassificationLabel(rfq)}
@@ -298,46 +319,46 @@ export default function RfqList() {
                     </td>
 
                     {/* Project / Inquiry Title */}
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-3.5">
                       <Link 
                         to={`/rfqs/${rfq.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="font-extrabold text-slate-900 group-hover:text-brand-purple transition-colors block text-xs"
+                        className="font-semibold text-slate-900 group-hover:text-brand-purple transition-colors block text-xs sm:text-sm"
                       >
                         {rfq.title}
                       </Link>
                       {rfq.description && (
-                        <span className="text-[11px] text-slate-400 truncate block max-w-sm mt-0.5">
+                        <span className="text-[11px] text-slate-500 truncate block max-w-sm mt-0.5">
                           {rfq.description}
                         </span>
                       )}
                     </td>
 
                     {/* Client Partner */}
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-md bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 border border-slate-200">
+                        <div className="w-6 h-6 rounded-md bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 border border-slate-200/80">
                           <Building size={12} />
                         </div>
-                        <span className="text-xs font-bold text-slate-800 truncate max-w-[170px]">
+                        <span className="text-xs font-semibold text-slate-800 truncate max-w-[170px]">
                           {rfq.client?.name || "Corporate Client"}
                         </span>
                       </div>
                     </td>
 
                     {/* Scope Type Badge */}
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
                         rfq.type === "OUTBOUND"
-                          ? "bg-amber-50 text-amber-700 border-amber-200"
-                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          ? "bg-amber-50 text-amber-800 border-amber-200/80"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
                       }`}>
                         {rfq.type === "OUTBOUND" ? "Outbound" : "Inbound"}
                       </span>
                     </td>
 
                     {/* Status Badge */}
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <StatusBadge 
                         status={rfq.status || "Pending Review"} 
                         variant={getStatusVariant(rfq.status || "Pending Review")} 
@@ -345,44 +366,44 @@ export default function RfqList() {
                     </td>
 
                     {/* Reception Date */}
-                    <td className="px-6 py-4 whitespace-nowrap font-mono text-[11px] text-slate-500">
+                    <td className="px-4 py-3.5 whitespace-nowrap font-mono text-xs text-slate-500">
                       {formatSafe(rfq.createdAt, "MMM d, yyyy")}
                     </td>
 
                     {/* Direct Step Actions */}
-                    <td className="px-6 py-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-4 py-3.5 text-end whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
                         <Link 
                           to={`/rfqs/${rfq.id}`}
-                          className="px-2.5 py-1 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
                           title="View Dossier"
                         >
                           Dossier
                         </Link>
                         <Link 
                           to={`/rfqs/${rfq.id}/review`}
-                          className="px-2.5 py-1 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
+                          className="px-2.5 py-1 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors"
                           title="Technical Screening"
                         >
                           Screen
                         </Link>
                         <Link 
                           to={`/rfqs/${rfq.id}/assignment`}
-                          className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
+                          className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-lg transition-colors"
                           title="Assign Estimator"
                         >
                           Assign
                         </Link>
                         <Link 
                           to={`/rfqs/${rfq.id}/transaction`}
-                          className="px-2.5 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+                          className="px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-lg transition-colors"
                           title="Costing Ledger & BoQ"
                         >
                           Costing
                         </Link>
                         <Link 
                           to={`/proposals/new?rfqId=${rfq.id}&clientId=${rfq.clientId}`}
-                          className="px-2.5 py-1 text-xs font-bold text-white bg-brand-purple hover:bg-indigo-700 rounded-lg transition-colors shadow-xs"
+                          className="px-2.5 py-1 text-xs font-semibold text-white bg-brand-purple hover:bg-indigo-700 rounded-lg transition-colors shadow-xs"
                           title="Generate Proposal"
                         >
                           Proposal →
@@ -398,7 +419,7 @@ export default function RfqList() {
 
         {/* Bottom Pagination */}
         {!loading && !error && totalItems > pageSize && (
-          <div className="p-4 border-t border-brand-border bg-slate-50/50">
+          <div className="p-4 border-t border-brand-border bg-slate-50/60">
             <Pagination 
               currentPage={currentPage} 
               totalPages={Math.ceil(totalItems / pageSize)} 

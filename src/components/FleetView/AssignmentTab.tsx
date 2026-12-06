@@ -493,7 +493,7 @@ export default function AssignmentTab({
       </SummaryCardGrid>
 
       {/* FILTER BAR */}
-      <div className="bg-white rounded-2xl border border-brand-border p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {(['ALL', 'Project', 'Rental'] as const).map((t) => (
             <button
@@ -501,7 +501,7 @@ export default function AssignmentTab({
               onClick={() => setTypeFilter(t)}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                 typeFilter === t
-                  ? 'bg-brand-purple text-white shadow-2xs'
+                  ? 'bg-brand-purple text-white shadow-xs'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
@@ -536,11 +536,11 @@ export default function AssignmentTab({
       </div>
 
       {/* ASSIGNMENTS TABLE */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <th className="py-3.5 px-4">Dispatch Ref &amp; Asset</th>
                 <th className="py-3.5 px-4">Track</th>
                 <th className="py-3.5 px-4">Project / Rental Client</th>
@@ -617,7 +617,7 @@ export default function AssignmentTab({
                       <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-800">
                         {formatFleetSAR(a.dailyRate, isRateMasked)}
                         {!isRateMasked && a.dailyRate !== 'Restricted' && (
-                          <span className="text-[10px] font-sans text-slate-400"> /day</span>
+                          <span className="text-[11px] font-sans text-slate-400"> /day</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4">
@@ -682,8 +682,8 @@ export default function AssignmentTab({
         const selectedEq = equipmentList.find((e) => e.id === newAssign.equipmentId);
         const isComplianceBlocked = selectedEq?.complianceStatus === 'NON_COMPLIANT';
         return (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -713,7 +713,7 @@ export default function AssignmentTab({
                     onClick={() => setNewAssign((prev) => ({ ...prev, assignmentType: mode }))}
                     className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                       newAssign.assignmentType === mode
-                        ? 'bg-white text-brand-purple shadow-2xs'
+                        ? 'bg-white text-brand-purple shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -840,7 +840,7 @@ export default function AssignmentTab({
                   {newAssign.contractId && (() => {
                     const matched = contracts.find((c) => c.id === newAssign.contractId);
                     return (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
                         Contract: {matched?.code || newAssign.contractId.slice(0, 8)}
                       </span>
                     );
@@ -1088,8 +1088,8 @@ export default function AssignmentTab({
 
       {/* ATOMIC SITE-TO-SITE TRANSFER MODAL */}
       {transferTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -1118,7 +1118,7 @@ export default function AssignmentTab({
                     onClick={() => setTransferForm((prev) => ({ ...prev, assignmentType: mode }))}
                     className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                       transferForm.assignmentType === mode
-                        ? 'bg-white text-brand-purple shadow-2xs'
+                        ? 'bg-white text-brand-purple shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >

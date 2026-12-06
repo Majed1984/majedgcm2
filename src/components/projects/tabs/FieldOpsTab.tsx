@@ -180,10 +180,10 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
       )}
 
       {/* DLP & PAC/FAC Handover Certificate Card */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
-            <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
               <Award size={16} className="text-emerald-600" />
               <span>Defects Liability Period (DLP) &amp; PAC / FAC Handover Certificates</span>
             </h3>
@@ -227,21 +227,21 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
           <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Handover Status</span>
-            <span className="font-black text-slate-800">{data.dlpRecord?.status || "PRE_PAC"}</span>
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Handover Status</span>
+            <span className="font-semibold text-slate-800">{data.dlpRecord?.status || "PRE_PAC"}</span>
           </div>
           <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">PAC / DLP End</span>
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">PAC / DLP End</span>
             <span className="font-mono font-bold text-slate-800">{data.dlpRecord?.pacDate || "—"} → {data.dlpRecord?.dlpEndDate || "—"}</span>
           </div>
           <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Blocking Snags (PAC Gate)</span>
-            <span className={`font-mono font-black ${data.summary.openBlockingSnags > 0 ? "text-rose-600" : "text-emerald-700"}`}>
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Blocking Snags (PAC Gate)</span>
+            <span className={`font-mono font-semibold ${data.summary.openBlockingSnags > 0 ? "text-rose-600" : "text-emerald-700"}`}>
               {data.summary.openBlockingSnags}
             </span>
           </div>
           <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Open RFIs / Total Snags</span>
+            <span className="text-[11px] font-bold uppercase text-slate-400 block">Open RFIs / Total Snags</span>
             <span className="font-mono font-bold text-slate-800">{data.summary.openRfis} RFIs · {data.summary.openSnags} Snags</span>
           </div>
         </div>
@@ -250,8 +250,8 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
       {/* 3-Column Field Ops Grid: Daily Site Reports, RFIs, QA Snag List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Daily Site Reports */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
-          <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs p-4 space-y-3">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
             <ClipboardList size={14} className="text-brand-purple" /> Daily Site Reports ({data.dailyReports.length})
           </h4>
           {canEdit && (
@@ -271,7 +271,7 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
               <div key={d.id} className="p-2.5 border border-slate-100 rounded-lg text-xs">
                 <div className="flex justify-between font-bold text-slate-800">
                   <span className="font-mono text-brand-purple">{d.reportDate}</span>
-                  <span className="text-[10px] text-slate-500">{d.manpowerCount} crew · {d.equipmentCount} plant</span>
+                  <span className="text-[11px] text-slate-500">{d.manpowerCount} crew · {d.equipmentCount} plant</span>
                 </div>
                 <p className="text-slate-600 mt-1">{d.workSummary}</p>
               </div>
@@ -280,8 +280,8 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
         </div>
 
         {/* RFIs */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
-          <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs p-4 space-y-3">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
             <HelpCircle size={14} className="text-indigo-600" /> Engineering RFIs ({data.rfis.length})
           </h4>
           {canEdit && (
@@ -312,8 +312,8 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
         </div>
 
         {/* QA/QC Snag List */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
-          <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs p-4 space-y-3">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
             <AlertTriangle size={14} className="text-amber-600" /> QA/QC Snag &amp; Punch List ({data.snags.length})
           </h4>
           {canEdit && (
@@ -338,7 +338,7 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
                   <StatusBadge status={s.status} variant={s.status === "VERIFIED_CLOSED" ? "success" : s.severity === "CRITICAL" ? "error" : "warning"} />
                 </div>
                 <div className="font-bold text-slate-800">{s.title}</div>
-                {s.location && <div className="text-[10px] text-slate-500">Zone: {s.location}</div>}
+                {s.location && <div className="text-[11px] text-slate-500">Zone: {s.location}</div>}
                 {s.status !== "VERIFIED_CLOSED" && (canEdit || canApprove) && (
                   <button type="button" onClick={() => handleCloseSnag(s.id)} className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer">
                     Verify &amp; Close Snag

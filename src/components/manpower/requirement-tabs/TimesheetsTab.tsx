@@ -88,7 +88,7 @@ export default function TimesheetsTab({
                 }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   isActive
-                    ? "bg-white text-brand-purple shadow-2xs border border-slate-200"
+                    ? "bg-white text-brand-purple shadow-xs border border-slate-200"
                     : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                 }`}
               >
@@ -166,7 +166,7 @@ export default function TimesheetsTab({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-5 py-3.5 font-bold">Code</th>
                       <th className="px-5 py-3.5 font-bold">Deployment Crew</th>

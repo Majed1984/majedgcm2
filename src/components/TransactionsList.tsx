@@ -128,7 +128,7 @@ export default function TransactionsList() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-brand-border shadow-xs">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white px-5 py-4 sm:px-6 sm:py-5 rounded-xl border border-brand-border shadow-xs">
         <div>
           <PageBreadcrumb
             items={[
@@ -136,15 +136,15 @@ export default function TransactionsList() {
               { label: "Enterprise Quotes & Costing" }
             ]}
           />
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-sm shadow-indigo-100 shrink-0">
-              <Receipt size={20} />
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Receipt size={18} />
             </div>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 Commercial Quotes & BoQ Costing
               </h1>
-              <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Itemized pricing formulations, bill of quantities (BoQ), margin targets, approval governance, and 15% ZATCA VAT summaries
               </p>
             </div>
@@ -201,13 +201,13 @@ export default function TransactionsList() {
       </SummaryCardGrid>
 
       {/* Search & Segmented Filtering */}
-      <div className="bg-brand-card rounded-2xl border border-brand-border shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-brand-border bg-slate-50/50 space-y-3">
-          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-brand-border bg-slate-50/60 space-y-3">
+          <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
             <div className="relative flex-1 max-w-md w-full">
               <Search
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary"
-                size={16}
+                className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                size={15}
               />
               <input
                 type="text"
@@ -217,20 +217,20 @@ export default function TransactionsList() {
                   setCurrentPage(1);
                 }}
                 placeholder="Search quotes by code, subject, or customer..."
-                className="w-full pl-10 pr-4 py-2 bg-white border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary placeholder-brand-text-secondary focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple transition-all shadow-xs"
+                className="w-full h-9 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
-            <div className="text-xs font-bold text-brand-text-secondary">
+            <div className="text-xs text-slate-500">
               Showing{" "}
-              <span className="text-brand-text-primary font-black">
+              <span className="text-slate-900 font-semibold tabular-nums">
                 {filteredTransactions.length}
               </span>{" "}
-              of {transactions.length} records
+              of <span className="tabular-nums">{transactions.length}</span> records
             </div>
           </div>
 
           {/* Status Tabs */}
-          <div className="flex flex-wrap gap-1.5 pt-1">
+          <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
             {[
               { id: "ALL", label: "All Quotes (جميع عروض الأسعار)" },
               { id: "DRAFT", label: "Draft & Costing (مسودات)" },
@@ -245,10 +245,10 @@ export default function TransactionsList() {
                   setCurrentPage(1);
                 }}
                 className={clsx(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
+                  "px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer",
                   statusFilter === tab.id
-                    ? "bg-brand-purple text-white shadow-xs"
-                    : "bg-white text-brand-text-secondary hover:text-brand-text-primary hover:bg-slate-100 border border-brand-border"
+                    ? "bg-white text-brand-purple font-semibold shadow-xs ring-1 ring-slate-200/70"
+                    : "text-slate-600 hover:text-slate-900"
                 )}
               >
                 {tab.label}
@@ -259,42 +259,42 @@ export default function TransactionsList() {
 
         {/* Data Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-brand-border">
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider whitespace-nowrap">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3 text-start whitespace-nowrap">
                   Quote Code
                 </th>
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-start">
                   Subject & Scope
                 </th>
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-start">
                   Client Partner
                 </th>
-                <th className="px-5 py-3.5 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Total Selling Ex-VAT
                 </th>
-                <th className="px-5 py-3.5 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   15% VAT (SAR)
                 </th>
-                <th className="px-5 py-3.5 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Grand Total (SAR)
                 </th>
-                <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-start whitespace-nowrap">
                   Status
                 </th>
-                <th className="px-5 py-3.5 text-right text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <th className="px-4 py-3 text-end whitespace-nowrap">
                   Actions
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border">
+            <tbody className="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
               {loading ? (
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <div className="animate-spin text-brand-purple w-6 h-6 border-2 border-current border-t-transparent rounded-full" />
-                      <p className="text-brand-text-secondary font-medium text-xs">
+                      <p className="text-slate-500 font-medium text-xs">
                         Loading quotation ledger...
                       </p>
                     </div>
@@ -304,22 +304,22 @@ export default function TransactionsList() {
                 <tr>
                   <td
                     colSpan={8}
-                    className="px-6 py-8 text-center text-red-600 bg-red-50 text-xs font-semibold"
+                    className="px-6 py-8 text-center text-red-700 bg-red-50/70 text-xs font-medium"
                   >
                     {error}
                   </td>
                 </tr>
               ) : filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-16 text-center">
+                  <td colSpan={8} className="px-6 py-14 text-center">
                     <div className="flex flex-col items-center justify-center">
-                      <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center text-brand-text-secondary mb-3">
-                        <Receipt size={24} />
+                      <div className="w-11 h-11 bg-slate-100 rounded-xl flex items-center justify-center text-slate-400 mb-3">
+                        <Receipt size={22} />
                       </div>
-                      <h3 className="text-brand-text-primary font-bold text-sm mb-1">
+                      <h3 className="text-slate-900 font-semibold text-sm mb-1">
                         No Quotations Found
                       </h3>
-                      <p className="text-brand-text-secondary text-xs max-w-sm mx-auto mb-4">
+                      <p className="text-slate-500 text-xs max-w-sm mx-auto mb-4">
                         No transactions match your search or filter. Create a new quotation to get started.
                       </p>
                       <ActionButton
@@ -353,26 +353,26 @@ export default function TransactionsList() {
                   return (
                     <tr
                       key={tx.id}
-                      className="hover:bg-slate-50/80 transition-colors group cursor-pointer"
+                      className="hover:bg-slate-50/70 transition-colors group cursor-pointer"
                       onClick={() => navigate(`/transactions/${tx.id}`)}
                     >
-                      <td className="px-5 py-3.5 whitespace-nowrap">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-extrabold text-brand-purple font-mono bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                          <span className="text-xs font-semibold text-brand-purple font-mono bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
                             {tx.code}
                           </span>
                           {(tx.revisionCount || 0) > 0 && (
-                            <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 flex items-center gap-0.5">
+                            <span className="text-[11px] font-mono font-medium bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded-md border border-slate-200 inline-flex items-center gap-0.5">
                               <GitBranch size={10} /> R{tx.revisionCount}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5">
-                        <span className="font-bold text-brand-text-primary text-xs group-hover:text-brand-purple transition-colors block">
+                      <td className="px-4 py-3.5">
+                        <span className="font-semibold text-slate-900 text-xs sm:text-sm group-hover:text-brand-purple transition-colors block">
                           {tx.subject || "Quotation Package"}
                         </span>
-                        <div className="flex items-center gap-2 mt-0.5 text-[11px] text-brand-text-secondary">
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-slate-500">
                           <span>{tx.lineItems?.length || 0} line items</span>
                           {tx.rfq && (
                             <span className="font-mono text-indigo-600">
@@ -380,33 +380,33 @@ export default function TransactionsList() {
                             </span>
                           )}
                           {tx.proposal && (
-                            <span className="font-mono text-emerald-700 font-semibold">
+                            <span className="font-mono text-emerald-700 font-medium">
                               Prop: {tx.proposal.code}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5">
+                      <td className="px-4 py-3.5">
                         <div className="flex items-center gap-1.5">
                           <Building2
-                            size={13}
-                            className="text-brand-text-secondary shrink-0"
+                            size={14}
+                            className="text-slate-400 shrink-0"
                           />
-                          <span className="text-xs font-semibold text-brand-text-primary">
+                          <span className="text-xs sm:text-sm font-medium text-slate-800">
                             {tx.client?.name || "Corporate Client"}
                           </span>
                         </div>
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-primary tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3.5 text-end font-mono font-medium text-xs text-slate-800 tabular-nums whitespace-nowrap">
                         {formatSarOrRestricted(sellExVat)}
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono font-bold text-xs text-brand-text-secondary tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3.5 text-end font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
                         {formatSarOrRestricted(vat)}
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono font-black text-xs text-brand-purple tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3.5 text-end font-mono font-semibold text-xs sm:text-sm text-brand-purple tabular-nums whitespace-nowrap">
                         {formatSarOrRestricted(grandTotal)}
                       </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <StatusBadge
                           status={tx.status || "Draft"}
                           variant={
@@ -421,20 +421,20 @@ export default function TransactionsList() {
                         />
                       </td>
                       <td
-                        className="px-5 py-3.5 text-right whitespace-nowrap"
+                        className="px-4 py-3.5 text-end whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <Link
                             to={`/transactions/${tx.id}`}
-                            className="px-2.5 py-1 text-[11px] font-bold text-brand-purple hover:bg-indigo-50 rounded-md border border-brand-border transition-colors flex items-center gap-1"
+                            className="px-2.5 py-1 text-xs font-medium text-brand-purple bg-white hover:bg-indigo-50 rounded-lg border border-brand-border transition-colors inline-flex items-center gap-1"
                           >
-                            <Eye size={12} /> View
+                            <Eye size={13} /> View
                           </Link>
                           {tx.proposalId && (
                             <Link
                               to={`/proposals/${tx.proposalId}`}
-                              className="px-2 py-1 text-[11px] font-bold text-brand-text-secondary hover:text-brand-text-primary hover:bg-slate-100 rounded-md border border-brand-border transition-colors"
+                              className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg border border-brand-border transition-colors"
                               title="Go to Proposal"
                             >
                               Proposal →

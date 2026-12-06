@@ -63,7 +63,7 @@ export default function AssignmentDetail() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] space-y-3 p-12 bg-slate-50">
+      <div className="flex flex-col items-center justify-center min-h-[400px] space-y-3 p-12">
         <div className="w-8 h-8 border-4 border-purple-200 border-t-purple-700 rounded-full animate-spin"></div>
         <p className="text-slate-500 font-medium text-xs">Querying assignment parameters...</p>
       </div>
@@ -72,7 +72,7 @@ export default function AssignmentDetail() {
 
   if (error || !assignment) {
     return (
-      <div className="w-full min-h-screen bg-slate-50 p-6 flex items-center justify-center">
+      <div className="w-full min-h-[400px] flex items-center justify-center">
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center max-w-md shadow-sm">
           <p className="font-bold text-slate-800 text-sm mb-2">{error || "No assignment selected."}</p>
           <p className="text-xs text-slate-500 mb-6">The placement record could not be found or has been completed.</p>
@@ -98,7 +98,7 @@ export default function AssignmentDetail() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header Dossier Card */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <PageBreadcrumb items={[
@@ -230,7 +230,7 @@ export default function AssignmentDetail() {
       </SummaryCardGrid>
 
       {/* Assignment Scope & Notes Card */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
         <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">
           Operational Scope & Field Directives
         </h2>

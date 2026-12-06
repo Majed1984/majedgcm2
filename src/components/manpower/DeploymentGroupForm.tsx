@@ -185,7 +185,7 @@ export default function DeploymentGroupForm() {
         />
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-2">
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-brand-text-primary flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
                 <Users size={22} />
               </div>
@@ -209,10 +209,10 @@ export default function DeploymentGroupForm() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Group Identification & Requisition Linkage */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <FileText size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               1. Group Identification & Requisition Linkage
             </h2>
           </div>
@@ -270,10 +270,10 @@ export default function DeploymentGroupForm() {
         </div>
 
         {/* Section 2: Supervision & Crew Leadership */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <UserCheck size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               2. Supervision, Safety & Transport Leadership
             </h2>
           </div>
@@ -326,10 +326,10 @@ export default function DeploymentGroupForm() {
         </div>
 
         {/* Section 3: Operational Schedule & Working Hours */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <Clock size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               3. Operational Schedule & Shift Parameters
             </h2>
           </div>

@@ -178,31 +178,29 @@ export default function ContractsList() {
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
-      {/* Breadcrumb Navigation */}
-      <PageBreadcrumb items={[{ label: "Commercial & Contracts" }, { label: "Contracts & Scope" }]} />
-
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-purple-100 text-brand-purple flex items-center justify-center font-bold">
-              <Briefcase size={22} />
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <PageBreadcrumb items={[{ label: "Commercial & Contracts" }, { label: "Contracts & Scope" }]} />
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Briefcase size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
                 Commercial Contracts & Scope
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Manage legally executed client master service agreements, scope division routing, and project execution handovers
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             onClick={fetchContracts}
-            className="p-2 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors shadow-xs"
+            className="p-2 text-slate-500 hover:text-slate-900 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             title="Refresh Portfolio"
           >
             <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
@@ -250,11 +248,11 @@ export default function ContractsList() {
       </SummaryCardGrid>
 
       {/* Search & Segmented Filtering Toolbar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+      <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Live Search */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+          <div className="relative flex-1 max-w-md w-full">
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
             <input
               type="text"
               placeholder="Search by contract code, title, client name..."
@@ -263,12 +261,12 @@ export default function ContractsList() {
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-10 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple transition-all font-medium text-slate-800"
+              className="w-full h-9 ps-9 pe-3 text-xs sm:text-[13px] bg-slate-50/70 border border-brand-border rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all font-medium text-slate-900 placeholder-slate-400"
             />
           </div>
 
           {/* Segmented Type Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto bg-slate-100/80 p-1 rounded-xl">
+          <div className="inline-flex items-center gap-1 overflow-x-auto bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl max-w-full">
             {[
               { id: "ALL", label: "All Contracts" },
               { id: "project", label: "Project (عقود مشاريع)" },
@@ -279,9 +277,9 @@ export default function ContractsList() {
               <button
                 key={tab.id}
                 onClick={() => handleTypeTabChange(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   activeTypeTab === tab.id
-                    ? "bg-white text-brand-purple shadow-xs"
+                    ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -292,8 +290,8 @@ export default function ContractsList() {
         </div>
 
         {/* Status Filter Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-slate-100">
-          <div className="flex items-center gap-1.5 text-xs text-slate-400 font-bold shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 font-semibold shrink-0 me-1">
             <Filter size={13} />
             <span>Status:</span>
           </div>
@@ -309,10 +307,10 @@ export default function ContractsList() {
             <button
               key={pill.id}
               onClick={() => handleStatusFilterChange(pill.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap ${
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer border ${
                 activeStatusFilter === pill.id
-                  ? "bg-brand-purple text-white shadow-xs"
-                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200/60"
+                  ? "bg-brand-purple text-white border-brand-purple shadow-xs"
+                  : "bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 border-brand-border"
               }`}
             >
               {pill.label}
@@ -322,21 +320,21 @@ export default function ContractsList() {
       </div>
 
       {/* Enterprise Data Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="px-5 py-3.5">Contract Code</th>
-                <th className="px-5 py-3.5">Contract Title & Scope</th>
-                <th className="px-5 py-3.5">Client / Partner</th>
-                <th className="px-5 py-3.5">Type</th>
-                <th className="px-5 py-3.5 text-right">Value (SAR)</th>
-                <th className="px-5 py-3.5">Status</th>
-                <th className="px-5 py-3.5 text-center">Workflow Actions</th>
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3 text-start whitespace-nowrap">Contract Code</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Contract Title & Scope</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Client / Partner</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Type</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Value (SAR)</th>
+                <th className="px-4 py-3 text-start whitespace-nowrap">Status</th>
+                <th className="px-4 py-3 text-end whitespace-nowrap">Workflow Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center">
@@ -349,7 +347,7 @@ export default function ContractsList() {
               ) : error ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-rose-600 bg-rose-50/50">
-                    <p className="text-xs font-bold">{error}</p>
+                    <p className="text-xs font-semibold">{error}</p>
                   </td>
                 </tr>
               ) : paginatedContracts.length === 0 ? (
@@ -366,7 +364,7 @@ export default function ContractsList() {
                       action={
                         <button
                           onClick={() => navigate("/contracts/new")}
-                          className="px-4 py-2 bg-brand-purple text-white text-xs font-bold rounded-xl hover:bg-brand-purple/90 transition-colors shadow-xs"
+                          className="px-4 py-2 bg-brand-purple text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 transition-colors shadow-xs cursor-pointer"
                         >
                           + New Contract
                         </button>
@@ -379,46 +377,46 @@ export default function ContractsList() {
                   <tr
                     key={contract.id}
                     onClick={() => navigate(`/contracts/${contract.id}`)}
-                    className="hover:bg-purple-50/20 transition-colors group cursor-pointer"
+                    className="hover:bg-slate-50/70 transition-colors group cursor-pointer"
                   >
                     {/* Contract Code */}
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <span className="font-mono font-bold text-xs text-brand-purple bg-purple-50 px-2.5 py-1 rounded-md border border-purple-100">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className="font-mono font-semibold text-xs text-brand-purple bg-indigo-50/70 px-2 py-0.5 rounded-md border border-indigo-100">
                         {contract.code}
                       </span>
                     </td>
 
                     {/* Title */}
-                    <td className="px-5 py-3.5 max-w-xs">
-                      <span className="font-bold text-slate-900 group-hover:text-brand-purple transition-colors block truncate">
+                    <td className="px-4 py-3.5 max-w-xs">
+                      <span className="font-semibold text-slate-900 group-hover:text-brand-purple transition-colors block truncate">
                         {contract.title}
                       </span>
                       {contract.description && (
-                        <span className="text-[11px] text-slate-400 truncate block mt-0.5">
+                        <span className="text-[11px] text-slate-500 truncate block mt-0.5">
                           {contract.description}
                         </span>
                       )}
                     </td>
 
                     {/* Client */}
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-xs">
                         <Building2 size={13} className="text-slate-400 shrink-0" />
                         <span>{contract.client?.name || "Corporate Client"}</span>
                       </div>
                     </td>
 
                     {/* Type */}
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-slate-100 text-slate-700">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">
                         {contract.type || "Project"}
                       </span>
                     </td>
 
                     {/* Value */}
-                    <td className="px-5 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-end font-mono text-xs font-semibold text-slate-900 whitespace-nowrap tabular-nums">
                       {isFinancialMasked ? (
-                        <span className="text-slate-400 font-semibold">[RESTRICTED]</span>
+                        <span className="text-slate-400 font-medium">[RESTRICTED]</span>
                       ) : (
                         `SAR ${(parseFloat(contract.value) || 0).toLocaleString(undefined, {
                           minimumFractionDigits: 2,
@@ -428,7 +426,7 @@ export default function ContractsList() {
                     </td>
 
                     {/* Status */}
-                    <td className="px-5 py-3.5 whitespace-nowrap">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <StatusBadge
                         variant={getContractBadgeVariant(contract.status)}
                         status={(contract.status || "DRAFT").replace(/_/g, " ")}
@@ -436,11 +434,11 @@ export default function ContractsList() {
                     </td>
 
                     {/* Workflow Step Actions */}
-                    <td className="px-5 py-3.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-center gap-1.5">
+                    <td className="px-4 py-3.5 text-end whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-end gap-1.5">
                         <Link
                           to={`/contracts/${contract.id}`}
-                          className="px-2 py-1 text-[11px] font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md transition-colors flex items-center gap-1"
+                          className="px-2 py-1 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-brand-border rounded-lg transition-colors inline-flex items-center gap-1"
                           title="View Dossier"
                         >
                           <Eye size={12} />
@@ -449,7 +447,7 @@ export default function ContractsList() {
 
                         <Link
                           to={`/contracts/${contract.id}/approval`}
-                          className="px-2 py-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md transition-colors"
+                          className="px-2 py-1 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors"
                           title="Legal Approval Gate"
                         >
                           Approval
@@ -457,7 +455,7 @@ export default function ContractsList() {
 
                         <Link
                           to={`/contracts/${contract.id}/activate`}
-                          className="px-2 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors"
+                          className="px-2 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-lg transition-colors"
                           title="Activate Contract"
                         >
                           Activate
@@ -465,7 +463,7 @@ export default function ContractsList() {
 
                         <Link
                           to={`/contracts/${contract.id}/scope-routing`}
-                          className="px-2 py-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors flex items-center gap-1"
+                          className="px-2 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-lg transition-colors inline-flex items-center gap-1"
                           title="Scope Routing"
                         >
                           <GitFork size={12} />
@@ -474,7 +472,7 @@ export default function ContractsList() {
 
                         <Link
                           to={`/projects/new?contractId=${contract.id}`}
-                          className="px-2 py-1 text-[11px] font-bold text-brand-purple bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-md transition-colors flex items-center gap-1"
+                          className="px-2 py-1 text-xs font-semibold text-brand-purple bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/80 rounded-lg transition-colors inline-flex items-center gap-1"
                           title="Launch Project"
                         >
                           <HardHat size={12} />
@@ -484,10 +482,10 @@ export default function ContractsList() {
                         <button
                           type="button"
                           onClick={() => handleDownloadPdf(contract.id)}
-                          className="p-1 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                          className="p-1.5 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                           title="Download Official PDF"
                         >
-                          <Download size={13} />
+                          <Download size={14} />
                         </button>
                       </div>
                     </td>

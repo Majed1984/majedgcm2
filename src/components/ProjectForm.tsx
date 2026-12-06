@@ -208,7 +208,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Breadcrumb & Header */}
-      <div className="border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
         <PageBreadcrumb
           items={[
             { label: "Operations & Projects" },
@@ -216,17 +216,19 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             { label: isEdit ? "Edit Project" : "New Project" },
           ]}
         />
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-2">
-          <div>
-            <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-brand-purple flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
-                <HardHat size={22} />
-              </div>
-              <span>{isEdit ? "Edit Project Delivery Baseline" : "Initiate New Project Delivery WBS"}</span>
-            </h1>
-            <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-              Configure contractual authority, milestone breakdown structure (WBS), internal cost budgets, and site leadership.
-            </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-1">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <HardHat size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                {isEdit ? "Edit Project Delivery Baseline" : "Initiate New Project Delivery WBS"}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Configure contractual authority, milestone breakdown structure (WBS), internal cost budgets, and site leadership.
+              </p>
+            </div>
           </div>
           <ActionButton
             icon={ArrowLeft}
@@ -242,10 +244,10 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Project Authority & Contract Linkage */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <Briefcase size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold text-slate-900">
               1. Project Authority & Contract Linkage
             </h2>
           </div>
@@ -269,7 +271,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                   </option>
                 ))}
               </select>
-              <span className="text-[10px] text-slate-400 mt-1 block">
+              <span className="text-[11px] text-slate-400 mt-1 block">
                 Selecting an active contract auto-populates client partner, contract value, and milestones.
               </span>
             </div>
@@ -308,10 +310,10 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
         </div>
 
         {/* Section 2: Worksite Location & Leadership */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <MapPin size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               2. Worksite Location & Project Leadership
             </h2>
           </div>
@@ -440,10 +442,10 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
         </div>
 
         {/* Section 3: Execution Schedule & Financial Budgets */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
             <DollarSign size={16} className="text-brand-purple" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
               3. Execution Schedule & Financial Budgets (SAR)
             </h2>
           </div>

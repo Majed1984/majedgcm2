@@ -110,34 +110,34 @@ export default function ProposalRevision() {
       <FormSuccess message={success} />
 
       {/* Header Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shadow-xs shrink-0">
-            <RefreshCw size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+            <RefreshCw size={22} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge status={proposal.status.replace(/_/g, " ")} variant="purple" />
-              <span className="text-[11px] font-bold text-brand-text-secondary">
+              <span className="text-xs font-medium text-slate-500">
                 Current Version: v{proposal.version || 1}
               </span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1">
               Create Commercial Revision: {proposal.title}
             </h1>
-            <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Snapshot current financial terms, increment version index to v{(proposal.version || 1) + 1}, and reopen estimating
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <Link
             to={`/proposals/${proposal.id}/version-history`}
-            className="px-3 py-2 bg-white border border-brand-border text-brand-text-primary hover:bg-slate-50 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3.5 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors text-xs"
           >
             <History size={14} /> Version History
           </Link>
@@ -184,17 +184,17 @@ export default function ProposalRevision() {
       </SummaryCardGrid>
 
       {/* Revision Initiation Form */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-6">
-        <div className="border-b border-brand-border pb-4">
-          <h3 className="text-sm font-bold text-brand-text-primary">Formal Revision Justification</h3>
-          <p className="text-xs text-brand-text-secondary mt-0.5">
-            Creating a revision archives a immutable snapshot of v{proposal.version || 1} and sets the proposal back to formulation state
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5">
+        <div className="border-b border-slate-100 pb-4">
+          <h3 className="text-sm font-semibold text-slate-900">Formal Revision Justification</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Creating a revision archives an immutable snapshot of v{proposal.version || 1} and sets the proposal back to formulation state
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-brand-text-primary">
+            <label className="block text-xs font-medium text-slate-600">
               Revision Reason & Engineering/Commercial Scope Changes *
             </label>
             <textarea
@@ -203,15 +203,15 @@ export default function ProposalRevision() {
               value={revisionNotes}
               onChange={(e) => setRevisionNotes(e.target.value)}
               placeholder="Detail reasons for this revision (e.g. Scope enlargement to add 2 additional 50-ton cranes, 5% vendor price discount passed to client, or shift timing adjustment)..."
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-brand-border">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={() => navigate(`/proposals/${proposal.id}`)}
-              className="px-4 py-2 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Cancel
             </button>

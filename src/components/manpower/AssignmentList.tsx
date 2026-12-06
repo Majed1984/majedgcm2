@@ -99,9 +99,9 @@ export default function AssignmentList() {
   const totalPages = Math.max(1, Math.ceil((totalItems || filteredAssignments.length) / pageSize));
 
   return (
-    <div className="w-full space-y-6 animate-fade-in p-6 bg-slate-50 min-h-screen">
+    <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs">
         <div className="space-y-1">
           <PageBreadcrumb items={[{ label: "Logistics & Resources" }, { label: "Worker Assignments" }]} />
           <div className="flex items-center gap-3">
@@ -193,7 +193,7 @@ export default function AssignmentList() {
         {/* Data Table */}
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold uppercase tracking-wider">
+            <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
               <tr>
                 <th className="py-3 px-4">Worker Profile</th>
                 <th className="py-3 px-4">Deployment Crew & Site</th>

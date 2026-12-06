@@ -217,25 +217,31 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
       <FormError message={formError} />
 
       {/* Top Header & Breadcrumb */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "Sales & CRM", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
             { label: "Clients & Vendors", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
             { label: isEdit ? "Edit Partner Dossier" : "Register New Partner" }
           ]} />
-          <h1 className="text-2xl font-black tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Building2 className="text-brand-purple" size={26} />
-            {isEdit ? "Edit Partner Dossier" : "Register New Commercial Partner"}
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1 font-medium">
-            Define corporate tax registration, legal classification, payment terms, and communication channels.
-          </p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <Building2 size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                {isEdit ? "Edit Partner Dossier" : "Register New Commercial Partner"}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Define corporate tax registration, legal classification, payment terms, and communication channels.
+              </p>
+            </div>
+          </div>
         </div>
 
         <Link 
           to={`/clients?type=${partnerDirectoryType(formData.type)}`}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-brand-purple transition-colors self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-border bg-white text-xs font-semibold text-slate-600 hover:text-brand-purple hover:bg-slate-50 transition-colors self-start sm:self-auto shrink-0"
         >
           <ArrowLeft size={14} />
           Back to Directory
@@ -243,17 +249,17 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
       </div>
 
       {/* Stepper Header */}
-      <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-3">
+      <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+            <span className="text-xs font-semibold text-slate-700">
               Onboarding Protocol
             </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
               Step 1 of 5: Partner Profile
             </span>
           </div>
-          <span className="text-[11px] font-semibold text-slate-500">
+          <span className="text-xs font-medium text-slate-500">
             Mandatory for ZATCA Tax Compliance
           </span>
         </div>
@@ -262,26 +268,26 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
       {/* Duplicate Warning Alert */}
       {duplicateWarning && (
-        <div className="w-full bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3 animate-fade-in">
+        <div className="w-full bg-amber-50/90 border border-amber-200 rounded-xl p-5 space-y-3 animate-fade-in">
           <div className="flex items-start gap-3">
             <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={20} />
             <div className="space-y-1">
-              <h4 className="text-xs font-extrabold text-amber-950">Duplicate CR or VAT Registration Detected</h4>
-              <p className="text-xs text-amber-800 font-medium leading-relaxed">{duplicateWarning}</p>
+              <h4 className="text-xs font-semibold text-amber-950">Duplicate CR or VAT Registration Detected</h4>
+              <p className="text-xs text-amber-800 leading-relaxed">{duplicateWarning}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5 pt-1 pl-8">
+          <div className="flex items-center gap-2.5 pt-1 ps-8">
             <button
               type="button"
               onClick={handleForceSubmit}
-              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
             >
               Ignore Duplicate & Force Registration
             </button>
             <button
               type="button"
               onClick={() => setDuplicateWarning(null)}
-              className="px-3.5 py-1.5 bg-white border border-amber-300 text-amber-900 rounded-xl text-xs font-bold hover:bg-amber-100/50"
+              className="px-3.5 py-1.5 bg-white border border-amber-300 text-amber-900 rounded-lg text-xs font-semibold hover:bg-amber-100/50 cursor-pointer"
             >
               Review CR / VAT
             </button>
@@ -293,22 +299,22 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
       <form id="partner-form" onSubmit={handleSubmit} className="space-y-6">
         
         {/* SECTION 1: Corporate Identification */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-5">
+        <div className="bg-white rounded-xl border border-brand-border p-5 sm:p-6 shadow-xs space-y-5">
           <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
               <Building2 size={16} />
             </div>
             <div>
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+              <h3 className="text-sm font-semibold text-slate-900">
                 1. Corporate Identification & Registration
               </h3>
-              <p className="text-[11px] text-slate-500 font-medium">Legal entity names and official regulatory identifiers.</p>
+              <p className="text-xs text-slate-500">Legal entity names and official regulatory identifiers.</p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="md:col-span-2">
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Corporate Entity Name (English / Arabic) *
               </label>
               <input 
@@ -318,19 +324,19 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
                 placeholder="e.g. Saudi Aramco Logistics / شركة أرامكو السعودية"
                 value={formData.name}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Partner Classification *
               </label>
               <select
                 name="type"
                 value={formData.type}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               >
                 <option value="CLIENT">Client (العميل)</option>
                 <option value="VENDOR">Vendor / Supplier (المورد)</option>
@@ -340,14 +346,14 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Account Status
               </label>
               <select
                 name="status"
                 value={formData.status}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               >
                 <option value="ACTIVE">Active Account</option>
                 <option value="ARCHIVED">Archived / Inactive</option>
@@ -355,35 +361,35 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Commercial Registry (CR) Code
               </label>
               <div className="relative">
-                <Hash size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Hash size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input 
                   type="text" 
                   name="crNumber"
                   placeholder="e.g. 1010234567"
                   value={formData.crNumber}
                   onChange={handleChange}
-                  className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold font-mono focus:bg-white focus:border-indigo-600 focus:outline-none"
+                  className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 15-Digit ZATCA Tax / VAT Number
               </label>
               <div className="relative">
-                <Hash size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Hash size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input 
                   type="text" 
                   name="vatNumber"
                   placeholder="e.g. 300123456700003"
                   value={formData.vatNumber}
                   onChange={handleChange}
-                  className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold font-mono focus:bg-white focus:border-indigo-600 focus:outline-none"
+                  className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
                 />
               </div>
             </div>
@@ -391,63 +397,63 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         </div>
 
         {/* SECTION 2: Communication & Physical Address */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-5">
+        <div className="bg-white rounded-xl border border-brand-border p-5 sm:p-6 shadow-xs space-y-5">
           <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-brand-blue">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-brand-blue shrink-0">
               <MapPin size={16} />
             </div>
             <div>
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+              <h3 className="text-sm font-semibold text-slate-900">
                 2. Communication & Physical Address
               </h3>
-              <p className="text-[11px] text-slate-500 font-medium">Corporate head office location and primary dispatch contact points.</p>
+              <p className="text-xs text-slate-500">Corporate head office location and primary dispatch contact points.</p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Corporate Email Address
               </label>
               <div className="relative">
-                <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Mail size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input 
                   type="email" 
                   name="email"
                   placeholder="e.g. contact@aramco-logistics.sa"
                   value={formData.email}
                   onChange={handleChange}
-                  className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none font-mono"
+                  className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Direct Telephone / Switchboard
               </label>
               <div className="relative">
-                <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Phone size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input 
                   type="text" 
                   name="phone"
                   placeholder="e.g. +966 11 456 7890"
                   value={formData.phone}
                   onChange={handleChange}
-                  className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none font-mono"
+                  className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 City / Branch Location
               </label>
               <select
                 name="city"
                 value={formData.city}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               >
                 <option value="Riyadh">Riyadh (الرياض)</option>
                 <option value="Jeddah">Jeddah (جدة)</option>
@@ -459,7 +465,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
 
             <div className="md:col-span-2 lg:col-span-3">
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Head Office Street Address & National Address
               </label>
               <input 
@@ -468,36 +474,36 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
                 placeholder="e.g. Building 4820, King Abdulaziz Road, Al Murabba District, Postal Code 12613"
                 value={formData.address}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               />
             </div>
           </div>
         </div>
 
         {/* SECTION 3: Commercial Terms & Credit Control */}
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-5">
+        <div className="bg-white rounded-xl border border-brand-border p-5 sm:p-6 shadow-xs space-y-5">
           <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
               <CreditCard size={16} />
             </div>
             <div>
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-primary">
+              <h3 className="text-sm font-semibold text-slate-900">
                 3. Commercial Terms & Credit Control
               </h3>
-              <p className="text-[11px] text-slate-500 font-medium">Invoicing payment schedule, approved credit limits, and assigned account manager.</p>
+              <p className="text-xs text-slate-500">Invoicing payment schedule, approved credit limits, and assigned account manager.</p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Agreed Payment Terms
               </label>
               <select
                 name="paymentTerms"
                 value={formData.paymentTerms}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               >
                 <option value="Immediate / COD">Immediate Payment / Cash on Delivery</option>
                 <option value="Net 15 Days">Net 15 Days</option>
@@ -508,7 +514,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Approved Credit Limit (SAR)
               </label>
               <input 
@@ -517,19 +523,19 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
                 placeholder="e.g. 500,000"
                 value={formData.creditLimit}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold font-mono focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Assigned GCM Account Manager
               </label>
               <select
                 name="accountManager"
                 value={formData.accountManager}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-600 focus:outline-none"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               >
                 <option value="Commercial Director">Commercial Director</option>
                 <option value="Senior Sales Executive">Senior Sales Executive</option>
@@ -545,7 +551,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
           <Link to={`/clients?type=${partnerDirectoryType(formData.type)}`}>
             <button
               type="button"
-              className="px-5 py-2.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Cancel
             </button>

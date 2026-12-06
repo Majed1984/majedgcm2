@@ -157,22 +157,22 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
       )}
 
       {/* Header Overview Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shadow-xs shrink-0">
-            <Send size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+            <Send size={22} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge status={proposal.status.replace(/_/g, " ")} variant="purple" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1">
               Client Submission Dispatch: {proposal.title}
             </h1>
-            <p className="text-xs font-medium text-brand-text-secondary mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Transmit official commercial quote, BoQ documentation, and PDF binder to client representatives
             </p>
           </div>
@@ -222,18 +222,18 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
       </SummaryCardGrid>
 
       {/* Dispatch Submission Form */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-6">
-        <div className="flex items-center justify-between border-b border-brand-border pb-4">
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
-            <h3 className="text-sm font-bold text-brand-text-primary">Official Bid Transmission Protocol</h3>
-            <p className="text-xs text-brand-text-secondary mt-0.5">
+            <h3 className="text-sm font-semibold text-slate-900">Official Bid Transmission Protocol</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
               Confirm transmission channels and contact recipients to record the formal audit submission
             </p>
           </div>
           <button
             type="button"
             onClick={handleOpenSignedPdf}
-            className="px-3 py-1.5 bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg font-bold flex items-center gap-1.5 transition-colors text-xs cursor-pointer"
+            className="px-3 py-1.5 bg-indigo-50/80 border border-indigo-200 text-brand-purple hover:bg-indigo-100 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs cursor-pointer"
           >
             <Download size={14} /> Review Official PDF Package
           </button>
@@ -242,13 +242,13 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
         <form onSubmit={handleDispatch} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Transmission Channel *
               </label>
               <select
                 value={formData.channel}
                 onChange={(e) => setFormData({ ...formData, channel: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               >
                 <option value="DIRECT_EMAIL">Direct Corporate Email Transmission</option>
                 <option value="CLIENT_PORTAL">Client Procurement Portal / Ariba / SAP</option>
@@ -258,7 +258,7 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Client Contact Person
               </label>
               <input
@@ -266,12 +266,12 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
                 value={formData.recipientName}
                 onChange={(e) => setFormData({ ...formData, recipientName: e.target.value })}
                 placeholder="e.g. Eng. Khalid Al-Mansoor"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Recipient Email / Portal Reference *
               </label>
               <input
@@ -280,12 +280,12 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
                 value={formData.recipientEmail}
                 onChange={(e) => setFormData({ ...formData, recipientEmail: e.target.value })}
                 placeholder="procurement@client.com or Portal Ref #..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Customer Reference / Tender No.
               </label>
               <input
@@ -293,12 +293,12 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
                 value={formData.referenceNumber}
                 onChange={(e) => setFormData({ ...formData, referenceNumber: e.target.value })}
                 placeholder="e.g. RFP-2026-NEOM-044"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Dispatch Confirmation Notes
               </label>
               <textarea
@@ -306,16 +306,16 @@ export default function ProposalSubmission({ role }: { role?: string } = {}) {
                 value={formData.notes}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                 placeholder="Notes on courier receipt number, confirmation email timestamp, or portal submission receipt..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
               />
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-brand-border">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={() => navigate(`/proposals/${proposal.id}`)}
-              className="px-4 py-2 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Cancel
             </button>

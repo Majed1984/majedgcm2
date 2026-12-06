@@ -144,7 +144,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
     <div className="space-y-6 w-full animate-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <Flag size={18} className="text-brand-purple" />
             <span>Milestones & Execution Stage Gates</span>
           </h3>
@@ -154,7 +154,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
         </div>
         <div className="flex items-center gap-3">
           <div className="text-right hidden sm:block">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Configured Weight</span>
+            <span className="text-[11px] uppercase font-bold text-slate-400 block">Total Configured Weight</span>
             <span className={`text-sm font-mono font-bold ${totalMilestoneWeight > 100 ? 'text-rose-600' : 'text-slate-800'}`}>
               {totalMilestoneWeight.toFixed(1)}% / 100%
             </span>
@@ -340,7 +340,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                       <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                         {ms.name}
                         {ms.status === "COMPLETED" && (
-                          <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Completed</span>
+                          <span className="text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Completed</span>
                         )}
                       </h4>
                       <p className="text-xs text-slate-500 flex items-center gap-3 mt-0.5">
@@ -375,7 +375,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                     </div>
 
                     <div className="text-right hidden sm:block min-w-[90px]">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Est. Value</span>
+                      <span className="text-[11px] uppercase font-bold text-slate-400 block">Est. Value</span>
                       <span className="text-xs font-mono font-bold text-slate-800">
                         {isFinancialMasked ? "***" : `SAR ${(Number(ms.estimatedValue) || 0).toLocaleString()}`}
                       </span>
@@ -480,7 +480,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                             <div key={stg.id} className="p-3.5 border border-slate-200 rounded-xl hover:border-indigo-200 transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/40">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2">
-                                  <span className="font-mono text-[9px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">{stg.code}</span>
+                                  <span className="font-mono text-[11px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">{stg.code}</span>
                                   <span className="font-bold text-slate-800 text-xs">{stg.name}</span>
                                 </div>
                                 <p className="text-[11px] text-slate-500">
@@ -522,7 +522,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                                       }}
                                       className="w-14 px-1.5 py-1 text-center font-mono font-bold text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-brand-purple"
                                     />
-                                    <span className="text-[10px] text-slate-400 absolute right-1 top-1.5 pointer-events-none">%</span>
+                                    <span className="text-[11px] text-slate-400 absolute right-1 top-1.5 pointer-events-none">%</span>
                                   </div>
                                 </div>
 

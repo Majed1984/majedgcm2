@@ -130,34 +130,34 @@ export default function AuditLogs() {
     const actUpper = (action || "").toUpperCase();
     if (actUpper.includes("CREATE") || actUpper.includes("ADD") || actUpper.includes("INSERT")) {
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
           CREATE
         </span>
       );
     }
     if (actUpper.includes("UPDATE") || actUpper.includes("EDIT") || actUpper.includes("MODIFY")) {
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-blue-50 text-blue-700 border border-blue-200">
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-blue-50 text-blue-700 border border-blue-200">
           UPDATE
         </span>
       );
     }
     if (actUpper.includes("DELETE") || actUpper.includes("REMOVE") || actUpper.includes("ERASE")) {
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-red-50 text-red-700 border border-red-200">
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-red-50 text-red-700 border border-red-200">
           DELETE
         </span>
       );
     }
     if (actUpper.includes("APPROV") || actUpper.includes("CLEAR") || actUpper.includes("VERIF")) {
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-purple-50 text-brand-purple border border-indigo-200">
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-purple-50 text-brand-purple border border-indigo-200">
           APPROVE
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-slate-100 text-slate-700 border border-slate-200">
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-slate-100 text-slate-700 border border-slate-200">
         {action || "LOG"}
       </span>
     );
@@ -166,28 +166,28 @@ export default function AuditLogs() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* 1. Header & Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "System & Governance" },
             { label: "SOCPA Statutory Audit Trail" }
           ]} />
           <div className="flex items-center gap-3 mt-1">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0 shadow-xs">
-              <History size={22} />
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <History size={18} />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                 SOCPA Statutory Audit Trail
               </h1>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 Immutable, append-only chronological log of all double-entry ledger postings, workflow approvals, and system state mutations.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -238,7 +238,7 @@ export default function AuditLogs() {
       </SummaryCardGrid>
 
       {/* 3. Live Search & Filter Pills */}
-      <div className="bg-brand-card border border-brand-border rounded-xl p-4 shadow-xs space-y-3">
+      <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
@@ -260,7 +260,7 @@ export default function AuditLogs() {
         </div>
 
         {/* Segmented Entity Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-brand-border/60">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full">
           {[
             { id: "ALL", label: "All Audit Events" },
             { id: "FINANCE", label: "Finance & GL Postings" },
@@ -276,10 +276,10 @@ export default function AuditLogs() {
                 setEntityFilter(pill.id);
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 entityFilter === pill.id
-                  ? "bg-brand-purple text-white shadow-xs"
-                  : "bg-slate-100 text-brand-text-secondary hover:bg-slate-200 hover:text-brand-text-primary"
+                  ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               {pill.label}
@@ -306,32 +306,32 @@ export default function AuditLogs() {
           }
         />
       ) : (
-        <div className="bg-brand-card rounded-xl border border-brand-border overflow-hidden shadow-xs">
+        <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-brand-border">
-                  <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border">
+                  <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                     Audit Code
                   </th>
-                  <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                  <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                     Action Type
                   </th>
-                  <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                  <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                     Target Entity
                   </th>
-                  <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                  <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                     Audit Details & Description
                   </th>
-                  <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                  <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                     Performed By
                   </th>
-                  <th className="px-5 py-3.5 text-[10px] font-extrabold text-brand-text-secondary uppercase tracking-wider">
+                  <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                     Timestamp (UTC)
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-brand-border">
+              <tbody className="divide-y divide-slate-100">
                 {paginatedLogs.map((log) => {
                   const auditCode = log.code || `AUD-${log.id?.slice(0, 8)}` || "AUD-LOG";
                   return (

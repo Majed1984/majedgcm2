@@ -158,17 +158,19 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 1: Identification & RFQ */}
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
-          <div className="flex items-center gap-2 border-b border-brand-border pb-3">
-            <FileCode2 size={18} className="text-brand-purple" />
-            <h2 className="text-sm font-bold text-brand-text-primary">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <FileCode2 size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
               1. Proposal Identification & Linked Enquiry
             </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5 md:col-span-2">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Proposal Title *
               </label>
               <input
@@ -178,12 +180,12 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
                 value={formData.title}
                 onChange={handleChange}
                 placeholder="e.g. Turnkey Industrial Maintenance Contract 2026"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Source Enquiry / RFQ *
               </label>
               <select
@@ -192,7 +194,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
                 value={formData.rfqId}
                 onChange={handleRfqChange}
                 disabled={isEdit}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple disabled:opacity-60"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple disabled:opacity-60 transition-all"
               >
                 <option value="" disabled>Select an inbound enquiry / RFQ</option>
                 {rfqs.map(r => (
@@ -204,14 +206,14 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Workflow Lifecycle Status
               </label>
               <select
                 name="status"
                 value={formData.status}
                 onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               >
                 <option value="DRAFT">DRAFT - Initial Formulation</option>
                 <option value="COSTING">COSTING - Under BoQ Estimation</option>
@@ -226,21 +228,23 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
         </div>
 
         {/* Section 2: Commercial Pricing & Margins */}
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
-          <div className="flex items-center gap-2 border-b border-brand-border pb-3">
-            <DollarSign size={18} className="text-brand-purple" />
-            <h2 className="text-sm font-bold text-brand-text-primary">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
+              <DollarSign size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
               2. Commercial Valuation & Margin Targets
             </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Total Proposal Value (SAR) *
               </label>
               <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-brand-text-secondary">
+                <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-semibold font-mono text-slate-400 pointer-events-none">
                   SAR
                 </span>
                 <input
@@ -251,18 +255,18 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
                   value={formData.value}
                   onChange={handleChange}
                   placeholder="0.00"
-                  className="w-full pl-14 pr-4 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-bold font-mono text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  className="w-full h-10 ps-12 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-semibold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
                 />
               </div>
               {hasLinkedTransaction && (
-                <p className="text-[11px] text-brand-purple font-semibold">
+                <p className="text-xs text-brand-purple font-medium">
                   Note: Total value will sync with linked line-item quotation ledger.
                 </p>
               )}
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Target Gross Margin (%)
               </label>
               <div className="relative">
@@ -273,9 +277,9 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
                   value={formData.targetMargin}
                   onChange={handleChange}
                   placeholder="20"
-                  className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-bold font-mono text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  className="w-full h-10 ps-3 pe-9 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-semibold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
                 />
-                <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-brand-text-secondary">
+                <span className="absolute end-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400 pointer-events-none">
                   %
                 </span>
               </div>
@@ -284,17 +288,19 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
         </div>
 
         {/* Section 3: Deliverables & Scope */}
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
-          <div className="flex items-center gap-2 border-b border-brand-border pb-3">
-            <FileText size={18} className="text-brand-purple" />
-            <h2 className="text-sm font-bold text-brand-text-primary">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-brand-blue shrink-0">
+              <FileText size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
               3. Technical Scope & Executive Deliverables
             </h2>
           </div>
 
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Scope & Key Deliverables
               </label>
               <textarea
@@ -303,12 +309,12 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
                 value={formData.deliverables}
                 onChange={handleChange}
                 placeholder="Detail key milestone deliverables, equipment mobilized, shift schedules, and technical requirements..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-brand-text-primary">
+              <label className="block text-xs font-medium text-slate-600">
                 Internal Commercial Notes
               </label>
               <textarea
@@ -317,7 +323,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
                 value={formData.notes}
                 onChange={handleChange}
                 placeholder="Confidential notes, competitor intelligence, or special discount terms..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-brand-border rounded-xl text-xs font-medium text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full p-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
           </div>
@@ -328,7 +334,7 @@ export default function ProposalForm({ isEdit = false }: { isEdit?: boolean }) {
           <button
             type="button"
             onClick={() => navigate(isEdit && id ? `/proposals/${id}` : "/proposals")}
-            className="px-4 py-2 text-xs font-bold text-brand-text-secondary hover:text-brand-text-primary transition-colors cursor-pointer"
+            className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-brand-border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
           >
             Cancel
           </button>

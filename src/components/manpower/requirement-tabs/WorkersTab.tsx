@@ -53,7 +53,7 @@ export default function WorkersTab({ requirementId, lines, activeRole }: { requi
             <button onClick={() => navigate(`/manpower/requirements/${requirementId}/matching`)} className="px-4 py-2 border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 rounded-xl text-sm font-bold flex items-center gap-2">
               <Search size={14} /> Select from Master
             </button>
-            <button onClick={() => setShowRegister(true)} className="px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl text-sm font-bold flex items-center gap-2">
+            <button onClick={() => setShowRegister(true)} className="px-4 py-2 bg-brand-purple text-white hover:bg-indigo-700 rounded-xl text-sm font-bold flex items-center gap-2">
               <Plus size={14} /> Register Worker
             </button>
           </div>
@@ -61,15 +61,16 @@ export default function WorkersTab({ requirementId, lines, activeRole }: { requi
       )}
 
       
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 border-b border-slate-200">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+        <table className="w-full text-sm text-start">
+          <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
             <tr>
-              <th className="px-6 py-4 font-bold text-slate-700">Worker</th>
-              <th className="px-6 py-4 font-bold text-slate-700">Trade</th>
-              <th className="px-6 py-4 font-bold text-slate-700">Group</th>
-              <th className="px-6 py-4 font-bold text-slate-700">Status</th>
-              <th className="px-6 py-4 font-bold text-slate-700 text-right">Actions</th>
+              <th className="px-5 py-3.5 text-start">Worker</th>
+              <th className="px-5 py-3.5 text-start">Trade</th>
+              <th className="px-5 py-3.5 text-start">Group</th>
+              <th className="px-5 py-3.5 text-start">Status</th>
+              <th className="px-5 py-3.5 text-end">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -82,25 +83,26 @@ export default function WorkersTab({ requirementId, lines, activeRole }: { requi
             ) : (
               workers.map(wa => (
                 <tr key={wa.id} className="hover:bg-slate-50">
-                  <td className="px-6 py-4">
-                    <div className="font-bold text-slate-800">{wa.worker?.full_name}</div>
+                  <td className="px-5 py-3.5">
+                    <div className="font-semibold text-slate-800">{wa.worker?.full_name}</div>
                     <div className="text-xs text-slate-500">{wa.worker?.code}</div>
                   </td>
-                  <td className="px-6 py-4 text-slate-600">{wa.worker?.trade}</td>
-                  <td className="px-6 py-4 text-slate-600">{wa.deployment_group?.name || "Unassigned"}</td>
-                  <td className="px-6 py-4">
-                    <span className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold">
+                  <td className="px-5 py-3.5 text-slate-600">{wa.worker?.trade}</td>
+                  <td className="px-5 py-3.5 text-slate-600">{wa.deployment_group?.name || "Unassigned"}</td>
+                  <td className="px-5 py-3.5">
+                    <span className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold">
                       {wa.status}
                     </span>
                   </td>
-                  <td className="px-6 py-4 text-right">
-                    <button onClick={() => navigate(`/manpower/workers/${wa.worker_id}`)} className="text-indigo-600 font-bold hover:underline">Manage</button>
+                  <td className="px-5 py-3.5 text-end">
+                    <button onClick={() => navigate(`/manpower/workers/${wa.worker_id}`)} className="text-brand-purple font-semibold hover:underline cursor-pointer">Manage</button>
                   </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   );

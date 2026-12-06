@@ -133,7 +133,7 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
         </div>
         <button
           onClick={() => setShowForm(!showForm)}
-          className="px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors"
+          className="px-4 py-2 bg-brand-purple text-white hover:bg-indigo-700 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors"
         >
           {showForm ? "Cancel" : <><Plus size={15} /> Upload Document</>}
         </button>
@@ -242,7 +242,7 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
             <button
               type="submit"
               disabled={submitting}
-              className="px-5 py-2 bg-indigo-600 text-white rounded-lg text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 transition-colors flex items-center gap-1.5"
+              className="px-5 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 transition-colors flex items-center gap-1.5"
             >
               <Upload size={15} />
               {submitting ? "Uploading..." : "Save Document"}
@@ -252,7 +252,7 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
       )}
 
       {/* Documents List */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-slate-500 text-sm">Loading requirement documents...</div>
         ) : documents.length === 0 ? (
@@ -266,39 +266,40 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
             </p>
           </div>
         ) : (
-          <table className="w-full text-left">
-            <thead className="bg-slate-50 border-b border-slate-200">
+          <div className="overflow-x-auto">
+          <table className="w-full text-start">
+            <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
               <tr>
-                <th className="px-6 py-3 text-xs font-bold text-slate-600 uppercase">Category</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-600 uppercase">Document Name</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-600 uppercase">Code</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-600 uppercase">Uploaded At</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-600 uppercase text-right">Actions</th>
+                <th className="px-5 py-3 text-start">Category</th>
+                <th className="px-5 py-3 text-start">Document Name</th>
+                <th className="px-5 py-3 text-start">Code</th>
+                <th className="px-5 py-3 text-start">Uploaded At</th>
+                <th className="px-5 py-3 text-end">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-slate-100">
               {documents.map((d: any) => (
                 <tr key={d.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-6 py-4">
-                    <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-md bg-purple-50 text-purple-700 border border-purple-200">
+                  <td className="px-5 py-3.5">
+                    <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-md bg-indigo-50 text-brand-purple border border-indigo-100">
                       {d.category || "General"}
                     </span>
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-5 py-3.5">
                     <div className="flex items-center gap-2">
-                      <File size={16} className="text-indigo-600 shrink-0" />
+                      <File size={16} className="text-brand-purple shrink-0" />
                       <div>
                         <div className="font-semibold text-slate-900 text-sm">{d.name || d.title}</div>
                         {d.notes && <div className="text-xs text-slate-400">{d.notes}</div>}
                       </div>
                     </div>
                   </td>
-                  <td className="px-6 py-4 font-mono text-xs text-slate-600">{d.code || "DOC-REF"}</td>
-                  <td className="px-6 py-4 text-slate-600 text-sm">{formatSafe(d.createdAt, "MMM d, yyyy")}</td>
-                  <td className="px-6 py-4 text-right">
+                  <td className="px-5 py-3.5 font-mono text-xs text-slate-600">{d.code || "DOC-REF"}</td>
+                  <td className="px-5 py-3.5 text-slate-600 text-sm">{formatSafe(d.createdAt, "MMM d, yyyy")}</td>
+                  <td className="px-5 py-3.5 text-end">
                     <button
                       onClick={() => handleDownload(d)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-purple bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors cursor-pointer"
                     >
                       <Download size={14} /> Download
                     </button>
@@ -307,6 +308,7 @@ export default function DocumentsTab({ requirementId }: { requirementId: string 
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>

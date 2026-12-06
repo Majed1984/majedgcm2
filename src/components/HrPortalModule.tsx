@@ -358,31 +358,48 @@ export default function HrPortalModule() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb
             items={[
               { label: "HR Workspace", href: "/hr" },
               { label: "HR & Employee Portal" },
             ]}
           />
-          <h1 className="text-2xl font-extrabold text-brand-text-primary tracking-tight mt-1">
-            Company HR & Employee Services
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            Company employees, leave, statutory payroll, contracts and self-service.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Users size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+                Company HR & Employee Services
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Company employees, leave, statutory payroll, contracts and self-service.
+              </p>
+            </div>
+          </div>
         </div>
-        <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll}>
-          Refresh HR Data
-        </ActionButton>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll}>
+            Refresh HR Data
+          </ActionButton>
+        </div>
       </div>
 
-      {canStatutory && <a href="/hr/payroll-policy" className="inline-block underline font-semibold">Review statutory policies and contribution categories</a>}
+      {canStatutory && (
+        <a href="/hr/payroll-policy" className="inline-block text-xs sm:text-sm text-brand-purple hover:text-indigo-700 underline font-semibold">
+          Review statutory policies and contribution categories
+        </a>
+      )}
       <FormError message={error} />
       <FormSuccess message={success} />
 
-      {portalData?.gosi?.policyReviewRequired && <p role="alert" className="bg-amber-50 text-amber-900 p-4 rounded">{portalData.gosi.policyNotice}</p>}
+      {portalData?.gosi?.policyReviewRequired && (
+        <p role="alert" className="bg-amber-50 border border-amber-200/80 text-amber-900 px-4 py-3 text-xs sm:text-sm rounded-xl">
+          {portalData.gosi.policyNotice}
+        </p>
+      )}
       {/* Top KPI Cards */}
       {isHrOrAdmin && gosiReport?.summary && (
         <SummaryCardGrid>
@@ -414,7 +431,7 @@ export default function HrPortalModule() {
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex flex-nowrap overflow-x-auto gap-2 border-b border-brand-border pb-3">
+      <div className="inline-flex flex-nowrap overflow-x-auto max-w-full gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
         {tabs
           .filter((t) => canAccessHrSection(currentRole, t.id))
           .map((t) => {
@@ -425,10 +442,10 @@ export default function HrPortalModule() {
                 key={t.id}
                 to={hrSectionPath(t.id)}
                 aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 whitespace-nowrap items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`flex shrink-0 whitespace-nowrap items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   active
-                    ? "bg-brand-purple text-white shadow-xs"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <Icon size={14} />
@@ -438,7 +455,18 @@ export default function HrPortalModule() {
           })}
       </div>
 
-      {isHrOrAdmin && !['EMPLOYEES','REVIEW'].includes(activeTab) && <label className="block text-sm">Find employee for forms<input aria-label="Search HR employees" className="block border rounded p-2 w-full" value={workerSearch} onChange={e=>setWorkerSearch(e.target.value)} placeholder="Employee name or code" /></label>}
+      {isHrOrAdmin && !['EMPLOYEES','REVIEW'].includes(activeTab) && (
+        <label className="block text-xs font-medium text-slate-700 space-y-1 max-w-md">
+          <span>Find employee for forms</span>
+          <input
+            aria-label="Search HR employees"
+            className="erp-input"
+            value={workerSearch}
+            onChange={e => setWorkerSearch(e.target.value)}
+            placeholder="Employee name or code"
+          />
+        </label>
+      )}
       <div className="flex flex-wrap gap-2">{Object.entries(pageCursors).filter(([,cursor])=>cursor).map(([url])=><ActionButton key={url} disabled={loading} onClick={()=>loadMore(url)}>Load more {url.split('/').at(-1)?.replace('workers','employees')}</ActionButton>)}</div>
       {loading ? (
         <div className="py-16 text-center text-xs text-brand-text-secondary">
@@ -453,7 +481,7 @@ export default function HrPortalModule() {
           {activeTab === "PORTAL" && (
             <div className="space-y-6">
               {canManage && workers.length > 0 && (
-                <div className="bg-white rounded-2xl border border-brand-border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="bg-white rounded-xl border border-brand-border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs font-bold text-slate-700">
                     HR / Admin Dossier Switcher (Preview any employee self-service portal):
                   </div>
@@ -473,7 +501,7 @@ export default function HrPortalModule() {
               )}
 
               {!portalData?.linked || !worker ? (
-                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-amber-900 space-y-2">
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 text-amber-900 space-y-2">
                   <div className="font-bold flex items-center gap-2">
                     <AlertTriangle size={18} /> Employee Profile Not Linked
                   </div>
@@ -484,11 +512,11 @@ export default function HrPortalModule() {
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   {/* Profile, Iqama & Statutory Card */}
-                  <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+                  <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                     <div className="flex items-start justify-between">
                       <div>
-                        <span className="text-[10px] font-mono font-bold uppercase text-brand-purple">{worker.code}</span>
-                        <h2 className="text-lg font-extrabold text-brand-text-primary">{worker.full_name}</h2>
+                        <span className="text-[11px] font-mono font-bold uppercase text-brand-purple">{worker.code}</span>
+                        <h2 className="text-lg font-semibold text-brand-text-primary">{worker.full_name}</h2>
                         <p className="text-xs text-brand-text-secondary">
                           {worker.job_title || worker.trade} • {worker.nationality || "N/A"}
                         </p>
@@ -501,11 +529,11 @@ export default function HrPortalModule() {
 
                     <div className="grid grid-cols-2 gap-3 text-xs">
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                        <div className="text-[10px] text-slate-500 uppercase font-bold">Iqama / National ID</div>
+                        <div className="text-[11px] text-slate-500 uppercase font-bold">Iqama / National ID</div>
                         <div className="font-mono font-bold text-slate-900 mt-0.5">{worker.iqama_number || "N/A"}</div>
                         {portalData.iqamaDaysRemaining !== null && (
                           <div
-                            className={`text-[10px] font-bold mt-1 ${
+                            className={`text-[11px] font-bold mt-1 ${
                               portalData.iqamaDaysRemaining < 60 ? "text-red-600" : "text-emerald-600"
                             }`}
                           >
@@ -516,11 +544,11 @@ export default function HrPortalModule() {
                         )}
                       </div>
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                        <div className="text-[10px] text-slate-500 uppercase font-bold">Annual Leave Balance</div>
-                        <div className="text-lg font-extrabold text-brand-purple mt-0.5">
+                        <div className="text-[11px] text-slate-500 uppercase font-bold">Annual Leave Balance</div>
+                        <div className="text-lg font-semibold text-brand-purple mt-0.5">
                           {Number(worker.annualLeaveBalance ?? 21).toFixed(1)} days
                         </div>
-                        <div className="text-[10px] text-slate-500">Saudi Labor Law Entitlement</div>
+                        <div className="text-[11px] text-slate-500">Saudi Labor Law Entitlement</div>
                       </div>
                     </div>
 
@@ -543,7 +571,7 @@ export default function HrPortalModule() {
                       </div>
                       <div className="border-t border-indigo-200 pt-2 flex justify-between">
                         <span className="text-slate-600">Accrued EOSB ({portalData.eosb?.yearsOfService} yrs):</span>
-                        <span className="font-mono font-extrabold text-emerald-700">
+                        <span className="font-mono font-semibold text-emerald-700">
                           {formatSAR(portalData.eosb?.fullTerminationAward)}
                         </span>
                       </div>
@@ -561,7 +589,7 @@ export default function HrPortalModule() {
                           <div key={c.id} className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 text-xs">
                             <div className="flex justify-between font-bold">
                               <span className="font-mono text-brand-purple">{c.code}</span>
-                              <span className="text-[10px] uppercase text-emerald-700">{c.status}</span>
+                              <span className="text-[11px] uppercase text-emerald-700">{c.status}</span>
                             </div>
                             <div className="text-[11px] text-slate-600 mt-0.5">
                               {c.contractType} • {formatSafe(c.startDate, "yyyy-MM-dd")} → {c.endDate ? formatSafe(c.endDate, "yyyy-MM-dd") : "Indefinite"}
@@ -577,14 +605,14 @@ export default function HrPortalModule() {
 
                   {/* Payslips & Documents */}
                   <div className="lg:col-span-2 space-y-6">
-                    <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+                    <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                       <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
                         <FileText size={16} className="text-brand-purple" />
                         Payslip History & Official PDF Downloads ({worker.Payslip?.length || 0})
                       </h3>
                       <div className="overflow-x-auto rounded-xl border border-brand-border">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase text-slate-500">
+                        <table className="w-full text-start text-xs">
+                          <thead className="bg-slate-50 border-b border-brand-border text-[11px] uppercase text-slate-500">
                             <tr>
                               <th className="p-3">Payslip</th>
                               <th className="p-3">Batch</th>
@@ -607,7 +635,7 @@ export default function HrPortalModule() {
                                   <td className="p-3 font-mono font-bold text-brand-purple">{ps.code}</td>
                                   <td className="p-3">
                                     <div className="font-semibold">{ps.batch?.name || ps.batch?.code}</div>
-                                    <div className="text-[10px] text-slate-400">{ps.status}</div>
+                                    <div className="text-[11px] text-slate-400">{ps.status}</div>
                                   </td>
                                   <td className="p-3 font-mono">
                                     {formatSAR(Number(ps.basicSalary || 0) + Number(ps.allowances || 0) + Number(ps.overtimeSalary || 0))}
@@ -617,7 +645,7 @@ export default function HrPortalModule() {
                                   <td className="p-3 text-right">
                                     <button
                                       onClick={() => handleDownloadPayslipPdf(ps.id)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 text-brand-purple border border-indigo-200 rounded-lg text-[10px] font-bold hover:bg-indigo-100 cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 text-brand-purple border border-indigo-200 rounded-lg text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
                                     >
                                       <Download size={12} /> PDF
                                     </button>
@@ -632,7 +660,7 @@ export default function HrPortalModule() {
 
                     {/* Recent Leaves & Active Loans in Portal */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="bg-white rounded-2xl border border-brand-border p-4 space-y-3">
+                      <div className="bg-white rounded-xl border border-brand-border p-4 space-y-3">
                         <h4 className="text-xs font-bold uppercase text-slate-700 flex items-center gap-1.5">
                           <Calendar size={14} className="text-brand-purple" /> My Leave Requests
                         </h4>
@@ -643,7 +671,7 @@ export default function HrPortalModule() {
                             <div key={lv.id} className="p-2.5 bg-slate-50 rounded-lg border border-slate-100 text-xs flex justify-between items-center">
                               <div>
                                 <div className="font-bold">{lv.leaveType} ({lv.days}d)</div>
-                                <div className="text-[10px] text-slate-500">
+                                <div className="text-[11px] text-slate-500">
                                   {formatSafe(lv.startDate, "yyyy-MM-dd")} → {formatSafe(lv.endDate, "yyyy-MM-dd")}
                                 </div>
                               </div>
@@ -656,7 +684,7 @@ export default function HrPortalModule() {
                         )}
                       </div>
 
-                      <div className="bg-white rounded-2xl border border-brand-border p-4 space-y-3">
+                      <div className="bg-white rounded-xl border border-brand-border p-4 space-y-3">
                         <h4 className="text-xs font-bold uppercase text-slate-700 flex items-center gap-1.5">
                           <Wallet size={14} className="text-brand-purple" /> My Loans & Advances
                         </h4>
@@ -667,7 +695,7 @@ export default function HrPortalModule() {
                             <div key={ln.id} className="p-2.5 bg-slate-50 rounded-lg border border-slate-100 text-xs flex justify-between items-center">
                               <div>
                                 <div className="font-bold font-mono">{ln.code} ({ln.loanType})</div>
-                                <div className="text-[10px] text-slate-500">
+                                <div className="text-[11px] text-slate-500">
                                   Remaining: {formatSAR(ln.remainingBalance)} / {formatSAR(ln.principalAmount)}
                                 </div>
                               </div>
@@ -686,7 +714,7 @@ export default function HrPortalModule() {
           {/* TAB 2: LEAVE MANAGEMENT */}
           {activeTab === "LEAVES" && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <form onSubmit={handleSubmitLeave} className="bg-white rounded-2xl border border-brand-border p-5 space-y-3 h-fit">
+              <form onSubmit={handleSubmitLeave} className="bg-white rounded-xl border border-brand-border p-5 space-y-3 h-fit">
                 <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-2">
                   <Plus size={15} className="text-brand-purple" /> Submit Leave / Vacation Request
                 </h3>
@@ -758,13 +786,13 @@ export default function HrPortalModule() {
                 </ActionButton>
               </form>
 
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="lg:col-span-2 bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
                   Leave Requests & Vacation Salary Ledger
                 </h3>
                 <div className="overflow-x-auto rounded-xl border border-brand-border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase text-slate-500">
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-slate-50 border-b border-brand-border text-[11px] uppercase text-slate-500">
                       <tr>
                         <th className="p-3">Code</th>
                         <th className="p-3">Employee</th>
@@ -780,11 +808,11 @@ export default function HrPortalModule() {
                           <td className="p-3 font-mono font-bold text-brand-purple">{lv.code}</td>
                           <td className="p-3">
                             <div className="font-bold">{lv.worker?.full_name}</div>
-                            <div className="text-[10px] text-slate-400">Bal: {lv.worker?.annualLeaveBalance ?? 0}d</div>
+                            <div className="text-[11px] text-slate-400">Bal: {lv.worker?.annualLeaveBalance ?? 0}d</div>
                           </td>
                           <td className="p-3">
                             <div className="font-semibold">{lv.leaveType} ({lv.days} days)</div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[11px] text-slate-500">
                               {formatSafe(lv.startDate, "yyyy-MM-dd")} → {formatSafe(lv.endDate, "yyyy-MM-dd")}
                             </div>
                           </td>
@@ -801,19 +829,19 @@ export default function HrPortalModule() {
                                 <>
                                   <button
                                     onClick={() => handleReviewLeave(lv.id, "APPROVED")}
-                                    className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[10px] font-bold hover:bg-emerald-100 cursor-pointer"
+                                    className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold hover:bg-emerald-100 cursor-pointer"
                                   >
                                     Approve
                                   </button>
                                   <button
                                     onClick={() => handleReviewLeave(lv.id, "REJECTED")}
-                                    className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[10px] font-bold hover:bg-red-100 cursor-pointer"
+                                    className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[11px] font-bold hover:bg-red-100 cursor-pointer"
                                   >
                                     Reject
                                   </button>
                                 </>
                               ) : (
-                                <span className="text-[10px] text-slate-400">{lv.reviewedBy || "Reviewed"}</span>
+                                <span className="text-[11px] text-slate-400">{lv.reviewedBy || "Reviewed"}</span>
                               )}
                             </td>
                           )}
@@ -832,7 +860,7 @@ export default function HrPortalModule() {
               {gosiReport?.summary?.policyReviewRequired && <p role="alert" className="p-4 bg-amber-50 text-amber-900">Contribution totals are unverified estimates. Review employee categories and effective policies before statutory export.</p>}
               {gosiReport?.summary?.classificationReviewRequired && <div role="alert" className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900">{gosiReport.summary.unclassifiedPersonnelCount} personnel records still require HR classification. These totals include reviewed company employees only. Complete the Personnel Review Queue before statutory export.</div>}
               {/* EOSB dossiers require HR management, independently of statutory reporting. */}
-              {canManage && <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              {canManage && <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
@@ -858,26 +886,26 @@ export default function HrPortalModule() {
                 {eosbResult?.eosb && (
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <div className="text-[10px] text-slate-500 uppercase font-bold">Service Tenure</div>
-                      <div className="text-base font-extrabold text-slate-900 mt-1">{eosbResult.eosb.yearsOfService} years</div>
+                      <div className="text-[11px] text-slate-500 uppercase font-bold">Service Tenure</div>
+                      <div className="text-base font-semibold text-slate-900 mt-1">{eosbResult.eosb.yearsOfService} years</div>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <div className="text-[10px] text-slate-500 uppercase font-bold">Monthly Wage Base</div>
-                      <div className="text-base font-extrabold text-slate-900 mt-1">{formatSAR(eosbResult.eosb.monthlyWageBase)}</div>
+                      <div className="text-[11px] text-slate-500 uppercase font-bold">Monthly Wage Base</div>
+                      <div className="text-base font-semibold text-slate-900 mt-1">{formatSAR(eosbResult.eosb.monthlyWageBase)}</div>
                     </div>
                     <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200">
-                      <div className="text-[10px] text-emerald-700 uppercase font-bold">Art. 84 Full Termination</div>
-                      <div className="text-base font-extrabold text-emerald-800 mt-1">{formatSAR(eosbResult.eosb.fullTerminationAward)}</div>
+                      <div className="text-[11px] text-emerald-700 uppercase font-bold">Art. 84 Full Termination</div>
+                      <div className="text-base font-semibold text-emerald-800 mt-1">{formatSAR(eosbResult.eosb.fullTerminationAward)}</div>
                     </div>
                     <div className="p-3 bg-amber-50 rounded-xl border border-amber-200">
-                      <div className="text-[10px] text-amber-700 uppercase font-bold">
+                      <div className="text-[11px] text-amber-700 uppercase font-bold">
                         Art. 85 Resignation ({Math.round((eosbResult.eosb.resignationMultiplier || 0) * 100)}%)
                       </div>
-                      <div className="text-base font-extrabold text-amber-800 mt-1">{formatSAR(eosbResult.eosb.resignationAward)}</div>
+                      <div className="text-base font-semibold text-amber-800 mt-1">{formatSAR(eosbResult.eosb.resignationAward)}</div>
                     </div>
                     <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-200">
-                      <div className="text-[10px] text-indigo-700 uppercase font-bold">Monthly GL Provision (2080)</div>
-                      <div className="text-base font-extrabold text-indigo-800 mt-1">{formatSAR(eosbResult.eosb.monthlyAccrualProvision)}</div>
+                      <div className="text-[11px] text-indigo-700 uppercase font-bold">Monthly GL Provision (2080)</div>
+                      <div className="text-base font-semibold text-indigo-800 mt-1">{formatSAR(eosbResult.eosb.monthlyAccrualProvision)}</div>
                     </div>
                   </div>
                 )}
@@ -885,7 +913,7 @@ export default function HrPortalModule() {
 
               }
               {/* GOSI Monthly Schedule */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
                     <ShieldCheck size={16} className="text-brand-purple" /> Monthly Saudi GOSI Contribution Schedule
@@ -911,8 +939,8 @@ export default function HrPortalModule() {
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-brand-border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase text-slate-500">
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-slate-50 border-b border-brand-border text-[11px] uppercase text-slate-500">
                       <tr>
                         <th className="p-3">Worker</th>
                         <th className="p-3">Nationality / Type</th>
@@ -928,10 +956,10 @@ export default function HrPortalModule() {
                         <tr key={row.workerId} className="hover:bg-slate-50">
                           <td className="p-3">
                             <div className="font-bold">{row.fullName}</div>
-                            <div className="text-[10px] font-mono text-slate-400">{row.code}</div>
+                            <div className="text-[11px] font-mono text-slate-400">{row.code}</div>
                           </td>
                           <td className="p-3">
-                            {row.nationality} • <span className="font-mono text-[10px]">{row.employmentType}</span>
+                            {row.nationality} • <span className="font-mono text-[11px]">{row.employmentType}</span>
                           </td>
                           <td className="p-3">
                             <StatusBadge
@@ -962,7 +990,7 @@ export default function HrPortalModule() {
           {activeTab === "LOANS_ADJ" && canStatutory && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Loans */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
                   <Wallet size={16} className="text-brand-purple" /> Employee Loans & Salary Advances (GL 1250)
                 </h3>
@@ -1038,7 +1066,7 @@ export default function HrPortalModule() {
                           <button
                             type="button"
                             onClick={() => handleLoanAction(ln.id, "PAUSE")}
-                            className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold cursor-pointer"
+                            className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold cursor-pointer"
                           >
                             Pause
                           </button>
@@ -1047,7 +1075,7 @@ export default function HrPortalModule() {
                           <button
                             type="button"
                             onClick={() => handleLoanAction(ln.id, "RESUME")}
-                            className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold cursor-pointer"
+                            className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[11px] font-bold cursor-pointer"
                           >
                             Resume
                           </button>
@@ -1056,7 +1084,7 @@ export default function HrPortalModule() {
                           <button
                             type="button"
                             onClick={() => handleLoanAction(ln.id, "SETTLE")}
-                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[10px] font-bold cursor-pointer"
+                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer"
                             title="Early cash settlement (Dr 1010 Cash / Cr 1250 Employee Loans)"
                           >
                             Early Settle
@@ -1069,7 +1097,7 @@ export default function HrPortalModule() {
               </div>
 
               {/* Adjustments / Penalties / Bonuses */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
                   <AlertTriangle size={16} className="text-amber-600" /> Penalties, Deductions & Bonuses
                 </h3>
@@ -1143,7 +1171,7 @@ export default function HrPortalModule() {
           {activeTab === "CONTRACTS_PROVISION" && canManage && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Provision Employee Portal Account */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
                   <KeyRound size={16} className="text-brand-purple" /> Employee Portal Account Provisioning
                 </h3>
@@ -1231,7 +1259,7 @@ export default function HrPortalModule() {
               </div>
 
               {/* HR Employment Contracts */}
-              <div className="bg-white rounded-2xl border border-brand-border p-5 space-y-4">
+              <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase flex items-center gap-2">
                   <Briefcase size={16} className="text-brand-purple" /> HR Employment Contracts ({contracts.length})
                 </h3>

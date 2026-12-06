@@ -183,22 +183,28 @@ export default function ProcurementModule() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Top Header & Breadcrumbs */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "Logistics & Supply Chain" },
             { label: "Procurement & Purchase Orders" }
           ]} />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <ShoppingBag className="text-brand-purple shrink-0" size={26} />
-            Procurement & Purchase Orders
-          </h1>
-          <p className="text-sm text-brand-text-secondary mt-1">
-            Manage comprehensive purchase orders, executive DOA sign-off gates, physical site GRN intake, and automated 3-way matching AP reconciliation
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <ShoppingBag size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Procurement & Purchase Orders
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Manage comprehensive purchase orders, executive DOA sign-off gates, physical site GRN intake, and automated 3-way matching AP reconciliation
+              </p>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton
             variant="primary"
             icon={Plus}
@@ -209,7 +215,7 @@ export default function ProcurementModule() {
           <button
             onClick={fetchData}
             title="Refresh Ledger"
-            className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors cursor-pointer"
+            className="p-2 border border-brand-border bg-white hover:bg-slate-50 text-slate-700 rounded-lg transition-colors cursor-pointer shadow-2xs"
           >
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
           </button>
@@ -217,19 +223,19 @@ export default function ProcurementModule() {
       </div>
 
       {/* Primary Procurement Navigation Segmented Control */}
-      <div className="flex items-center gap-2 border-b border-brand-border pb-3 overflow-x-auto">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto">
         <button
           onClick={() => setActiveMainTab("pos")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === "pos"
-              ? "bg-brand-purple text-white shadow-xs"
-              : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
+              ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
           <ShoppingBag size={14} />
           <span>Purchase Orders</span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
-            activeMainTab === "pos" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+          <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-semibold tabular-nums ${
+            activeMainTab === "pos" ? "bg-indigo-50 text-brand-purple" : "bg-slate-200/80 text-slate-600"
           }`}>
             {pos.length}
           </span>
@@ -237,10 +243,10 @@ export default function ProcurementModule() {
 
         <button
           onClick={() => setActiveMainTab("smrs")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === "smrs"
-              ? "bg-brand-purple text-white shadow-xs"
-              : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
+              ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
           <Receipt size={14} />
@@ -249,10 +255,10 @@ export default function ProcurementModule() {
 
         <button
           onClick={() => setActiveMainTab("bills")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === "bills"
-              ? "bg-brand-purple text-white shadow-xs"
-              : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
+              ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
           <ShieldCheck size={14} />
@@ -261,16 +267,16 @@ export default function ProcurementModule() {
 
         <button
           onClick={() => setActiveMainTab("suppliers")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === "suppliers"
-              ? "bg-brand-purple text-white shadow-xs"
-              : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
+              ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
           <Building2 size={14} />
           <span>Suppliers Directory</span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
-            activeMainTab === "suppliers" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+          <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-semibold tabular-nums ${
+            activeMainTab === "suppliers" ? "bg-indigo-50 text-brand-purple" : "bg-slate-200/80 text-slate-600"
           }`}>
             {suppliers.length}
           </span>
@@ -280,7 +286,7 @@ export default function ProcurementModule() {
       <FormError message={formError} />
 
       {activeMainTab === "suppliers" && (
-        <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-3.5">
             <div>
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -407,8 +413,8 @@ export default function ProcurementModule() {
           )}
 
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+            <table className="w-full text-start text-xs">
+              <thead className="bg-slate-50 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="p-3.5">Vendor Code</th>
                   <th className="p-3.5">Company Name</th>
@@ -435,11 +441,11 @@ export default function ProcurementModule() {
                       <td className="p-3.5 font-mono text-slate-600">{s.vatNumber || "—"}</td>
                       <td className="p-3.5 text-slate-600">
                         <div>{s.contactPerson || "—"}</div>
-                        <div className="text-[10px] text-slate-400">{s.email || s.phone || ""}</div>
+                        <div className="text-[11px] text-slate-400">{s.email || s.phone || ""}</div>
                       </td>
                       <td className="p-3.5 text-right font-mono">
                         <div className="font-bold text-slate-900">{s.poCount ?? 0} POs</div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[11px] text-slate-500">
                           {isCostMasked || s.totalCommitted === "Restricted"
                             ? "SAR [RESTRICTED]"
                             : `SAR ${Number(s.totalCommitted || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
@@ -503,7 +509,7 @@ export default function ProcurementModule() {
       </SummaryCardGrid>
 
       {/* Live Search & Segmented Filtering Bar */}
-      <div className="bg-brand-card border border-brand-border rounded-2xl p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
           <input
@@ -548,7 +554,7 @@ export default function ProcurementModule() {
                 }`}
               >
                 <span>{tab.label}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${
                   isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
                 }`}>
                   {count}
@@ -560,7 +566,7 @@ export default function ProcurementModule() {
       </div>
 
       {/* Standardized Enterprise Table */}
-      <div className="bg-brand-card rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         {loading ? (
           <div className="p-16 flex flex-col items-center justify-center gap-3">
             <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
@@ -589,7 +595,7 @@ export default function ProcurementModule() {
         ) : (
           <div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs whitespace-nowrap">
+              <table className="w-full text-start text-xs whitespace-nowrap">
                 <thead className="bg-slate-50 text-brand-text-secondary border-b border-brand-border uppercase tracking-wider font-bold">
                   <tr>
                     <th className="px-5 py-3.5">PO Number</th>
@@ -600,7 +606,7 @@ export default function ProcurementModule() {
                     <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-brand-border">
+                <tbody className="divide-y divide-slate-100">
                   {paginatedPOs.map(p => {
                     const statusText = p.status?.replace(/_/g, " ") || "DRAFT";
                     const isFullyReceived = p.status === "FULLY_RECEIVED";
@@ -615,7 +621,7 @@ export default function ProcurementModule() {
                           >
                             {p.code}
                           </Link>
-                          <span className="block text-[10px] text-slate-400 font-mono mt-1">
+                          <span className="block text-[11px] text-slate-400 font-mono mt-1">
                             {formatSafe(p.createdAt, "yyyy-MM-dd HH:mm")}
                           </span>
                         </td>
@@ -629,7 +635,7 @@ export default function ProcurementModule() {
                             {p.salesOrder ? (
                               <Link
                                 to={`/sales?orderId=${p.salesOrder.id}`}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10px] hover:bg-emerald-100"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[11px] hover:bg-emerald-100"
                               >
                                 {p.deliveryMode === "DROP_SHIP" ? "Drop-Ship" : "Back-to-Back"}: {p.salesOrder.code}
                                 {p.salesOrder.client?.name ? ` • ${p.salesOrder.client.name}` : ""}
@@ -644,7 +650,7 @@ export default function ProcurementModule() {
 
                         <td className="px-5 py-3.5">
                           <span className="font-bold text-slate-800 text-xs">{p.items?.length || 0} Line Items</span>
-                          <span className="block text-[10px] text-slate-500 font-mono mt-0.5">
+                          <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
                             Receipt: <strong className={isFullyReceived ? "text-emerald-600 font-bold" : isPartial ? "text-amber-600 font-bold" : "text-slate-500"}>
                               {isFullyReceived ? "Complete" : isPartial ? "Partial Delivery" : "Unfulfilled"}
                             </strong>
@@ -872,7 +878,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb items={[
             { label: "Logistics & Supply Chain" },
@@ -909,7 +915,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
       />
 
       {/* 3-Section Unified Form Layout */}
-      <form onSubmit={handleSubmit} className="w-full bg-slate-50/50 rounded-2xl border border-brand-border p-6 shadow-xs space-y-6">
+      <form onSubmit={handleSubmit} className="w-full bg-slate-50/50 rounded-xl border border-brand-border p-6 shadow-xs space-y-6">
         {/* SECTION 1: Supplier & Project Allocation */}
         <div className="border-b border-slate-200/60 pb-5">
           <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
@@ -1012,8 +1018,8 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs whitespace-nowrap">
-              <thead className="bg-white text-slate-500 font-bold uppercase text-[10px] border border-slate-200">
+            <table className="w-full text-start text-xs whitespace-nowrap">
+              <thead className="bg-white text-slate-500 font-bold uppercase text-[11px] border border-slate-200">
                 <tr>
                   <th className="px-3 py-2.5 w-52">Material SKU (Optional)</th>
                   <th className="px-4 py-2.5">Item Description & Specification *</th>
@@ -1279,7 +1285,7 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb items={[
             { label: "Logistics & Supply Chain" },
@@ -1326,7 +1332,7 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
       <FormError message={formError} />
 
       {/* 3-Section Review Card Layout */}
-      <div className="w-full bg-slate-50/50 rounded-2xl border border-brand-border p-6 shadow-xs space-y-6">
+      <div className="w-full bg-slate-50/50 rounded-xl border border-brand-border p-6 shadow-xs space-y-6">
         {/* SECTION 1: PO Summary & Metadata */}
         <div className="border-b border-slate-200/60 pb-5">
           <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
@@ -1334,24 +1340,24 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-white p-4 rounded-xl border border-slate-200 text-xs">
             <div>
-              <span className="text-slate-400 block text-[10px] font-bold uppercase">PO Code</span>
+              <span className="text-slate-400 block text-[11px] font-bold uppercase">PO Code</span>
               <span className="font-mono font-bold text-brand-purple text-sm">{po.code}</span>
             </div>
 
             <div>
-              <span className="text-slate-400 block text-[10px] font-bold uppercase">Supplier / Vendor</span>
+              <span className="text-slate-400 block text-[11px] font-bold uppercase">Supplier / Vendor</span>
               <span className="font-bold text-slate-800">{po.supplierName || po.supplier}</span>
             </div>
 
             <div>
-              <span className="text-slate-400 block text-[10px] font-bold uppercase">Charge to Project</span>
+              <span className="text-slate-400 block text-[11px] font-bold uppercase">Charge to Project</span>
               <span className="font-bold text-slate-800">
                 {po.project?.title || "Operational General Overhead"}
               </span>
             </div>
 
             <div>
-              <span className="text-slate-400 block text-[10px] font-bold uppercase">Current Status</span>
+              <span className="text-slate-400 block text-[11px] font-bold uppercase">Current Status</span>
               <StatusBadge status={po.status?.replace(/_/g, " ") || "DRAFT"} variant="warning" />
             </div>
           </div>
@@ -1363,8 +1369,8 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
             2. Itemized BoQ Line Items & Rates
           </h4>
           <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
-            <table className="w-full text-left text-xs whitespace-nowrap">
-              <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200">
+            <table className="w-full text-start text-xs whitespace-nowrap">
+              <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-2.5">Line Description</th>
                   <th className="px-4 py-2.5 text-center">Ordered Qty</th>
@@ -1569,7 +1575,7 @@ function LogGrnView({ id, onDone }: any) {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb items={[
             { label: "Logistics & Supply Chain" },
@@ -1616,7 +1622,7 @@ function LogGrnView({ id, onDone }: any) {
       <FormError message={formError} />
 
       {/* 3-Section Warehouse Intake Layout */}
-      <form onSubmit={handleSubmitGrn} className="w-full bg-slate-50/50 rounded-2xl border border-brand-border p-6 shadow-xs space-y-6">
+      <form onSubmit={handleSubmitGrn} className="w-full bg-slate-50/50 rounded-xl border border-brand-border p-6 shadow-xs space-y-6">
         {/* SECTION 1: Delivery Intake Manifest */}
         <div className="border-b border-slate-200/60 pb-5">
           <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
@@ -1680,8 +1686,8 @@ function LogGrnView({ id, onDone }: any) {
             2. Physical Quantity Verification Table
           </h4>
           <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
-            <table className="w-full text-left text-xs whitespace-nowrap">
-              <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200">
+            <table className="w-full text-start text-xs whitespace-nowrap">
+              <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-2.5">Item Description</th>
                   <th className="px-4 py-2.5 text-center">Ordered Qty</th>
@@ -1952,7 +1958,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       {/* Header Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <PageBreadcrumb items={[
             { label: "Logistics & Supply Chain" },
@@ -2023,13 +2029,13 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
 
       {/* PO Overview Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-brand-card rounded-2xl border border-brand-border p-4 shadow-xs">
+        <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Supplier Entity</span>
           <div className="font-bold text-slate-800 text-sm mt-1">{po.supplierName || po.supplier}</div>
           <p className="text-[11px] text-slate-400 mt-0.5">Approved vendor partner</p>
         </div>
 
-        <div className="bg-brand-card rounded-2xl border border-brand-border p-4 shadow-xs">
+        <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Project Allocation</span>
           <div className="font-bold text-slate-800 text-sm mt-1">
             {po.project?.title ? `${po.project.code || 'PRJ'} • ${po.project.title}` : "General Operational Overhead"}
@@ -2037,7 +2043,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
           <p className="text-[11px] text-slate-400 mt-0.5">Chargeable cost center</p>
         </div>
 
-        <div className="bg-brand-card rounded-2xl border border-brand-border p-4 shadow-xs">
+        <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Fulfillment Status</span>
           <div className="font-bold text-brand-purple text-sm mt-1">
             {(po.status === "FULLY_RECEIVED" || po.status === "DELIVERED")
@@ -2049,7 +2055,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
           <p className="text-[11px] text-slate-400 mt-0.5">{po.items?.length || 0} line items registered</p>
         </div>
 
-        <div className="bg-brand-card rounded-2xl border border-brand-border p-4 shadow-xs">
+        <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Committed Total</span>
           <div className="font-mono font-bold text-brand-purple text-lg mt-0.5 tabular-nums">
             {isCostMasked ? (
@@ -2063,7 +2069,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
       </div>
 
       {/* Standardized PO Line Items Table */}
-      <div className="bg-brand-card rounded-2xl border border-brand-border shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="p-4 border-b border-brand-border flex items-center justify-between">
           <h3 className="font-bold text-xs uppercase tracking-wider text-brand-text-primary">
             Itemized Purchase Order Lines
@@ -2074,8 +2080,8 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs whitespace-nowrap">
-            <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-brand-border">
+          <table className="w-full text-start text-xs whitespace-nowrap">
+            <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] border-b border-brand-border">
               <tr>
                 <th className="px-5 py-3">Item Description</th>
                 <th className="px-5 py-3 text-center">Ordered Qty</th>
@@ -2084,7 +2090,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                 <th className="px-5 py-3 text-right">Line Total (SAR)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border">
+            <tbody className="divide-y divide-slate-100">
               {po.items?.map((item: any) => (
                 <tr key={item.id} className="hover:bg-slate-50/50">
                   <td className="px-5 py-3 font-semibold text-slate-800">{item.description}</td>
@@ -2106,7 +2112,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
       </div>
 
       {/* Enterprise 3-Way Matching & Vendor Invoice Approval Section */}
-      <div className="bg-slate-50/70 rounded-2xl border border-brand-border p-6 shadow-xs space-y-5">
+      <div className="bg-slate-50/70 rounded-xl border border-brand-border p-6 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-purple-50 border border-purple-100 flex items-center justify-center text-brand-purple">
@@ -2115,7 +2121,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             <div>
               <h3 className="font-bold text-sm text-brand-text-primary flex items-center gap-2">
                 Step 5: 3-Way Matching & Vendor Invoice Approval
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-blue-100 text-blue-800 border border-blue-200">
+                <span className="px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-blue-100 text-blue-800 border border-blue-200">
                   0% Price / 5% Qty Tolerance - SOCPA Standard
                 </span>
               </h3>
@@ -2139,9 +2145,9 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
 
         {/* 3-Way Reconciliation Comparison Grid */}
         <div className="overflow-x-auto bg-white rounded-xl border border-brand-border">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead>
-              <tr className="bg-slate-100/70 text-brand-text-secondary font-bold uppercase text-[9px] border-b border-brand-border">
+              <tr className="bg-slate-100/70 text-brand-text-secondary font-bold uppercase text-[11px] border-b border-brand-border">
                 <th className="p-3">Line Description</th>
                 <th className="p-3 text-center">1. PO Ordered Qty</th>
                 <th className="p-3 text-center">2. GRN Received Qty</th>
@@ -2204,18 +2210,18 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                       {priceExceeded || qtyExceeded ? (
                         <div className="flex flex-col gap-0.5 items-center">
                           {priceExceeded && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-100 text-red-700">
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-red-100 text-red-700">
                               Price: +{(priceVariance * 100).toFixed(1)}% (&gt;0%)
                             </span>
                           )}
                           {qtyExceeded && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800">
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800">
                               Qty vs GRN: +{(qtyVariance * 100).toFixed(1)}% (&gt;5%)
                             </span>
                           )}
                         </div>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 inline-flex items-center gap-1">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 inline-flex items-center gap-1">
                           <Check size={10} /> Tolerance Match
                         </span>
                       )}
@@ -2274,7 +2280,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             <p className="text-[11px] text-emerald-800">
               {approvalSuccess.message}
             </p>
-            <p className="text-[10px] text-emerald-700 font-mono mt-1 font-semibold">
+            <p className="text-[11px] text-emerald-700 font-mono mt-1 font-semibold">
               General Ledger Entry Auto-Posted: Dr 5010 (Cost of Goods / Project Expenses) & Cr 2010 (Trade Accounts Payable).
             </p>
           </div>

@@ -10,7 +10,7 @@ export default function TimelineTab({ project }: { project: any }) {
     <div className="space-y-6 w-full animate-fade-in">
       {/* Header */}
       <div className="border-b border-slate-200 pb-4">
-        <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+        <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
           <Clock size={18} className="text-brand-purple" />
           <span>Project Execution Timeline & Audit History</span>
         </h3>
@@ -21,13 +21,13 @@ export default function TimelineTab({ project }: { project: any }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Milestone Schedule Gates (1 Column) */}
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
               <Activity size={14} className="text-brand-purple" />
               Stage-Gate Sequence
             </h4>
-            <span className="text-[10px] font-bold text-slate-400 font-mono">
+            <span className="text-[11px] font-bold text-slate-400 font-mono">
               {milestones.length} Gates
             </span>
           </div>
@@ -41,7 +41,7 @@ export default function TimelineTab({ project }: { project: any }) {
 
                 return (
                   <div key={m.id} className="relative flex items-start gap-3 pl-1">
-                    <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 z-10 text-[10px] font-bold ${
+                    <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 z-10 text-[11px] font-bold ${
                       isCompleted 
                         ? "bg-emerald-600 text-white" 
                         : "bg-white border-2 border-indigo-600 text-brand-purple"
@@ -50,8 +50,8 @@ export default function TimelineTab({ project }: { project: any }) {
                     </div>
                     <div className="flex-1 bg-slate-50 p-3 rounded-lg border border-slate-100">
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-[10px] text-brand-purple font-bold">{m.code || `MS-0${idx + 1}`}</span>
-                        <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                        <span className="font-mono text-[11px] text-brand-purple font-bold">{m.code || `MS-0${idx + 1}`}</span>
+                        <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded ${
                           isCompleted ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-brand-purple"
                         }`}>
                           {m.progress || 0}%
@@ -59,7 +59,7 @@ export default function TimelineTab({ project }: { project: any }) {
                       </div>
                       <p className="font-bold text-slate-800 text-xs mt-0.5">{m.name}</p>
                       {m.plannedEndDate && (
-                        <p className="text-[10px] text-slate-400 mt-1 flex items-center gap-1">
+                        <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
                           <Calendar size={10} />
                           Target: {formatSafe(m.plannedEndDate, "MMM d, yyyy")}
                         </p>
@@ -73,13 +73,13 @@ export default function TimelineTab({ project }: { project: any }) {
         </div>
 
         {/* Audit Log Trail (2 Columns) */}
-        <div className="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="lg:col-span-2 bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-brand-purple" />
               Operational Governance & User Actions
             </h4>
-            <span className="text-[10px] font-semibold text-slate-500 font-mono">
+            <span className="text-[11px] font-semibold text-slate-500 font-mono">
               {audits.length} Events Logged
             </span>
           </div>
@@ -103,12 +103,12 @@ export default function TimelineTab({ project }: { project: any }) {
                   <div className="flex-1">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                       <span className="font-bold text-slate-900 text-xs">{a.action || "Audit Event"}</span>
-                      <span className="text-[10px] font-mono text-slate-400">
+                      <span className="text-[11px] font-mono text-slate-400">
                         {formatSafe(a.createdAt, "MMM d, yyyy HH:mm")}
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 mt-1">{a.description}</p>
-                    <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-1.5 font-medium">
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1.5 font-medium">
                       <User size={11} />
                       <span>Performed by: <strong className="text-slate-600">{a.performedBy || "System User"}</strong></span>
                     </div>

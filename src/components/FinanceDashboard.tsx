@@ -485,21 +485,27 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       <FormSuccess message={actionSuccess} />
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border pb-5">
-        <div>
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
           <PageBreadcrumb 
             items={[
               { label: "Finance & Compliance", href: "/finance" },
               { label: "Financial Hub & ZATCA Invoicing" }
             ]} 
           />
-          <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary flex items-center gap-2.5">
-            <Coins className="text-brand-purple" size={26} />
-            Financial Hub & ZATCA Invoicing Master Console
-          </h1>
-          <p className="text-xs text-brand-text-secondary mt-1">
-            ZATCA Phase 2 clearance, accounts receivable aging, double-entry GL journal vouchers, and VAT return audits.
-          </p>
+          <div className="flex items-center gap-3 mt-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
+              <Coins size={18} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                Financial Hub & ZATCA Invoicing Master Console
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                ZATCA Phase 2 clearance, accounts receivable aging, double-entry GL journal vouchers, and VAT return audits.
+              </p>
+            </div>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Link to="/treasury">
@@ -570,7 +576,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       </SummaryCardGrid>
 
       {/* Segmented 6-Tab Navigation Bar */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 rounded-2xl border border-slate-200">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/80 max-w-full overflow-x-auto">
         {[
           { id: "overview", label: "Financial Overview", icon: BarChart3 },
           { id: "invoice_ready", label: `Invoice-Ready Queue (${invoiceReadyRecords.length})`, icon: Clock },
@@ -585,10 +591,10 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             <button
               key={tab.id}
               onClick={() => handleTabChange(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 isActive
-                  ? "bg-white text-brand-purple shadow-xs"
-                  : "text-brand-text-secondary hover:text-brand-text-primary"
+                  ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               <Icon size={14} />
@@ -604,7 +610,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {activeTab === "overview" && (
         <div className="space-y-6">
           {/* Accounts Receivable Aging Analysis Card */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-brand-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -622,43 +628,43 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
               <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-                <span className="text-[10px] font-bold text-emerald-800 uppercase block">Current (&lt;30d)</span>
-                <span className="font-mono font-extrabold text-base text-emerald-900 block mt-1">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase block">Current (&lt;30d)</span>
+                <span className="font-mono font-semibold text-base text-emerald-900 block mt-1">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.current)}
                 </span>
-                <span className="text-[10px] text-emerald-700 block mt-0.5">Healthy liquidity</span>
+                <span className="text-[11px] text-emerald-700 block mt-0.5">Healthy liquidity</span>
               </div>
 
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl">
-                <span className="text-[10px] font-bold text-blue-800 uppercase block">31 – 60 Days</span>
-                <span className="font-mono font-extrabold text-base text-blue-900 block mt-1">
+                <span className="text-[11px] font-bold text-blue-800 uppercase block">31 – 60 Days</span>
+                <span className="font-mono font-semibold text-base text-blue-900 block mt-1">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days30to60)}
                 </span>
-                <span className="text-[10px] text-blue-700 block mt-0.5">Standard collection</span>
+                <span className="text-[11px] text-blue-700 block mt-0.5">Standard collection</span>
               </div>
 
               <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl">
-                <span className="text-[10px] font-bold text-amber-800 uppercase block">61 – 90 Days</span>
-                <span className="font-mono font-extrabold text-base text-amber-900 block mt-1">
+                <span className="text-[11px] font-bold text-amber-800 uppercase block">61 – 90 Days</span>
+                <span className="font-mono font-semibold text-base text-amber-900 block mt-1">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days60to90)}
                 </span>
-                <span className="text-[10px] text-amber-700 block mt-0.5">Follow-up required</span>
+                <span className="text-[11px] text-amber-700 block mt-0.5">Follow-up required</span>
               </div>
 
               <div className="p-3.5 bg-orange-50/70 border border-orange-200 rounded-xl">
-                <span className="text-[10px] font-bold text-orange-800 uppercase block">91 – 120 Days</span>
-                <span className="font-mono font-extrabold text-base text-orange-900 block mt-1">
+                <span className="text-[11px] font-bold text-orange-800 uppercase block">91 – 120 Days</span>
+                <span className="font-mono font-semibold text-base text-orange-900 block mt-1">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days90to120)}
                 </span>
-                <span className="text-[10px] text-orange-700 block mt-0.5">Commercial alert</span>
+                <span className="text-[11px] text-orange-700 block mt-0.5">Commercial alert</span>
               </div>
 
               <div className="p-3.5 bg-red-50/70 border border-red-200 rounded-xl">
-                <span className="text-[10px] font-bold text-red-800 uppercase block">120+ Days Delinquent</span>
-                <span className="font-mono font-extrabold text-base text-red-900 block mt-1">
+                <span className="text-[11px] font-bold text-red-800 uppercase block">120+ Days Delinquent</span>
+                <span className="font-mono font-semibold text-base text-red-900 block mt-1">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days120plus)}
                 </span>
-                <span className="text-[10px] text-red-700 block mt-0.5">Legal notice trigger</span>
+                <span className="text-[11px] text-red-700 block mt-0.5">Legal notice trigger</span>
               </div>
             </div>
           </div>
@@ -666,7 +672,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           {/* Live Accounts Payable (AP) Aging & Treasury Cash Reconciliation */}
           {agingData && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+              <div className="lg:col-span-2 bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-brand-border pb-3">
                   <div>
                     <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -691,8 +697,8 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                     { label: "90+ Days", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days90Plus : "Restricted", tone: "bg-rose-50/70 border-rose-200 text-rose-900" },
                   ].map((b) => (
                     <div key={b.label} className={`p-3 rounded-xl border ${b.tone}`}>
-                      <span className="text-[10px] font-bold uppercase block opacity-80">{b.label}</span>
-                      <span className="font-mono font-extrabold text-sm block mt-1">
+                      <span className="text-[11px] font-bold uppercase block opacity-80">{b.label}</span>
+                      <span className="font-mono font-semibold text-sm block mt-1">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(b.value || 0)}
                       </span>
                     </div>
@@ -700,7 +706,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-3 flex flex-col justify-between">
+              <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3 flex flex-col justify-between">
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-brand-border pb-2.5">
                     <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -715,13 +721,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   <div className="space-y-2 text-xs">
                     <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
                       <span className="text-slate-600 font-semibold">Treasury Bank Accounts ({bankAccounts.length})</span>
-                      <span className="font-mono font-extrabold text-slate-900">
+                      <span className="font-mono font-semibold text-slate-900">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(agingData.cashPosition?.treasuryBanksTotal || 0)}
                       </span>
                     </div>
                     <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
                       <span className="text-slate-600 font-semibold">GL 1010 Cash &amp; Banks Balance</span>
-                      <span className="font-mono font-extrabold text-emerald-700">
+                      <span className="font-mono font-semibold text-emerald-700">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(agingData.cashPosition?.glCashBalance || 0)}
                       </span>
                     </div>
@@ -744,7 +750,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           )}
 
           {/* Recent Invoices Ledger */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border pb-3">
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
                 <Receipt size={16} className="text-brand-purple" />
@@ -759,9 +765,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-brand-border">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-start text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                     <th className="p-3.5">Invoice Code</th>
                     <th className="p-3.5">Client Partner</th>
                     <th className="p-3.5">Issue Date</th>
@@ -792,15 +798,15 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         </td>
                         <td className="p-3.5">
                           {inv.zatcaClearanceStatus === "CLEARED" ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                               <CheckCircle2 size={11} /> Phase 2 Cleared
                             </span>
                           ) : inv.isIssued ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                               <ShieldCheck size={11} /> Cryptographic TLV
                             </span>
                           ) : (
-                            <span className="text-[10px] font-bold text-slate-400">Pre-Issuance</span>
+                            <span className="text-[11px] font-bold text-slate-400">Pre-Issuance</span>
                           )}
                         </td>
                         <td className="p-3.5">
@@ -831,7 +837,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {/* TAB 2: BILLING & INVOICE-READY QUEUE */}
       {/* ========================================================= */}
       {activeTab === "invoice_ready" && (
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
             <div>
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -900,9 +906,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
           {/* Queue Table */}
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                   <th className="p-3.5">Source Record Code</th>
                   <th className="p-3.5">Originating Module</th>
                   <th className="p-3.5">Client Partner</th>
@@ -929,7 +935,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         {r.code}
                       </td>
                       <td className="p-3.5">
-                        <span className="font-bold uppercase text-[10px] text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                        <span className="font-bold uppercase text-[11px] text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
                           {r.sourceModule || r.source_module || "OPERATIONS"}
                         </span>
                       </td>
@@ -985,7 +991,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {/* TAB 3: TAX INVOICES & ZATCA CLEARANCE */}
       {/* ========================================================= */}
       {activeTab === "invoices" && (
-        <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
             <div>
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1033,9 +1039,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
           {/* Table */}
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                   <th className="p-3.5">Invoice Code</th>
                   <th className="p-3.5">Client Partner & CR / VAT</th>
                   <th className="p-3.5">Issue Date</th>
@@ -1074,7 +1080,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
                         <td className="p-3.5">
                           <div className="font-bold text-slate-900">{inv.client?.name || "Corporate Client"}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">
+                          <div className="text-[11px] text-slate-400 font-mono">
                             CR: {inv.client?.crNumber || inv.client?.cr_number || "—"} • VAT: {inv.client?.vatNumber || inv.client?.vat_number || "—"}
                           </div>
                         </td>
@@ -1097,15 +1103,15 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
                         <td className="p-3.5">
                           {inv.zatcaClearanceStatus === "CLEARED" ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                               <CheckCircle2 size={11} /> Phase 2 Cleared
                             </span>
                           ) : inv.isIssued ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                               <ShieldCheck size={11} /> Phase 2 Ready
                             </span>
                           ) : (
-                            <span className="text-[10px] font-bold text-slate-400">Pre-Clearance</span>
+                            <span className="text-[11px] font-bold text-slate-400">Pre-Clearance</span>
                           )}
                         </td>
 
@@ -1166,7 +1172,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {activeTab === "supplier_invoices" && (
         <div className="space-y-6">
           {/* Real Vendor Bills (AP) Settlement Ledger */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1204,9 +1210,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-brand-border">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-start text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                     <th className="p-3.5">Bill Code</th>
                     <th className="p-3.5">Vendor Invoice #</th>
                     <th className="p-3.5">Supplier / PO</th>
@@ -1235,7 +1241,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         <td className="p-3.5">
                           <div className="font-bold text-slate-900">{bill.supplierName || bill.po?.supplierName || "Supplier"}</div>
                           {bill.po?.code && (
-                            <div className="text-[10px] font-mono text-slate-400">PO: {bill.po.code}</div>
+                            <div className="text-[11px] font-mono text-slate-400">PO: {bill.po.code}</div>
                           )}
                         </td>
                         <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
@@ -1289,7 +1295,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                                 <CheckCircle2 size={13} /> Paid
                               </span>
                               {(bill.bankAccount?.bankName || bill.paidAt) && (
-                                <div className="text-[10px] text-slate-500 font-mono">
+                                <div className="text-[11px] text-slate-500 font-mono">
                                   {bill.bankAccount?.bankName ? `${bill.bankAccount.bankName}` : ""}
                                   {bill.bankAccount?.bankName && bill.paidAt ? " • " : ""}
                                   {bill.paidAt ? formatSafe(bill.paidAt, "yyyy-MM-dd") : ""}
@@ -1309,7 +1315,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           </div>
 
           {/* Open Purchase Order Commitments */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3.5">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1323,9 +1329,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
           <div className="overflow-x-auto rounded-xl border border-brand-border">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                   <th className="p-3.5">PO Reference</th>
                   <th className="p-3.5">Supplier / Subcontractor</th>
                   <th className="p-3.5">Committed Amount</th>
@@ -1360,7 +1366,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(p.totalAmount || 0))}
                       </td>
                       <td className="p-3.5">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                           <CheckCircle2 size={11} /> 0% Price / 5% Qty Match
                         </span>
                       </td>
@@ -1391,7 +1397,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {activeTab === "coa_ledger" && (
         <div className="space-y-6">
           {/* Balanced Double-Entry Journal Voucher (JV) Creation Card */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1418,7 +1424,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               <form onSubmit={handlePostJv} className="space-y-6 pt-2">
                 {/* Section 1: JV Reference Type, Date & Description */}
                 <div className="p-4 bg-slate-50/80 border border-slate-200 rounded-xl space-y-3">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                     Section 1: Reference Context & Audit Description
                   </span>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1470,7 +1476,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 {/* Section 2: Dynamic Dr/Cr Line Item Rows */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                       Section 2: Double-Entry Debit & Credit Distribution
                     </span>
                     <button
@@ -1567,7 +1573,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-6 font-mono text-xs font-extrabold">
+                    <div className="flex items-center gap-6 font-mono text-xs font-semibold">
                       <div>Total Dr: {formatSAR(totalJvDebit)}</div>
                       <div>Total Cr: {formatSAR(totalJvCredit)}</div>
                     </div>
@@ -1598,7 +1604,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           </div>
 
           {/* General Ledger Entries Table */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1623,9 +1629,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-brand-border">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-start text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                     <th className="p-3.5">JV Code</th>
                     <th className="p-3.5">Entry Date</th>
                     <th className="p-3.5">Reference Type</th>
@@ -1659,7 +1665,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                               {formatSafe(jv.entryDate, "yyyy-MM-dd")}
                             </td>
                             <td className="p-3.5">
-                              <span className="font-mono text-[10px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                              <span className="font-mono text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
                                 {jv.referenceType}
                               </span>
                             </td>
@@ -1687,7 +1693,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             <tr className="bg-indigo-50/30">
                               <td colSpan={7} className="p-4">
                                 <div className="p-3 bg-white rounded-xl border border-indigo-100 space-y-2">
-                                  <span className="text-[10px] uppercase font-bold text-brand-purple block">
+                                  <span className="text-[11px] uppercase font-bold text-brand-purple block">
                                     Debit / Credit Line Item Splits:
                                   </span>
                                   <div className="divide-y divide-slate-100 text-xs">
@@ -1732,7 +1738,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
           </div>
 
           {/* Chart of Accounts & Live Balances Table */}
-          <div className="bg-white rounded-2xl border border-brand-border p-6 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-brand-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1772,9 +1778,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-brand-border">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-start text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[10px] tracking-wider">
+                  <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
                     <th className="p-3.5">Account Code</th>
                     <th className="p-3.5">Account Title</th>
                     <th className="p-3.5">Arabic Name</th>
@@ -1807,7 +1813,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                           {acc.nameAr || "—"}
                         </td>
                         <td className="p-3.5">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase font-mono ${
+                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded uppercase font-mono ${
                             acc.type === "ASSET" ? "bg-emerald-100 text-emerald-800" :
                             acc.type === "LIABILITY" ? "bg-amber-100 text-amber-800" :
                             acc.type === "EQUITY" ? "bg-purple-100 text-purple-800" :
@@ -1820,7 +1826,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         <td className="p-3.5 text-slate-600 font-mono text-[11px]">
                           {acc.category || "GENERAL"}
                         </td>
-                        <td className="p-3.5 text-right font-mono font-extrabold text-slate-900 tabular-nums">
+                        <td className="p-3.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(acc.balance || 0))}
                         </td>
                       </tr>
@@ -1839,7 +1845,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {activeTab === "reports" && (
         <div className="space-y-6">
           {/* Statement Switcher & Audit Date Filter */}
-          <div className="bg-white rounded-2xl border border-brand-border p-5 shadow-xs space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-brand-border pb-4">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
@@ -1912,37 +1918,37 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                       <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-xl">
-                        <span className="text-[10px] font-bold text-purple-800 uppercase block">Output VAT (Issued Invoices: {statementData.vat.vat?.issuedInvoiceCount ?? 0})</span>
-                        <span className="font-mono font-extrabold text-xl text-brand-purple block mt-1">
+                        <span className="text-[11px] font-bold text-purple-800 uppercase block">Output VAT (Issued Invoices: {statementData.vat.vat?.issuedInvoiceCount ?? 0})</span>
+                        <span className="font-mono font-semibold text-xl text-brand-purple block mt-1">
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(statementData.vat.vat?.outputVat || 0)}
                         </span>
-                        <span className="text-[10px] text-purple-700 block mt-0.5">Taxable Sales: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.vat?.standardRatedSales || 0)}</span>
+                        <span className="text-[11px] text-purple-700 block mt-0.5">Taxable Sales: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.vat?.standardRatedSales || 0)}</span>
                       </div>
 
                       <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl">
-                        <span className="text-[10px] font-bold text-blue-800 uppercase block">Input VAT (Approved Bills: {statementData.vat.vat?.approvedVendorBillCount ?? 0})</span>
-                        <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">
+                        <span className="text-[11px] font-bold text-blue-800 uppercase block">Input VAT (Approved Bills: {statementData.vat.vat?.approvedVendorBillCount ?? 0})</span>
+                        <span className="font-mono font-semibold text-xl text-blue-900 block mt-1">
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(statementData.vat.vat?.inputVat || 0)}
                         </span>
-                        <span className="text-[10px] text-blue-700 block mt-0.5">Verified Purchases: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.vat?.standardRatedPurchases || 0)}</span>
+                        <span className="text-[11px] text-blue-700 block mt-0.5">Verified Purchases: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.vat?.standardRatedPurchases || 0)}</span>
                       </div>
 
                       <div className={`p-4 rounded-xl border ${(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "bg-emerald-50/70 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
-                        <span className="text-[10px] font-bold text-slate-700 uppercase block">
+                        <span className="text-[11px] font-bold text-slate-700 uppercase block">
                           {(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "Net VAT Payable to ZATCA" : "Net VAT Refundable Credit"}
                         </span>
-                        <span className={`font-mono font-extrabold text-xl block mt-1 ${(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "text-emerald-800" : "text-amber-800"}`}>
+                        <span className={`font-mono font-semibold text-xl block mt-1 ${(statementData.vat.vat?.netVatPayable || 0) >= 0 ? "text-emerald-800" : "text-amber-800"}`}>
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Math.abs(statementData.vat.vat?.netVatPayable || 0))}
                         </span>
-                        <span className="text-[10px] text-slate-500 block mt-0.5">Backed by GL 2050 &amp; 1050</span>
+                        <span className="text-[11px] text-slate-500 block mt-0.5">Backed by GL 2050 &amp; 1050</span>
                       </div>
 
                       <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-xl">
-                        <span className="text-[10px] font-bold text-indigo-800 uppercase block">Estimated Zakat Provision (2.5%)</span>
-                        <span className="font-mono font-extrabold text-xl text-indigo-900 block mt-1">
+                        <span className="text-[11px] font-bold text-indigo-800 uppercase block">Estimated Zakat Provision (2.5%)</span>
+                        <span className="font-mono font-semibold text-xl text-indigo-900 block mt-1">
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(statementData.vat.zakat?.estimatedProvision || 0)}
                         </span>
-                        <span className="text-[10px] text-indigo-700 block mt-0.5">Zakatable Base: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.zakat?.zakatableBase || 0)}</span>
+                        <span className="text-[11px] text-indigo-700 block mt-0.5">Zakatable Base: {isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.vat.zakat?.zakatableBase || 0)}</span>
                       </div>
                     </div>
                   </div>
@@ -1958,8 +1964,8 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                       </span>
                     </div>
                     <div className="overflow-x-auto rounded-xl border border-brand-border">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 border-b border-brand-border text-[10px] uppercase font-bold text-slate-600">
+                      <table className="w-full text-start text-xs">
+                        <thead className="bg-slate-50 border-b border-brand-border text-xs font-semibold text-slate-600">
                           <tr>
                             <th className="p-3">Code</th>
                             <th className="p-3">Account</th>
@@ -1983,7 +1989,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             </tr>
                           ))}
                         </tbody>
-                        <tfoot className="bg-slate-100 font-mono font-extrabold border-t-2 border-slate-300">
+                        <tfoot className="bg-slate-100 font-mono font-semibold border-t-2 border-slate-300">
                           <tr>
                             <td colSpan={3} className="p-3 font-sans uppercase">Totals</td>
                             <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodDebit || 0)}</td>
@@ -2001,20 +2007,20 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 {activeStatement === "pl" && statementData.pl && (
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-emerald-800 uppercase block">Total Revenue</span>
-                      <span className="font-mono font-extrabold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.totalRevenue || 0)}</span>
+                      <span className="text-[11px] font-bold text-emerald-800 uppercase block">Total Revenue</span>
+                      <span className="font-mono font-semibold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.totalRevenue || 0)}</span>
                     </div>
                     <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-amber-800 uppercase block">Direct Costs (COGS)</span>
-                      <span className="font-mono font-extrabold text-xl text-amber-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.totalCogs || 0)}</span>
+                      <span className="text-[11px] font-bold text-amber-800 uppercase block">Direct Costs (COGS)</span>
+                      <span className="font-mono font-semibold text-xl text-amber-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.totalCogs || 0)}</span>
                     </div>
                     <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-blue-800 uppercase block">Gross Profit ({statementData.pl.summary?.grossMarginPct ?? 0}%)</span>
-                      <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.grossProfit || 0)}</span>
+                      <span className="text-[11px] font-bold text-blue-800 uppercase block">Gross Profit ({statementData.pl.summary?.grossMarginPct ?? 0}%)</span>
+                      <span className="font-mono font-semibold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.grossProfit || 0)}</span>
                     </div>
                     <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-indigo-800 uppercase block">Net Income ({statementData.pl.summary?.netMarginPct ?? 0}%)</span>
-                      <span className="font-mono font-extrabold text-xl text-indigo-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.netIncome || 0)}</span>
+                      <span className="text-[11px] font-bold text-indigo-800 uppercase block">Net Income ({statementData.pl.summary?.netMarginPct ?? 0}%)</span>
+                      <span className="font-mono font-semibold text-xl text-indigo-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.pl.summary?.netIncome || 0)}</span>
                     </div>
                   </div>
                 )}
@@ -2024,17 +2030,17 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
-                        <span className="text-[10px] font-bold text-blue-800 uppercase block">Total Assets</span>
-                        <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalAssets || 0)}</span>
+                        <span className="text-[11px] font-bold text-blue-800 uppercase block">Total Assets</span>
+                        <span className="font-mono font-semibold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalAssets || 0)}</span>
                       </div>
                       <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl">
-                        <span className="text-[10px] font-bold text-rose-800 uppercase block">Total Liabilities</span>
-                        <span className="font-mono font-extrabold text-xl text-rose-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalLiabilities || 0)}</span>
+                        <span className="text-[11px] font-bold text-rose-800 uppercase block">Total Liabilities</span>
+                        <span className="font-mono font-semibold text-xl text-rose-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalLiabilities || 0)}</span>
                       </div>
                       <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
-                        <span className="text-[10px] font-bold text-emerald-800 uppercase block">Total Equity (incl. Current Net Income)</span>
-                        <span className="font-mono font-extrabold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalEquity || 0)}</span>
-                        <span className="text-[10px] text-emerald-700 block mt-0.5">{statementData.bs.summary?.isBalanced ? "Accounting Equation Balanced (A = L + E)" : "Imbalance Detected"}</span>
+                        <span className="text-[11px] font-bold text-emerald-800 uppercase block">Total Equity (incl. Current Net Income)</span>
+                        <span className="font-mono font-semibold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.bs.summary?.totalEquity || 0)}</span>
+                        <span className="text-[11px] text-emerald-700 block mt-0.5">{statementData.bs.summary?.isBalanced ? "Accounting Equation Balanced (A = L + E)" : "Imbalance Detected"}</span>
                       </div>
                     </div>
                   </div>
@@ -2044,20 +2050,20 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 {activeStatement === "cf" && statementData.cf && (
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-emerald-800 uppercase block">Operating Cash Inflows</span>
-                      <span className="font-mono font-extrabold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.inflows || 0)}</span>
+                      <span className="text-[11px] font-bold text-emerald-800 uppercase block">Operating Cash Inflows</span>
+                      <span className="font-mono font-semibold text-xl text-emerald-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.inflows || 0)}</span>
                     </div>
                     <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-rose-800 uppercase block">Operating Cash Outflows</span>
-                      <span className="font-mono font-extrabold text-xl text-rose-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.outflows || 0)}</span>
+                      <span className="text-[11px] font-bold text-rose-800 uppercase block">Operating Cash Outflows</span>
+                      <span className="font-mono font-semibold text-xl text-rose-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.outflows || 0)}</span>
                     </div>
                     <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-blue-800 uppercase block">Net Operating Cash Flow</span>
-                      <span className="font-mono font-extrabold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.net || 0)}</span>
+                      <span className="text-[11px] font-bold text-blue-800 uppercase block">Net Operating Cash Flow</span>
+                      <span className="font-mono font-semibold text-xl text-blue-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.operating?.net || 0)}</span>
                     </div>
                     <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl">
-                      <span className="text-[10px] font-bold text-indigo-800 uppercase block">Closing Cash &amp; Bank (GL 1010)</span>
-                      <span className="font-mono font-extrabold text-xl text-indigo-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.summary?.closingCashBalance || 0)}</span>
+                      <span className="text-[11px] font-bold text-indigo-800 uppercase block">Closing Cash &amp; Bank (GL 1010)</span>
+                      <span className="font-mono font-semibold text-xl text-indigo-900 block mt-1">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.cf.summary?.closingCashBalance || 0)}</span>
                     </div>
                   </div>
                 )}

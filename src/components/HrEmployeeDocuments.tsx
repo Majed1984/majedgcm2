@@ -52,16 +52,59 @@ export default function HrEmployeeDocuments({ employee, onClose }: { employee: {
       document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
     } catch { setError('Unable to download this employee document.'); }
   };
-  return <section className="border border-brand-border rounded-xl bg-white p-5 space-y-4" data-testid="hr-employee-documents">
-    <div className="flex justify-between items-center gap-3"><h3 className="font-bold">Dossier files - {employee.code} / {employee.full_name}</h3><ActionButton variant="outline" onClick={onClose}>Close files</ActionButton></div>
-    <p className="text-sm text-brand-text-secondary">Files are linked to this company employee. Access is checked again by the server for each upload and download.</p>
-    <FormError message={error} />
-    <form onSubmit={upload} className="flex flex-wrap gap-3 items-end">
-      <label className="text-sm">Document title<input aria-label="Dossier document title" className="block border rounded p-2" value={title} onChange={e => setTitle(e.target.value)} /></label>
-      <label className="text-sm">File (up to 5 MB)<input key={file ? 'selected' : 'empty'} aria-label="Dossier file" type="file" className="block" onChange={e => setFile(e.target.files?.[0] || null)} /></label>
-      <ActionButton type="submit" variant="primary" disabled={busy || !file || employee.status === 'ARCHIVED'}>{busy ? 'Uploading...' : 'Upload dossier file'}</ActionButton>
-    </form>
-    <ul className="space-y-2">{documents.map(doc => <li key={doc.id} className="flex justify-between gap-3 border-b pb-2 text-sm"><span>{doc.name || doc.title || doc.code}</span><ActionButton variant="outline" onClick={() => download(doc)}>Download</ActionButton></li>)}</ul>
-    {documents.length === 0 && !error && <p className="text-sm text-brand-text-secondary">No dossier files are currently listed.</p>}
-  </section>;
+  return (
+    <section className="border border-brand-border rounded-xl bg-white p-5 shadow-xs space-y-4" data-testid="hr-employee-documents">
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <h3 className="font-semibold text-base text-slate-900">
+            Dossier files - {employee.code} / {employee.full_name}
+          </h3>
+          <p className="text-xs text-brand-text-secondary mt-0.5">
+            Files are linked to this company employee. Access is checked again by the server for each upload and download.
+          </p>
+        </div>
+        <ActionButton variant="outline" size="sm" onClick={onClose}>
+          Close files
+        </ActionButton>
+      </div>
+      <FormError message={error} />
+      <form onSubmit={upload} className="flex flex-wrap gap-3 items-end p-4 rounded-xl bg-slate-50/70 border border-brand-border">
+        <label className="text-xs font-medium text-slate-700 space-y-1 flex-1 min-w-[200px]">
+          <span>Document title</span>
+          <input
+            aria-label="Dossier document title"
+            className="erp-input"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-medium text-slate-700 space-y-1">
+          <span>File (up to 5 MB)</span>
+          <input
+            key={file ? 'selected' : 'empty'}
+            aria-label="Dossier file"
+            type="file"
+            className="block text-xs text-slate-600 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-brand-border file:text-xs file:font-semibold file:bg-white file:text-slate-700 hover:file:bg-slate-50"
+            onChange={e => setFile(e.target.files?.[0] || null)}
+          />
+        </label>
+        <ActionButton type="submit" variant="primary" size="sm" disabled={busy || !file || employee.status === 'ARCHIVED'}>
+          {busy ? 'Uploading...' : 'Upload dossier file'}
+        </ActionButton>
+      </form>
+      <ul className="divide-y divide-slate-100">
+        {documents.map(doc => (
+          <li key={doc.id} className="flex flex-wrap justify-between items-center gap-3 py-2.5 text-sm text-slate-800">
+            <span className="font-medium break-all">{doc.name || doc.title || doc.code}</span>
+            <ActionButton variant="outline" size="sm" onClick={() => download(doc)}>
+              Download
+            </ActionButton>
+          </li>
+        ))}
+      </ul>
+      {documents.length === 0 && !error && (
+        <p className="text-xs text-brand-text-secondary">No dossier files are currently listed.</p>
+      )}
+    </section>
+  );
 }

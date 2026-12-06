@@ -171,30 +171,30 @@ export default function ProposalDetail() {
       />
 
       {/* Dossier Header Card */}
-      <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="flex items-start gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shadow-xs shrink-0">
-            <FileCode2 size={28} />
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="flex items-start gap-4 min-w-0">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+            <FileCode2 size={24} />
           </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-semibold text-brand-purple bg-indigo-50/80 px-2 py-0.5 rounded-md border border-indigo-100">
                 {proposal.code}
               </span>
               <StatusBadge 
                 status={proposal.status.replace(/_/g, " ")} 
                 variant={getStatusBadgeVariant(proposal.status)} 
               />
-              <span className="text-[11px] font-bold text-brand-text-secondary">
+              <span className="text-xs font-medium text-slate-500">
                 Version {proposal.version || 1}
               </span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-brand-text-primary mt-1.5">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 mt-1.5">
               {proposal.title}
             </h1>
-            <div className="flex items-center gap-4 text-xs text-brand-text-secondary mt-1 flex-wrap">
-              <span className="flex items-center gap-1.5 font-semibold text-brand-text-primary">
-                <Building2 size={13} className="text-brand-text-secondary" />
+            <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                <Building2 size={13} className="text-slate-400" />
                 {proposal.client?.name || "Corporate Client"}
               </span>
               {proposal.rfq && (
@@ -203,7 +203,7 @@ export default function ProposalDetail() {
                 </Link>
               )}
               {proposal.validUntil && (
-                <span className="flex items-center gap-1">
+                <span className="inline-flex items-center gap-1">
                   <Calendar size={13} /> Valid Until: {new Date(proposal.validUntil).toLocaleDateString()}
                 </span>
               )}
@@ -225,7 +225,7 @@ export default function ProposalDetail() {
 
           <Link
             to={`/proposals/${proposal.id}/transaction`}
-            className="px-3 py-2 bg-white border border-brand-border text-brand-text-primary hover:bg-slate-50 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 hover:text-slate-900 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs"
           >
             <DollarSign size={14} className="text-brand-purple" />
             Quotation Ledger
@@ -233,23 +233,23 @@ export default function ProposalDetail() {
 
           <Link
             to={`/proposals/${proposal.id}/approval`}
-            className="px-3 py-2 bg-white border border-brand-border text-brand-text-primary hover:bg-slate-50 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 hover:text-slate-900 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs"
           >
-            <CheckSquare size={14} className="text-indigo-600" />
+            <CheckSquare size={14} className="text-brand-purple" />
             Approval Gate
           </Link>
 
           <Link
             to={`/proposals/${proposal.id}/submission`}
-            className="px-3 py-2 bg-white border border-brand-border text-brand-text-primary hover:bg-slate-50 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 hover:text-slate-900 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs"
           >
-            <Send size={14} className="text-blue-600" />
+            <Send size={14} className="text-brand-blue" />
             Client Submission
           </Link>
 
           <Link
             to={`/proposals/${proposal.id}/follow-up`}
-            className="px-3 py-2 bg-white border border-brand-border text-brand-text-primary hover:bg-slate-50 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 hover:text-slate-900 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs"
           >
             <Clock size={14} className="text-amber-600" />
             Outcome
@@ -257,7 +257,7 @@ export default function ProposalDetail() {
 
           <Link
             to={`/proposals/${proposal.id}/version-history`}
-            className="px-3 py-2 bg-white border border-brand-border text-brand-text-primary hover:bg-slate-50 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            className="px-3 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 hover:text-slate-900 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs"
           >
             <History size={14} />
             Versions
@@ -276,7 +276,7 @@ export default function ProposalDetail() {
 
           {["WON", "ACCEPTED"].includes(proposal.status) && !proposal.contract && (
             <ActionButton
-              variant="secondary"
+              variant="primary"
               icon={Briefcase}
               onClick={convertToContract}
               loading={converting}
@@ -296,7 +296,7 @@ export default function ProposalDetail() {
                 setFormError(e?.response?.data?.error || "Failed to generate secure proposal PDF link.");
               }
             }}
-            className="px-3 py-2 bg-indigo-50 border border-indigo-200 text-brand-purple hover:bg-indigo-100 rounded-xl font-bold flex items-center gap-1.5 transition-colors text-xs shadow-xs cursor-pointer"
+            className="px-3 py-2 bg-indigo-50/80 border border-indigo-200 text-brand-purple hover:bg-indigo-100 rounded-lg font-semibold flex items-center gap-1.5 transition-colors text-xs cursor-pointer"
           >
             <Download size={14} />
             PDF Export
@@ -304,7 +304,7 @@ export default function ProposalDetail() {
 
           <Link
             to={`/proposals/${proposal.id}/edit`}
-            className="p-2 bg-white border border-brand-border text-brand-text-secondary hover:text-brand-text-primary rounded-xl transition-colors"
+            className="p-2 bg-white border border-brand-border text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
             title="Edit Proposal"
           >
             <Edit size={16} />
@@ -346,21 +346,21 @@ export default function ProposalDetail() {
 
       {/* Contract Notification Banner if converted */}
       {proposal.contract && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex items-center justify-between shadow-xs">
+        <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <Briefcase size={20} />
+            <div className="w-10 h-10 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Briefcase size={18} />
             </div>
             <div>
-              <h3 className="font-bold text-emerald-950 text-sm">Active Contract Generated</h3>
+              <h3 className="font-semibold text-emerald-950 text-sm">Active Contract Generated</h3>
               <p className="text-xs text-emerald-700 mt-0.5">
-                This proposal was successfully converted into legal contract <span className="font-mono font-bold">{proposal.contract.code}</span>.
+                This proposal was successfully converted into legal contract <span className="font-mono font-semibold">{proposal.contract.code}</span>.
               </p>
             </div>
           </div>
           <Link
             to={`/contracts/${proposal.contract.id}`}
-            className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition-colors shadow-xs flex items-center gap-1.5 shrink-0"
+            className="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-lg hover:bg-emerald-700 transition-colors shadow-xs inline-flex items-center gap-1.5 shrink-0"
           >
             Open Contract Dossier <ArrowRight size={14} />
           </Link>
@@ -368,34 +368,34 @@ export default function ProposalDetail() {
       )}
 
       {/* Workspace Tabs */}
-      <div className="border-b border-brand-border">
-        <div className="flex gap-6">
+      <div className="border-b border-brand-border overflow-x-auto">
+        <div className="flex gap-6 min-w-max">
           <button
             onClick={() => setActiveTab("overview")}
-            className={`pb-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer ${
+            className={`pb-3 text-xs sm:text-sm font-semibold transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
               activeTab === "overview"
                 ? "border-brand-purple text-brand-purple"
-                : "border-transparent text-brand-text-secondary hover:text-brand-text-primary"
+                : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
             Overview & Scope
           </button>
           <button
             onClick={() => setActiveTab("commercial")}
-            className={`pb-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer ${
+            className={`pb-3 text-xs sm:text-sm font-semibold transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
               activeTab === "commercial"
                 ? "border-brand-purple text-brand-purple"
-                : "border-transparent text-brand-text-secondary hover:text-brand-text-primary"
+                : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
             Commercial Quotation & BoQ
           </button>
           <button
             onClick={() => setActiveTab("approvals")}
-            className={`pb-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer ${
+            className={`pb-3 text-xs sm:text-sm font-semibold transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
               activeTab === "approvals"
                 ? "border-brand-purple text-brand-purple"
-                : "border-transparent text-brand-text-secondary hover:text-brand-text-primary"
+                : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
             Sign-Off & Audit Trail
@@ -407,78 +407,78 @@ export default function ProposalDetail() {
       {activeTab === "overview" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
-            <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary">
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Executive Scope & Deliverables
               </h3>
-              <div className="text-xs text-brand-text-primary leading-relaxed whitespace-pre-wrap bg-slate-50 p-4 rounded-xl border border-brand-border">
+              <div className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap bg-slate-50/70 p-4 rounded-lg border border-brand-border">
                 {proposal.deliverables || proposal.scope || "No specific deliverables specified."}
               </div>
 
               {proposal.notes && (
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary mb-1">
+                  <h4 className="text-xs font-semibold text-slate-700 mb-1.5">
                     Internal Commercial Notes
                   </h4>
-                  <p className="text-xs text-brand-text-secondary bg-slate-50 p-3 rounded-lg border border-brand-border">
+                  <p className="text-xs sm:text-sm text-slate-600 bg-slate-50/70 p-3.5 rounded-lg border border-brand-border">
                     {proposal.notes}
                   </p>
                 </div>
               )}
 
               {proposal.rejectReason && (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-                  <h4 className="text-xs font-bold text-red-950 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                    <AlertCircle size={14} className="text-red-600" /> Lost / Rejection Reason
+                <div className="bg-rose-50/80 border border-rose-200 rounded-xl p-4">
+                  <h4 className="text-xs font-semibold text-rose-950 mb-1 flex items-center gap-1.5">
+                    <AlertCircle size={14} className="text-rose-600" /> Lost / Rejection Reason
                   </h4>
-                  <p className="text-xs text-red-700 font-medium">{proposal.rejectReason}</p>
+                  <p className="text-xs text-rose-700 font-medium">{proposal.rejectReason}</p>
                 </div>
               )}
             </div>
 
             {/* Quick Transition Links */}
-            <div className="bg-brand-card rounded-2xl border border-brand-border p-6 shadow-xs">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary mb-3">
+            <div className="bg-white rounded-xl border border-brand-border p-5 sm:p-6 shadow-xs">
+              <h3 className="text-sm font-semibold text-slate-900 mb-3">
                 Lifecycle Action Gates
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <Link
                   to={`/proposals/${proposal.id}/approval`}
-                  className="p-3 bg-slate-50 hover:bg-indigo-50 border border-brand-border rounded-xl transition-all group"
+                  className="p-3.5 bg-slate-50/80 hover:bg-indigo-50/60 border border-brand-border hover:border-indigo-200 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-brand-text-primary group-hover:text-brand-purple">
+                    <span className="text-xs font-semibold text-slate-900 group-hover:text-brand-purple">
                       1. Executive Approval
                     </span>
-                    <ArrowRight size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
+                    <ArrowRight size={14} className="text-slate-400 group-hover:text-brand-purple" />
                   </div>
-                  <p className="text-[11px] text-brand-text-secondary mt-1">Review internal risk & margins</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Review internal risk & margins</p>
                 </Link>
 
                 <Link
                   to={`/proposals/${proposal.id}/submission`}
-                  className="p-3 bg-slate-50 hover:bg-blue-50 border border-brand-border rounded-xl transition-all group"
+                  className="p-3.5 bg-slate-50/80 hover:bg-blue-50/60 border border-brand-border hover:border-blue-200 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-brand-text-primary group-hover:text-blue-700">
+                    <span className="text-xs font-semibold text-slate-900 group-hover:text-blue-700">
                       2. Client Dispatch
                     </span>
-                    <ArrowRight size={14} className="text-brand-text-secondary group-hover:text-blue-700" />
+                    <ArrowRight size={14} className="text-slate-400 group-hover:text-blue-700" />
                   </div>
-                  <p className="text-[11px] text-brand-text-secondary mt-1">Formal transmission to customer</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Formal transmission to customer</p>
                 </Link>
 
                 <Link
                   to={`/proposals/${proposal.id}/follow-up`}
-                  className="p-3 bg-slate-50 hover:bg-amber-50 border border-brand-border rounded-xl transition-all group"
+                  className="p-3.5 bg-slate-50/80 hover:bg-amber-50/60 border border-brand-border hover:border-amber-200 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-brand-text-primary group-hover:text-amber-700">
+                    <span className="text-xs font-semibold text-slate-900 group-hover:text-amber-700">
                       3. Win/Loss Outcome
                     </span>
-                    <ArrowRight size={14} className="text-brand-text-secondary group-hover:text-amber-700" />
+                    <ArrowRight size={14} className="text-slate-400 group-hover:text-amber-700" />
                   </div>
-                  <p className="text-[11px] text-brand-text-secondary mt-1">Record acceptance or feedback</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Record acceptance or feedback</p>
                 </Link>
               </div>
             </div>
@@ -486,42 +486,42 @@ export default function ProposalDetail() {
 
           {/* Right Column: Key Commercial Facts */}
           <div className="space-y-6">
-            <div className="bg-white p-5 rounded-2xl border border-brand-border shadow-xs space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary">
+            <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Commercial Specification
               </h3>
-              <div className="divide-y divide-brand-border text-xs">
+              <div className="divide-y divide-slate-100 text-xs sm:text-sm">
                 <div className="py-2.5 flex justify-between items-center">
-                  <span className="text-brand-text-secondary">Total Value</span>
-                  <span className="font-mono font-bold text-brand-text-primary">
+                  <span className="text-slate-500">Total Value</span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     SAR {(proposal.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
-                  <span className="text-brand-text-secondary">Target Gross Margin</span>
-                  <span className="font-mono font-bold text-brand-text-primary">
+                  <span className="text-slate-500">Target Gross Margin</span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {proposal.targetMargin != null ? `${proposal.targetMargin}%` : "—"}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
-                  <span className="text-brand-text-secondary">Proposal Version</span>
-                  <span className="font-mono font-bold text-brand-text-primary">v{proposal.version || 1}</span>
+                  <span className="text-slate-500">Proposal Version</span>
+                  <span className="font-mono font-semibold text-slate-900">v{proposal.version || 1}</span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
-                  <span className="text-brand-text-secondary">Valid Until</span>
-                  <span className="font-semibold text-brand-text-primary">
+                  <span className="text-slate-500">Valid Until</span>
+                  <span className="font-semibold text-slate-900">
                     {proposal.validUntil ? new Date(proposal.validUntil).toLocaleDateString() : "30 Days from Issue"}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
-                  <span className="text-brand-text-secondary">Submission Deadline</span>
-                  <span className="font-semibold text-brand-text-primary">
+                  <span className="text-slate-500">Submission Deadline</span>
+                  <span className="font-semibold text-slate-900">
                     {proposal.submissionDeadline ? new Date(proposal.submissionDeadline).toLocaleDateString() : "—"}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
-                  <span className="text-brand-text-secondary">Payment Terms</span>
-                  <span className="font-semibold text-brand-text-primary">
+                  <span className="text-slate-500">Payment Terms</span>
+                  <span className="font-semibold text-slate-900">
                     {proposal.paymentTerms || "30 Days Net"}
                   </span>
                 </div>
@@ -529,26 +529,26 @@ export default function ProposalDetail() {
             </div>
 
             {/* Linked Client Card */}
-            <div className="bg-white p-5 rounded-2xl border border-brand-border shadow-xs space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary">
+            <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Client Organization
               </h3>
               {proposal.client ? (
                 <div>
-                  <h4 className="text-sm font-bold text-brand-text-primary">{proposal.client.name}</h4>
-                  <p className="text-xs text-brand-text-secondary mt-0.5">Code: {proposal.client.code || "—"}</p>
-                  <p className="text-xs text-brand-text-secondary mt-0.5">VAT: {proposal.client.vatNumber || "—"}</p>
+                  <h4 className="text-sm font-semibold text-slate-900">{proposal.client.name}</h4>
+                  <p className="text-xs text-slate-500 mt-0.5">Code: {proposal.client.code || "—"}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">VAT: {proposal.client.vatNumber || "—"}</p>
                   <div className="pt-2">
                     <Link
                       to={`/clients/${proposal.client.id}`}
-                      className="text-xs font-bold text-brand-purple hover:underline inline-flex items-center gap-1"
+                      className="text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1"
                     >
                       View Partner Dossier <ArrowRight size={12} />
                     </Link>
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-brand-text-secondary">No client entity attached.</p>
+                <p className="text-xs text-slate-500">No client entity attached.</p>
               )}
             </div>
           </div>
@@ -557,17 +557,17 @@ export default function ProposalDetail() {
 
       {/* Tab 2: Commercial Quotation & BoQ */}
       {activeTab === "commercial" && (
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-6">
-          <div className="flex items-center justify-between">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-brand-text-primary">Quotation & Line Item Ledger</h3>
-              <p className="text-xs text-brand-text-secondary mt-0.5">
+              <h3 className="text-sm font-semibold text-slate-900">Quotation & Line Item Ledger</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
                 Financial breakdown, cost estimating lines, markup rate, and VAT calculation
               </p>
             </div>
             <Link
               to={`/proposals/${proposal.id}/transaction`}
-              className="px-3 py-1.5 bg-brand-purple text-white text-xs font-bold rounded-lg hover:bg-brand-purple/90 transition-colors shadow-xs"
+              className="px-3.5 py-2 bg-brand-purple text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 transition-colors shadow-xs"
             >
               Open Full Quotation Editor
             </Link>
@@ -581,28 +581,28 @@ export default function ProposalDetail() {
 
             return (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border border-brand-border text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50/80 p-4 rounded-xl border border-brand-border text-xs">
                 <div>
-                  <span className="text-brand-text-secondary block">Cost Excl. VAT</span>
-                  <span className="font-mono font-bold text-brand-text-primary text-sm">
+                  <span className="text-slate-500 block">Cost Excl. VAT</span>
+                  <span className="font-mono font-semibold text-slate-900 text-sm tabular-nums">
                     SAR {costExVat.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div>
-                  <span className="text-brand-text-secondary block">Selling Excl. VAT</span>
-                  <span className="font-mono font-bold text-brand-text-primary text-sm">
+                  <span className="text-slate-500 block">Selling Excl. VAT</span>
+                  <span className="font-mono font-semibold text-slate-900 text-sm tabular-nums">
                     SAR {sellExVat.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div>
-                  <span className="text-brand-text-secondary block">15% VAT Amount</span>
-                  <span className="font-mono font-bold text-brand-text-primary text-sm">
+                  <span className="text-slate-500 block">15% VAT Amount</span>
+                  <span className="font-mono font-semibold text-slate-900 text-sm tabular-nums">
                     SAR {vatAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div>
-                  <span className="text-brand-text-secondary block">Grand Total (Incl. VAT)</span>
-                  <span className="font-mono font-black text-brand-purple text-sm">
+                  <span className="text-slate-500 block">Grand Total (Incl. VAT)</span>
+                  <span className="font-mono font-semibold text-brand-purple text-sm tabular-nums">
                     SAR {grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
@@ -610,17 +610,17 @@ export default function ProposalDetail() {
 
               {transaction.lineItems && transaction.lineItems.length > 0 ? (
                 <div className="overflow-x-auto border border-brand-border rounded-xl">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-50 border-b border-brand-border text-[10px] font-extrabold uppercase text-brand-text-secondary">
+                  <table className="w-full text-start text-xs sm:text-sm border-collapse">
+                    <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                       <tr>
-                        <th className="p-3">Item #</th>
-                        <th className="p-3">Description</th>
-                        <th className="p-3 text-right">Qty</th>
-                        <th className="p-3 text-right">Unit Sell</th>
-                        <th className="p-3 text-right">Total Sell (SAR)</th>
+                        <th className="px-4 py-3 text-start whitespace-nowrap">Item #</th>
+                        <th className="px-4 py-3 text-start whitespace-nowrap">Description</th>
+                        <th className="px-4 py-3 text-end whitespace-nowrap">Qty</th>
+                        <th className="px-4 py-3 text-end whitespace-nowrap">Unit Sell</th>
+                        <th className="px-4 py-3 text-end whitespace-nowrap">Total Sell (SAR)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-brand-border">
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
                       {transaction.lineItems.map((item: any, i: number) => {
                         const rawUnitSell = item.sellingPricePerUnitExVat ?? item.unitSellingPrice;
                         const rawTotalSell = item.totalSellingExVat ?? item.totalSellingPrice;
@@ -635,12 +635,12 @@ export default function ProposalDetail() {
                                 rawTotalSell ?? (Number(rawUnitSell || 0) * Number(item.quantity || 1))
                               ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
                         return (
-                          <tr key={item.id || i} className="hover:bg-slate-50">
-                            <td className="p-3 font-mono text-brand-text-secondary">{i + 1}</td>
-                            <td className="p-3 font-semibold text-brand-text-primary">{item.description || item.name}</td>
-                            <td className="p-3 text-right font-mono">{item.quantity || 1}</td>
-                            <td className="p-3 text-right font-mono">{unitSellDisplay}</td>
-                            <td className="p-3 text-right font-mono font-bold">{totalSellDisplay}</td>
+                          <tr key={item.id || i} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="px-4 py-3 font-mono text-xs text-slate-500">{i + 1}</td>
+                            <td className="px-4 py-3 font-semibold text-slate-900">{item.description || item.name}</td>
+                            <td className="px-4 py-3 text-end font-mono text-xs">{item.quantity || 1}</td>
+                            <td className="px-4 py-3 text-end font-mono text-xs tabular-nums">{unitSellDisplay}</td>
+                            <td className="px-4 py-3 text-end font-mono text-xs font-semibold text-slate-900 tabular-nums">{totalSellDisplay}</td>
                           </tr>
                         );
                       })}
@@ -648,19 +648,19 @@ export default function ProposalDetail() {
                   </table>
                 </div>
               ) : (
-                <div className="p-8 text-center text-xs text-brand-text-secondary border border-dashed border-brand-border rounded-xl">
+                <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-brand-border rounded-xl">
                   No line items formulated in this quote. Click above to open the full quotation editor.
                 </div>
               )}
             </div>
             );
           })() : (
-            <div className="p-8 text-center text-xs text-brand-text-secondary border border-dashed border-brand-border rounded-xl">
+            <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-brand-border rounded-xl">
               No financial transaction linked to this proposal yet. 
               <div className="mt-3">
                 <Link
                   to={`/proposals/${proposal.id}/transaction`}
-                  className="text-brand-purple font-bold underline"
+                  className="text-brand-purple font-semibold underline"
                 >
                   Create Quotation Ledger Record →
                 </Link>
@@ -672,31 +672,31 @@ export default function ProposalDetail() {
 
       {/* Tab 3: Sign-Off & Audit */}
       {activeTab === "approvals" && (
-        <div className="bg-white p-6 rounded-2xl border border-brand-border shadow-xs space-y-4">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-brand-text-secondary">
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+          <h3 className="text-sm font-semibold text-slate-900">
             Executive Governance & Compliance
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 bg-slate-50 border border-brand-border rounded-xl space-y-2">
-              <span className="text-xs font-bold text-brand-text-primary block">Internal Approval Status</span>
+            <div className="p-4 bg-slate-50/80 border border-brand-border rounded-xl space-y-2">
+              <span className="text-xs font-semibold text-slate-900 block">Internal Approval Status</span>
               <div className="flex items-center gap-2">
                 <StatusBadge 
                   status={proposal.status.replace(/_/g, " ")} 
                   variant={getStatusBadgeVariant(proposal.status)} 
                 />
               </div>
-              <p className="text-xs text-brand-text-secondary mt-1">
+              <p className="text-xs text-slate-600 mt-1">
                 {proposal.approvedBy ? `Approved by ${proposal.approvedBy} on ${new Date(proposal.approvedAt).toLocaleDateString()}` : "Not yet formally signed off."}
               </p>
             </div>
 
-            <div className="p-4 bg-slate-50 border border-brand-border rounded-xl space-y-2">
-              <span className="text-xs font-bold text-brand-text-primary block">Version Snapshot</span>
-              <p className="text-xs text-brand-text-secondary">
-                Current version is <span className="font-bold text-brand-text-primary">v{proposal.version || 1}</span>.
+            <div className="p-4 bg-slate-50/80 border border-brand-border rounded-xl space-y-2">
+              <span className="text-xs font-semibold text-slate-900 block">Version Snapshot</span>
+              <p className="text-xs text-slate-600">
+                Current version is <span className="font-semibold text-slate-900">v{proposal.version || 1}</span>.
                 Any major margin or BoQ change triggers an automatic snapshot in Version History.
               </p>
-              <Link to={`/proposals/${proposal.id}/version-history`} className="text-xs font-bold text-brand-purple underline block mt-2">
+              <Link to={`/proposals/${proposal.id}/version-history`} className="text-xs font-semibold text-brand-purple hover:underline block mt-2">
                 View All Version Snapshots →
               </Link>
             </div>

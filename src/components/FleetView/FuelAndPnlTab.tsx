@@ -210,8 +210,8 @@ export default function FuelAndPnlTab() {
       </SummaryCardGrid>
 
       {/* SUB-NAVIGATION */}
-      <div className="bg-white rounded-2xl border border-brand-border p-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="bg-white rounded-xl border border-brand-border p-3 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
           {[
             { id: 'PNL' as const, label: isRtl ? 'أرباح المعدات واستغلالها' : 'True Asset P&L & Burn Rate', icon: BarChart3 },
             { id: 'FUEL' as const, label: isRtl ? `سجلات الوقود (${fuelLogs.length})` : `Fuel & Yard Tank (${fuelLogs.length})`, icon: Fuel },
@@ -222,10 +222,10 @@ export default function FuelAndPnlTab() {
               <button
                 key={item.id}
                 onClick={() => setSubView(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   subView === item.id
-                    ? 'bg-brand-purple text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Icon size={14} /> {item.label}
@@ -258,7 +258,7 @@ export default function FuelAndPnlTab() {
 
       {/* VIEW 1: TRUE ASSET P&L */}
       {subView === 'PNL' && (
-        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-brand-border bg-slate-50 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
@@ -278,7 +278,7 @@ export default function FuelAndPnlTab() {
           <div className="overflow-x-auto">
             <table className="w-full text-start border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                   <th className="py-3.5 px-4 text-start">{isRtl ? 'المعدة' : 'Asset & Class'}</th>
                   <th className="py-3.5 px-4 text-start">{isRtl ? 'الحالة' : 'Status'}</th>
                   <th className="py-3.5 px-4 text-end">{isRtl ? 'الساعات' : 'Logged Hrs'}</th>
@@ -389,7 +389,7 @@ export default function FuelAndPnlTab() {
       {subView === 'FUEL' && (
         <div className="space-y-5">
           {canCreate && (
-            <form onSubmit={handleLogFuel} className="bg-white rounded-2xl border border-brand-border p-5 shadow-2xs space-y-3">
+            <form onSubmit={handleLogFuel} className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-brand-purple flex items-center gap-1.5">
                   <Fuel size={15} /> {isRtl ? 'تسجيل تزويد الوقود (محطة خارجية أو خزان الساحة)' : 'Log Fuel Refill (External Station or Yard Tank Stock GL)'}
@@ -401,7 +401,7 @@ export default function FuelAndPnlTab() {
                       type="button"
                       onClick={() => setFuelForm({ ...fuelForm, sourceType: src })}
                       className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                        fuelForm.sourceType === src ? 'bg-white text-brand-purple shadow-2xs' : 'text-slate-600'
+                        fuelForm.sourceType === src ? 'bg-white text-brand-purple shadow-xs' : 'text-slate-600'
                       }`}
                     >
                       {src === 'EXTERNAL_STATION' ? (isRtl ? 'محطة خارجية' : 'External Station') : (isRtl ? 'خزان المستودع' : 'Yard Stock Tank')}
@@ -516,10 +516,10 @@ export default function FuelAndPnlTab() {
             </form>
           )}
 
-          <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs">
-                <thead className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase text-slate-500">
+                <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                   <tr>
                     <th className="py-3 px-4 text-start">Ref / Date</th>
                     <th className="py-3 px-4 text-start">Equipment</th>
@@ -541,15 +541,15 @@ export default function FuelAndPnlTab() {
                       <tr key={l.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-4 font-mono">
                           <div className="font-bold text-brand-purple">{l.code}</div>
-                          <div className="text-[10px] text-slate-400">{l.logDate?.slice(0, 10)}</div>
+                          <div className="text-[11px] text-slate-400">{l.logDate?.slice(0, 10)}</div>
                         </td>
                         <td className="py-3 px-4">
                           <div className="font-bold text-slate-900">{l.equipment?.name}</div>
-                          <div className="text-[10px] font-mono text-slate-400">{l.equipment?.code}</div>
+                          <div className="text-[11px] font-mono text-slate-400">{l.equipment?.code}</div>
                         </td>
                         <td className="py-3 px-4 text-slate-600">
                           <div>{l.project?.title || 'Overhead / Yard'}</div>
-                          {l.stationRef && <div className="text-[10px] text-slate-400">{l.stationRef}</div>}
+                          {l.stationRef && <div className="text-[11px] text-slate-400">{l.stationRef}</div>}
                         </td>
                         <td className="py-3 px-4 text-end font-mono font-bold text-slate-800">{l.liters} L</td>
                         <td className="py-3 px-4 text-end font-mono font-bold text-emerald-700">
@@ -580,7 +580,7 @@ export default function FuelAndPnlTab() {
 
       {/* VIEW 3: MONTHLY DEPRECIATION LEDGER */}
       {subView === 'DEPRECIATION' && (
-        <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-brand-border bg-slate-50">
             <h3 className="text-sm font-bold text-slate-900">
               {isRtl ? 'دفتر إهلاك الأصول الثقيلة المملوكة (Dr 6080 / Cr 1590)' : 'Owned Heavy Fleet Straight-Line Depreciation Ledger (Dr 6080 / Cr 1590)'}
@@ -591,7 +591,7 @@ export default function FuelAndPnlTab() {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs">
-              <thead className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase text-slate-500">
+              <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="py-3 px-4 text-start">Period &amp; Run #</th>
                   <th className="py-3 px-4 text-start">Asset</th>
@@ -613,11 +613,11 @@ export default function FuelAndPnlTab() {
                     <tr key={r.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4 font-mono">
                         <div className="font-bold text-brand-purple">{r.periodMonth}</div>
-                        <div className="text-[10px] text-slate-400">{r.code}</div>
+                        <div className="text-[11px] text-slate-400">{r.code}</div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{r.equipment?.name}</div>
-                        <div className="text-[10px] font-mono text-slate-400">{r.equipment?.code}</div>
+                        <div className="text-[11px] font-mono text-slate-400">{r.equipment?.code}</div>
                       </td>
                       <td className="py-3 px-4 text-end font-mono font-bold text-rose-700">
                         {formatFleetSAR(r.amount, isRateMasked, 2)}

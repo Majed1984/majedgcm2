@@ -147,7 +147,7 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
         <div className="flex gap-2">
           <button
             onClick={handleExportCsv}
-            className="px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors shadow-sm"
+            className="px-4 py-2 bg-brand-purple text-white hover:bg-indigo-700 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors shadow-sm"
           >
             <Download size={14} /> Export {reportType} CSV
           </button>
@@ -204,37 +204,38 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Total Required</span>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-1">{totalRequired}</div>
+                  <div className="text-2xl font-semibold text-slate-900 mt-1">{totalRequired}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Assigned</span>
-                  <div className="text-2xl font-extrabold text-indigo-600 mt-1">{totalAssigned}</div>
+                  <div className="text-2xl font-semibold text-indigo-600 mt-1">{totalAssigned}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Mobilized</span>
-                  <div className="text-2xl font-extrabold text-emerald-600 mt-1">{totalMobilized}</div>
+                  <div className="text-2xl font-semibold text-emerald-600 mt-1">{totalMobilized}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Fulfilment</span>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-1">{avgFulfilment}%</div>
+                  <div className="text-2xl font-semibold text-slate-900 mt-1">{avgFulfilment}%</div>
                 </div>
               </div>
 
               {/* Trade Lines Breakdown */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800 text-sm">
+              <div className="bg-white border border-brand-border rounded-xl overflow-hidden shadow-xs">
+                <div className="px-6 py-3.5 bg-slate-50/90 border-b border-brand-border font-semibold text-slate-800 text-sm">
                   Trade Breakdown & Staffing Velocity
                 </div>
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50/50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <div className="overflow-x-auto">
+                <table className="w-full text-start text-sm">
+                  <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <tr>
-                      <th className="px-6 py-3">Trade</th>
-                      <th className="px-6 py-3">Skill Level</th>
+                      <th className="px-6 py-3 text-start">Trade</th>
+                      <th className="px-6 py-3 text-start">Skill Level</th>
                       <th className="px-6 py-3 text-center">Req / Mob</th>
-                      <th className="px-6 py-3">Progress</th>
+                      <th className="px-6 py-3 text-start">Progress</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-100">
                     {lines.map((l: any) => {
                       const pct = l.required_quantity > 0 ? Math.round((l.mobilized_quantity / l.required_quantity) * 100) : 0;
                       return (
@@ -242,11 +243,11 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                           <td className="px-6 py-3 font-semibold text-slate-900">{l.trade}</td>
                           <td className="px-6 py-3 text-slate-600">{l.skill_category || "Standard"}</td>
                           <td className="px-6 py-3 text-center font-mono">
-                            <span className="font-bold text-emerald-600">{l.mobilized_quantity || 0}</span> / {l.required_quantity}
+                            <span className="font-semibold text-emerald-600">{l.mobilized_quantity || 0}</span> / {l.required_quantity}
                           </td>
                           <td className="px-6 py-3">
                             <div className="w-full bg-slate-200 rounded-full h-2">
-                              <div className="bg-indigo-600 h-2 rounded-full" style={{ width: `${Math.min(pct, 100)}%` }} />
+                              <div className="bg-brand-purple h-2 rounded-full" style={{ width: `${Math.min(pct, 100)}%` }} />
                             </div>
                           </td>
                         </tr>
@@ -254,35 +255,37 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           ) : reportType === "WORKERS" ? (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-              <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800 text-sm">
+            <div className="bg-white border border-brand-border rounded-xl overflow-hidden shadow-xs">
+              <div className="px-6 py-3.5 bg-slate-50/90 border-b border-brand-border font-semibold text-slate-800 text-sm">
                 Assigned Workers Register
               </div>
               {assignments.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 text-sm">No workers assigned to this requirement yet.</div>
               ) : (
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50/50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <div className="overflow-x-auto">
+                <table className="w-full text-start text-sm">
+                  <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <tr>
-                      <th className="px-6 py-3">Code</th>
-                      <th className="px-6 py-3">Worker Name</th>
-                      <th className="px-6 py-3">Trade</th>
-                      <th className="px-6 py-3">Iqama No</th>
-                      <th className="px-6 py-3">Status</th>
+                      <th className="px-6 py-3 text-start">Code</th>
+                      <th className="px-6 py-3 text-start">Worker Name</th>
+                      <th className="px-6 py-3 text-start">Trade</th>
+                      <th className="px-6 py-3 text-start">Iqama No</th>
+                      <th className="px-6 py-3 text-start">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-100">
                     {assignments.map((a: any) => (
                       <tr key={a.id} className="hover:bg-slate-50">
-                        <td className="px-6 py-3 font-mono text-xs font-bold text-indigo-700">{a.worker?.code || a.code}</td>
+                        <td className="px-6 py-3 font-mono text-xs font-semibold text-brand-purple">{a.worker?.code || a.code}</td>
                         <td className="px-6 py-3 font-medium text-slate-900">{a.worker?.full_name || "Assigned Worker"}</td>
                         <td className="px-6 py-3 text-slate-600">{a.trade || a.worker?.trade || "General"}</td>
                         <td className="px-6 py-3 font-mono text-xs text-slate-600">{a.worker?.iqama_number || "—"}</td>
                         <td className="px-6 py-3">
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             {a.status}
                           </span>
                         </td>
@@ -290,33 +293,35 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           ) : reportType === "ATTENDANCE" ? (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-              <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800 text-sm">
+            <div className="bg-white border border-brand-border rounded-xl overflow-hidden shadow-xs">
+              <div className="px-6 py-3.5 bg-slate-50/90 border-b border-brand-border font-semibold text-slate-800 text-sm">
                 Attendance & Timesheet Records
               </div>
               {attendances.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 text-sm">No daily attendances logged for this requirement yet.</div>
               ) : (
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50/50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <div className="overflow-x-auto">
+                <table className="w-full text-start text-sm">
+                  <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <tr>
-                      <th className="px-6 py-3">Worker</th>
-                      <th className="px-6 py-3">Date</th>
+                      <th className="px-6 py-3 text-start">Worker</th>
+                      <th className="px-6 py-3 text-start">Date</th>
                       <th className="px-6 py-3 text-center">Regular Hrs</th>
                       <th className="px-6 py-3 text-center">Overtime Hrs</th>
-                      <th className="px-6 py-3">Status</th>
+                      <th className="px-6 py-3 text-start">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-100">
                     {attendances.map((att: any) => (
                       <tr key={att.id} className="hover:bg-slate-50">
                         <td className="px-6 py-3 font-medium text-slate-900">{att.worker?.full_name || "Worker"}</td>
                         <td className="px-6 py-3 text-slate-600">{formatSafe(att.date, "yyyy-MM-dd")}</td>
                         <td className="px-6 py-3 text-center font-mono">{att.regular_hours || 8}h</td>
-                        <td className="px-6 py-3 text-center font-mono text-indigo-600">{att.overtime_hours || 0}h</td>
+                        <td className="px-6 py-3 text-center font-mono text-brand-purple">{att.overtime_hours || 0}h</td>
                         <td className="px-6 py-3">
                           <span className="px-2 py-0.5 text-xs font-semibold rounded bg-slate-100 text-slate-700">
                             {att.status || "PRESENT"}
@@ -326,27 +331,28 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           ) : (
             <div className="space-y-6">
               {/* Cost & Billing Estimates */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500 uppercase">Est. Monthly Labor Cost</span>
-                  <div className="text-xl font-bold text-slate-900 mt-1 font-mono">
+                <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs">
+                  <span className="text-xs font-medium text-slate-500">Est. Monthly Labor Cost</span>
+                  <div className="text-xl font-semibold text-slate-900 mt-1 font-mono">
                     {formatManpowerMoney(totalLaborCostEst)}
                   </div>
                 </div>
-                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500 uppercase">Est. Monthly Client Billing</span>
-                  <div className="text-xl font-bold text-indigo-700 mt-1 font-mono">
+                <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs">
+                  <span className="text-xs font-medium text-slate-500">Est. Monthly Client Billing</span>
+                  <div className="text-xl font-semibold text-brand-purple mt-1 font-mono">
                     {formatManpowerMoney(totalBillingEst)}
                   </div>
                 </div>
-                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500 uppercase">Gross Margin Estimate</span>
-                  <div className="text-xl font-bold text-emerald-700 mt-1 font-mono">
+                <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs">
+                  <span className="text-xs font-medium text-slate-500">Gross Margin Estimate</span>
+                  <div className="text-xl font-semibold text-emerald-700 mt-1 font-mono">
                     {typeof totalBillingEst === "number" && typeof totalLaborCostEst === "number"
                       ? formatManpowerMoney(totalBillingEst - totalLaborCostEst)
                       : "Restricted"}
@@ -354,21 +360,22 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800 text-sm">
+              <div className="bg-white border border-brand-border rounded-xl overflow-hidden shadow-xs">
+                <div className="px-6 py-3.5 bg-slate-50/90 border-b border-brand-border font-semibold text-slate-800 text-sm">
                   Trade Rate Matrix (SAR)
                 </div>
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50/50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <div className="overflow-x-auto">
+                <table className="w-full text-start text-sm">
+                  <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                     <tr>
-                      <th className="px-6 py-3">Trade</th>
-                      <th className="px-6 py-3">Qty</th>
-                      <th className="px-6 py-3 text-right">Cost Rate / Hr</th>
-                      <th className="px-6 py-3 text-right">Client Rate / Hr</th>
-                      <th className="px-6 py-3 text-right">Margin / Hr</th>
+                      <th className="px-6 py-3 text-start">Trade</th>
+                      <th className="px-6 py-3 text-start">Qty</th>
+                      <th className="px-6 py-3 text-end">Cost Rate / Hr</th>
+                      <th className="px-6 py-3 text-end">Client Rate / Hr</th>
+                      <th className="px-6 py-3 text-end">Margin / Hr</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-100">
                     {lines.map((l: any) => {
                       const cMasked = isMaskedValue(l.default_worker_cost_rate);
                       const bMasked = isMaskedValue(l.client_regular_rate);
@@ -378,14 +385,15 @@ export default function ReportTab({ requirementId }: { requirementId: string }) 
                         <tr key={l.id} className="hover:bg-slate-50">
                           <td className="px-6 py-3 font-semibold text-slate-900">{l.trade}</td>
                           <td className="px-6 py-3 font-mono">{l.required_quantity}</td>
-                          <td className="px-6 py-3 text-right font-mono text-slate-700">{formatManpowerMoney(l.default_worker_cost_rate)}</td>
-                          <td className="px-6 py-3 text-right font-mono font-bold text-indigo-700">{formatManpowerMoney(l.client_regular_rate)}</td>
-                          <td className="px-6 py-3 text-right font-mono font-bold text-emerald-700">{cMasked || bMasked ? "Restricted" : formatManpowerMoney(bill - cost)}</td>
+                          <td className="px-6 py-3 text-end font-mono text-slate-700">{formatManpowerMoney(l.default_worker_cost_rate)}</td>
+                          <td className="px-6 py-3 text-end font-mono font-semibold text-brand-purple">{formatManpowerMoney(l.client_regular_rate)}</td>
+                          <td className="px-6 py-3 text-end font-mono font-semibold text-emerald-700">{cMasked || bMasked ? "Restricted" : formatManpowerMoney(bill - cost)}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           )}

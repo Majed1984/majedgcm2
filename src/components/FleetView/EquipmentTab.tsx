@@ -409,7 +409,7 @@ export default function EquipmentTab({
       </SummaryCardGrid>
 
       {/* FILTER BAR & REGISTER ACTION */}
-      <div className="bg-white rounded-2xl border border-brand-border p-4 shadow-2xs space-y-3">
+      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-3">
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
           <div className="relative flex-1 max-w-md">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -467,7 +467,7 @@ export default function EquipmentTab({
               }}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 categoryFilter === cat
-                  ? 'bg-brand-purple text-white shadow-2xs'
+                  ? 'bg-brand-purple text-white shadow-xs'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
@@ -478,11 +478,11 @@ export default function EquipmentTab({
       </div>
 
       {/* EQUIPMENT DIRECTORY TABLE */}
-      <div className="bg-white rounded-2xl border border-brand-border shadow-2xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-brand-border text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <th className="py-3.5 px-4">Asset Code &amp; Name</th>
                 <th className="py-3.5 px-4">Type &amp; Class</th>
                 <th className="py-3.5 px-4">Current Deployment</th>
@@ -526,17 +526,17 @@ export default function EquipmentTab({
                         <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
                           <span>{normClass}</span>
                           {eq.plateNumber && (
-                            <span className="font-mono text-[10px] px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded border border-slate-200">
+                            <span className="font-mono text-[11px] px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded border border-slate-200">
                               {eq.plateNumber}
                             </span>
                           )}
                           {eq.ownershipType === 'RENTED_IN' && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.2 bg-amber-50 text-amber-800 rounded border border-amber-200">
+                            <span className="text-[11px] font-bold px-1.5 py-0.2 bg-amber-50 text-amber-800 rounded border border-amber-200">
                               Hired-In
                             </span>
                           )}
                           {Number(eq.meterHours || 0) > 0 && (
-                            <span className="font-mono text-[10px] text-slate-500">
+                            <span className="font-mono text-[11px] text-slate-500">
                               {Number(eq.meterHours).toLocaleString()}h
                             </span>
                           )}
@@ -564,7 +564,7 @@ export default function EquipmentTab({
                                   ? activeAssig.projectName || 'Internal Project'
                                   : activeAssig.clientName || 'External Client Rental'}
                               </div>
-                              <div className="text-[10px] text-slate-400">
+                              <div className="text-[11px] text-slate-400">
                                 {activeAssig.assignmentType} • Since {activeAssig.startDate}
                               </div>
                             </div>
@@ -577,11 +577,11 @@ export default function EquipmentTab({
                         <div>
                           {formatFleetSAR(eq.dailyRentalRate, isRateMasked)}
                           {!isRateMasked && eq.dailyRentalRate !== 'Restricted' && (
-                            <span className="text-[10px] font-sans text-slate-400"> /day</span>
+                            <span className="text-[11px] font-sans text-slate-400"> /day</span>
                           )}
                         </div>
                         {!isRateMasked && typeof eq.internalCostRate === 'number' && eq.internalCostRate > 0 && (
-                          <div className="text-[10px] font-mono text-slate-500 font-normal">
+                          <div className="text-[11px] font-mono text-slate-500 font-normal">
                             Int: {formatFleetSAR(eq.internalCostRate, false)} /day
                           </div>
                         )}
@@ -603,7 +603,7 @@ export default function EquipmentTab({
                           {eq.complianceStatus === 'NON_COMPLIANT' && (
                             <span
                               title={(eq.complianceBlockingReasons || []).join(' | ')}
-                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
                             >
                               KSA Blocked
                             </span>
@@ -611,7 +611,7 @@ export default function EquipmentTab({
                           {eq.complianceStatus === 'EXPIRING_SOON' && (
                             <span
                               title={(eq.complianceWarnings || []).join(' | ')}
-                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
                             >
                               Cert Expiring
                             </span>
@@ -672,8 +672,8 @@ export default function EquipmentTab({
 
       {/* REGISTER NEW EQUIPMENT MODAL */}
       {showAddForm && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Register Heavy Equipment Asset</h3>
@@ -971,8 +971,8 @@ export default function EquipmentTab({
 
       {/* EDIT EQUIPMENT MODAL */}
       {editingEquipment && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
