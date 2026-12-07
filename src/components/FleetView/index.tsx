@@ -125,8 +125,8 @@ export default function FleetView() {
       </div>
 
       {/* Enterprise Sub-Module Navigation Bar */}
-      <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
-        <div className="flex items-center gap-1 min-w-max">
+      <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
+        <div className="flex flex-wrap items-center gap-1">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             const Icon = tab.icon;
@@ -138,7 +138,7 @@ export default function FleetView() {
                   setActiveTab(tab.id);
                   setInitialAction(null);
                 }}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                   isActive
                     ? 'bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70'
                     : 'text-slate-600 hover:text-slate-900'

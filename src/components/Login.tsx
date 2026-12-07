@@ -230,7 +230,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
       className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#EEF2FF_0%,_#F8FAFC_55%,_#F8FAFC_100%)] flex items-center justify-center p-4 sm:p-6"
       dir={isRtl ? "rtl" : "ltr"}
     >
-      <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm w-full max-w-[460px] border border-brand-border relative animate-fade-in">
+      <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm w-full max-w-[520px] border border-brand-border relative animate-fade-in">
         {/* Top Corner Language Toggle */}
         <div className={`absolute top-5 ${isRtl ? "left-5" : "right-5"}`}>
           <button
@@ -444,31 +444,31 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
             {/* Demo Credentials Quick Picker (local development only) */}
             {showDemoQuickPicker && (
               <div className="mb-5 p-3.5 bg-slate-50/90 rounded-xl border border-brand-border">
-                <div className="flex items-center justify-between mb-2.5 gap-2 flex-wrap">
-                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                    <KeyRound size={13} className="text-brand-purple" />
+                <div className="flex items-center justify-between mb-2.5 gap-2">
+                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5 whitespace-nowrap">
+                    <KeyRound size={13} className="text-brand-purple shrink-0" />
                     {isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}
                   </span>
-                  <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded-md border border-brand-border">
+                  <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded-md border border-brand-border whitespace-nowrap shrink-0">
                     {isRtl ? "كلمة المرور: Password123!" : "Password: Password123!"}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {DEMO_ACCOUNTS.map((acc) => (
                     <button
                       key={acc.email}
                       type="button"
                       onClick={() => selectDemoAccount(acc)}
-                      className={`text-start px-2.5 py-2 rounded-lg text-xs border transition-all cursor-pointer ${
+                      className={`text-start px-3 py-2 rounded-lg text-xs border transition-all cursor-pointer ${
                         email === acc.email
                           ? "bg-brand-purple text-white border-brand-purple shadow-2xs"
                           : "bg-white text-slate-700 border-brand-border hover:border-indigo-300 hover:bg-indigo-50/40"
                       }`}
                     >
-                      <div className="truncate font-semibold">
+                      <div className="font-semibold leading-snug">
                         {isRtl ? translateTerm(acc.label, language) : acc.label}
                       </div>
-                      <div className={`text-[10px] truncate mt-0.5 ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
+                      <div className={`text-[11px] mt-0.5 font-mono ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
                         {acc.email}
                       </div>
                     </button>

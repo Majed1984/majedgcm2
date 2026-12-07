@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Storage } from '@google-cloud/storage';
 import { MAX_DOCUMENT_BYTES } from '../../src/lib/document-policy';
 
 export const storageError = (message: string, httpStatus = 503) => Object.assign(new Error(message), { httpStatus });
@@ -21,8 +20,16 @@ export function documentStoragePolicy(env = process.env): 'filesystem' | 'gcs' {
   return provider as 'filesystem' | 'gcs';
 }
 export class DocumentStorage {
-  constructor(private env: NodeJS.ProcessEnv = process.env, private client?: Storage) {}
-  private cloud() { return this.client ||= new Storage({ retryOptions: { maxRetries: 2, totalTimeout: 30 } }); }
+  constructor(private env: NodeJS.ProcessEnv = process.env, private client?: any) {}
+  private async cloud() {
+    if (this.client) return this.client;
+    const modName = '@google-cloud/storage';
+    const mod: any = await import(modName);
+    const StorageCtor = mod?.Storage || mod?.default?.Storage;
+    if (!StorageCtor) throw storageError('GCS storage client package is not installed.');
+    this.client = new StorageCtor({ retryOptions: { maxRetries: 2, totalTimeout: 30 } });
+    return this.client;
+  }
   private root() { return path.resolve(this.env.DOCUMENT_LOCAL_ROOT || path.join(process.cwd(), 'uploads', 'documents')); }
   private async localPath(ref: StorageReference, code: string) {
     if (!/^[A-Za-z0-9_-]{1,150}$/.test(code)) throw storageError('Invalid document storage reference.');
@@ -34,9 +41,9 @@ export class DocumentStorage {
     } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
     return target;
   }
-  private object(ref: StorageReference) {
+  private async object(ref: StorageReference) {
     if (!ref.bucket || !/^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/.test(ref.bucket) || !/^documents\/[a-f0-9-]{36}\.dat$/.test(ref.objectKey || '') || !/^\d+$/.test(ref.generation || '')) throw storageError('Invalid durable document reference.');
-    return this.cloud().bucket(ref.bucket).file(ref.objectKey!, { generation: ref.generation, preconditionOpts: { ifGenerationMatch: ref.generation } });
+    return (await this.cloud()).bucket(ref.bucket).file(ref.objectKey!, { generation: ref.generation, preconditionOpts: { ifGenerationMatch: ref.generation } });
   }
   async put(bytes: Buffer, contentType: string): Promise<StorageReference> {
     if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES) throw storageError('Documents must contain 1 byte to 10 MiB.', 413);
@@ -49,7 +56,7 @@ export class DocumentStorage {
       await fs.writeFile(ref.storagePath, bytes, { flag: 'wx', mode: 0o600 });
     } else {
       ref.bucket = this.env.GCS_BUCKET_NAME!; ref.objectKey = `documents/${key}`;
-      const file = this.cloud().bucket(ref.bucket).file(ref.objectKey);
+      const file = (await this.cloud()).bucket(ref.bucket).file(ref.objectKey);
       await file.save(bytes, { resumable: false, validation: 'crc32c', preconditionOpts: { ifGenerationMatch: 0 }, metadata: { contentType, cacheControl: 'private, no-store', metadata: { sha256: ref.sha256! } } });
       try {
         // The upload response identifies the exact created version; do not replace it with a later version.
@@ -58,7 +65,7 @@ export class DocumentStorage {
         if (!ref.generation || Number(meta.size) !== bytes.length || meta.metadata?.sha256 !== ref.sha256) throw storageError('Stored object metadata could not be verified.');
       } catch (error) {
         if (ref.generation) {
-          try { await this.object(ref).delete({ ignoreNotFound: true }); }
+          try { await (await this.object(ref)).delete({ ignoreNotFound: true }); }
           catch { console.error('Unreferenced upload needs storage review.', { objectKey: ref.objectKey }); }
         } else console.error('Upload response could not be verified; inspect unreferenced objects.', { objectKey: ref.objectKey });
         throw error;
@@ -74,7 +81,7 @@ export class DocumentStorage {
     };
     try {
       if (ref.storageType === 'gcs') {
-        const file = this.object(ref); const [meta] = await file.getMetadata(); if (String(meta.generation) !== ref.generation) throw storageError('Document generation verification failed.'); checkSize(Number(meta.size));
+        const file = await this.object(ref); const [meta] = await file.getMetadata(); if (String(meta.generation) !== ref.generation) throw storageError('Document generation verification failed.'); checkSize(Number(meta.size));
         [bytes] = await file.download({ validation: 'crc32c' });
       } else if (!ref.storageType || ref.storageType === 'filesystem') {
         const target = await this.localPath(ref, doc.code); checkSize((await fs.stat(target)).size); bytes = await fs.readFile(target);
@@ -89,7 +96,7 @@ export class DocumentStorage {
   }
   async remove(doc: { code: string; uploadMetadata?: string | null }) {
     const ref = documentMetadata(doc);
-    if (ref.storageType === 'gcs') await this.object(ref).delete({ ignoreNotFound: true });
+    if (ref.storageType === 'gcs') await (await this.object(ref)).delete({ ignoreNotFound: true });
     else if (!ref.storageType || ref.storageType === 'filesystem') {
       try { await fs.unlink(await this.localPath(ref, doc.code)); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
     } else throw storageError('Unknown document storage provider.');

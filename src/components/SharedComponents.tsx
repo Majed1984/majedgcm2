@@ -167,15 +167,17 @@ export function SummaryCard({ title, value, icon: Icon, trend, color = "purple",
   const scheme = colorMap[color] || colorMap.purple;
 
   return (
-    <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs flex items-start justify-between gap-3 hover:border-slate-300 transition-colors">
-      <div className="space-y-1.5 min-w-0">
-        <span className="text-xs font-medium text-slate-500 block truncate">
+    <div className="bg-white rounded-xl border border-brand-border p-4 sm:p-5 shadow-xs flex items-start justify-between gap-3 hover:border-slate-300 transition-colors min-w-0">
+      <div className="space-y-1.5 min-w-0 flex-1">
+        <span className="text-xs font-medium text-slate-500 block leading-snug">
           {translateTerm(title, language)}
         </span>
-        <div className="text-2xl font-semibold tabular-nums tracking-tight text-slate-900 truncate">{value}</div>
+        <div className="text-lg sm:text-xl xl:text-[22px] font-semibold tabular-nums tracking-tight text-slate-900 leading-tight break-words" dir="ltr">
+          {value}
+        </div>
 
         {subtitle && !trend && (
-          <p className="text-xs text-slate-500 truncate">{isRtl ? translateTerm(subtitle, language) : subtitle}</p>
+          <p className="text-xs text-slate-500 leading-snug">{isRtl ? translateTerm(subtitle, language) : subtitle}</p>
         )}
 
         {trend && (
@@ -194,8 +196,8 @@ export function SummaryCard({ title, value, icon: Icon, trend, color = "purple",
       </div>
 
       {Icon && (
-        <div className={clsx("w-9 h-9 rounded-lg border flex items-center justify-center shrink-0", scheme.bg, scheme.text, scheme.border)}>
-          <Icon size={18} />
+        <div className={clsx("w-8 h-8 rounded-lg border flex items-center justify-center shrink-0", scheme.bg, scheme.text, scheme.border)}>
+          <Icon size={16} />
         </div>
       )}
     </div>

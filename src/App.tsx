@@ -199,7 +199,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
           </div>
         </div>
 
-        <nav aria-label={isRtl ? "التنقل الرئيسي" : "Main navigation"} data-testid="sidebar-nav" className="flex-1 overflow-y-auto px-3 py-3.5 space-y-4">
+        <nav aria-label={isRtl ? "التنقل الرئيسي" : "Main navigation"} data-testid="sidebar-nav" className="flex-1 overflow-y-auto px-3 pt-3.5 pb-10 space-y-4">
           {navGroups.map((group) => {
             const hasActiveChild = group.items.some((item) => item.path === activePath);
             const isCollapsed = !!collapsedGroups[group.name] && !hasActiveChild;
@@ -281,6 +281,7 @@ interface LayoutProps {
 
 function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchIndex, setSearchIndex] = useState(0);
@@ -330,6 +331,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
 
   useEffect(() => {
     setIsMobileMenuOpen(false);
+    setIsMobileSearchOpen(false);
     setIsSearchOpen(false);
     setSearchQuery("");
   }, [location.pathname, location.search]);
@@ -404,7 +406,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
         )}
         {/* Professional Top Header */}
         <header className="h-16 border-b border-brand-border bg-white/95 backdrop-blur-xs px-4 md:px-6 flex items-center justify-between gap-3 shrink-0 z-20">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1 max-w-md relative" ref={searchRef}>
+          <div className="flex items-center gap-2 min-w-0 flex-1 max-w-md relative" ref={searchRef}>
             <button 
               type="button"
               className="md:hidden h-9 w-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
@@ -415,7 +417,19 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
             >
               <Menu size={19} />
             </button>
-            <div className="relative w-full">
+            <button
+              type="button"
+              className="sm:hidden h-9 w-9 inline-flex items-center justify-center text-slate-500 hover:text-brand-purple rounded-lg hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+              onClick={() => {
+                setIsMobileSearchOpen((v) => !v);
+                setTimeout(() => searchInputRef.current?.focus(), 40);
+              }}
+              aria-label={isRtl ? "البحث في الوحدات والإجراءات" : "Find a module or action"}
+              aria-expanded={isMobileSearchOpen}
+            >
+              <Search size={18} />
+            </button>
+            <div className="relative w-full hidden sm:block">
               <Search size={15} className={clsx("absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none", isRtl ? "right-3" : "left-3")} />
               <input 
                 ref={searchInputRef}
@@ -551,6 +565,69 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
             </div>
           </div>
         </header>
+
+        {/* Full-width Mobile Search Bar (outside header so backdrop-blur never constrains width) */}
+        {isMobileSearchOpen && (
+          <div className="sm:hidden bg-white border-b border-brand-border px-4 py-2.5 shadow-sm z-30 shrink-0 relative">
+            <div className="relative w-full">
+              <Search size={15} className={clsx("absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none", isRtl ? "right-3" : "left-3")} />
+              <input
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchIndex(0);
+                  setIsSearchOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder={isRtl ? "ابحث عن وحدة أو إجراء…" : "Find a module or action…"}
+                aria-label={isRtl ? "البحث في الوحدات والإجراءات" : "Find a module or action"}
+                className={clsx(
+                  "w-full h-9 bg-slate-50 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple",
+                  isRtl ? "pr-9 pl-9" : "pl-9 pr-9"
+                )}
+              />
+              <button
+                type="button"
+                onClick={() => { setIsMobileSearchOpen(false); setSearchQuery(""); setIsSearchOpen(false); }}
+                aria-label={isRtl ? "إغلاق البحث" : "Close search"}
+                className={clsx("absolute top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700", isRtl ? "left-2" : "right-2")}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            {searchQuery.trim() !== "" && (
+              <div className="mt-2 bg-white border border-brand-border rounded-xl shadow-lg max-h-64 overflow-y-auto divide-y divide-slate-100">
+                {filteredModules.length > 0 ? (
+                  filteredModules.map((item) => (
+                    <button
+                      key={item.path}
+                      type="button"
+                      onClick={() => {
+                        handleSearchSelect(item.path);
+                        setIsMobileSearchOpen(false);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-start flex items-center justify-between hover:bg-indigo-50/60 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate">{item.name}</p>
+                        <p className="text-[11px] text-slate-400 font-mono truncate">{item.path}</p>
+                      </div>
+                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 shrink-0 ms-2">
+                        {item.category}
+                      </span>
+                    </button>
+                  ))
+                ) : (
+                  <div className="p-3.5 text-center text-xs text-slate-500">
+                    {isRtl ? "لا توجد وحدات مطابقة" : "No matching modules"}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Content area */}
         <main id="main-content" tabIndex={-1} className="app-content flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
@@ -813,6 +890,7 @@ export default function App() {
             <Route path="transactions/:id" element={<ProtectedRoute module="transactions" role={role}><TransactionDetail /></ProtectedRoute>} />
 
             {/* Wave 2 & 3: Sales Orders, Inventory Hub & Point of Sale (POS) */}
+            <Route path="sales-orders" element={<Navigate replace to="/sales" />} />
             <Route
               path="sales"
               element={

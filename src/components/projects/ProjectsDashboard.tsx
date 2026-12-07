@@ -31,10 +31,12 @@ import {
 } from "../SharedComponents";
 import { shouldMask, hasPermission } from "../../lib/erp-engines";
 import { formatSafe } from "../../lib/dateUtils";
+import { useLanguage } from "../../lib/i18n";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function ProjectsDashboard({ role: propRole }: { role?: string } = {}) {
+  const { isRtl } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const role = propRole || getRole();
@@ -179,24 +181,29 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
       {/* Top Header */}
       <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="min-w-0">
-          <PageBreadcrumb items={[{ label: "Operations & Projects" }, { label: "Projects Control" }]} />
+          <PageBreadcrumb items={[
+            { label: isRtl ? "العمليات والمشاريع" : "Operations & Projects" },
+            { label: isRtl ? "التحكم بالمشاريع" : "Projects Control" }
+          ]} />
           <div className="flex items-center gap-3 mt-1">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
               <HardHat size={18} />
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                Projects Control & Execution WBS
+                {isRtl ? "التحكم بالمشاريع وهيكل تجزئة العمل (WBS)" : "Projects Control & Execution WBS"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Master registry for project work breakdown structures (WBS), physical progress milestones, and cost variance control
+                {isRtl
+                  ? "السجل الرئيسي لهياكل تجزئة العمل (WBS)، ومراحل الإنجاز الفعلي، ومراقبة انحراف التكاليف"
+                  : "Master registry for project work breakdown structures (WBS), physical progress milestones, and cost variance control"}
               </p>
             </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <ActionButton type="button" icon={Download} variant="outline" onClick={exportPortfolioCsv}>
-            Export CSV
+            {isRtl ? "تصدير CSV" : "Export CSV"}
           </ActionButton>
           {canViewFinance && (
             <Link
@@ -204,7 +211,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
               className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-brand-border hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg shadow-xs transition-colors"
             >
               <FileText size={14} />
-              Billing Claims Console
+              {isRtl ? "وحدة مطالبات الفوترة" : "Billing Claims Console"}
             </Link>
           )}
           {canCreateProject && (
@@ -214,7 +221,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
               variant="primary"
               onClick={() => navigate("/projects/new")}
             >
-              + New Project
+              {isRtl ? "مشروع جديد" : "New Project"}
             </ActionButton>
           )}
         </div>
@@ -223,25 +230,25 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
       {/* Metric KPI Cards (4-card SummaryCardGrid) */}
       <SummaryCardGrid>
         <SummaryCard
-          title="Total Active Projects"
+          title={isRtl ? "إجمالي المشاريع النشطة" : "Total Active Projects"}
           value={totalActive}
           icon={HardHat}
           color="purple"
         />
         <SummaryCard
-          title="Average Physical Progress"
+          title={isRtl ? "متوسط الإنجاز الفعلي" : "Average Physical Progress"}
           value={`${avgProgress}%`}
           icon={Activity}
           color="blue"
         />
         <SummaryCard
-          title="Committed Portfolio Value"
+          title={isRtl ? "القيمة الملتزم بها للمحفظة" : "Committed Portfolio Value"}
           value={isFinancialMasked ? "***" : `SAR ${Number(totalCommittedValue).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`}
           icon={DollarSign}
           color="green"
         />
         <SummaryCard
-          title="Critical Path / Risks"
+          title={isRtl ? "المسار الحرج / المخاطر" : "Critical Path / Risks"}
           value={pendingMilestonesCount}
           icon={AlertTriangle}
           color="amber"
@@ -256,7 +263,11 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
             <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
             <input
               type="text"
-              placeholder="Search by code, title, client, PM, or location..."
+              placeholder={
+                isRtl
+                  ? "ابحث بالرمز أو العنوان أو العميل أو مدير المشروع أو الموقع..."
+                  : "Search by code, title, client, PM, or location..."
+              }
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
@@ -267,22 +278,29 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
           </div>
 
           {/* Segmented Status Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
-            {(["ALL", "PLANNED", "ACTIVE", "ON_HOLD", "CLOSING", "COMPLETED"] as const).map((status) => (
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
+            {([
+              { id: "ALL", labelEn: "All Projects", labelAr: "جميع المشاريع" },
+              { id: "PLANNED", labelEn: "PLANNED", labelAr: "مخطط لها" },
+              { id: "ACTIVE", labelEn: "ACTIVE", labelAr: "نشط" },
+              { id: "ON_HOLD", labelEn: "ON HOLD", labelAr: "معلق" },
+              { id: "CLOSING", labelEn: "CLOSING", labelAr: "قيد الإغلاق" },
+              { id: "COMPLETED", labelEn: "COMPLETED", labelAr: "مكتمل" },
+            ] as const).map((tab) => (
               <button
-                key={status}
-                onClick={() => handleStatusFilterChange(status)}
+                key={tab.id}
+                onClick={() => handleStatusFilterChange(tab.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                  activeStatusFilter === status
+                  activeStatusFilter === tab.id
                     ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <span>{status === "ALL" ? "All Projects" : status.replace("_", " ")}</span>
+                <span>{isRtl ? tab.labelAr : tab.labelEn}</span>
                 <span className={`text-[11px] px-1.5 py-0.2 rounded-full tabular-nums ${
-                  activeStatusFilter === status ? "bg-indigo-50 text-brand-purple" : "bg-slate-200/80 text-slate-600"
+                  activeStatusFilter === tab.id ? "bg-indigo-50 text-brand-purple" : "bg-slate-200/80 text-slate-600"
                 }`}>
-                  {statusTabCounts[status] || 0}
+                  {statusTabCounts[tab.id] || 0}
                 </span>
               </button>
             ))}
@@ -295,7 +313,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
         {loading ? (
           <div className="p-12 text-center text-slate-500 flex flex-col items-center justify-center gap-3">
             <RefreshCw className="animate-spin text-brand-purple" size={24} />
-            <p className="font-semibold text-xs">Loading Project Controls...</p>
+            <p className="font-semibold text-xs">{isRtl ? "جارٍ تحميل التحكم بالمشاريع..." : "Loading Project Controls..."}</p>
           </div>
         ) : error ? (
           <div className="p-12 text-center">
@@ -306,13 +324,17 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
               onClick={fetchDashboardData}
               className="mt-4 px-4 py-2 bg-brand-purple text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 transition-colors cursor-pointer"
             >
-              Retry
+              {isRtl ? "إعادة المحاولة" : "Retry"}
             </button>
           </div>
         ) : filteredProjects.length === 0 ? (
           <EmptyState
-            title="No Projects Found"
-            description={searchTerm || activeStatusFilter !== "ALL" ? "No projects match your active search and filter criteria." : "Create your first project to initiate the WBS milestone tracking and operational delivery."}
+            title={isRtl ? "لا توجد مشاريع" : "No Projects Found"}
+            description={
+              searchTerm || activeStatusFilter !== "ALL"
+                ? (isRtl ? "لا توجد مشاريع مطابقة لمعايير البحث أو الفلتر." : "No projects match your active search and filter criteria.")
+                : (isRtl ? "أنشئ أول مشروع لبدء تتبع مراحل WBS والتنفيذ التشغيلي." : "Create your first project to initiate the WBS milestone tracking and operational delivery.")
+            }
             icon={HardHat}
             action={
               <ActionButton
@@ -320,7 +342,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                 variant="primary"
                 onClick={() => navigate("/projects/new")}
               >
-                + New Project
+                {isRtl ? "مشروع جديد" : "New Project"}
               </ActionButton>
             }
           />
@@ -329,13 +351,13 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
             <table className="w-full text-start border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
-                  <th className="py-3.5 px-4 text-start">Project Code & Name</th>
-                  <th className="py-3.5 px-4 text-start">Client & Contract</th>
-                  <th className="py-3.5 px-4 text-start">Project Manager / Site</th>
-                  <th className="py-3.5 px-4 text-start min-w-[140px]">Physical Progress</th>
-                  <th className="py-3.5 px-4 text-start">Budget / Value</th>
-                  <th className="py-3.5 px-4 text-start">Status</th>
-                  <th className="py-3.5 px-4 text-end">Quick Navigation</th>
+                  <th className="py-3 px-3 text-start">{isRtl ? "رمز واسم المشروع" : "Project Code & Name"}</th>
+                  <th className="py-3 px-3 text-start">{isRtl ? "العميل والعقد" : "Client & Contract"}</th>
+                  <th className="py-3 px-3 text-start">{isRtl ? "مدير المشروع / الموقع" : "Project Manager / Site"}</th>
+                  <th className="py-3 px-3 text-start min-w-[130px]">{isRtl ? "الإنجاز الفعلي" : "Physical Progress"}</th>
+                  <th className="py-3 px-3 text-start">{isRtl ? "الميزانية / القيمة" : "Budget / Value"}</th>
+                  <th className="py-3 px-3 text-start">{isRtl ? "الحالة" : "Status"}</th>
+                  <th className="py-3 px-3 text-end">{isRtl ? "وصول سريع" : "Quick Navigation"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -348,12 +370,12 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/80 transition-colors group">
                       {/* Project Code & Name */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3">
                         <Link
                           to={`/projects/${p.id}`}
                           className="font-semibold text-brand-purple hover:underline flex items-center gap-1.5"
                         >
-                          <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-1.5 py-0.5 rounded text-[11px]">
+                          <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-1.5 py-0.5 rounded text-[11px] shrink-0">
                             {p.code || "PRJ-TBD"}
                           </span>
                           <span className="text-slate-900 group-hover:text-brand-purple line-clamp-1">{p.title}</span>
@@ -361,16 +383,16 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                         {p.startDate && (
                           <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
                             <Calendar size={11} />
-                            <span>Started: {formatSafe(p.startDate, "MMM d, yyyy")}</span>
+                            <span>{isRtl ? "بدأ:" : "Started:"} {formatSafe(p.startDate, "MMM d, yyyy")}</span>
                           </div>
                         )}
                       </td>
 
                       {/* Client & Contract Linkage */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3">
                         <div className="font-semibold text-slate-800 flex items-center gap-1.5">
                           <Building2 size={13} className="text-slate-400 shrink-0" />
-                          <span className="line-clamp-1">{p.client?.name || "No Client Linked"}</span>
+                          <span className="line-clamp-1">{p.client?.name || (isRtl ? "بدون عميل مرتبط" : "No Client Linked")}</span>
                         </div>
                         {p.contract ? (
                           <Link
@@ -381,25 +403,25 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                             <span>{p.contract.code} - {p.contract.title}</span>
                           </Link>
                         ) : (
-                          <span className="text-[11px] text-slate-400">Direct Operations</span>
+                          <span className="text-[11px] text-slate-400">{isRtl ? "عمليات مباشرة" : "Direct Operations"}</span>
                         )}
                       </td>
 
                       {/* Project Manager / Site */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3">
                         <span className="font-semibold text-slate-800 block">
-                          {p.projectManager || "Unassigned"}
+                          {p.projectManager || (isRtl ? "غير معين" : "Unassigned")}
                         </span>
                         <span className="text-[11px] text-slate-400 block line-clamp-1">
-                          {p.site || p.location || "Industrial Site"}
+                          {p.site || p.location || (isRtl ? "موقع صناعي" : "Industrial Site")}
                         </span>
                       </td>
 
                       {/* Progress Bar & % */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3">
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <span className="font-mono font-semibold text-slate-700 text-[11px]">{progressVal}%</span>
-                          <span className="text-[11px] text-slate-400">WBS Weight</span>
+                          <span className="text-[11px] text-slate-400">{isRtl ? "وزن WBS" : "WBS Weight"}</span>
                         </div>
                         <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                           <div
@@ -418,15 +440,15 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                       </td>
 
                       {/* Budget / Committed Value */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono font-semibold text-slate-900 block text-[11px]">
+                      <td className="py-3 px-3">
+                        <span className="font-mono font-semibold text-slate-900 block text-[11px] whitespace-nowrap">
                           {displayBudget}
                         </span>
-                        <span className="text-[11px] text-slate-400 block">Committed</span>
+                        <span className="text-[11px] text-slate-400 block">{isRtl ? "ملتزم به" : "Committed"}</span>
                       </td>
 
                       {/* Status */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3">
                         <StatusBadge
                           status={p.status || "PLANNING"}
                           variant={mapProjectStatusVariant(p.status)}
@@ -434,7 +456,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                       </td>
 
                       {/* Quick Sub-tab Navigation Links */}
-                      <td className="py-3.5 px-4 text-end">
+                      <td className="py-3 px-3 text-end">
                         <div className="flex items-center justify-end gap-1.5">
                           <Link
                             to={`/projects/${p.id}?tab=overview`}

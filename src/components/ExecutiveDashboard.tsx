@@ -190,10 +190,10 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         </div>
       </div>
       <div className="mt-1">
-        <span className="text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 tracking-tight">{value}</span>
+        <span className="text-lg sm:text-xl font-semibold tabular-nums text-slate-900 tracking-tight whitespace-nowrap" dir="ltr">{value}</span>
       </div>
-      <div className="flex items-center justify-between mt-auto pt-1.5">
-        <div className={clsx("inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-md border", toneClass)}>
+      <div className="flex items-center justify-between gap-2 mt-auto pt-1.5">
+        <div className={clsx("inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-md border whitespace-nowrap", toneClass)}>
           {subtitle || (isRtl ? "بيانات مباشرة" : "Current snapshot")}
         </div>
         {chartType === "progress" && (
@@ -234,9 +234,13 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-          <div className="h-9 bg-slate-50 border border-brand-border px-3 rounded-lg flex items-center gap-2 text-xs font-medium text-slate-600 tabular-nums">
+          <div className="h-9 bg-slate-50 border border-brand-border px-3 rounded-lg flex items-center gap-2 text-xs font-medium text-slate-600 tabular-nums whitespace-nowrap">
             <Calendar size={14} className="text-brand-purple" />
-            <span>{format(new Date(), 'MMM dd, yyyy')}</span>
+            <span>
+              {isRtl
+                ? new Intl.DateTimeFormat("ar-SA", { year: "numeric", month: "short", day: "numeric" }).format(new Date())
+                : format(new Date(), 'MMM dd, yyyy')}
+            </span>
           </div>
           <button
             type="button"
@@ -254,25 +258,25 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
 
       <div className="space-y-6">
         {/* Row 1 KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3.5">
-          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle="Pipeline snapshot" badgeTone="emerald" />
-          <KpiSparkline label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} subtitle="In Queue" badgeTone="amber" />
-          <KpiSparkline label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} subtitle="DOA Review" badgeTone="amber" />
-          <KpiSparkline label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} subtitle="Approved" badgeTone="emerald" />
-          <KpiSparkline label="Submitted Proposals" value={kpis.submittedProposals ?? 0} icon={FileCheck} subtitle="Client Review" badgeTone="slate" />
-          <KpiSparkline label="Sourcing RFQs" value={kpis.sourcing ?? 0} icon={Search} subtitle="Procurement" badgeTone="slate" />
-          <KpiSparkline label="Revision Stage" value={kpis.revisionStage ?? 0} icon={Edit3} subtitle="Revisions" badgeTone={Number(kpis.revisionStage || 0) > 0 ? "rose" : "slate"} />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7 gap-3.5">
+          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle={isRtl ? "ملخص المسار" : "Pipeline snapshot"} badgeTone="emerald" />
+          <KpiSparkline label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} subtitle={isRtl ? "في الانتظار" : "In Queue"} badgeTone="amber" />
+          <KpiSparkline label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} subtitle={isRtl ? "مراجعة الصلاحيات" : "DOA Review"} badgeTone="amber" />
+          <KpiSparkline label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} subtitle={isRtl ? "معتمد" : "Approved"} badgeTone="emerald" />
+          <KpiSparkline label="Submitted Proposals" value={kpis.submittedProposals ?? 0} icon={FileCheck} subtitle={isRtl ? "مراجعة العميل" : "Client Review"} badgeTone="slate" />
+          <KpiSparkline label="Sourcing RFQs" value={kpis.sourcing ?? 0} icon={Search} subtitle={isRtl ? "المشتريات" : "Procurement"} badgeTone="slate" />
+          <KpiSparkline label="Revision Stage" value={kpis.revisionStage ?? 0} icon={Edit3} subtitle={isRtl ? "مراجعات" : "Revisions"} badgeTone={Number(kpis.revisionStage || 0) > 0 ? "rose" : "slate"} />
         </div>
 
         {/* Row 2 KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3.5">
-          <KpiSparkline label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} subtitle={`${winRatePct}% Win Rate`} badgeTone="emerald" />
-          <KpiSparkline label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} subtitle={`${100 - winRatePct}% Loss`} badgeTone={Number(kpis.closedLost || 0) > 0 ? "rose" : "slate"} />
-          <KpiSparkline label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} subtitle="Open Pipeline" badgeTone="emerald" />
-          <KpiSparkline label="Project Progress" value={(kpis.projectProgress ?? 0) + "%"} icon={Activity} subtitle="Avg Completion" badgeTone="emerald" chartType="progress" />
-          <KpiSparkline label="Fleet Utilization" value={(kpis.fleetUtilization ?? 0) + "%"} icon={Truck} subtitle="Deployed Ratio" badgeTone="emerald" chartType="progress" />
-          <KpiSparkline label="Manpower Hours This Week" value={(kpis.manpowerHoursThisWeek ?? 0).toLocaleString()} icon={Users} subtitle="Approved Hrs" badgeTone="slate" />
-          <KpiSparkline label="Accounts Receivable" value={renderCurrency(kpis.accountsReceivable)} icon={DollarSign} subtitle="Open AR" badgeTone={Number(kpis.accountsReceivable || 0) > 0 ? "amber" : "emerald"} />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7 gap-3.5">
+          <KpiSparkline label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} subtitle={isRtl ? `نسبة الفوز ${winRatePct}%` : `${winRatePct}% Win Rate`} badgeTone="emerald" />
+          <KpiSparkline label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} subtitle={isRtl ? `الخسارة ${100 - winRatePct}%` : `${100 - winRatePct}% Loss`} badgeTone={Number(kpis.closedLost || 0) > 0 ? "rose" : "slate"} />
+          <KpiSparkline label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} subtitle={isRtl ? "الفرص المفتوحة" : "Open Pipeline"} badgeTone="emerald" />
+          <KpiSparkline label="Project Progress" value={(kpis.projectProgress ?? 0) + "%"} icon={Activity} subtitle={isRtl ? "متوسط الإنجاز" : "Avg Completion"} badgeTone="emerald" chartType="progress" />
+          <KpiSparkline label="Fleet Utilization" value={(kpis.fleetUtilization ?? 0) + "%"} icon={Truck} subtitle={isRtl ? "نسبة التشغيل" : "Deployed Ratio"} badgeTone="emerald" chartType="progress" />
+          <KpiSparkline label="Manpower Hours This Week" value={(kpis.manpowerHoursThisWeek ?? 0).toLocaleString()} icon={Users} subtitle={isRtl ? "ساعات معتمدة" : "Approved Hrs"} badgeTone="slate" />
+          <KpiSparkline label="Accounts Receivable" value={renderCurrency(kpis.accountsReceivable)} icon={DollarSign} subtitle={isRtl ? "ذمم مدينة" : "Open AR"} badgeTone={Number(kpis.accountsReceivable || 0) > 0 ? "amber" : "emerald"} />
         </div>
 
         {/* Row 3 KPIs */}
@@ -284,26 +288,26 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             </h3>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex items-center justify-between hover:border-slate-300 transition-colors">
-            <div>
+          <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex items-center justify-between gap-3 hover:border-slate-300 transition-colors">
+            <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1.5">
                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                 <span className="text-xs font-medium text-slate-500">Accounts Payable</span>
+                 <span className="text-xs font-medium text-slate-500">{isRtl ? "الذمم الدائنة" : "Accounts Payable"}</span>
               </div>
               {(() => {
                 const { prefix, amount } = renderCardValue(kpis.accountsPayable);
                 return (
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <div className="flex items-baseline gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                      {prefix && <span className="text-xs font-semibold text-slate-400">{prefix}</span>}
                      <span className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">{amount}</span>
                   </div>
                 );
               })()}
-              <div className="flex items-center gap-2 mt-2 text-xs">
-                 <span className="inline-flex items-center text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/70">
-                   Open payables
+              <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
+                 <span className="inline-flex items-center text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/70 whitespace-nowrap">
+                   {isRtl ? "مستحقات مفتوحة" : "Open payables"}
                  </span>
-                 <span className="text-slate-500">approved vendor payables</span>
+                 <span className="text-slate-500">{isRtl ? "مستحقات الموردين المعتمدة" : "approved vendor payables"}</span>
               </div>
             </div>
             <div className="w-11 h-11 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center border border-amber-100 shrink-0">
@@ -311,26 +315,26 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             </div>
           </div>
           
-          <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex items-center justify-between hover:border-slate-300 transition-colors">
-            <div>
+          <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex items-center justify-between gap-3 hover:border-slate-300 transition-colors">
+            <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1.5">
                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                 <span className="text-xs font-medium text-slate-500">Total Income YTD</span>
+                 <span className="text-xs font-medium text-slate-500">{isRtl ? "إجمالي الإيرادات (منذ بداية العام)" : "Total Income YTD"}</span>
               </div>
               {(() => {
                 const { prefix, amount } = renderCardValue(kpis.totalIncomeYtd);
                 return (
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <div className="flex items-baseline gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                      {prefix && <span className="text-xs font-semibold text-slate-400">{prefix}</span>}
                      <span className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">{amount}</span>
                   </div>
                 );
               })()}
-              <div className="flex items-center gap-2 mt-2 text-xs">
-                 <span className="inline-flex items-center text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/70">
-                   <TrendingUp size={12} className="me-1" /> {netMarginPct}% Net Margin
+              <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
+                 <span className="inline-flex items-center text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/70 whitespace-nowrap">
+                   <TrendingUp size={12} className="me-1" /> {isRtl ? `صافي الهامش ${netMarginPct}%` : `${netMarginPct}% Net Margin`}
                  </span>
-                 <span className="text-slate-500">year-to-date collections</span>
+                 <span className="text-slate-500">{isRtl ? "التحصيلات منذ بداية العام" : "year-to-date collections"}</span>
               </div>
             </div>
             <div className="w-11 h-11 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center border border-emerald-100 shrink-0">
@@ -338,26 +342,26 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex items-center justify-between hover:border-slate-300 transition-colors">
-            <div>
+          <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex items-center justify-between gap-3 hover:border-slate-300 transition-colors">
+            <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1.5">
                  <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                 <span className="text-xs font-medium text-slate-500">Total Expenses YTD</span>
+                 <span className="text-xs font-medium text-slate-500">{isRtl ? "إجمالي المصروفات (منذ بداية العام)" : "Total Expenses YTD"}</span>
               </div>
               {(() => {
                 const { prefix, amount } = renderCardValue(kpis.totalExpensesYtd);
                 return (
-                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <div className="flex items-baseline gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                      {prefix && <span className="text-xs font-semibold text-slate-400">{prefix}</span>}
                      <span className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">{amount}</span>
                   </div>
                 );
               })()}
-              <div className="flex items-center gap-2 mt-2 text-xs">
-                 <span className="inline-flex items-center text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200/70">
-                   {expenseRatioPct}% of Revenue
+              <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
+                 <span className="inline-flex items-center text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200/70 whitespace-nowrap">
+                   {isRtl ? `${expenseRatioPct}% من الإيرادات` : `${expenseRatioPct}% of Revenue`}
                  </span>
-                 <span className="text-slate-500">year-to-date approved costs</span>
+                 <span className="text-slate-500">{isRtl ? "التكاليف المعتمدة منذ بداية العام" : "year-to-date approved costs"}</span>
               </div>
             </div>
             <div className="w-11 h-11 bg-rose-50 text-rose-600 rounded-xl flex items-center justify-center border border-rose-100 shrink-0">
@@ -381,10 +385,10 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors lg:col-span-1">
             <div className="flex items-center justify-between gap-2 mb-5">
-              <span className="text-xs font-semibold text-slate-800">Enquiry Pipeline Overview</span>
+              <span className="text-xs font-semibold text-slate-800">{isRtl ? "نظرة عامة على مسار الاستفسارات" : "Enquiry Pipeline Overview"}</span>
               <div className="flex items-center gap-2.5 text-[11px] font-medium text-slate-500">
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-brand-purple"></div>This Week</div>
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-indigo-300"></div>Last Week</div>
+                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-brand-purple"></div>{isRtl ? "هذا الأسبوع" : "This Week"}</div>
+                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-indigo-300"></div>{isRtl ? "الأسبوع الماضي" : "Last Week"}</div>
               </div>
             </div>
             <div className="flex-1 min-h-[190px]">
@@ -411,13 +415,13 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           </div>
 
           <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors lg:col-span-1">
-            <span className="text-xs font-semibold text-slate-800 mb-5">Resource utilization by module</span>
+            <span className="text-xs font-semibold text-slate-800 mb-5">{isRtl ? "استغلال الموارد حسب القسم" : "Resource utilization by module"}</span>
             <div className="flex-1 space-y-4">
               {projectProgressData.map((item, idx) => (
                 <div key={idx}>
                   <div className="flex justify-between text-xs font-medium mb-1.5">
-                    <span className="text-slate-700">{item.name}</span>
-                    <span className="text-slate-600 tabular-nums">{item.value}% <span className="font-normal text-slate-400 ms-1">{item.label}</span></span>
+                    <span className="text-slate-700">{isRtl ? translateTerm(item.name, language) : item.name}</span>
+                    <span className="text-slate-600 tabular-nums">{item.value}% <span className="font-normal text-slate-400 ms-1">{isRtl ? translateTerm(item.label, language) : item.label}</span></span>
                   </div>
                   <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                     <div className="bg-brand-purple h-1.5 rounded-full transition-all" style={{ width: `${item.value}%` }}></div>
@@ -432,7 +436,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           </div>
 
           <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors">
-            <span className="text-xs font-semibold text-slate-800 mb-2">Fleet Utilization</span>
+            <span className="text-xs font-semibold text-slate-800 mb-2">{isRtl ? "استغلال الأسطول" : "Fleet Utilization"}</span>
             <div className="flex-1 flex flex-col items-center justify-center relative min-h-[160px]">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -446,7 +450,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
               </ResponsiveContainer>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                 <span className="text-2xl font-semibold tabular-nums text-slate-900">{kpis.fleetUtilization ?? 0}%</span>
-                <span className="text-[11px] font-medium text-slate-500">Utilization</span>
+                <span className="text-[11px] font-medium text-slate-500">{isRtl ? "التشغيل" : "Utilization"}</span>
               </div>
             </div>
             
@@ -458,7 +462,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                   <div key={i} className="flex justify-between items-center">
                     <div className="flex items-center gap-2">
                       <div className="w-2 h-2 rounded-full" style={{ backgroundColor: item.fill }}></div>
-                      <span>{item.name}</span>
+                      <span>{isRtl ? translateTerm(item.name, language) : item.name}</span>
                     </div>
                     <span className="tabular-nums font-medium">{item.value} ({percent}%)</span>
                   </div>
@@ -472,7 +476,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
           </div>
 
           <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors">
-            <span className="text-xs font-semibold text-slate-800 mb-2">Manpower Deployment</span>
+            <span className="text-xs font-semibold text-slate-800 mb-2">{isRtl ? "توزيع القوى العاملة" : "Manpower Deployment"}</span>
             <div className="flex-1 flex flex-col items-center justify-center relative min-h-[160px]">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -488,7 +492,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                 <span className="text-xl font-semibold tabular-nums text-slate-900">
                   {typeof kpis.manpowerHoursThisWeek === "number" ? kpis.manpowerHoursThisWeek.toLocaleString() : "0"}
                 </span>
-                <span className="text-[11px] font-medium text-slate-500">Total Hours</span>
+                <span className="text-[11px] font-medium text-slate-500">{isRtl ? "إجمالي الساعات" : "Total Hours"}</span>
               </div>
             </div>
             
@@ -500,7 +504,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                   <div key={i} className="flex justify-between items-center">
                     <div className="flex items-center gap-2">
                       <div className="w-2 h-2 rounded-full" style={{ backgroundColor: item.fill }}></div>
-                      <span>{item.name}</span>
+                      <span>{isRtl ? translateTerm(item.name, language) : item.name}</span>
                     </div>
                     <span className="tabular-nums font-medium">{(typeof item.value === "number" ? item.value : 0).toLocaleString()} ({percent}%)</span>
                   </div>
@@ -519,33 +523,33 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         {/* Bottom Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors">
-            <span className="text-sm font-semibold text-slate-900 mb-5">Collections & operating costs · Rolling 12 months</span>
+            <span className="text-sm font-semibold text-slate-900 mb-5">{isRtl ? "التحصيلات وتكاليف التشغيل · آخر 12 شهراً" : "Collections & operating costs · Rolling 12 months"}</span>
             
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
               <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">Accounts Receivable</span>
-                <div className="flex items-center gap-1.5 tabular-nums">
+                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "الذمم المدينة" : "Accounts Receivable"}</span>
+                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                   <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.accountsReceivable)}</span>
                   <DollarSign size={14} className="text-brand-blue shrink-0" />
                 </div>
               </div>
               <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">Accounts Payable</span>
-                <div className="flex items-center gap-1.5 tabular-nums">
+                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "الذمم الدائنة" : "Accounts Payable"}</span>
+                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                   <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.accountsPayable)}</span>
                   <HardHat size={14} className="text-amber-600 shrink-0" />
                 </div>
               </div>
               <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">Total Income</span>
-                <div className="flex items-center gap-1.5 tabular-nums">
+                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "إجمالي الإيرادات" : "Total Income"}</span>
+                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                   <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.totalIncomeYtd)}</span>
                   <Activity size={14} className="text-emerald-600 shrink-0" />
                 </div>
               </div>
               <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">Total Expenses</span>
-                <div className="flex items-center gap-1.5 tabular-nums">
+                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "إجمالي المصروفات" : "Total Expenses"}</span>
+                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
                   <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.totalExpensesYtd)}</span>
                   <AlertCircle size={14} className="text-rose-600 shrink-0" />
                 </div>
@@ -574,8 +578,8 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                   }} />
                   <CartesianGrid vertical={false} stroke="#E2E8F0" strokeDasharray="3 3" />
                   <Tooltip contentStyle={{ fontSize: '12px', borderRadius: '8px', border: '1px solid #E2E8F0', boxShadow: '0 4px 10px rgb(15 23 42 / 0.08)' }} />
-                  <Area type="monotone" dataKey="Income" stroke="#4F46E5" strokeWidth={2} fillOpacity={1} fill="url(#colorIncome)" />
-                  <Area type="monotone" dataKey="Expenses" stroke="#0EA5E9" strokeWidth={2} fillOpacity={1} fill="url(#colorExpenses)" />
+                  <Area type="monotone" dataKey="Income" name={isRtl ? "الإيرادات" : "Income"} stroke="#4F46E5" strokeWidth={2} fillOpacity={1} fill="url(#colorIncome)" />
+                  <Area type="monotone" dataKey="Expenses" name={isRtl ? "المصروفات" : "Expenses"} stroke="#0EA5E9" strokeWidth={2} fillOpacity={1} fill="url(#colorExpenses)" />
                   <Legend verticalAlign="top" height={34} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: '11px', fontWeight: 600, color: '#64748B', paddingBottom: '16px' }} />
                 </AreaChart>
               </ResponsiveContainer>}
@@ -732,7 +736,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
               <span className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <Activity size={16} className="text-brand-purple" />
-                Recent operations
+                {isRtl ? "آخر العمليات" : "Recent operations"}
               </span>
               <span className="inline-flex rounded-full h-2 w-2 bg-emerald-500" />
             </div>

@@ -509,8 +509,8 @@ export default function ProcurementModule() {
       </SummaryCardGrid>
 
       {/* Live Search & Segmented Filtering Bar */}
-      <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
+      <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
           <input
             type="text"
@@ -524,7 +524,7 @@ export default function ProcurementModule() {
           />
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: "ALL", label: "All POs" },
             { id: "DRAFT", label: "Draft" },
@@ -595,15 +595,15 @@ export default function ProcurementModule() {
         ) : (
           <div>
             <div className="overflow-x-auto">
-              <table className="w-full text-start text-xs whitespace-nowrap">
-                <thead className="bg-slate-50 text-brand-text-secondary border-b border-brand-border uppercase tracking-wider font-bold">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-slate-50 text-brand-text-secondary border-b border-brand-border uppercase tracking-wider font-bold text-[11px]">
                   <tr>
-                    <th className="px-5 py-3.5">PO Number</th>
-                    <th className="px-5 py-3.5">Supplier & Project Allocation</th>
-                    <th className="px-5 py-3.5">Line Items & Fulfillment</th>
-                    <th className="px-5 py-3.5 text-right">Total Amount (SAR)</th>
-                    <th className="px-5 py-3.5 text-center">Status</th>
-                    <th className="px-5 py-3.5 text-right">Actions</th>
+                    <th className="px-3 py-3 whitespace-nowrap">PO Number</th>
+                    <th className="px-3 py-3">Supplier & Project Allocation</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Line Items & Fulfillment</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Total Amount (SAR)</th>
+                    <th className="px-3 py-3 text-center whitespace-nowrap">Status</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -614,7 +614,7 @@ export default function ProcurementModule() {
 
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/70 transition-colors group">
-                        <td className="px-5 py-3.5">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <Link 
                             to={`/procurement/pos/${p.id}`} 
                             className="font-mono text-xs font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 hover:underline"
@@ -626,16 +626,16 @@ export default function ProcurementModule() {
                           </span>
                         </td>
 
-                        <td className="px-5 py-3.5">
-                          <div className="font-bold text-brand-text-primary text-xs flex items-center gap-1.5">
-                            <Building2 size={13} className="text-slate-400 shrink-0" />
-                            {p.supplierName || p.supplier}
+                        <td className="px-3 py-3 max-w-[200px] whitespace-normal">
+                          <div className="font-bold text-brand-text-primary text-xs flex items-start gap-1.5 break-words leading-snug">
+                            <Building2 size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                            <span className="min-w-0 break-words">{p.supplierName || p.supplier}</span>
                           </div>
-                          <span className="text-[11px] text-slate-500 font-medium block mt-0.5">
+                          <span className="text-[11px] text-slate-500 font-medium block mt-0.5 whitespace-normal break-words leading-snug">
                             {p.salesOrder ? (
                               <Link
                                 to={`/sales?orderId=${p.salesOrder.id}`}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[11px] hover:bg-emerald-100"
+                                className="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[11px] hover:bg-emerald-100 whitespace-normal break-words max-w-full"
                               >
                                 {p.deliveryMode === "DROP_SHIP" ? "Drop-Ship" : "Back-to-Back"}: {p.salesOrder.code}
                                 {p.salesOrder.client?.name ? ` • ${p.salesOrder.client.name}` : ""}
@@ -648,7 +648,7 @@ export default function ProcurementModule() {
                           </span>
                         </td>
 
-                        <td className="px-5 py-3.5">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <span className="font-bold text-slate-800 text-xs">{p.items?.length || 0} Line Items</span>
                           <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
                             Receipt: <strong className={isFullyReceived ? "text-emerald-600 font-bold" : isPartial ? "text-amber-600 font-bold" : "text-slate-500"}>
@@ -657,26 +657,26 @@ export default function ProcurementModule() {
                           </span>
                         </td>
 
-                        <td className="px-5 py-3.5 text-right font-mono font-bold text-brand-text-primary tabular-nums">
+                        <td className="px-3 py-3 text-right font-mono font-bold text-brand-text-primary tabular-nums whitespace-nowrap">
                           {isCostMasked ? (
                             <span className="text-brand-purple">SAR [RESTRICTED]</span>
                           ) : (
-                            `SAR ${Number(p.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                            `SAR ${Number(p.totalAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                           )}
                         </td>
 
-                        <td className="px-5 py-3.5 text-center">
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
                           <StatusBadge 
                             status={statusText} 
                             variant={getStatusVariant(p.status)} 
                           />
                         </td>
 
-                        <td className="px-5 py-3.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="px-3 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
                             <Link
                               to={`/procurement/pos/${p.id}/approval`}
-                              className="px-2.5 py-1 text-xs font-semibold bg-white border border-brand-border text-brand-purple hover:bg-slate-50 rounded-lg transition-colors shadow-2xs"
+                              className="px-2 py-1 text-[11px] font-semibold bg-white border border-brand-border text-brand-purple hover:bg-slate-50 rounded-lg transition-colors shadow-2xs"
                               title="Executive Review & Signoff"
                             >
                               Review
@@ -684,7 +684,7 @@ export default function ProcurementModule() {
 
                             <Link
                               to={`/procurement/pos/${p.id}/grn`}
-                              className="px-2.5 py-1 text-xs font-semibold bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg transition-colors shadow-2xs"
+                              className="px-2 py-1 text-[11px] font-semibold bg-indigo-50 border border-indigo-100 text-brand-purple hover:bg-indigo-100 rounded-lg transition-colors shadow-2xs"
                               title="Log Physical Goods Receipt"
                             >
                               Log GRN
@@ -692,7 +692,7 @@ export default function ProcurementModule() {
 
                             <Link
                               to={`/procurement/pos/${p.id}`}
-                              className="px-2.5 py-1 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg transition-colors"
+                              className="px-2 py-1 text-[11px] font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg transition-colors"
                               title="PO Dossier & 3-Way Match AP"
                             >
                               Dossier & Match

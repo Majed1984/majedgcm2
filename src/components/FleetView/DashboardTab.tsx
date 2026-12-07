@@ -322,9 +322,9 @@ export default function DashboardTab({ onSelectTab }: DashboardTabProps) {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-900 truncate">{item.equipmentName}</div>
-                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                        <span className="font-mono text-slate-600">{item.equipmentCode}</span>
-                        <span>•</span>
+                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 min-w-0">
+                        <span className="font-mono text-slate-600 whitespace-nowrap shrink-0">{item.equipmentCode}</span>
+                        <span className="shrink-0">•</span>
                         <span className="truncate">
                           {item.assignmentType === 'Project'
                             ? item.projectName || 'Internal Project'

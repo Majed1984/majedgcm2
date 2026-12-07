@@ -508,7 +508,7 @@ describe("End-to-End ERP Workflow Recorrection (Waves R1-R3 & M40)", () => {
     if (mpReqRes.data.manpowerRequirementId) {
       cleanup.mpReqIds.push(mpReqRes.data.manpowerRequirementId);
       const lines = await prisma.manpowerRequirementLine.findMany({
-        where: { requirement_id: mpReqRes.data.manpowerRequirementId },
+        where: { manpower_requirement_id: mpReqRes.data.manpowerRequirementId },
       });
       expect(lines[0].default_worker_cost_rate).toBe(45);
       expect(lines[0].client_regular_rate).toBe(75);

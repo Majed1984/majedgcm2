@@ -23,6 +23,7 @@ import {
   Pagination
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
+import { useLanguage } from "../lib/i18n";
 
 // Strict SAR Currency Formatter (mask-safe)
 const formatSAR = (amount: number | string | null | undefined) => {
@@ -40,6 +41,7 @@ interface FinanceDashboardProps {
 }
 
 export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) {
+  const { isRtl } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = defaultTab || (searchParams.get("tab") as any) || "overview";
   
@@ -474,7 +476,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     return (
       <div className="w-full flex flex-col items-center justify-center py-24 space-y-4">
         <Loader2 className="animate-spin text-brand-purple" size={36} />
-        <span className="text-xs font-semibold text-brand-text-secondary">Loading Financial Hub & Ledger Records...</span>
+        <span className="text-xs font-semibold text-brand-text-secondary">
+          {isRtl ? "جاري تحميل المركز المالي وسجلات الأستاذ العام..." : "Loading Financial Hub & Ledger Records..."}
+        </span>
       </div>
     );
   }
@@ -485,7 +489,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       <FormSuccess message={actionSuccess} />
 
       {/* Header */}
-      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-4">
         <div className="min-w-0">
           <PageBreadcrumb 
             items={[
@@ -498,33 +502,36 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               <Coins size={18} />
             </div>
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                Financial Hub & ZATCA Invoicing Master Console
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 leading-snug">
+                {isRtl ? "المركز المالي وفوترة زاتكا" : "Financial Hub & ZATCA Invoicing Master Console"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                ZATCA Phase 2 clearance, accounts receivable aging, double-entry GL journal vouchers, and VAT return audits.
+                {isRtl
+                  ? "اعتماد المرحلة الثانية لهيئة الزكاة، أعمار الذمم المدينة، قيود اليومية المزدوجة، وتدقيق إقرارات ضريبة القيمة المضافة."
+                  : "ZATCA Phase 2 clearance, accounts receivable aging, double-entry GL journal vouchers, and VAT return audits."}
               </p>
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Link to="/treasury">
-            <ActionButton variant="outline" icon={Landmark}>
-              Treasury &amp; Banks
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 pt-3 border-t border-slate-100 2xl:border-t-0 2xl:pt-0 2xl:shrink-0">
+          <Link to="/treasury" className="w-full sm:w-auto">
+            <ActionButton variant="outline" icon={Landmark} className="w-full h-full sm:w-auto sm:h-auto px-3 sm:px-3.5 text-center leading-tight">
+              {isRtl ? "الخزينة والبنوك" : "Treasury & Banks"}
             </ActionButton>
           </Link>
-          <Link to="/admin/zatca">
-            <ActionButton variant="outline" icon={ShieldCheck}>
-              ZATCA Settings
+          <Link to="/admin/zatca" className="w-full sm:w-auto">
+            <ActionButton variant="outline" icon={ShieldCheck} className="w-full h-full sm:w-auto sm:h-auto px-3 sm:px-3.5 text-center leading-tight">
+              {isRtl ? "إعدادات زاتكا" : "ZATCA Settings"}
             </ActionButton>
           </Link>
           <ActionButton
             variant="outline"
             icon={RefreshCw}
             onClick={loadData}
-            title="Refresh Ledger"
+            title={isRtl ? "تحديث الأستاذ العام" : "Refresh Ledger"}
+            className="w-full h-full sm:w-auto sm:h-auto px-3 sm:px-3.5 text-center leading-tight"
           >
-            Refresh
+            {isRtl ? "تحديث" : "Refresh"}
           </ActionButton>
           <ActionButton
             variant="outline"
@@ -533,15 +540,17 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               handleTabChange("coa_ledger");
               setShowJvForm(true);
             }}
+            className="w-full h-full sm:w-auto sm:h-auto px-3 sm:px-3.5 text-center leading-tight"
           >
-            + Post Journal Voucher
+            {isRtl ? "ترحيل قيد يومية" : "Post Journal Voucher"}
           </ActionButton>
-          <Link to="/finance/invoices/new">
+          <Link to="/finance/invoices/new" className="col-span-2 sm:col-span-1 sm:w-auto">
             <ActionButton
               variant="primary"
               icon={Plus}
+              className="w-full h-full sm:w-auto sm:h-auto px-3.5 text-center leading-tight"
             >
-              + Create Tax Invoice
+              {isRtl ? "إنشاء فاتورة ضريبية" : "Create Tax Invoice"}
             </ActionButton>
           </Link>
         </div>
@@ -550,25 +559,25 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {/* 4-Card KPI SummaryCardGrid */}
       <SummaryCardGrid>
         <SummaryCard
-          title="Accounts Receivable (AR)"
+          title={isRtl ? "الذمم المدينة (AR)" : "Accounts Receivable (AR)"}
           value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(accountsReceivable)}
           icon={Landmark}
           color="green"
         />
         <SummaryCard
-          title="Cash Collections Realized"
+          title={isRtl ? "التحصيلات النقدية المحققة" : "Cash Collections Realized"}
           value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalPaid)}
           icon={TrendingUp}
           color="blue"
         />
         <SummaryCard
-          title="Billed Revenue YTD"
+          title={isRtl ? "الإيرادات المفوترة منذ بداية العام" : "Billed Revenue YTD"}
           value={isCostMasked ? "SAR [RESTRICTED]" : formatSAR(totalReceivables)}
           icon={DollarSign}
           color="purple"
         />
         <SummaryCard
-          title="Overdue Invoices (>30d)"
+          title={isRtl ? "الفواتير المتأخرة (>30 يوماً)" : "Overdue Invoices (>30d)"}
           value={isCostMasked ? "SAR [RESTRICTED]" : `${formatSAR(overdueAmount)} (${overdueInvoices.length})`}
           icon={AlertTriangle}
           color={overdueInvoices.length > 0 ? "slate" : "green"}
@@ -578,12 +587,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       {/* Segmented 6-Tab Navigation Bar */}
       <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/80 max-w-full overflow-x-auto">
         {[
-          { id: "overview", label: "Financial Overview", icon: BarChart3 },
-          { id: "invoice_ready", label: `Invoice-Ready Queue (${invoiceReadyRecords.length})`, icon: Clock },
-          { id: "invoices", label: `Tax Invoices (${invoices.length})`, icon: Receipt },
-          { id: "supplier_invoices", label: `Vendor AP & POs (${vendorBills.length} Bills / ${pos.length} POs)`, icon: ShoppingBag },
-          { id: "coa_ledger", label: "Chart of Accounts & GL", icon: BookOpen },
-          { id: "reports", label: "Tax & SOCPA Reports", icon: ShieldCheck },
+          { id: "overview", label: isRtl ? "الملخص المالي" : "Financial Overview", icon: BarChart3 },
+          { id: "invoice_ready", label: isRtl ? `جاهزة للفوترة (${invoiceReadyRecords.length})` : `Invoice-Ready Queue (${invoiceReadyRecords.length})`, icon: Clock },
+          { id: "invoices", label: isRtl ? `الفواتير الضريبية (${invoices.length})` : `Tax Invoices (${invoices.length})`, icon: Receipt },
+          { id: "supplier_invoices", label: isRtl ? `ذمم الموردين وأوامر الشراء (${vendorBills.length} فواتير / ${pos.length} أوامر)` : `Vendor AP & POs (${vendorBills.length} Bills / ${pos.length} POs)`, icon: ShoppingBag },
+          { id: "coa_ledger", label: isRtl ? "دليل الحسابات والأستاذ العام" : "Chart of Accounts & GL", icon: BookOpen },
+          { id: "reports", label: isRtl ? "تقارير الضرائب وسوكبا" : "Tax & SOCPA Reports", icon: ShieldCheck },
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -614,57 +623,82 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-brand-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
-                  <Clock size={16} className="text-brand-purple" />
-                  Accounts Receivable (AR) Aging Analysis (Saudi Commercial Terms)
+                  <Clock size={16} className="text-brand-purple shrink-0" />
+                  {isRtl
+                    ? "تحليل أعمار الذمم المدينة (الشروط التجارية السعودية)"
+                    : "Accounts Receivable (AR) Aging Analysis (Saudi Commercial Terms)"}
                 </h3>
                 <p className="text-xs text-brand-text-secondary mt-0.5">
-                  Real-time exposure categorization by invoice issue date across standard Net 30 billing cycles.
+                  {isRtl
+                    ? "تصنيف المخاطر الائتمانية الفوري حسب تاريخ إصدار الفاتورة وفق دورات السداد المعيارية (30 يوماً)."
+                    : "Real-time exposure categorization by invoice issue date across standard Net 30 billing cycles."}
                 </p>
               </div>
               <span className="font-mono text-xs font-bold text-slate-500">
-                Total Uncollected: <strong className="text-slate-900">{isCostMasked ? "SAR [RESTRICTED]" : formatSAR(accountsReceivable)}</strong>
+                {isRtl ? "إجمالي غير المحصل: " : "Total Uncollected: "}
+                <strong className="text-slate-900" dir="ltr">{isCostMasked ? "SAR [RESTRICTED]" : formatSAR(accountsReceivable)}</strong>
               </span>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
               <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-                <span className="text-[11px] font-bold text-emerald-800 uppercase block">Current (&lt;30d)</span>
-                <span className="font-mono font-semibold text-base text-emerald-900 block mt-1">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase block">
+                  {isRtl ? "جاري (<30 يوماً)" : "Current (<30d)"}
+                </span>
+                <span className="font-mono font-semibold text-base text-emerald-900 block mt-1" dir="ltr">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.current)}
                 </span>
-                <span className="text-[11px] text-emerald-700 block mt-0.5">Healthy liquidity</span>
+                <span className="text-[11px] text-emerald-700 block mt-0.5">
+                  {isRtl ? "سيولة صحية" : "Healthy liquidity"}
+                </span>
               </div>
 
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl">
-                <span className="text-[11px] font-bold text-blue-800 uppercase block">31 – 60 Days</span>
-                <span className="font-mono font-semibold text-base text-blue-900 block mt-1">
+                <span className="text-[11px] font-bold text-blue-800 uppercase block">
+                  {isRtl ? "31 – 60 يوماً" : "31 – 60 Days"}
+                </span>
+                <span className="font-mono font-semibold text-base text-blue-900 block mt-1" dir="ltr">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days30to60)}
                 </span>
-                <span className="text-[11px] text-blue-700 block mt-0.5">Standard collection</span>
+                <span className="text-[11px] text-blue-700 block mt-0.5">
+                  {isRtl ? "تحصيل اعتيادي" : "Standard collection"}
+                </span>
               </div>
 
               <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl">
-                <span className="text-[11px] font-bold text-amber-800 uppercase block">61 – 90 Days</span>
-                <span className="font-mono font-semibold text-base text-amber-900 block mt-1">
+                <span className="text-[11px] font-bold text-amber-800 uppercase block">
+                  {isRtl ? "61 – 90 يوماً" : "61 – 90 Days"}
+                </span>
+                <span className="font-mono font-semibold text-base text-amber-900 block mt-1" dir="ltr">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days60to90)}
                 </span>
-                <span className="text-[11px] text-amber-700 block mt-0.5">Follow-up required</span>
+                <span className="text-[11px] text-amber-700 block mt-0.5">
+                  {isRtl ? "يتطلب متابعة" : "Follow-up required"}
+                </span>
               </div>
 
               <div className="p-3.5 bg-orange-50/70 border border-orange-200 rounded-xl">
-                <span className="text-[11px] font-bold text-orange-800 uppercase block">91 – 120 Days</span>
-                <span className="font-mono font-semibold text-base text-orange-900 block mt-1">
+                <span className="text-[11px] font-bold text-orange-800 uppercase block">
+                  {isRtl ? "91 – 120 يوماً" : "91 – 120 Days"}
+                </span>
+                <span className="font-mono font-semibold text-base text-orange-900 block mt-1" dir="ltr">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days90to120)}
                 </span>
-                <span className="text-[11px] text-orange-700 block mt-0.5">Commercial alert</span>
+                <span className="text-[11px] text-orange-700 block mt-0.5">
+                  {isRtl ? "تنبيه تجاري" : "Commercial alert"}
+                </span>
               </div>
 
               <div className="p-3.5 bg-red-50/70 border border-red-200 rounded-xl">
-                <span className="text-[11px] font-bold text-red-800 uppercase block">120+ Days Delinquent</span>
-                <span className="font-mono font-semibold text-base text-red-900 block mt-1">
+                <span className="text-[11px] font-bold text-red-800 uppercase block">
+                  {isRtl ? "متأخر +120 يوماً" : "120+ Days Delinquent"}
+                </span>
+                <span className="font-mono font-semibold text-base text-red-900 block mt-1" dir="ltr">
                   {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days120plus)}
                 </span>
-                <span className="text-[11px] text-red-700 block mt-0.5">Legal notice trigger</span>
+                <span className="text-[11px] text-red-700 block mt-0.5">
+                  {isRtl ? "إشعار قانوني" : "Legal notice trigger"}
+                </span>
               </div>
             </div>
           </div>
@@ -676,29 +710,32 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-brand-border pb-3">
                   <div>
                     <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
-                      <ShoppingBag size={16} className="text-brand-purple" />
-                      Accounts Payable (AP) Aging Schedule
+                      <ShoppingBag size={16} className="text-brand-purple shrink-0" />
+                      {isRtl ? "جدول أعمار الذمم الدائنة (AP)" : "Accounts Payable (AP) Aging Schedule"}
                     </h3>
                     <p className="text-xs text-brand-text-secondary mt-0.5">
-                      Unpaid 3-way matched supplier bills tracked in Halala precision across vendor due buckets.
+                      {isRtl
+                        ? "فواتير الموردين غير المسددة والمطابقة ثلاثياً بدقة الهللة حسب فترات الاستحقاق."
+                        : "Unpaid 3-way matched supplier bills tracked in Halala precision across vendor due buckets."}
                     </p>
                   </div>
                   <span className="font-mono text-xs font-bold text-slate-600">
-                    Total AP Due: <strong className="text-slate-900">{isCostMasked || typeof agingData.ap?.buckets === "string" ? "SAR [RESTRICTED]" : formatSAR(agingData.ap?.buckets?.totalPayable || 0)}</strong>
+                    {isRtl ? "إجمالي الذمم الدائنة: " : "Total AP Due: "}
+                    <strong className="text-slate-900" dir="ltr">{isCostMasked || typeof agingData.ap?.buckets === "string" ? "SAR [RESTRICTED]" : formatSAR(agingData.ap?.buckets?.totalPayable || 0)}</strong>
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   {[
-                    { label: "Current", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.current : "Restricted", tone: "bg-emerald-50/70 border-emerald-200 text-emerald-900" },
-                    { label: "1 – 30d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days1to30 : "Restricted", tone: "bg-blue-50/70 border-blue-200 text-blue-900" },
-                    { label: "31 – 60d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days31to60 : "Restricted", tone: "bg-amber-50/70 border-amber-200 text-amber-900" },
-                    { label: "61 – 90d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days61to90 : "Restricted", tone: "bg-orange-50/70 border-orange-200 text-orange-900" },
-                    { label: "90+ Days", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days90Plus : "Restricted", tone: "bg-rose-50/70 border-rose-200 text-rose-900" },
+                    { key: "current", label: isRtl ? "جاري" : "Current", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.current : "Restricted", tone: "bg-emerald-50/70 border-emerald-200 text-emerald-900" },
+                    { key: "1-30", label: isRtl ? "1 – 30 يوماً" : "1 – 30d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days1to30 : "Restricted", tone: "bg-blue-50/70 border-blue-200 text-blue-900" },
+                    { key: "31-60", label: isRtl ? "31 – 60 يوماً" : "31 – 60d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days31to60 : "Restricted", tone: "bg-amber-50/70 border-amber-200 text-amber-900" },
+                    { key: "61-90", label: isRtl ? "61 – 90 يوماً" : "61 – 90d", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days61to90 : "Restricted", tone: "bg-orange-50/70 border-orange-200 text-orange-900" },
+                    { key: "90+", label: isRtl ? "90+ يوماً" : "90+ Days", value: typeof agingData.ap?.buckets === "object" ? agingData.ap?.buckets?.days90Plus : "Restricted", tone: "bg-rose-50/70 border-rose-200 text-rose-900" },
                   ].map((b) => (
-                    <div key={b.label} className={`p-3 rounded-xl border ${b.tone}`}>
+                    <div key={b.key} className={`p-3 rounded-xl border ${b.tone}`}>
                       <span className="text-[11px] font-bold uppercase block opacity-80">{b.label}</span>
-                      <span className="font-mono font-semibold text-sm block mt-1">
+                      <span className="font-mono font-semibold text-sm block mt-1" dir="ltr">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(b.value || 0)}
                       </span>
                     </div>
@@ -708,26 +745,30 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
               <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3 flex flex-col justify-between">
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between border-b border-brand-border pb-2.5">
+                  <div className="flex items-center justify-between border-b border-brand-border pb-2.5 gap-2">
                     <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
-                      <Landmark size={16} className="text-emerald-600" />
-                      Cash &amp; Treasury Position
+                      <Landmark size={16} className="text-emerald-600 shrink-0" />
+                      {isRtl ? "الوضع النقدي والخزينة" : "Cash & Treasury Position"}
                     </h3>
-                    <Link to="/treasury" className="text-[11px] font-bold text-brand-purple hover:underline">
-                      Open Treasury →
+                    <Link to="/treasury" className="text-[11px] font-bold text-brand-purple hover:underline shrink-0">
+                      {isRtl ? "فتح الخزينة ←" : "Open Treasury →"}
                     </Link>
                   </div>
 
                   <div className="space-y-2 text-xs">
-                    <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                      <span className="text-slate-600 font-semibold">Treasury Bank Accounts ({bankAccounts.length})</span>
-                      <span className="font-mono font-semibold text-slate-900">
+                    <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100 gap-2">
+                      <span className="text-slate-600 font-semibold">
+                        {isRtl ? `حسابات بنوك الخزينة (${bankAccounts.length})` : `Treasury Bank Accounts (${bankAccounts.length})`}
+                      </span>
+                      <span className="font-mono font-semibold text-slate-900 shrink-0" dir="ltr">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(agingData.cashPosition?.treasuryBanksTotal || 0)}
                       </span>
                     </div>
-                    <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                      <span className="text-slate-600 font-semibold">GL 1010 Cash &amp; Banks Balance</span>
-                      <span className="font-mono font-semibold text-emerald-700">
+                    <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100 gap-2">
+                      <span className="text-slate-600 font-semibold">
+                        {isRtl ? "رصيد النقدية والبنوك (حساب 1010)" : "GL 1010 Cash & Banks Balance"}
+                      </span>
+                      <span className="font-mono font-semibold text-emerald-700 shrink-0" dir="ltr">
                         {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(agingData.cashPosition?.glCashBalance || 0)}
                       </span>
                     </div>
@@ -735,10 +776,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500 font-medium">Sub-ledger vs GL Sync</span>
-                  <span className="font-mono font-bold text-brand-purple">
+                  <span className="text-slate-500 font-medium">
+                    {isRtl ? "مطابقة الأستاذ المساعد مع العام" : "Sub-ledger vs GL Sync"}
+                  </span>
+                  <span className="font-mono font-bold text-brand-purple" dir="ltr">
                     {isCostMasked
-                      ? "MASKED"
+                      ? (isRtl ? "مخفي" : "MASKED")
                       : formatSAR(
                           Number(agingData.cashPosition?.treasuryBanksTotal || 0) -
                             Number(agingData.cashPosition?.glCashBalance || 0)
@@ -751,16 +794,17 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
 
           {/* Recent Invoices Ledger */}
           <div className="bg-white rounded-xl border border-brand-border p-6 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-brand-border pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-border pb-3">
               <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide flex items-center gap-2">
-                <Receipt size={16} className="text-brand-purple" />
-                Recent Tax Invoices & ZATCA Clearances
+                <Receipt size={16} className="text-brand-purple shrink-0" />
+                {isRtl ? "أحدث الفواتير الضريبية واعتمادات زاتكا" : "Recent Tax Invoices & ZATCA Clearances"}
               </h3>
               <button 
                 onClick={() => handleTabChange("invoices")}
-                className="text-xs font-bold text-brand-purple hover:underline flex items-center gap-1"
+                className="text-xs font-bold text-brand-purple hover:underline flex items-center gap-1 cursor-pointer"
               >
-                View Full Invoices Ledger ({invoices.length}) <ChevronRight size={14} />
+                {isRtl ? `عرض سجل الفواتير الكامل (${invoices.length})` : `View Full Invoices Ledger (${invoices.length})`}
+                <ChevronRight size={14} className={isRtl ? "rotate-180" : ""} />
               </button>
             </div>
 
@@ -768,13 +812,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               <table className="w-full text-start text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50/90 border-b border-brand-border text-brand-text-secondary font-bold uppercase text-[11px] tracking-wider">
-                    <th className="p-3.5">Invoice Code</th>
-                    <th className="p-3.5">Client Partner</th>
-                    <th className="p-3.5">Issue Date</th>
-                    <th className="p-3.5">Gross Total (15% VAT)</th>
-                    <th className="p-3.5">ZATCA Clearance</th>
-                    <th className="p-3.5">Status</th>
-                    <th className="p-3.5 text-right">Dossier</th>
+                    <th className="p-3.5">{isRtl ? "رقم الفاتورة" : "Invoice Code"}</th>
+                    <th className="p-3.5">{isRtl ? "العميل" : "Client Partner"}</th>
+                    <th className="p-3.5">{isRtl ? "تاريخ الإصدار" : "Issue Date"}</th>
+                    <th className="p-3.5">{isRtl ? "الإجمالي شامل الضريبة (15%)" : "Gross Total (15% VAT)"}</th>
+                    <th className="p-3.5">{isRtl ? "اعتماد زاتكا" : "ZATCA Clearance"}</th>
+                    <th className="p-3.5">{isRtl ? "الحالة" : "Status"}</th>
+                    <th className="p-3.5 text-end">{isRtl ? "الملف" : "Dossier"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -788,25 +832,27 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                           </Link>
                         </td>
                         <td className="p-3.5 font-bold text-slate-800">
-                          {inv.client?.name || "Corporate Client"}
+                          {inv.client?.name || (isRtl ? "عميل مؤسسي" : "Corporate Client")}
                         </td>
-                        <td className="p-3.5 font-mono text-slate-600">
+                        <td className="p-3.5 font-mono text-slate-600" dir="ltr">
                           {formatSafe(inv.createdAt, "yyyy-MM-dd")}
                         </td>
-                        <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
+                        <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900" dir="ltr">
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(gross)}
                         </td>
                         <td className="p-3.5">
                           {inv.zatcaClearanceStatus === "CLEARED" ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                              <CheckCircle2 size={11} /> Phase 2 Cleared
+                              <CheckCircle2 size={11} /> {isRtl ? "معتمدة (المرحلة 2)" : "Phase 2 Cleared"}
                             </span>
                           ) : inv.isIssued ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                              <ShieldCheck size={11} /> Cryptographic TLV
+                              <ShieldCheck size={11} /> {isRtl ? "تشفير TLV" : "Cryptographic TLV"}
                             </span>
                           ) : (
-                            <span className="text-[11px] font-bold text-slate-400">Pre-Issuance</span>
+                            <span className="text-[11px] font-bold text-slate-400">
+                              {isRtl ? "قبل الإصدار" : "Pre-Issuance"}
+                            </span>
                           )}
                         </td>
                         <td className="p-3.5">
@@ -815,12 +861,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             variant={inv.status === "PAID" ? "success" : inv.status === "UNPAID" ? "info" : "neutral"} 
                           />
                         </td>
-                        <td className="p-3.5 text-right">
+                        <td className="p-3.5 text-end">
                           <Link
                             to={`/finance/invoices/${inv.id}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-all"
                           >
-                            View <ArrowRight size={11} />
+                            {isRtl ? "عرض" : "View"} <ArrowRight size={11} className={isRtl ? "rotate-180" : ""} />
                           </Link>
                         </td>
                       </tr>
@@ -1004,7 +1050,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
             <Link to="/finance/invoices/new">
               <ActionButton variant="primary" icon={Plus}>
-                + Create Tax Invoice
+                {isRtl ? "إنشاء فاتورة ضريبية" : "Create Tax Invoice"}
               </ActionButton>
             </Link>
           </div>
@@ -1413,7 +1459,9 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 icon={showJvForm ? X : Plus}
                 onClick={() => setShowJvForm(!showJvForm)}
               >
-                {showJvForm ? "Collapse Form" : "+ Formulate Journal Voucher"}
+                {showJvForm
+                  ? (isRtl ? "إغلاق النموذج" : "Collapse Form")
+                  : (isRtl ? "إنشاء قيد يومية" : "Formulate Journal Voucher")}
               </ActionButton>
             </div>
 

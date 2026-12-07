@@ -13,7 +13,8 @@ import QRCode from "qrcode";
 import axios from "axios";
 import { apiFetch } from "../lib/apiFetch";
 import { validateCanonicalEmail } from "../lib/emailValidation";
-import { formatLocaleStringSafe } from "../lib/dateUtils";
+import { formatSafe } from "../lib/dateUtils";
+import { useLanguage } from "../lib/i18n";
 import { 
   PageBreadcrumb, 
   ActionButton, 
@@ -31,8 +32,25 @@ import {
 import { shouldMask, ROLES } from "../lib/erp-engines";
 
 export default function AdminModule() {
+  const { language } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const formatLastActive = (dateVal: any) => {
+    if (!dateVal) return "N/A";
+    const d = new Date(dateVal);
+    if (isNaN(d.getTime())) return "N/A";
+    if (language === "ar") {
+      return d.toLocaleString("ar-SA", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    }
+    return formatSafe(d, "MMM d, yyyy h:mm a");
+  };
 
   const [loading, setLoading] = useState(true);
   const [reseeding, setReseeding] = useState(false);
@@ -688,12 +706,12 @@ export default function AdminModule() {
             color="purple" 
           />
           <SummaryCard 
-            title="ZATCA EGS Phase 2 Telemetry" 
+            title="ZATCA EGS Telemetry" 
             value={
               zatcaData?.egs?.simulationMode
                 ? "Simulation Mode"
                 : zatcaData?.egs?.status === "ACTIVE_PRODUCTION_COMPLIANT"
-                  ? "Live Production Active"
+                  ? "Live Production"
                   : zatcaData?.egs?.status === "CSID_EXPIRED"
                     ? "CSID Expired"
                     : "Onboarding Required"
@@ -961,8 +979,8 @@ export default function AdminModule() {
                               variant={isActive ? "success" : "neutral"} 
                             />
                           </td>
-                          <td className="px-5 py-3.5 text-xs text-brand-text-secondary font-mono">
-                            {formatLocaleStringSafe(u.updatedAt || u.createdAt)}
+                          <td className="px-5 py-3.5 text-xs text-brand-text-secondary font-mono whitespace-nowrap" dir={language === "ar" ? "rtl" : "ltr"}>
+                            {formatLastActive(u.updatedAt || u.createdAt)}
                           </td>
                           <td className="px-5 py-3.5 text-right">
                             <button

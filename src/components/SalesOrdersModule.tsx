@@ -16,6 +16,7 @@ import {
   FormSuccess,
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
+import { useLanguage } from "../lib/i18n";
 
 const formatSAR = (n: number | string | null | undefined) => {
   if (typeof n === "string" && n.toLowerCase().includes("restricted")) return "SAR [RESTRICTED]";
@@ -25,6 +26,7 @@ const formatSAR = (n: number | string | null | undefined) => {
 };
 
 export default function SalesOrdersModule() {
+  const { isRtl } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "catalogue" | "commissions">("orders");
@@ -300,18 +302,23 @@ export default function SalesOrdersModule() {
   return (
     <div className="w-full space-y-6 animate-fade-in">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
-        <div>
-          <PageBreadcrumb items={[{ label: "Commercial & Sales" }, { label: "Sales Orders & Delivery Notes" }]} />
+        <div className="min-w-0">
+          <PageBreadcrumb items={[
+            { label: isRtl ? "التجارة والمبيعات" : "Commercial & Sales" },
+            { label: isRtl ? "أوامر البيع وإشعارات التسليم" : "Sales Orders & Delivery Notes" }
+          ]} />
           <div className="flex items-center gap-3 mt-1">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
               <ShoppingCart size={18} />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                Sales Orders, Delivery Notes &amp; Unified Catalogue
+                {isRtl ? "أوامر البيع وإشعارات التسليم والكتالوج الموحد" : "Sales Orders, Delivery Notes & Unified Catalogue"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Order-to-Cash fulfillment, stock reservation, COGS GL delivery dispatch, price lists, credit limits &amp; commissions.
+                {isRtl
+                  ? "تنفيذ دورة الطلب حتى التحصيل، حجز المخزون، ترحيل تكلفة المبيعات، قوائم الأسعار، الحدود الائتمانية والعمولات."
+                  : "Order-to-Cash fulfillment, stock reservation, COGS GL delivery dispatch, price lists, credit limits & commissions."}
               </p>
             </div>
           </div>
@@ -319,10 +326,10 @@ export default function SalesOrdersModule() {
 
         <div className="flex items-center gap-2 shrink-0">
           <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll} disabled={loading}>
-            Refresh
+            {isRtl ? "تحديث" : "Refresh"}
           </ActionButton>
           <ActionButton variant="primary" icon={Plus} onClick={() => { setActiveTab("orders"); setShowOrderForm(true); }}>
-            New Sales Order
+            {isRtl ? "أمر بيع جديد" : "New Sales Order"}
           </ActionButton>
         </div>
       </div>
@@ -331,19 +338,19 @@ export default function SalesOrdersModule() {
       <FormSuccess message={success} />
 
       <SummaryCardGrid>
-        <SummaryCard title="Total Sales Orders" value={orders.length} icon={ShoppingCart} color="purple" />
-        <SummaryCard title="Order Book Gross Value" value={formatSAR(totalOrderValue)} icon={Receipt} color="green" />
-        <SummaryCard title="Delivery Notes Dispatched" value={deliveryNotes.filter((d) => d.status !== "DRAFT").length} icon={Truck} color="blue" />
-        <SummaryCard title="Accrued Sales Commissions" value={formatSAR(totalCommissions)} icon={Award} color="amber" />
+        <SummaryCard title={isRtl ? "إجمالي أوامر البيع" : "Total Sales Orders"} value={orders.length} icon={ShoppingCart} color="purple" />
+        <SummaryCard title={isRtl ? "إجمالي قيمة سجل الأوامر" : "Order Book Gross Value"} value={formatSAR(totalOrderValue)} icon={Receipt} color="green" />
+        <SummaryCard title={isRtl ? "إشعارات التسليم المرسلة" : "Delivery Notes Dispatched"} value={deliveryNotes.filter((d) => d.status !== "DRAFT").length} icon={Truck} color="blue" />
+        <SummaryCard title={isRtl ? "عمولات المبيعات المستحقة" : "Accrued Sales Commissions"} value={formatSAR(totalCommissions)} icon={Award} color="amber" />
       </SummaryCardGrid>
 
       {/* Tabs */}
       <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
         {[
-          { id: "orders", label: `Sales Orders (${orders.length})`, icon: ShoppingCart },
-          { id: "deliveries", label: `Delivery Notes (${deliveryNotes.length})`, icon: Truck },
-          { id: "catalogue", label: `Catalogue & Price Lists (${catalogue.length})`, icon: Package },
-          { id: "commissions", label: "Sales Commissions", icon: Award },
+          { id: "orders", label: isRtl ? `أوامر البيع (${orders.length})` : `Sales Orders (${orders.length})`, icon: ShoppingCart },
+          { id: "deliveries", label: isRtl ? `إشعارات التسليم (${deliveryNotes.length})` : `Delivery Notes (${deliveryNotes.length})`, icon: Truck },
+          { id: "catalogue", label: isRtl ? `الكتالوج وقوائم الأسعار (${catalogue.length})` : `Catalogue & Price Lists (${catalogue.length})`, icon: Package },
+          { id: "commissions", label: isRtl ? "عمولات المبيعات" : "Sales Commissions", icon: Award },
         ].map((t) => (
           <button
             key={t.id}
@@ -756,49 +763,57 @@ export default function SalesOrdersModule() {
             <table className="w-full text-start text-xs sm:text-sm">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3 text-start">Order #</th>
-                  <th className="px-4 py-3 text-start">Customer</th>
-                  <th className="px-4 py-3 text-start">Warehouse</th>
-                  <th className="px-4 py-3 text-end">Net / VAT / Gross</th>
-                  <th className="px-4 py-3 text-end">Commission</th>
-                  <th className="px-4 py-3 text-start">Status</th>
-                  <th className="px-4 py-3 text-end">Workflow Actions</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "رقم الأمر" : "Order #"}</th>
+                  <th className="px-3 py-3 text-start">{isRtl ? "العميل" : "Customer"}</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "المستودع" : "Warehouse"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "الصافي / الضريبة / الإجمالي" : "Net / VAT / Gross"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "العمولة" : "Commission"}</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "الحالة" : "Status"}</th>
+                  <th className="px-3 py-3 text-end">{isRtl ? "إجراءات سير العمل" : "Workflow Actions"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {orders.map((o) => (
                   <tr key={o.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-3.5 font-mono font-semibold text-brand-purple">
-                      {o.code}
-                      <div className="text-[11px] text-slate-400 font-normal">{formatSafe(o.orderDate, "yyyy-MM-dd")}</div>
+                    <td className="px-3 py-3 font-mono font-semibold text-brand-purple text-xs">
+                      <div className="whitespace-nowrap">{o.code}</div>
+                      <div className="text-[11px] text-slate-400 font-normal whitespace-nowrap">{formatSafe(o.orderDate, "yyyy-MM-dd")}</div>
                       <div className="flex flex-wrap gap-1 mt-1">
                         {o.rfq && (
-                          <Link to={`/rfqs/${o.rfq.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 hover:underline">
+                          <Link to={`/rfqs/${o.rfq.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 hover:underline whitespace-nowrap">
                             {o.rfq.code}
                           </Link>
                         )}
                         {o.transaction && (
-                          <Link to={`/transactions/${o.transaction.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50/70 text-brand-purple border border-indigo-100 hover:underline">
+                          <Link to={`/transactions/${o.transaction.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-50/70 text-brand-purple border border-indigo-100 hover:underline whitespace-nowrap">
                             {o.transaction.code}
                           </Link>
                         )}
                         {o.clientPoNumber && (
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 whitespace-nowrap">
                             PO: {o.clientPoNumber}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 font-semibold text-slate-900">{o.client?.name || "—"}</td>
-                    <td className="px-4 py-3.5 text-slate-600">{o.warehouse?.code || "WH-MAIN"}</td>
-                    <td className="px-4 py-3.5 text-end font-mono tabular-nums whitespace-nowrap">
-                      <div className="font-semibold text-slate-900">{formatSAR(o.grossTotal)}</div>
-                      <div className="text-[11px] text-slate-500">Net {formatSAR(o.subtotal)} • VAT {formatSAR(o.vatTotal)}</div>
+                    <td className="px-3 py-3 font-semibold text-slate-900 text-xs max-w-[165px] whitespace-normal leading-snug">
+                      {o.client?.name || "—"}
                     </td>
-                    <td className="px-4 py-3.5 text-end font-mono text-amber-700 font-medium tabular-nums whitespace-nowrap">
-                      {formatSAR(o.commissionAmount)} ({o.commissionRate}%)
+                    <td className="px-3 py-3 text-slate-600 text-xs whitespace-nowrap">{o.warehouse?.code || "WH-MAIN"}</td>
+                    <td className="px-3 py-3 text-end font-mono tabular-nums text-xs">
+                      <div className="font-semibold text-slate-900 whitespace-nowrap">{formatSAR(o.grossTotal)}</div>
+                      <div className="text-[11px] text-slate-500 leading-tight mt-0.5 whitespace-nowrap">
+                        {isRtl ? "صافي" : "Net"} {formatSAR(o.subtotal)}
+                      </div>
+                      <div className="text-[11px] text-slate-400 leading-tight whitespace-nowrap">
+                        {isRtl ? "ضريبة" : "VAT"} {formatSAR(o.vatTotal)}
+                      </div>
                     </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
+                    <td className="px-3 py-3 text-end font-mono text-amber-700 font-medium tabular-nums text-xs whitespace-nowrap">
+                      <div>{formatSAR(o.commissionAmount)}</div>
+                      <div className="text-[11px] text-slate-500">({o.commissionRate}%)</div>
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <StatusBadge status={o.status} />
                       {o.procurementStatus && o.procurementStatus !== "NONE" && (
                         <div className="mt-1">
@@ -808,30 +823,30 @@ export default function SalesOrdersModule() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 text-end whitespace-nowrap">
-                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                    <td className="px-3 py-3 text-end">
+                      <div className="flex flex-wrap items-center justify-end gap-1 max-w-[225px] ms-auto">
                         <button
                           type="button"
                           onClick={() => loadFulfillmentChain(o.id)}
-                          className="px-2.5 py-1 bg-white text-slate-700 border border-brand-border rounded-lg text-xs font-medium hover:bg-indigo-50 hover:text-brand-purple hover:border-indigo-200 cursor-pointer transition-colors"
+                          className="px-2 py-1 bg-white text-slate-700 border border-brand-border rounded-md text-[11px] font-medium hover:bg-indigo-50 hover:text-brand-purple hover:border-indigo-200 cursor-pointer transition-colors whitespace-nowrap"
                         >
-                          Trading Chain
+                          {isRtl ? "سلسلة التوريد" : "Trading Chain"}
                         </button>
                         {o.status === "DRAFT" && (
                           <>
                             <button
                               type="button"
                               onClick={() => handleConfirmOrder(o.id, false)}
-                              className="px-2.5 py-1 bg-brand-purple text-white rounded-lg text-xs font-medium hover:bg-indigo-700 cursor-pointer transition-colors"
+                              className="px-2 py-1 bg-brand-purple text-white rounded-md text-[11px] font-medium hover:bg-indigo-700 cursor-pointer transition-colors whitespace-nowrap"
                             >
-                              Confirm (Stock)
+                              {isRtl ? "تأكيد (مخزون)" : "Confirm (Stock)"}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleConfirmOrder(o.id, true)}
-                              className="px-2.5 py-1 bg-amber-600 text-white rounded-lg text-xs font-medium hover:bg-amber-700 cursor-pointer transition-colors"
+                              className="px-2 py-1 bg-amber-600 text-white rounded-md text-[11px] font-medium hover:bg-amber-700 cursor-pointer transition-colors whitespace-nowrap"
                             >
-                              Confirm (Back-to-Back)
+                              {isRtl ? "تأكيد (شراء مباشر)" : "Confirm (B2B)"}
                             </button>
                           </>
                         )}
@@ -839,18 +854,18 @@ export default function SalesOrdersModule() {
                           <button
                             type="button"
                             onClick={() => handleCreateAndDispatchDn(o.id)}
-                            className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-xs font-medium hover:bg-blue-700 cursor-pointer transition-colors"
+                            className="px-2 py-1 bg-blue-600 text-white rounded-md text-[11px] font-medium hover:bg-blue-700 cursor-pointer transition-colors whitespace-nowrap"
                           >
-                            Dispatch Delivery
+                            {isRtl ? "إرسال تسليم" : "Dispatch Delivery"}
                           </button>
                         )}
                         {["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && o.invoicedAmount < o.grossTotal - 0.01 && (
                           <button
                             type="button"
                             onClick={() => handleGenerateInvoiceFromOrder(o.id, 100)}
-                            className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
+                            className="px-2 py-1 bg-emerald-600 text-white rounded-md text-[11px] font-medium hover:bg-emerald-700 cursor-pointer transition-colors whitespace-nowrap"
                           >
-                            Generate Invoice
+                            {isRtl ? "إصدار فاتورة" : "Generate Invoice"}
                           </button>
                         )}
                       </div>
@@ -858,7 +873,11 @@ export default function SalesOrdersModule() {
                   </tr>
                 ))}
                 {orders.length === 0 && (
-                  <tr><td colSpan={7} className="p-8 text-center text-slate-400">No Sales Orders created yet.</td></tr>
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-slate-400">
+                      {isRtl ? "لم يتم إنشاء أي أوامر بيع بعد." : "No Sales Orders created yet."}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -873,39 +892,43 @@ export default function SalesOrdersModule() {
             <table className="w-full text-start text-xs sm:text-sm">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3 text-start">DN Code</th>
-                  <th className="px-4 py-3 text-start">Sales Order</th>
-                  <th className="px-4 py-3 text-start">Customer</th>
-                  <th className="px-4 py-3 text-start">Warehouse</th>
-                  <th className="px-4 py-3 text-end">COGS Posted (GL 5010/1300)</th>
-                  <th className="px-4 py-3 text-start">Status</th>
-                  <th className="px-4 py-3 text-end">Actions</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "رمز إشعار التسليم" : "DN Code"}</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "أمر البيع" : "Sales Order"}</th>
+                  <th className="px-3 py-3 text-start">{isRtl ? "العميل" : "Customer"}</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "المستودع" : "Warehouse"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "تكلفة المبيعات المرحلة" : "COGS Posted (GL 5010/1300)"}</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "الحالة" : "Status"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "الإجراءات" : "Actions"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {deliveryNotes.map((dn) => (
                   <tr key={dn.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-3.5 font-mono font-semibold text-brand-purple">{dn.code}</td>
-                    <td className="px-4 py-3.5 font-mono text-slate-700">{dn.salesOrder?.code || "—"}</td>
-                    <td className="px-4 py-3.5 font-semibold text-slate-900">{dn.client?.name || "—"}</td>
-                    <td className="px-4 py-3.5 text-slate-600">{dn.warehouse?.code || "WH-MAIN"}</td>
-                    <td className="px-4 py-3.5 text-end font-mono font-semibold text-slate-800 tabular-nums">{formatSAR(dn.totalCogs)}</td>
-                    <td className="px-4 py-3.5"><StatusBadge status={dn.status} /></td>
-                    <td className="px-4 py-3.5 text-end">
+                    <td className="px-3 py-3 font-mono font-semibold text-brand-purple whitespace-nowrap">{dn.code}</td>
+                    <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">{dn.salesOrder?.code || "—"}</td>
+                    <td className="px-3 py-3 font-semibold text-slate-900 max-w-[180px] whitespace-normal">{dn.client?.name || "—"}</td>
+                    <td className="px-3 py-3 text-slate-600 whitespace-nowrap">{dn.warehouse?.code || "WH-MAIN"}</td>
+                    <td className="px-3 py-3 text-end font-mono font-semibold text-slate-800 tabular-nums whitespace-nowrap">{formatSAR(dn.totalCogs)}</td>
+                    <td className="px-3 py-3 whitespace-nowrap"><StatusBadge status={dn.status} /></td>
+                    <td className="px-3 py-3 text-end whitespace-nowrap">
                       {dn.status === "DELIVERED" && (
                         <button
                           type="button"
                           onClick={() => handleGenerateInvoiceFromDn(dn.id)}
-                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
+                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-md text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
                         >
-                          Invoice from DN
+                          {isRtl ? "فوترة من التسليم" : "Invoice from DN"}
                         </button>
                       )}
                     </td>
                   </tr>
                 ))}
                 {deliveryNotes.length === 0 && (
-                  <tr><td colSpan={7} className="p-8 text-center text-slate-400">No Delivery Notes recorded yet.</td></tr>
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-slate-400">
+                      {isRtl ? "لم يتم تسجيل إشعارات تسليم بعد." : "No Delivery Notes recorded yet."}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -923,7 +946,7 @@ export default function SalesOrdersModule() {
                   <div className="flex items-center gap-2">
                     <Tag size={14} className="text-brand-purple" />
                     <span className="font-mono font-semibold text-xs text-brand-purple">{pl.code}</span>
-                    {pl.isDefault && <span className="text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md">Default</span>}
+                    {pl.isDefault && <span className="text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md">{isRtl ? "افتراضي" : "Default"}</span>}
                   </div>
                   <div className="text-sm font-semibold text-slate-900 mt-1">{pl.name}</div>
                 </div>
@@ -937,23 +960,23 @@ export default function SalesOrdersModule() {
               <table className="w-full text-start text-xs sm:text-sm">
                 <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                   <tr>
-                    <th className="px-4 py-3 text-start">SKU</th>
-                    <th className="px-4 py-3 text-start">Product / Service</th>
-                    <th className="px-4 py-3 text-start">Type / Category</th>
-                    <th className="px-4 py-3 text-end">Selling Price</th>
-                    <th className="px-4 py-3 text-center">VAT Cat</th>
-                    <th className="px-4 py-3 text-end">Available / Reserved</th>
+                    <th className="px-3 py-3 text-start whitespace-nowrap">{isRtl ? "رمز الصنف" : "SKU"}</th>
+                    <th className="px-3 py-3 text-start">{isRtl ? "المنتج / الخدمة" : "Product / Service"}</th>
+                    <th className="px-3 py-3 text-start">{isRtl ? "النوع / الفئة" : "Type / Category"}</th>
+                    <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "سعر البيع" : "Selling Price"}</th>
+                    <th className="px-3 py-3 text-center whitespace-nowrap">{isRtl ? "فئة الضريبة" : "VAT Cat"}</th>
+                    <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "المتاح / المحجوز" : "Available / Reserved"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {catalogue.slice(0, 50).map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="px-4 py-3.5 font-mono font-semibold text-brand-purple">{item.code}</td>
-                      <td className="px-4 py-3.5 font-semibold text-slate-900">{item.name}</td>
-                      <td className="px-4 py-3.5 text-slate-600">{item.itemType} • {item.category}</td>
-                      <td className="px-4 py-3.5 text-end font-mono font-semibold text-emerald-700 tabular-nums">{formatSAR(item.effectiveUnitPrice)}</td>
-                      <td className="px-4 py-3.5 text-center font-mono font-medium">{item.taxCategoryCode} ({Math.round((item.vatRate ?? 0.15) * 100)}%)</td>
-                      <td className="px-4 py-3.5 text-end font-mono tabular-nums">
+                      <td className="px-3 py-3 font-mono font-semibold text-brand-purple whitespace-nowrap">{item.code}</td>
+                      <td className="px-3 py-3 font-semibold text-slate-900 max-w-[220px] whitespace-normal">{item.name}</td>
+                      <td className="px-3 py-3 text-slate-600">{item.itemType} • {item.category}</td>
+                      <td className="px-3 py-3 text-end font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap">{formatSAR(item.effectiveUnitPrice)}</td>
+                      <td className="px-3 py-3 text-center font-mono font-medium whitespace-nowrap">{item.taxCategoryCode} ({Math.round((item.vatRate ?? 0.15) * 100)}%)</td>
+                      <td className="px-3 py-3 text-end font-mono tabular-nums whitespace-nowrap">
                         <span className="font-semibold text-slate-900">{item.availableQuantity}</span>
                         <span className="text-slate-400"> / {item.reservedQuantity} rsv</span>
                       </td>
@@ -973,23 +996,27 @@ export default function SalesOrdersModule() {
             <table className="w-full text-start text-xs sm:text-sm">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3 text-start">Salesperson</th>
-                  <th className="px-4 py-3 text-end">Confirmed Orders</th>
-                  <th className="px-4 py-3 text-end">Net Sales Volume</th>
-                  <th className="px-4 py-3 text-end">Commission Earned</th>
+                  <th className="px-3 py-3 text-start">{isRtl ? "مندوب المبيعات" : "Salesperson"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "الأوامر المؤكدة" : "Confirmed Orders"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "صافي حجم المبيعات" : "Net Sales Volume"}</th>
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{isRtl ? "العمولة المستحقة" : "Commission Earned"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums text-slate-700">
                 {(commissions.summary || []).map((row: any) => (
                   <tr key={row.salesperson} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-3.5 font-sans font-semibold text-slate-900">{row.salesperson}</td>
-                    <td className="px-4 py-3.5 text-end">{row.orderCount}</td>
-                    <td className="px-4 py-3.5 text-end">{formatSAR(row.totalSalesNet)}</td>
-                    <td className="px-4 py-3.5 text-end font-semibold text-emerald-700">{formatSAR(row.totalCommission)}</td>
+                    <td className="px-3 py-3 font-sans font-semibold text-slate-900">{row.salesperson}</td>
+                    <td className="px-3 py-3 text-end">{row.orderCount}</td>
+                    <td className="px-3 py-3 text-end">{formatSAR(row.totalSalesNet)}</td>
+                    <td className="px-3 py-3 text-end font-semibold text-emerald-700">{formatSAR(row.totalCommission)}</td>
                   </tr>
                 ))}
                 {(commissions.summary || []).length === 0 && (
-                  <tr><td colSpan={4} className="p-8 text-center font-sans text-slate-400">No confirmed sales commissions recorded yet.</td></tr>
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center font-sans text-slate-400">
+                      {isRtl ? "لا توجد عمولات مبيعات مؤكدة مسجلة بعد." : "No confirmed sales commissions recorded yet."}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
