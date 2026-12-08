@@ -2,11 +2,18 @@ import React from "react";
 import { statusTone, statusLabel } from "../lib/statusPresentation";
 import { Link } from "react-router-dom";
 import { 
-  Search, ShieldAlert, EyeOff, Loader2, AlertCircle, CheckCircle, Download, Trash2, FileText, 
-  ChevronRight, Calendar, ArrowUpRight, ArrowDownRight, UploadCloud, X 
+  Search, ShieldAlert, ShieldCheck, EyeOff, Loader2, AlertCircle, CheckCircle, Download, Trash2, FileText, 
+  ChevronRight, Calendar, ArrowUpRight, ArrowDownRight, UploadCloud, X, Users 
 } from "lucide-react";
 import clsx from "clsx";
 import { useLanguage, translateTerm } from "../lib/i18n";
+import {
+  APPROVAL_ROUTING_MATRIX,
+  canRoleApproveWorkflow,
+  formatRequiredRoles,
+  type ApprovalWorkflowKey,
+  type ResponsibleApprover,
+} from "../lib/approvalRouting";
 
 // ==========================================
 // 1. PageBreadcrumb
@@ -655,6 +662,144 @@ export function ModalDialog({
           </button>
         </div>
         <div className="p-5 max-h-[80vh] overflow-y-auto">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 11c. ApprovalAuthorityBanner
+// ==========================================
+export function ApprovalAuthorityBanner({
+  workflowKey,
+  requiredRoles,
+  roleLabel,
+  currentRole,
+  responsibleApprovers,
+  isMakerBlocked = false,
+  blockerMessage,
+  compact = false,
+}: {
+  workflowKey?: ApprovalWorkflowKey;
+  requiredRoles?: readonly string[];
+  roleLabel?: string;
+  currentRole: string;
+  responsibleApprovers?: ResponsibleApprover[];
+  isMakerBlocked?: boolean;
+  blockerMessage?: string | null;
+  compact?: boolean;
+}) {
+  const { language, isRtl } = useLanguage();
+  const rule = workflowKey ? APPROVAL_ROUTING_MATRIX[workflowKey] : null;
+  const roles = requiredRoles && requiredRoles.length > 0 ? requiredRoles : (rule?.primaryRoles || []);
+  const formattedRoles = roleLabel && !isRtl ? roleLabel : formatRequiredRoles(roles, language);
+  const roleAuthorized = workflowKey
+    ? canRoleApproveWorkflow(currentRole, workflowKey)
+    : roles.includes(currentRole) || ["Admin", "System Admin", "MD / Executive Director"].includes(currentRole);
+  const canApproveNow = roleAuthorized && !isMakerBlocked;
+
+  if (compact) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200/70 text-[11px] font-semibold">
+          <ShieldCheck size={11} className="shrink-0" />
+          <span>{isRtl ? "الدور المطلوب للاعتماد:" : "Approver Role:"}</span>
+          <span>{formattedRoles}</span>
+        </span>
+        {responsibleApprovers && responsibleApprovers.length > 0 && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium">
+            <Users size={11} className="text-slate-500 shrink-0" />
+            <span>
+              {responsibleApprovers
+                .slice(0, 2)
+                .map((u) => u.name)
+                .join(", ")}
+              {responsibleApprovers.length > 2 ? ` +${responsibleApprovers.length - 2}` : ""}
+            </span>
+          </span>
+        )}
+        {blockerMessage && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-medium">
+            {blockerMessage}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="approval-authority-banner"
+      className={clsx(
+        "rounded-xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+        canApproveNow
+          ? "bg-emerald-50/60 border-emerald-200/80"
+          : "bg-amber-50/70 border-amber-200/80"
+      )}
+    >
+      <div className="flex items-start gap-3 min-w-0">
+        <div
+          className={clsx(
+            "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border",
+            canApproveNow
+              ? "bg-emerald-100/80 text-emerald-700 border-emerald-200"
+              : "bg-amber-100/80 text-amber-700 border-amber-200"
+          )}
+        >
+          <ShieldCheck size={16} />
+        </div>
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-900">
+              {isRtl ? "الأدوار المخولة بالاعتماد:" : "Required Approver Role(s):"}
+            </span>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-slate-200 text-xs font-semibold text-brand-purple">
+              {formattedRoles}
+            </span>
+          </div>
+          {responsibleApprovers && responsibleApprovers.length > 0 && (
+            <p className="text-xs text-slate-600">
+              <span className="font-medium text-slate-700">
+                {isRtl ? "المسؤولون عن الاعتماد:" : "Responsible Approvers:"}{" "}
+              </span>
+              {responsibleApprovers.map((u) => `${u.name} (${isRtl ? translateTerm(u.role, "ar") : u.role})`).join(" • ")}
+            </p>
+          )}
+          {!canApproveNow && (
+            <p className="text-xs text-amber-800">
+              {blockerMessage ||
+                (isMakerBlocked
+                  ? isRtl
+                    ? `فصل المهام: لا يمكنك اعتماد طلب قمت بإنشائه. بانتظار معتمد مستقل من (${formattedRoles}).`
+                    : `Segregation of Duties: You cannot approve your own request. Directed to an independent approver in (${formattedRoles}).`
+                  : isRtl
+                    ? `دورك الحالي (${translateTerm(currentRole, "ar")}) لا يملك صلاحية الاعتماد. يجب أن يعتمد هذا الطلب: ${formattedRoles}.`
+                    : `Your active role (${currentRole}) is view-only for this gate. Approval must be granted by: ${formattedRoles}.`)}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="shrink-0">
+        <span
+          className={clsx(
+            "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border whitespace-nowrap",
+            canApproveNow
+              ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+              : "bg-amber-100 text-amber-900 border-amber-200"
+          )}
+        >
+          {canApproveNow
+            ? isRtl
+              ? "مخول بالاعتماد"
+              : "Authorized to Approve"
+            : isMakerBlocked
+              ? isRtl
+                ? "بانتظار معتمد مستقل"
+                : "Independent Approver Required"
+              : isRtl
+                ? "بانتظار صاحب الصلاحية"
+                : "Awaiting Approver Role"}
+        </span>
       </div>
     </div>
   );

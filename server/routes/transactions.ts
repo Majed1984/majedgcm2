@@ -9,6 +9,7 @@ import {
   roundHalala,
   getSystemSettings,
   sendNotification,
+  notifyApproverRoles,
   validateApprover,
   withSerializableTransaction
 } from "../utils";
@@ -1011,7 +1012,12 @@ router.post("/:id/workflow", async (req, res) => {
         `Submitted quotation ${txHeader.code} (Rev ${txHeader.revisionCount}) for commercial approval. ${comments ? `Notes: ${comments}` : ""}`,
         user || role, prisma
       );
-      await prisma.notification.create({data:{code:'NOTIF-QUOTE-'+crypto.randomUUID(),role:'Sales Manager',title:'Quotation Pending Approval',message:`Commercial quote ${txHeader.code} (${txHeader.subject}) is awaiting approval.`}});
+      await notifyApproverRoles(
+        ["Sales Manager", "MD / Executive Director", "Admin", "System Admin"],
+        "Quotation Pending Approval",
+        `Commercial quote ${txHeader.code} (${txHeader.subject}) requires Sales Manager / Executive approval.`,
+        { excludeUserId: user?.id }
+      ).catch(() => {});
     } else if (normalizedAction === "APPROVE") {
       if (!hasPermission(role, "transactions", "approve")) {
         throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});

@@ -14,8 +14,10 @@ import {
   SummaryCard, 
   ActionButton, 
   StatusBadge, 
-  FormError 
+  FormError,
+  ApprovalAuthorityBanner
 } from "./SharedComponents";
+import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval } from "../lib/approvalRouting";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
 
@@ -305,6 +307,27 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
         </div>
       )}
 
+      {/* Required Approver Role Banner */}
+      {(() => {
+        const pendingInfo = resolveProposalPendingApproval(proposal?.approvals);
+        const alreadySignedOther = (proposal?.approvals || []).some(
+          (a: any) => a.approvalStatus === "Approved" && isSameActorAsTag(a.approvedBy, currentUser, role)
+        );
+        return (
+          <ApprovalAuthorityBanner
+            requiredRoles={pendingInfo.primaryRoles.length ? pendingInfo.primaryRoles : APPROVAL_ROUTING_MATRIX.proposal.primaryRoles}
+            roleLabel={pendingInfo.slotSummaryEn}
+            currentRole={role}
+            isMakerBlocked={isRequester || alreadySignedOther}
+            blockerMessage={
+              alreadySignedOther
+                ? `You have already signed one approval slot. A second distinct approver in (${pendingInfo.slotSummaryEn}) must complete the remaining sign-off.`
+                : undefined
+            }
+          />
+        );
+      })()}
+
       {/* Required Approval Slots Matrix */}
       <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -323,6 +346,10 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
             const slot = (proposal?.approvals || []).find((a: any) => a.approvalRole === slotRole);
             const isApproved = slot?.approvalStatus === "Approved";
             const isRejected = slot?.approvalStatus === "Rejected";
+            const slotAllowedRoles =
+              slotRole === "Admin"
+                ? APPROVAL_ROUTING_MATRIX.proposal_admin_slot.requiredRoles
+                : APPROVAL_ROUTING_MATRIX.proposal_team_lead_slot.requiredRoles;
             return (
               <div
                 key={slotRole}
@@ -349,6 +376,10 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
                   </span>
                 </div>
                 <div className="text-xs text-slate-600 space-y-1">
+                  <div>
+                    <span className="text-slate-500">Required Role(s): </span>
+                    <span className="font-semibold text-brand-purple">{slotAllowedRoles.join(" • ")}</span>
+                  </div>
                   <div>
                     <span className="text-slate-500">Approver: </span>
                     <span className="font-semibold text-slate-800">{slot?.approvedBy || "Awaiting Sign-off"}</span>

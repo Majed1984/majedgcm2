@@ -17,9 +17,10 @@ import {
   PageBreadcrumb, 
   WorkflowStepper, 
   StatusBadge, 
-  getContractWorkflowSteps 
+  getContractWorkflowSteps,
+  ApprovalAuthorityBanner 
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
 
@@ -233,6 +234,12 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
             </span>
           </div>
         </div>
+
+        <ApprovalAuthorityBanner
+          workflowKey="contract"
+          currentRole={role}
+          isMakerBlocked={isRequester}
+        />
 
         {error && (
           <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex items-start gap-2.5">

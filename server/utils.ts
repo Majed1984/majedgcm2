@@ -507,6 +507,56 @@ export async function sendNotification(
     return false;
   }
 }
+
+/**
+ * Directs an approval request notification to every active user holding one of the
+ * responsible approver roles (excluding the requester when Maker-Checker applies).
+ * Falls back to role-addressed notifications if no active users exist yet for a role.
+ */
+export async function notifyApproverRoles(
+  roles: readonly string[],
+  title: string,
+  message: string,
+  options?: { excludeUserId?: string | null; projectId?: string | null }
+): Promise<void> {
+  const uniqueRoles = Array.from(new Set(roles.filter(Boolean)));
+  if (uniqueRoles.length === 0) return;
+  try {
+    const activeUsers = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        role: { in: uniqueRoles },
+      },
+      select: { id: true, role: true },
+    });
+
+    const eligibleUsers = activeUsers.filter(
+      (u) => !options?.excludeUserId || u.id !== options.excludeUserId
+    );
+    const notifiedRoles = new Set<string>();
+
+    for (const u of eligibleUsers) {
+      notifiedRoles.add(u.role);
+      await sendNotification(u.role, title, message, {
+        userId: u.id,
+        projectId: options?.projectId ?? null,
+      });
+    }
+
+    // Ensure roles without a distinct active user still have a role-scoped alert
+    // unless that role was only skipped because the sole user was the excluded requester
+    for (const role of uniqueRoles) {
+      const hasAnyUserInRole = activeUsers.some((u) => u.role === role);
+      if (!notifiedRoles.has(role) && !hasAnyUserInRole) {
+        await sendNotification(role, title, message, {
+          projectId: options?.projectId ?? null,
+        });
+      }
+    }
+  } catch (err) {
+    console.error("Failed to notify approver roles:", err);
+  }
+}
 export const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: {

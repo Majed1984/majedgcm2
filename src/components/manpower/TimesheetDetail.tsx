@@ -34,7 +34,8 @@ import {
   SummaryCard, 
   StatusBadge, 
   EmptyState, 
-  ActionButton 
+  ActionButton,
+  ApprovalAuthorityBanner 
 } from "../SharedComponents";
 
 export default function TimesheetDetail() {
@@ -358,6 +359,13 @@ export default function TimesheetDetail() {
       )}
 
       {/* Header Dossier Card */}
+      {status !== "APPROVED" && (
+        <ApprovalAuthorityBanner
+          workflowKey="timesheet"
+          currentRole={activeRole}
+          isMakerBlocked={Boolean(ts.reviewBlocker)}
+        />
+      )}
       <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">

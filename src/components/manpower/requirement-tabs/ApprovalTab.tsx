@@ -3,6 +3,7 @@ import { apiFetch } from "../../../lib/apiFetch";
 import { hasPermission } from "../../../lib/erp-engines";
 import { getSafeActiveRole } from "../../../lib/manpower-money";
 import { CheckCircle2, AlertCircle, Clock } from "lucide-react";
+import { ApprovalAuthorityBanner } from "../../SharedComponents";
 
 export default function ApprovalTab({ requirementId }: { requirementId: string }) {
   const [pendingTimesheets, setPendingTimesheets] = useState<any[]>([]);
@@ -69,6 +70,10 @@ export default function ApprovalTab({ requirementId }: { requirementId: string }
 
   return (
     <div className="space-y-6">
+      <ApprovalAuthorityBanner
+        workflowKey="timesheet"
+        currentRole={activeRole}
+      />
       <div className="flex justify-between items-center bg-white p-4 rounded-xl border border-slate-200">
         <div>
           <h3 className="font-bold text-slate-800">Pending Approvals</h3>

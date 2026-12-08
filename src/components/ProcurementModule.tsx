@@ -21,7 +21,8 @@ import {
   StatusBadge,
   EmptyState,
   Pagination,
-  WorkflowStep
+  WorkflowStep,
+  ApprovalAuthorityBanner
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 import SiteRequisitionsTab from "./procurement/SiteRequisitionsTab";
@@ -1284,6 +1285,10 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
+      <ApprovalAuthorityBanner
+        workflowKey="purchase_order"
+        currentRole={currentRole}
+      />
       {/* Header & Breadcrumb */}
       <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

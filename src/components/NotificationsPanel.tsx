@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Bell, Check, Clock } from 'lucide-react';
+import { Bell, Check, Clock, ShieldCheck } from 'lucide-react';
 import { format } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
-import { useLanguage } from '../lib/i18n';
+import { useLanguage, translateTerm } from '../lib/i18n';
+import { resolveNotificationTargetRoute } from '../lib/approvalRouting';
 
 export default function NotificationsPanel() {
-  const { isRtl } = useLanguage();
+  const { language, isRtl } = useLanguage();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
 
@@ -38,6 +41,17 @@ export default function NotificationsPanel() {
     }
   };
 
+  const openNotificationTarget = async (notif: any) => {
+    const route = resolveNotificationTargetRoute(notif);
+    if (!notif.isRead) {
+      await markAsRead(notif.id);
+    }
+    if (route) {
+      setOpen(false);
+      navigate(route);
+    }
+  };
+
   const safeNotifications = Array.isArray(notifications) ? notifications : [];
   const unreadCount = safeNotifications.filter(n => !n.isRead).length;
 
@@ -61,13 +75,13 @@ export default function NotificationsPanel() {
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             className={clsx(
-              "absolute mt-2 w-80 bg-white border border-brand-border shadow-lg rounded-xl z-50 overflow-hidden animate-fade-in",
+              "absolute mt-2 w-80 sm:w-96 bg-white border border-brand-border shadow-lg rounded-xl z-50 overflow-hidden animate-fade-in",
               isRtl ? "left-0" : "right-0"
             )}
           >
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
               <h3 className="text-xs font-semibold text-slate-800">
-                {isRtl ? "الإشعارات" : "Notifications"}
+                {isRtl ? "الإشعارات وطلبات الاعتماد" : "Notifications & Approvals"}
               </h3>
               {unreadCount > 0 && (
                 <span className="text-[11px] font-semibold text-brand-purple bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-full tabular-nums">
@@ -82,40 +96,69 @@ export default function NotificationsPanel() {
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {safeNotifications.map(notif => (
-                    <div key={notif.id} className={clsx("p-3.5 transition-colors", !notif.isRead ? "bg-indigo-50/30" : "bg-white")}>
-                      <div className="flex gap-2.5">
-                        <div className="mt-1 shrink-0">
-                          {notif.isRead ? (
-                            <Check size={14} className="text-slate-400" />
-                          ) : (
-                            <div className="w-2 h-2 rounded-full bg-brand-purple mt-0.5" />
+                  {safeNotifications.map(notif => {
+                    const targetRoute = resolveNotificationTargetRoute(notif);
+                    return (
+                      <div
+                        key={notif.id}
+                        className={clsx(
+                          "p-3.5 transition-colors",
+                          !notif.isRead ? "bg-indigo-50/30" : "bg-white",
+                          targetRoute && "hover:bg-slate-50"
+                        )}
+                      >
+                        <div className="flex gap-2.5">
+                          <div className="mt-1 shrink-0">
+                            {notif.isRead ? (
+                              <Check size={14} className="text-slate-400" />
+                            ) : (
+                              <div className="w-2 h-2 rounded-full bg-brand-purple mt-0.5" />
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className={clsx("text-xs font-semibold truncate", !notif.isRead ? "text-slate-900" : "text-slate-700")}>
+                                {notif.title}
+                              </p>
+                              {notif.role && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-indigo-50 text-brand-purple border border-indigo-100 text-[10px] font-semibold">
+                                  <ShieldCheck size={10} />
+                                  {isRtl ? translateTerm(notif.role, language) : notif.role}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                              {notif.message}
+                            </p>
+                            <div className="mt-1.5 flex items-center justify-between gap-2">
+                              <p className="text-[11px] text-slate-400 flex items-center gap-1 tabular-nums">
+                                <Clock size={11} />
+                                {format(new Date(notif.createdAt), 'MMM d, h:mm a')}
+                              </p>
+                              {targetRoute && (
+                                <button
+                                  type="button"
+                                  onClick={() => openNotificationTarget(notif)}
+                                  className="text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer"
+                                >
+                                  {isRtl ? "فتح الطلب ←" : "Open request →"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {!notif.isRead && (
+                            <button
+                              type="button"
+                              onClick={() => markAsRead(notif.id)}
+                              className="text-[11px] font-semibold text-brand-purple hover:text-indigo-800 shrink-0 self-start px-2 py-1 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors cursor-pointer"
+                            >
+                              {isRtl ? "مقروء" : "Read"}
+                            </button>
                           )}
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <p className={clsx("text-xs font-semibold truncate", !notif.isRead ? "text-slate-900" : "text-slate-700")}>
-                            {notif.title}
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5 leading-snug">
-                            {notif.message}
-                          </p>
-                          <p className="text-[11px] text-slate-400 mt-1.5 flex items-center gap-1 tabular-nums">
-                            <Clock size={11} />
-                            {format(new Date(notif.createdAt), 'MMM d, h:mm a')}
-                          </p>
-                        </div>
-                        {!notif.isRead && (
-                          <button
-                            type="button"
-                            onClick={() => markAsRead(notif.id)}
-                            className="text-[11px] font-semibold text-brand-purple hover:text-indigo-800 shrink-0 self-start px-2 py-1 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors cursor-pointer"
-                          >
-                            {isRtl ? "مقروء" : "Read"}
-                          </button>
-                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

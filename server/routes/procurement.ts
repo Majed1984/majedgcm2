@@ -3,7 +3,8 @@ import {projectOperation} from '../services/project-operation';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, roundHalala, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, roundHalala, withSerializableTransaction } from "../utils";
+import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
@@ -336,6 +337,14 @@ const router = express.Router();
         `Updated Purchase Order ${po.code} status to ${po.status}`,
         user || role
       );
+      if (po.status === "PENDING_APPROVAL" && current.status !== "PENDING_APPROVAL") {
+        await notifyApproverRoles(
+          APPROVAL_ROUTING_MATRIX.purchase_order.requiredRoles,
+          "Purchase Order Pending Approval",
+          `Purchase Order ${po.code} (${po.supplierName}) requires approval from Procurement Manager, Finance Manager, or Executive Director.`,
+          { excludeUserId: user?.id, projectId: po.projectId }
+        ).catch(() => {});
+      }
       res.json(maskEntity(po, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }

@@ -46,7 +46,7 @@ import {
   Building
 } from "lucide-react";
 import { clsx } from "clsx";
-import { PageBreadcrumb } from "./SharedComponents";
+import { PageBreadcrumb, ApprovalAuthorityBanner } from "./SharedComponents";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { canAccessExecutiveDashboard, normalizeRole } from "../lib/erp-engines";
 
@@ -356,15 +356,20 @@ export function UserTaskQueue({ tasks }: { tasks: any[] }) {
 }
 
 // Approval Queue Component
-export function UserApprovalQueue({ approvals }: { approvals: any[] }) {
+export function UserApprovalQueue({ approvals, currentRole = "" }: { approvals: any[]; currentRole?: string }) {
+  const { isRtl } = useLanguage();
   if (!approvals || approvals.length === 0) {
     return (
-      <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-8 text-center">
-        <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <ShieldCheck className="text-slate-400" size={24} />
+      <div className="bg-slate-50 border border-dashed border-slate-200 rounded-xl p-8 text-center">
+        <div className="w-11 h-11 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
+          <ShieldCheck className="text-slate-400" size={22} />
         </div>
-        <h4 className="text-sm font-bold text-slate-800">No Approvals Requested</h4>
-        <p className="text-slate-500 text-xs mt-1">There are no pending documents awaiting your operational sign-off.</p>
+        <h4 className="text-sm font-semibold text-slate-800">
+          {isRtl ? "لا توجد طلبات اعتماد معلقة" : "No Approvals Requested"}
+        </h4>
+        <p className="text-slate-500 text-xs mt-1">
+          {isRtl ? "لا توجد مستندات بانتظار اعتمادك حالياً." : "There are no pending documents awaiting your operational sign-off."}
+        </p>
       </div>
     );
   }
@@ -373,29 +378,45 @@ export function UserApprovalQueue({ approvals }: { approvals: any[] }) {
     <div className="space-y-3" id="user-approval-queue">
       {approvals.map((app, idx) => (
         <div
-          key={idx}
-          className="bg-white p-4 rounded-xl border border-slate-200/85 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300/90 transition"
+          key={`${app.type}-${app.id || idx}`}
+          className="bg-white p-4 rounded-xl border border-brand-border flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 transition-colors"
         >
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-bold uppercase border border-indigo-100">
-                {app.type} Approval
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-semibold uppercase border border-indigo-100">
+                {app.type} {isRtl ? "اعتماد" : "Approval"}
               </span>
-              <span className="text-[10px] font-mono font-bold text-slate-400">
-                {app.sourceRecordCode}
+              <span className="text-xs font-mono font-medium text-slate-500">
+                {app.sourceRecordCode || app.code}
               </span>
             </div>
-            <h4 className="text-sm font-bold text-slate-800">{app.title}</h4>
-            <p className="text-xs text-slate-500">Action: <span className="text-slate-700 font-semibold">{app.actionRequired}</span></p>
+            <h4 className="text-sm font-semibold text-slate-900">{app.title}</h4>
+            <p className="text-xs text-slate-500">
+              {isRtl ? "الإجراء المطلوب: " : "Action: "}
+              <span className="text-slate-700 font-medium">{app.actionRequired}</span>
+            </p>
+            {app.requiredRoles && app.requiredRoles.length > 0 && (
+              <ApprovalAuthorityBanner
+                compact
+                requiredRoles={app.requiredRoles}
+                roleLabel={app.requiredRoleLabel}
+                currentRole={currentRole}
+                responsibleApprovers={app.responsibleApprovers}
+                isMakerBlocked={Boolean(app.approvalBlocker)}
+                blockerMessage={app.approvalBlocker}
+              />
+            )}
           </div>
 
-          <div className="flex items-center gap-3 self-end sm:self-auto">
+          <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
             <Link
               to={app.route}
-              className="px-3.5 py-2 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs rounded-lg flex items-center gap-1.5 border border-indigo-100 transition"
+              className="px-3.5 py-2 bg-brand-purple text-white hover:bg-indigo-700 font-semibold text-xs rounded-lg flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
             >
-              Review pricing
-              <ChevronRight size={14} />
+              {app.type === "Proposal"
+                ? (isRtl ? "مراجعة التسعير والاعتماد" : "Review pricing")
+                : (isRtl ? "مراجعة واعتماد" : "Review & Approve")}
+              <ChevronRight size={14} className={clsx(isRtl && "rotate-180")} />
             </Link>
           </div>
         </div>
@@ -683,7 +704,7 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
                 </div>
               )}
               {activeSubTab === "tasks" && <UserTaskQueue tasks={data.tasks} />}
-              {activeSubTab === "approvals" && <UserApprovalQueue approvals={data.approvals} />}
+              {activeSubTab === "approvals" && <UserApprovalQueue approvals={data.approvals} currentRole={data.user?.role || role} />}
               {activeSubTab === "followups" && <UserFollowUpList followUps={data.followUps} />}
               {activeSubTab === "alerts" && (
                 data.alerts?.length > 0 ? (

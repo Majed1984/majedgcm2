@@ -1,6 +1,7 @@
 import {manpowerWorkConflict} from './project-access';
 import crypto from 'node:crypto';
-import { prisma, withSerializableTransaction, formatAuditUser, logAudit } from '../utils';
+import { prisma, withSerializableTransaction, formatAuditUser, logAudit, notifyApproverRoles } from '../utils';
+import { APPROVAL_ROUTING_MATRIX } from '../../src/lib/approvalRouting';
 import { lockProject } from './project-controls';
 import { projectOperation } from './project-operation';
 
@@ -65,7 +66,7 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
   const supplied = (command.workerAttendance || []) as any[];
   if (new Set(supplied.map(w => w?.worker_id)).size !== supplied.length || supplied.some(w => !w || typeof w.worker_id !== 'string')) throw manpowerTimeFault('Each worker must appear once in supplied attendance.', 'INVALID_TIMESHEET_HOURS', 400);
 
-  return withSerializableTransaction(async db => {
+  const result = await withSerializableTransaction(async db => {
     const requestedGroup = command.groupId ? await db.deploymentGroup.findUnique({ where: { id: command.groupId } }) : null;
     if (command.groupId && !requestedGroup) throw manpowerTimeFault('Deployment group not found.', 'DEPLOYMENT_GROUP_NOT_FOUND', 404);
     if (requestedGroup && command.requirementId && requestedGroup.manpower_requirement_id !== command.requirementId) throw manpowerTimeFault('Deployment group does not belong to this requirement.', 'INVALID_TIMESHEET_SCOPE', 400);
@@ -135,4 +136,14 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
     await logAudit(command.fromOutputs ? 'GENERATE_OUTPUTS' : 'CREATE', 'GroupTimesheet', timesheet.id, JSON.stringify({ code, status: timesheet.status, submitted_by: formatAuditUser(actor), attendanceIds: attendance.map((a: any) => a.id), periodStart: day(start), periodEnd: day(end), explicitHours: supplied, worker_count: rows.length, total_regular_hours: totalRegular, total_overtime_hours: totalOvertime, payroll_records_created: 0, invoice_records_created: 0 }), actor, db);
     return { statusCode: 201, timesheet, idempotent: false };
   }, { dbClient: database });
+
+  if (!result.idempotent && result.timesheet?.id && database === prisma) {
+    await notifyApproverRoles(
+      APPROVAL_ROUTING_MATRIX.timesheet.requiredRoles,
+      "Group Timesheet Pending Verification",
+      `Timesheet ${result.timesheet.code} (${result.timesheet.worker_count} workers) requires independent verification by Manpower Manager, Admin, or Executive Director.`,
+      { excludeUserId: actor?.id, projectId: result.timesheet.project_id }
+    ).catch(() => {});
+  }
+  return result;
 }

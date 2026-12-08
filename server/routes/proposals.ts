@@ -1,7 +1,8 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, formatAuditUser, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, formatAuditUser, withSerializableTransaction } from "../utils";
+import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateProposalHtml } from "../lib/templates/proposalPdfTemplate";
 
@@ -293,8 +294,12 @@ export async function validateProposalAwardForContract(
       });
 
       await logAudit("upload", "Proposal", proposal.id, `Final proposal file uploaded (Rev ${revNum})`, user || role);
-      await sendNotification("Admin", "Internal approval pending", `Proposal ${proposal.code} requires Admin approval.`);
-      await sendNotification("Team Lead", "Internal approval pending", `Proposal ${proposal.code} requires Team Lead approval.`);
+      await notifyApproverRoles(
+        APPROVAL_ROUTING_MATRIX.proposal.requiredRoles,
+        "Internal approval pending",
+        `Proposal ${proposal.code} requires dual sign-off (Admin / Executive Director + Team Lead / Sales Manager).`,
+        { excludeUserId: user?.id }
+      );
       res.json(updatedProposal);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -431,6 +436,17 @@ export async function validateProposalAwardForContract(
         await sendNotification("Salesperson", "Proposal Rejected", `Proposal ${proposal.code} was rejected by ${targetRole}: ${comments || "Review required"}`).catch(() => {});
       } else if (finalOutcome === "READY_FOR_SUBMISSION") {
         await sendNotification("Salesperson", "Proposal ready for submission", `All internal approvals completed for ${proposal.code}.`).catch(() => {});
+      } else if (approvalStatus === "Approved") {
+        const refreshedSlots = await prisma.proposalApproval.findMany({ where: { proposalId: proposal.id } });
+        const pendingInfo = resolveProposalPendingApproval(refreshedSlots);
+        if (pendingInfo.requiredRoles.length > 0) {
+          await notifyApproverRoles(
+            pendingInfo.requiredRoles,
+            "Second-Stage Proposal Approval Needed",
+            `Proposal ${proposal.code} passed ${targetRole} sign-off and now requires ${pendingInfo.slotSummaryEn}.`,
+            { excludeUserId: user?.id }
+          ).catch(() => {});
+        }
       }
 
       res.json({ success: true, status: approvalStatus, revision: currentRev });

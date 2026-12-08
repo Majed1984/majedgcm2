@@ -5,8 +5,355 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard, isSameActor } from "../utils";
 import { sanitizeAuditLogsForRole } from "./audit";
+import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval, type ResponsibleApprover } from "../../src/lib/approvalRouting";
 
 const router = express.Router();
+
+async function getActiveApproverDirectory(): Promise<ResponsibleApprover[]> {
+  return prisma.user.findMany({
+    where: { isActive: true },
+    select: { id: true, name: true, email: true, role: true },
+    orderBy: [{ role: "asc" }, { name: "asc" }],
+  });
+}
+
+function resolveResponsibleUsers(
+  directory: ResponsibleApprover[],
+  requiredRoles: readonly string[],
+  excludeActorTag?: string | null,
+  excludeUserId?: string | null
+): ResponsibleApprover[] {
+  const roleSet = new Set(requiredRoles);
+  return directory
+    .filter((u) => {
+      if (!roleSet.has(u.role)) return false;
+      if (excludeUserId && u.id === excludeUserId) return false;
+      if (excludeActorTag && isSameActor(excludeActorTag, u, u.role)) return false;
+      return true;
+    })
+    .slice(0, 4)
+    .map(({ id, name, email, role }) => ({ id, name, email, role }));
+}
+
+async function fetchCreatorTags(entity: string, ids: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (!ids.length) return map;
+  const logs = await prisma.auditLog.findMany({
+    where: { entity, entityId: { in: ids }, action: { in: ["create", "CREATE"] } },
+    orderBy: { createdAt: "asc" },
+    select: { entityId: true, details: true },
+  });
+  for (const log of logs) {
+    if (!map.has(log.entityId) && log.details) {
+      map.set(log.entityId, log.details);
+    }
+  }
+  return map;
+}
+
+async function buildApprovalQueue(options: {
+  role: string;
+  actor: any;
+  mode: "executive" | "personal";
+  takePerType?: number;
+}) {
+  const { role, actor, mode, takePerType = 8 } = options;
+  const directory = await getActiveApproverDirectory();
+  const items: any[] = [];
+  const maskFinance = shouldMask(role, "finance_totals");
+  const maskProcurement = shouldMask(role, "procurement_costs");
+
+  const allowModule = (mod: string) =>
+    mode === "executive" ? hasPermission(role, mod, "view") : hasPermission(role, mod, "approve");
+
+  // 1. Proposals (Dual-Slot Sign-Off)
+  if (allowModule("proposals")) {
+    const pendingProps = await prisma.proposal.findMany({
+      where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
+      include: { client: true, approvals: true },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    const creatorMap = await fetchCreatorTags("Proposal", pendingProps.map((p) => p.id));
+    for (const p of pendingProps) {
+      const pendingInfo = resolveProposalPendingApproval(p.approvals);
+      const creatorTag = creatorMap.get(p.id) || null;
+      const isCreator = Boolean(creatorTag && isSameActor(creatorTag, actor, role));
+      const alreadySignedOther = (p.approvals || []).some(
+        (a: any) => a.approvalStatus === "Approved" && isSameActor(a.approvedBy, actor, role)
+      );
+      const roleCanSignRemaining = pendingInfo.requiredRoles.includes(role as any);
+      const canApprove = hasPermission(role, "proposals", "approve") && roleCanSignRemaining && !isCreator && !alreadySignedOther;
+      if (mode === "personal" && !canApprove) continue;
+
+      const blocker = isCreator
+        ? "Maker-Checker: Creator cannot self-approve"
+        : alreadySignedOther
+          ? "Maker-Checker: Awaiting second distinct approver"
+          : !roleCanSignRemaining
+            ? `Requires ${pendingInfo.slotSummaryEn}`
+            : null;
+
+      items.push({
+        id: p.id,
+        type: "Proposal",
+        sourceModule: "proposals",
+        code: p.code,
+        sourceRecordCode: p.code,
+        title: mode === "executive" ? `Proposal: ${p.title}` : `Approve Bid: ${p.title}`,
+        subtitle: `Client: ${p.client.name}`,
+        amount: maskFinance ? "Restricted" : p.value,
+        date: p.createdAt,
+        dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: p.status,
+        route: `/proposals/${p.id}/approval`,
+        actionRequired: pendingInfo.pendingSlots.length === 1
+          ? `Sign ${pendingInfo.pendingSlots[0]} approval slot`
+          : "Approve or reject commercial bid",
+        requiredRoles: pendingInfo.primaryRoles,
+        requiredRoleLabel: pendingInfo.slotSummaryEn,
+        responsibleApprovers: resolveResponsibleUsers(directory, pendingInfo.requiredRoles, creatorTag),
+        canApprove,
+        approvalBlocker: blocker,
+      });
+    }
+  }
+
+  // 2. Contracts (Legal & Executive Approval)
+  if (allowModule("contracts")) {
+    const rule = APPROVAL_ROUTING_MATRIX.contract;
+    const pendingContracts = await prisma.contract.findMany({
+      where: { status: "PENDING_APPROVAL" },
+      include: { client: true },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    const creatorMap = await fetchCreatorTags("Contract", pendingContracts.map((c) => c.id));
+    for (const c of pendingContracts) {
+      const creatorTag = creatorMap.get(c.id) || null;
+      const isCreator = Boolean(creatorTag && isSameActor(creatorTag, actor, role));
+      const canApprove = hasPermission(role, "contracts", "approve") && !isCreator;
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: c.id,
+        type: "Contract",
+        sourceModule: "contracts",
+        code: c.code,
+        sourceRecordCode: c.code,
+        title: `Contract: ${c.title}`,
+        subtitle: `Client: ${c.client.name}`,
+        amount: maskFinance ? "Restricted" : c.value,
+        date: c.createdAt,
+        dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: "PENDING_APPROVAL",
+        route: `/contracts/${c.id}/approval`,
+        actionRequired: "Review legal terms and authorize contract",
+        requiredRoles: rule.primaryRoles,
+        requiredRoleLabel: rule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, creatorTag),
+        canApprove,
+        approvalBlocker: isCreator ? "Maker-Checker: Creator cannot self-approve" : (!hasPermission(role, "contracts", "approve") ? `Requires ${rule.primaryRoles.join(" / ")}` : null),
+      });
+    }
+  }
+
+  // 3. Purchase Orders (Procurement & Finance Approval)
+  if (allowModule("procurement")) {
+    const rule = APPROVAL_ROUTING_MATRIX.purchase_order;
+    const pendingPos = await prisma.purchaseOrder.findMany({
+      where: { status: { in: ["PENDING_APPROVAL", "PENDING"] } },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    for (const po of pendingPos) {
+      const canApprove = hasPermission(role, "procurement", "approve");
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: po.id,
+        type: "PurchaseOrder",
+        sourceModule: "procurement",
+        code: po.code,
+        sourceRecordCode: po.code,
+        title: `Supplier PO: ${po.supplierName}`,
+        subtitle: "Pending Procurement Approval",
+        amount: maskProcurement ? "Restricted" : po.totalAmount,
+        date: po.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: po.status,
+        route: `/procurement/pos/${po.id}/approval`,
+        actionRequired: "Verify supplier pricing and approve PO",
+        requiredRoles: rule.primaryRoles,
+        requiredRoleLabel: rule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles),
+        canApprove,
+        approvalBlocker: !canApprove ? `Requires ${rule.primaryRoles.join(" / ")}` : null,
+      });
+    }
+  }
+
+  // 4. Group Timesheets (Manpower Verification — PENDING_VERIFICATION / SUBMITTED / UNDER_REVIEW)
+  if (allowModule("manpower")) {
+    const tsRule = APPROVAL_ROUTING_MATRIX.timesheet;
+    const pendingTimesheets = await prisma.groupTimesheet.findMany({
+      where: { status: { in: ["PENDING_VERIFICATION", "SUBMITTED", "UNDER_REVIEW"] } },
+      include: { workers: true },
+      orderBy: { created_at: "desc" },
+      take: takePerType,
+    });
+    for (const ts of pendingTimesheets) {
+      const regHours = ts.workers.reduce((sum, line) => sum + (line.regular_hours || 0), 0);
+      const otHours = ts.workers.reduce((sum, line) => sum + (line.overtime_hours || 0), 0);
+      const isSubmitter = Boolean(
+        (ts.submittedByUserId && actor?.id && ts.submittedByUserId === actor.id) ||
+        (ts.submitted_by && isSameActor(ts.submitted_by, actor, role))
+      );
+      const canApprove = hasPermission(role, "manpower", "approve") && !isSubmitter;
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: ts.id,
+        type: "Timesheet",
+        sourceModule: "manpower",
+        code: ts.code,
+        sourceRecordCode: ts.code,
+        title: `Group Timesheet: ${ts.worker_count} Workers`,
+        subtitle: `Hours: ${regHours + otHours}`,
+        amount: null,
+        date: ts.created_at,
+        dueDate: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+        priority: "MEDIUM",
+        status: ts.status,
+        route: `/manpower/group-timesheets/${ts.id}`,
+        actionRequired: "Independently verify and approve logged hours",
+        requiredRoles: tsRule.primaryRoles,
+        requiredRoleLabel: tsRule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, tsRule.requiredRoles, ts.submitted_by, ts.submittedByUserId),
+        canApprove,
+        approvalBlocker: isSubmitter ? "Maker-Checker: Submitter cannot self-approve" : (!hasPermission(role, "manpower", "approve") ? `Requires ${tsRule.primaryRoles.join(" / ")}` : null),
+      });
+    }
+
+    // 4b. Manpower Requirements awaiting approval
+    const reqRule = APPROVAL_ROUTING_MATRIX.manpower_requirement;
+    const pendingReqs = await prisma.manpowerRequirement.findMany({
+      where: { status: "PENDING_APPROVAL" },
+      orderBy: { created_at: "desc" },
+      take: takePerType,
+    });
+    for (const reqItem of pendingReqs) {
+      const canApprove = hasPermission(role, "manpower", "approve");
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: reqItem.id,
+        type: "ManpowerReq",
+        sourceModule: "manpower",
+        code: reqItem.code,
+        sourceRecordCode: reqItem.code,
+        title: `Manpower Requisition: ${reqItem.request_title}`,
+        subtitle: `Requested by ${reqItem.requested_by || "Operations"}`,
+        amount: null,
+        date: reqItem.created_at,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "MEDIUM",
+        status: reqItem.status,
+        route: `/manpower/requirements/${reqItem.id}?tab=APPROVAL`,
+        actionRequired: "Approve manpower mobilization requisition",
+        requiredRoles: reqRule.primaryRoles,
+        requiredRoleLabel: reqRule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, reqRule.requiredRoles),
+        canApprove,
+        approvalBlocker: !canApprove ? `Requires ${reqRule.primaryRoles.join(" / ")}` : null,
+      });
+    }
+  }
+
+  // 5. Milestone Billing Claims / Invoice Requests
+  if (allowModule("finance")) {
+    const rule = APPROVAL_ROUTING_MATRIX.billing_claim;
+    const pendingClaims = await prisma.invoiceRequest.findMany({
+      where: { status: "PENDING" },
+      include: { project: true },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    const creatorMap = await fetchCreatorTags("InvoiceRequest", pendingClaims.map((r) => r.id));
+    for (const claim of pendingClaims) {
+      const creatorTag = creatorMap.get(claim.id) || null;
+      const isCreator = Boolean(creatorTag && isSameActor(creatorTag, actor, role));
+      const canApprove = hasPermission(role, "finance", "approve") && !isCreator;
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: claim.id,
+        type: "BillingClaim",
+        sourceModule: "finance",
+        code: claim.code,
+        sourceRecordCode: claim.code,
+        title: `Billing Claim: ${claim.project?.title || claim.description || claim.code}`,
+        subtitle: claim.project?.code ? `Project: ${claim.project.code}` : "Milestone Billing Claim",
+        amount: maskFinance ? "Restricted" : claim.amount,
+        date: claim.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: claim.status,
+        route: `/finance/invoice-requests`,
+        actionRequired: "Verify valuation and approve for ZATCA invoicing",
+        requiredRoles: rule.primaryRoles,
+        requiredRoleLabel: rule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, creatorTag),
+        canApprove,
+        approvalBlocker: isCreator ? "Maker-Checker: Creator cannot self-approve" : (!hasPermission(role, "finance", "approve") ? `Requires ${rule.primaryRoles.join(" / ")}` : null),
+      });
+    }
+  }
+
+  // 6. Commercial Quotations (TransactionHeader)
+  if (allowModule("transactions")) {
+    const rule = APPROVAL_ROUTING_MATRIX.quotation;
+    const pendingQuotes = await prisma.transactionHeader.findMany({
+      where: { status: "Pending Approval" },
+      include: { client: true, financialSummary: true },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    for (const q of pendingQuotes) {
+      const isCreator = Boolean(q.createdBy && isSameActor(q.createdBy, actor, role));
+      const isExecOverride = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+      const canApprove = hasPermission(role, "transactions", "approve") && (isExecOverride || !isCreator);
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: q.id,
+        type: "Quotation",
+        sourceModule: "transactions",
+        code: q.code,
+        sourceRecordCode: q.code,
+        title: `Quotation: ${q.subject}`,
+        subtitle: q.client?.name ? `Client: ${q.client.name}` : "Commercial BoQ Quote",
+        amount: maskFinance ? "Restricted" : (q.financialSummary?.totalRevenueExVat ?? null),
+        date: q.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "MEDIUM",
+        status: q.status,
+        route: `/transactions/${q.id}`,
+        actionRequired: "Verify BoQ pricing & margin and approve quote",
+        requiredRoles: rule.primaryRoles,
+        requiredRoleLabel: rule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, q.createdBy),
+        canApprove,
+        approvalBlocker: !canApprove ? (isCreator ? "Maker-Checker: Creator cannot self-approve" : `Requires ${rule.primaryRoles.join(" / ")}`) : null,
+      });
+    }
+  }
+
+  return items;
+}
 
 async function peopleWorkflowQueue(role: string, actor: any) {
   const tasks: any[] = [], approvals: any[] = [];
@@ -15,8 +362,29 @@ async function peopleWorkflowQueue(role: string, actor: any) {
     for (const record of pending) tasks.push({ id: `hr-review-${record.id}`, taskType: "Personnel classification", sourceModule: "hr", sourceRecordCode: record.code, title: record.full_name, priority: "MEDIUM", route: "/hr/personnel-review", actionRequired: "HR must classify this record before new HR or manpower operations" });
   }
   if (hasPermission(role, "payroll", "approve") && !shouldMask(role, "payroll_salaries")) {
+    const rule = APPROVAL_ROUTING_MATRIX.payroll_batch;
+    const directory = await getActiveApproverDirectory();
     const drafts = await prisma.payrollBatch.findMany({ where: { status: "DRAFT", companySources: { some: {} } }, select: { id: true, code: true, name: true, createdBy: true }, orderBy: { createdAt: "asc" }, take: 20 });
-    for (const batch of drafts) if (!isSameActor(batch.createdBy, actor, role)) approvals.push({ id: batch.id, type: "Company salary run", sourceModule: "payroll", sourceRecordCode: batch.code, title: batch.name, priority: "MEDIUM", route: `/payroll/batches/${batch.id}`, actionRequired: "Review salary details and HR note, then approve or reject" });
+    for (const batch of drafts) {
+      if (!isSameActor(batch.createdBy, actor, role)) {
+        approvals.push({
+          id: batch.id,
+          type: "Company salary run",
+          sourceModule: "payroll",
+          code: batch.code,
+          sourceRecordCode: batch.code,
+          title: batch.name,
+          priority: "MEDIUM",
+          route: `/payroll/batches/${batch.id}`,
+          actionRequired: "Review salary details and HR note, then approve or reject",
+          requiredRoles: rule.primaryRoles,
+          requiredRoleLabel: rule.primaryRoles.join(" • "),
+          responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, batch.createdBy),
+          canApprove: true,
+          approvalBlocker: null,
+        });
+      }
+    }
   }
   return { tasks, approvals };
 }
@@ -610,95 +978,13 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         closedLost: canViewProposals ? closedLostProposals : null
       };
 
-      // 5. Gather Approval Queue Items (Filtered by RBAC View Permissions)
-      const approvalsList: any[] = [];
-
-      if (canViewProposals) {
-        const pendingProps = await prisma.proposal.findMany({
-          where: {
-            status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] }
-          },
-          include: { client: true },
-          take: 8
-        });
-        pendingProps.forEach(p => {
-          approvalsList.push({
-            id: p.id,
-            type: "Proposal",
-            code: p.code,
-            title: `Proposal: ${p.title}`,
-            subtitle: `Client: ${p.client.name}`,
-            amount: shouldMask(role, "finance_totals") ? "Restricted" : p.value,
-            date: p.createdAt,
-            status: p.status,
-            route: `/proposals/${p.id}/approval`
-          });
-        });
-      }
-
-      if (canViewContracts) {
-        const pendingContracts = await prisma.contract.findMany({
-          where: { status: "PENDING_APPROVAL" },
-          include: { client: true },
-          take: 8
-        });
-        pendingContracts.forEach(c => {
-          approvalsList.push({
-            id: c.id,
-            type: "Contract",
-            code: c.code,
-            title: `Contract: ${c.title}`,
-            subtitle: `Client: ${c.client.name}`,
-            amount: shouldMask(role, "finance_totals") ? "Restricted" : c.value,
-            date: c.createdAt,
-            status: "PENDING_APPROVAL",
-            route: `/contracts/${c.id}/approval`
-          });
-        });
-      }
-
-      if (canViewManpower) {
-        const pendingTimesheets = await prisma.groupTimesheet.findMany({
-          where: { status: "SUBMITTED" },
-          include: { workers: true },
-          take: 8
-        });
-        pendingTimesheets.forEach(ts => {
-          const regHours = ts.workers.reduce((sum, line) => sum + (line.regular_hours || 0), 0);
-          const otHours = ts.workers.reduce((sum, line) => sum + (line.overtime_hours || 0), 0);
-          approvalsList.push({
-            id: ts.id,
-            type: "Timesheet",
-            code: ts.code,
-            title: `Group Timesheet: ${ts.worker_count} Workers`,
-            subtitle: `Hours: ${regHours + otHours}`,
-            amount: null,
-            date: ts.created_at,
-            status: "SUBMITTED",
-            route: `/manpower`
-          });
-        });
-      }
-
-      if (canViewProcurement) {
-        const pendingPos = await prisma.purchaseOrder.findMany({
-          where: { status: { in: ["PENDING_APPROVAL", "DRAFT", "PENDING"] } },
-          take: 8
-        });
-        pendingPos.forEach(po => {
-          approvalsList.push({
-            id: po.id,
-            type: "PurchaseOrder",
-            code: po.code,
-            title: `Supplier PO: ${po.supplierName}`,
-            subtitle: `Pending Approval`,
-            amount: shouldMask(role, "procurement_costs") ? "Restricted" : po.totalAmount,
-            date: po.createdAt,
-            status: po.status,
-            route: `/procurement`
-          });
-        });
-      }
+      // 5. Gather Approval Queue Items (Unified Role-Aware Routing with Responsible Approvers)
+      const approvalsList = await buildApprovalQueue({
+        role,
+        actor: (req as any).user,
+        mode: "executive",
+        takePerType: 8,
+      });
 
       // 6. Gather Actionable ERP Alerts
       const alerts: any[] = [];
@@ -1385,22 +1671,10 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       }
 
       // 4. Gather Tasks, Approvals, Alerts & Recent Records
-      // Proposals pending
-      const activeProposals = await prisma.proposal.findMany({
-        where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
-        include: { client: true },
-        take: 3
-      });
       // Active Rfqs
       const activeRfqs = await prisma.rfq.findMany({
         where: { status: "Pending Review" },
         include: { client: true },
-        take: 3
-      });
-      // Active Timesheets
-      const activeTimesheets = await prisma.groupTimesheet.findMany({
-        where: { status: "SUBMITTED" },
-        include: { workers: true },
         take: 3
       });
 
@@ -1421,38 +1695,14 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         });
       }
 
-      // Approvals
-      if (hasPermission(role, "proposals", "approve")) {
-        activeProposals.forEach(p => {
-          approvals.push({
-            id: p.id,
-            type: "Proposal",
-            sourceModule: "proposals",
-            sourceRecordCode: p.code,
-            title: `Approve Bid: ${p.title}`,
-            dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-            priority: "HIGH",
-            route: `/proposals/${p.id}/approval`,
-            actionRequired: "Approve or Reject pricing"
-          });
-        });
-      }
-
-      if (hasPermission(role, "manpower", "approve")) {
-        activeTimesheets.forEach(ts => {
-          approvals.push({
-            id: ts.id,
-            type: "Timesheet",
-            sourceModule: "manpower",
-            sourceRecordCode: ts.code,
-            title: `Timesheet: ${(ts as any).workers?.[0]?.worker?.first_name || ts.code}`,
-            dueDate: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-            priority: "MEDIUM",
-            route: `/manpower`,
-            actionRequired: "Approve attendance hours"
-          });
-        });
-      }
+      // Approvals — routed strictly to responsible approver roles who can approve this record
+      const personalApprovals = await buildApprovalQueue({
+        role,
+        actor: (req as any).user,
+        mode: "personal",
+        takePerType: 5,
+      });
+      approvals.push(...personalApprovals);
 
       // Alerts
       if (lowStockMaterialsCount > 0 && hasPermission(role, "materials", "view")) {
@@ -1533,20 +1783,10 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const peopleQueue = await peopleWorkflowQueue(role, (req as any).user);
       tasks.push(...peopleQueue.tasks); approvals.push(...peopleQueue.approvals);
 
-      // Proposals pending
-      const activeProposals = await prisma.proposal.findMany({
-        where: { status: { in: ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"] } },
-        include: { client: true }
-      });
       // Active Rfqs
       const activeRfqs = await prisma.rfq.findMany({
         where: { status: "Pending Review" },
         include: { client: true }
-      });
-      // Active Timesheets
-      const activeTimesheets = await prisma.groupTimesheet.findMany({
-        where: { status: "SUBMITTED" },
-        include: { workers: true }
       });
 
       // Regular Tasks - only visible if role has permission to view RFQs
@@ -1566,38 +1806,14 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         });
       }
 
-      // Approvals
-      if (hasPermission(role, "proposals", "approve")) {
-        activeProposals.forEach(p => {
-          approvals.push({
-            id: p.id,
-            type: "Proposal",
-            sourceModule: "proposals",
-            sourceRecordCode: p.code,
-            title: `Approve proposal pricing: ${p.title}`,
-            dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-            priority: "HIGH",
-            route: `/proposals/${p.id}/approval`,
-            actionRequired: "Approve bid and release"
-          });
-        });
-      }
-
-      if (hasPermission(role, "manpower", "approve")) {
-        activeTimesheets.forEach(ts => {
-          approvals.push({
-            id: ts.id,
-            type: "Timesheet",
-            sourceModule: "manpower",
-            sourceRecordCode: ts.code,
-            title: `Timesheet hours: ${(ts as any).workers?.[0]?.worker?.first_name || ts.code}`,
-            dueDate: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-            priority: "MEDIUM",
-            route: `/manpower`,
-            actionRequired: "Review hours and approve"
-          });
-        });
-      }
+      // Approvals — routed strictly to responsible approver roles who can approve this record
+      const taskQueueApprovals = await buildApprovalQueue({
+        role,
+        actor: (req as any).user,
+        mode: "personal",
+        takePerType: 20,
+      });
+      approvals.push(...taskQueueApprovals);
 
       res.json({
         tasks,

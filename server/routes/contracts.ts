@@ -1,7 +1,8 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor } from "../utils";
+import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateContractHtml } from "../lib/templates/contractPdfTemplate";
 import { validateProposalAwardForContract } from "./proposals";
@@ -285,6 +286,15 @@ const router = express.Router();
         `Updated Contract ${contract.title} status to ${contract.status}`,
         user || role
       );
+
+      if (contract.status === "PENDING_APPROVAL" && original.status !== "PENDING_APPROVAL") {
+        await notifyApproverRoles(
+          APPROVAL_ROUTING_MATRIX.contract.requiredRoles,
+          "Contract Approval Required",
+          `Contract ${contract.code} (${contract.title}) requires Legal & Executive Approval (MD / Executive Director, Admin, or Sales Manager).`,
+          { excludeUserId: user?.id }
+        ).catch(() => {});
+      }
       
       res.json(maskEntity(contract, role));
     } catch(e: any) {

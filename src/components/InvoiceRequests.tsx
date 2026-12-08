@@ -15,7 +15,8 @@ import {
   SummaryCard,
   StatusBadge,
   EmptyState,
-  Pagination
+  Pagination,
+  ApprovalAuthorityBanner
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
 import { hasPermission, shouldMask } from "../lib/erp-engines";
@@ -228,10 +229,15 @@ export default function InvoiceRequests() {
             icon={Plus}
             onClick={() => setShowSubmitModal(!showSubmitModal)}
           >
-            + Submit Milestone Claim
+            Submit Milestone Claim
           </ActionButton>
         </div>
       </div>
+
+      <ApprovalAuthorityBanner
+        workflowKey="billing_claim"
+        currentRole={activeRole}
+      />
 
       {/* 4-Card KPI SummaryCardGrid */}
       <SummaryCardGrid>

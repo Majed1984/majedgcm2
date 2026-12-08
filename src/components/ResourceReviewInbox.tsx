@@ -1,5 +1,5 @@
-import React,{useEffect,useState}from'react';import axios from'axios';import{ActionButton,FormError,StatusBadge}from'./SharedComponents';
-export default function ResourceReviewInbox(){const[rows,setRows]=useState<any[]>([]),[cursor,setCursor]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notes,setNotes]=useState<Record<string,string>>({}),[references,setReferences]=useState<Record<string,string>>({});
+import React,{useEffect,useState}from'react';import axios from'axios';import{ActionButton,ApprovalAuthorityBanner,FormError,StatusBadge}from'./SharedComponents';import{resolveResourceReviewRule}from'../lib/approvalRouting';
+export default function ResourceReviewInbox(){const[rows,setRows]=useState<any[]>([]),[cursor,setCursor]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notes,setNotes]=useState<Record<string,string>>({}),[references,setReferences]=useState<Record<string,string>>({});const currentRole=localStorage.getItem('gcm_user_role')||'Viewer';
  async function load(next?:string){setBusy(true);setError(null);try{const r=await axios.get('/api/projects/resource-reviews',{params:{cursor:next}});setRows(previous=>next?[...previous,...r.data]:r.data);setCursor(r.headers?.['x-next-cursor']||'');}catch(e:any){setError(e.response?.data?.error||'Unable to load resource reviews.');}finally{setBusy(false);}}
  useEffect(()=>{load();},[]);
  async function decide(r:any,path:string,body:any){setBusy(true);setError(null);try{await axios.post(`/api/projects/${r.projectId}/requisitions/${r.id}/${path}`,body);await load();}catch(e:any){setError(e.response?.data?.error||'Review failed.');}finally{setBusy(false);}}
@@ -32,6 +32,11 @@ export default function ResourceReviewInbox(){const[rows,setRows]=useState<any[]
        <p className="text-xs text-slate-500 mt-0.5">
         {r.project?.code} • {r.destination}
        </p>
+       <ApprovalAuthorityBanner
+        compact
+        workflowKey={resolveResourceReviewRule(r.destination, r.fulfilmentMode).key}
+        currentRole={currentRole}
+       />
       </div>
       <StatusBadge status={r.status} />
      </div>

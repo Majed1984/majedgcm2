@@ -13,7 +13,7 @@ import {
   Tooltip, ResponsiveContainer, Legend
 } from "recharts";
 import { clsx } from "clsx";
-import { PageBreadcrumb, ErrorPanel } from "./SharedComponents";
+import { PageBreadcrumb, ErrorPanel, ApprovalAuthorityBanner } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 import { useLanguage, translateTerm } from "../lib/i18n";
 
@@ -689,15 +689,17 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             <div className="flex-1 overflow-y-auto max-h-[320px] divide-y divide-slate-100 pe-1">
               {s.approvals && s.approvals.length > 0 ? (
                 s.approvals.map((appr: any) => (
-                  <div key={appr.id} className="py-3 flex items-center justify-between gap-4 hover:bg-slate-50/70 px-2 rounded-lg transition-colors">
+                  <div key={`${appr.type}-${appr.id}`} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 px-2 rounded-lg transition-colors">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className={clsx(
-                          "px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0",
-                          appr.type === "Proposal" && "bg-blue-50 text-blue-700 border border-blue-200/70",
-                          appr.type === "Contract" && "bg-indigo-50 text-indigo-700 border border-indigo-200/70",
-                          appr.type === "Timesheet" && "bg-amber-50 text-amber-800 border border-amber-200/70",
-                          appr.type === "PurchaseOrder" && "bg-rose-50 text-rose-700 border border-rose-200/70"
+                          "px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 border",
+                          appr.type === "Proposal" && "bg-blue-50 text-blue-700 border-blue-200/70",
+                          appr.type === "Contract" && "bg-indigo-50 text-indigo-700 border-indigo-200/70",
+                          (appr.type === "Timesheet" || appr.type === "ManpowerReq") && "bg-amber-50 text-amber-800 border-amber-200/70",
+                          appr.type === "PurchaseOrder" && "bg-rose-50 text-rose-700 border-rose-200/70",
+                          (appr.type === "BillingClaim" || appr.type === "Quotation") && "bg-emerald-50 text-emerald-700 border-emerald-200/70",
+                          !["Proposal", "Contract", "Timesheet", "ManpowerReq", "PurchaseOrder", "BillingClaim", "Quotation"].includes(appr.type) && "bg-slate-100 text-slate-700 border-slate-200"
                         )}>
                           {appr.type}
                         </span>
@@ -705,16 +707,27 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                       </div>
                       <p className="text-sm font-semibold text-slate-900 mt-1 truncate">{appr.title}</p>
                       <p className="text-xs text-slate-500">{appr.subtitle}</p>
+                      {appr.requiredRoles && appr.requiredRoles.length > 0 && (
+                        <ApprovalAuthorityBanner
+                          compact
+                          requiredRoles={appr.requiredRoles}
+                          roleLabel={appr.requiredRoleLabel}
+                          currentRole={role}
+                          responsibleApprovers={appr.responsibleApprovers}
+                          isMakerBlocked={Boolean(appr.approvalBlocker)}
+                          blockerMessage={appr.approvalBlocker}
+                        />
+                      )}
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      {appr.amount !== null && (
-                        <span className="text-xs font-mono font-semibold text-slate-800 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200/80 tabular-nums">
+                    <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+                      {appr.amount !== null && appr.amount !== undefined && (
+                        <span className="text-xs font-mono font-semibold text-slate-800 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200/80 tabular-nums whitespace-nowrap" dir="ltr">
                           {typeof appr.amount === "number" ? `SAR ${appr.amount.toLocaleString()}` : appr.amount}
                         </span>
                       )}
                       <Link 
                         to={appr.route} 
-                        className="bg-brand-purple hover:bg-indigo-700 text-white font-semibold text-xs px-3 py-1.5 rounded-lg shadow-xs transition-colors"
+                        className="bg-brand-purple hover:bg-indigo-700 text-white font-semibold text-xs px-3 py-1.5 rounded-lg shadow-xs transition-colors whitespace-nowrap"
                       >
                         {isRtl ? "مراجعة واعتماد" : "Review"}
                       </Link>
