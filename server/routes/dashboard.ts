@@ -3,11 +3,102 @@ import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard, isSameActor } from "../utils";
 import { sanitizeAuditLogsForRole } from "./audit";
 import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval, type ResponsibleApprover } from "../../src/lib/approvalRouting";
 
 const router = express.Router();
+
+const APPROVAL_MODULES = [
+  "proposals",
+  "contracts",
+  "procurement",
+  "manpower",
+  "finance",
+  "transactions",
+  "payroll",
+  "projects",
+  "fleet",
+] as const;
+
+const APPROVAL_SLA_HOURS: Record<string, number> = {
+  Timesheet: 12,
+  PurchaseOrder: 24,
+  BillingClaim: 24,
+  Quotation: 24,
+  PayrollBatch: 24,
+  ManpowerReq: 24,
+  Proposal: 48,
+  Contract: 48,
+  SiteRequisition: 48,
+};
+
+function computeApprovalSla(type: string, createdAt: Date | string | null | undefined) {
+  const slaTargetHours = APPROVAL_SLA_HOURS[type] ?? 24;
+  const createdMs = createdAt ? new Date(createdAt).getTime() : Date.now();
+  const validMs = Number.isFinite(createdMs) ? createdMs : Date.now();
+  const rawAgeHours = Math.max(0, (Date.now() - validMs) / 3_600_000);
+  const ageHours = Math.round(rawAgeHours * 10) / 10;
+  const overdueHours = Math.max(0, Math.round((rawAgeHours - slaTargetHours) * 10) / 10);
+  const slaStatus: "BREACHED" | "AT_RISK" | "ON_TRACK" =
+    rawAgeHours >= slaTargetHours
+      ? "BREACHED"
+      : rawAgeHours >= slaTargetHours * 0.75
+        ? "AT_RISK"
+        : "ON_TRACK";
+  const dueDate = new Date(validMs + slaTargetHours * 3_600_000).toISOString();
+  return { ageHours, slaTargetHours, overdueHours, slaStatus, dueDate };
+}
+
+const AUDIT_ENTITY_TO_MODULE: Record<string, { module: string; labelEn: string; labelAr: string }> = {
+  Proposal: { module: "proposals", labelEn: "Proposal", labelAr: "عرض تجاري" },
+  ProposalApproval: { module: "proposals", labelEn: "Proposal Sign-Off", labelAr: "اعتماد عرض تجاري" },
+  Contract: { module: "contracts", labelEn: "Contract", labelAr: "عقد" },
+  PurchaseOrder: { module: "procurement", labelEn: "Purchase Order", labelAr: "أمر شراء" },
+  SiteMaterialRequisition: { module: "procurement", labelEn: "Site Requisition", labelAr: "طلب مواد موقع" },
+  GroupTimesheet: { module: "manpower", labelEn: "Group Timesheet", labelAr: "كشف ساعات" },
+  ManpowerRequirement: { module: "manpower", labelEn: "Manpower Req", labelAr: "طلب قوى عاملة" },
+  InvoiceRequest: { module: "finance", labelEn: "Billing Claim", labelAr: "مطالبة فوترة" },
+  TransactionHeader: { module: "transactions", labelEn: "Quotation", labelAr: "عرض سعر" },
+  PayrollBatch: { module: "payroll", labelEn: "Payroll Batch", labelAr: "مسير رواتب" },
+};
+
+function classifyAuditDecision(action: string, details: string): "APPROVED" | "REJECTED" | "REVISION" | "ESCALATED" | null {
+  const act = (action || "").trim().toLowerCase();
+  const det = (details || "").trim();
+  const detLower = det.toLowerCase();
+  if (act === "escalate" || act === "sla_escalate") return "ESCALATED";
+  if (act === "reject") return "REJECTED";
+  if (act === "revision") return "REVISION";
+  if (act === "approve") {
+    if (detLower.includes("rejected")) return "REJECTED";
+    return "APPROVED";
+  }
+  if (act === "edit" || act === "update") {
+    if (/\bstatus to (approved|active|ready_for_submission)\b/i.test(det)) return "APPROVED";
+    if (/\bstatus to rejected\b/i.test(det)) return "REJECTED";
+  }
+  return null;
+}
+
+function parseActorFromAuditDetails(details: string): { actorName: string; actorRole: string } {
+  const userTagMatch = String(details || "").match(/\[User:\s*([^\]]+)\]/);
+  if (userTagMatch) {
+    const tag = userTagMatch[1].trim();
+    const roleMatch = tag.match(/\(role:([^)]+)\)/i);
+    const emailMatch = tag.match(/<([^>]+)>/);
+    const cleanName = tag
+      .replace(/\(role:[^)]+\)/gi, "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\[id:[^\]]+\]/g, "")
+      .trim();
+    return {
+      actorName: cleanName || emailMatch?.[1] || tag,
+      actorRole: roleMatch?.[1]?.trim() || "Approver",
+    };
+  }
+  return { actorName: "Authorized Approver", actorRole: "System" };
+}
 
 async function getActiveApproverDirectory(): Promise<ResponsibleApprover[]> {
   return prisma.user.findMany({
@@ -448,6 +539,16 @@ async function buildApprovalQueue(options: {
             : null,
       });
     }
+  }
+
+  // Attach real SLA aging & overdue metrics to every pending approval item
+  for (const item of items) {
+    const sla = computeApprovalSla(item.type, item.date);
+    item.ageHours = sla.ageHours;
+    item.slaTargetHours = sla.slaTargetHours;
+    item.overdueHours = sla.overdueHours;
+    item.slaStatus = sla.slaStatus;
+    item.dueDate = sla.dueDate;
   }
 
   // Sort newest first across all approval types
@@ -1894,7 +1995,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         byType[item.type] = (byType[item.type] || 0) + 1;
       }
 
-      const approvableModules = Object.keys(PERMISSIONS).filter((mod) =>
+      const approvableModules = APPROVAL_MODULES.filter((mod) =>
         hasPermission(role, mod, "approve")
       );
 
@@ -1904,6 +2005,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           awaitingOthersCount: 0,
           totalPending: actionRequired.length,
           highPriorityCount: actionRequired.filter((item) => item.priority === "HIGH").length,
+          overdueCount: actionRequired.filter((item) => item.slaStatus === "BREACHED").length,
+          atRiskCount: actionRequired.filter((item) => item.slaStatus === "AT_RISK").length,
           byType,
           currentRole: role,
           approvableModules,
@@ -1914,6 +2017,236 @@ async function peopleWorkflowQueue(role: string, actor: any) {
     } catch (e: any) {
       console.error("Dashboard /approvals-center error:", e);
       res.status(500).json({ error: "Failed to load Approvals Center" });
+    }
+  });
+
+  router.get("/approvals-audit", async (req, res) => {
+    try {
+      const role = ((req as any).user?.role as string) || "";
+      const normalized = role.trim().toUpperCase();
+      const isValidRole = ROLES.some((r) => r.trim().toUpperCase() === normalized);
+      if (!isValidRole) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const allowedEntities = Object.entries(AUDIT_ENTITY_TO_MODULE)
+        .filter(([, meta]) => hasPermission(role, meta.module, "approve"))
+        .map(([entity]) => entity);
+
+      const pendingMine = await buildApprovalQueue({
+        role,
+        actor: (req as any).user,
+        mode: "center",
+        takePerType: 30,
+      });
+
+      const overduePending = pendingMine
+        .filter((item) => item.slaStatus === "BREACHED" || item.slaStatus === "AT_RISK")
+        .sort((a, b) => (b.overdueHours || 0) - (a.overdueHours || 0));
+
+      if (allowedEntities.length === 0) {
+        return res.json({
+          summary: {
+            totalDecisions: 0,
+            approvedCount: 0,
+            rejectedCount: 0,
+            revisionCount: 0,
+            approvalRatePct: 0,
+            avgTurnaroundHours: null,
+            slaBreachedPendingCount: 0,
+            slaAtRiskPendingCount: 0,
+          },
+          decisions: [],
+          overduePending: [],
+        });
+      }
+
+      const rawLogs = await prisma.auditLog.findMany({
+        where: { entity: { in: allowedEntities } },
+        orderBy: { createdAt: "desc" },
+        take: 400,
+      });
+
+      const safeLogs = sanitizeAuditLogsForRole(rawLogs, role);
+
+      // Index earliest creation/submission timestamp per (entity, entityId) for turnaround time calculation
+      const startTimestampMap = new Map<string, number>();
+      for (const log of rawLogs) {
+        const act = String(log.action || "").toLowerCase();
+        if (["create", "submit", "submit_for_approval", "upload"].includes(act)) {
+          const key = `${log.entity}:${log.entityId}`;
+          const ts = new Date(log.createdAt).getTime();
+          const prev = startTimestampMap.get(key);
+          if (prev === undefined || ts < prev) {
+            startTimestampMap.set(key, ts);
+          }
+        }
+      }
+
+      const decisions: any[] = [];
+      let approvedCount = 0;
+      let rejectedCount = 0;
+      let revisionCount = 0;
+      let turnaroundSum = 0;
+      let turnaroundSamples = 0;
+
+      for (const log of safeLogs) {
+        const decision = classifyAuditDecision(log.action, log.details || "");
+        if (!decision) continue;
+
+        if (decision === "APPROVED") approvedCount++;
+        else if (decision === "REJECTED") rejectedCount++;
+        else if (decision === "REVISION") revisionCount++;
+
+        const meta = AUDIT_ENTITY_TO_MODULE[log.entity] || {
+          module: "governance",
+          labelEn: log.entity,
+          labelAr: log.entity,
+        };
+        const { actorName, actorRole } = parseActorFromAuditDetails(log.details || "");
+        const decidedMs = new Date(log.createdAt).getTime();
+        const startMs = startTimestampMap.get(`${log.entity}:${log.entityId}`);
+        let turnaroundHours: number | null = null;
+        if (startMs !== undefined && decidedMs >= startMs) {
+          turnaroundHours = Math.round(((decidedMs - startMs) / 3_600_000) * 10) / 10;
+          turnaroundSum += turnaroundHours;
+          turnaroundSamples++;
+        }
+
+        const codeMatch = String(log.details || "").match(/\b([A-Z]{2,5}-\d{4}-[A-Z0-9-]+)\b/);
+        const cleanSummary = String(log.details || "")
+          .replace(/\s*\[User:[^\]]+\]\s*/g, "")
+          .trim();
+
+        decisions.push({
+          id: log.id,
+          entity: log.entity,
+          entityId: log.entityId,
+          module: meta.module,
+          entityLabelEn: meta.labelEn,
+          entityLabelAr: meta.labelAr,
+          code: codeMatch?.[1] || log.entityId.slice(0, 8).toUpperCase(),
+          decision,
+          actorName,
+          actorRole,
+          turnaroundHours,
+          decidedAt: log.createdAt,
+          details: cleanSummary,
+        });
+
+        if (decisions.length >= 100) break;
+      }
+
+      const decidedTotal = approvedCount + rejectedCount;
+      const approvalRatePct =
+        decidedTotal > 0 ? Math.round((approvedCount / decidedTotal) * 100) : 0;
+      const avgTurnaroundHours =
+        turnaroundSamples > 0
+          ? Math.round((turnaroundSum / turnaroundSamples) * 10) / 10
+          : null;
+
+      res.json({
+        summary: {
+          totalDecisions: decisions.length,
+          approvedCount,
+          rejectedCount,
+          revisionCount,
+          approvalRatePct,
+          avgTurnaroundHours,
+          slaBreachedPendingCount: pendingMine.filter((i) => i.slaStatus === "BREACHED").length,
+          slaAtRiskPendingCount: pendingMine.filter((i) => i.slaStatus === "AT_RISK").length,
+        },
+        decisions,
+        overduePending,
+      });
+    } catch (e: any) {
+      console.error("Dashboard /approvals-audit error:", e);
+      res.status(500).json({ error: "Failed to load approval audit trail" });
+    }
+  });
+
+  router.post("/approvals-sla/escalate", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = (user?.role as string) || "";
+      const approvableModules = APPROVAL_MODULES.filter((mod) =>
+        hasPermission(role, mod, "approve")
+      );
+      if (approvableModules.length === 0) {
+        return res.status(403).json({
+          error: "Access denied. Approval authority is required to escalate overdue requests.",
+        });
+      }
+
+      const targetItemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+      const pendingMine = await buildApprovalQueue({
+        role,
+        actor: user,
+        mode: "center",
+        takePerType: 30,
+      });
+
+      const breached = pendingMine.filter(
+        (item) =>
+          item.slaStatus === "BREACHED" &&
+          (!targetItemId || item.id === targetItemId)
+      );
+
+      if (breached.length === 0) {
+        return res.json({
+          escalatedCount: 0,
+          escalatedCodes: [],
+          message: "No SLA-breached pending approval requests require escalation.",
+        });
+      }
+
+      const escalatedCodes: string[] = [];
+      for (const item of breached.slice(0, 15)) {
+        const escalationRoles = Array.from(
+          new Set([
+            ...(Array.isArray(item.requiredRoles) ? item.requiredRoles : []),
+            "MD / Executive Director",
+            "Admin",
+          ])
+        );
+        await notifyApproverRoles(
+          escalationRoles,
+          `SLA Overdue Escalation: ${item.code || item.type}`,
+          `${item.title} (${item.code}) has exceeded its ${item.slaTargetHours}h approval SLA by ${item.overdueHours}h (age: ${item.ageHours}h). Required role(s): ${item.requiredRoleLabel}.`,
+          {}
+        ).catch(() => {});
+
+        await logAudit(
+          "ESCALATE",
+          item.type === "PurchaseOrder"
+            ? "PurchaseOrder"
+            : item.type === "SiteRequisition"
+              ? "SiteMaterialRequisition"
+              : item.type === "BillingClaim"
+                ? "InvoiceRequest"
+                : item.type === "Quotation"
+                  ? "TransactionHeader"
+                  : item.type === "Timesheet"
+                    ? "GroupTimesheet"
+                    : item.type === "ManpowerReq"
+                      ? "ManpowerRequirement"
+                      : item.type,
+          item.id,
+          `SLA Escalation triggered for ${item.code} (overdue by ${item.overdueHours}h past ${item.slaTargetHours}h SLA)`,
+          user || role
+        ).catch(() => {});
+
+        escalatedCodes.push(item.code || item.id);
+      }
+
+      res.json({
+        escalatedCount: escalatedCodes.length,
+        escalatedCodes,
+        message: `Escalation alert dispatched for ${escalatedCodes.length} overdue approval request(s).`,
+      });
+    } catch (e: any) {
+      console.error("Dashboard /approvals-sla/escalate error:", e);
+      res.status(500).json({ error: "Failed to escalate overdue approvals" });
     }
   });
 

@@ -31,6 +31,18 @@ async function getJson(path: string, roleKey: string) {
   return { status: res.status, data: await res.json() };
 }
 
+async function postJson(path: string, roleKey: string, body: any = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${tokens[roleKey]}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
 beforeAll(async () => {
   const users = await Promise.all([
     prisma.user.create({ data: { email: "director@ac.test", name: "Executive Director", role: "MD / Executive Director", passwordHash: "x", isActive: true } }),
@@ -92,16 +104,40 @@ beforeAll(async () => {
   ids.contractId = contract.id;
   await logAudit("CREATE", "Contract", contract.id, "Created contract draft", users[4]);
 
-  // 3. Purchase Order awaiting Procurement / Finance / Admin / Director approval
+  // 3. Purchase Order awaiting Procurement / Finance / Admin / Director approval (backdated 36h -> breaches 24h SLA)
   const po = await prisma.purchaseOrder.create({
     data: {
       code: "PO-AC-001",
       supplierName: "Gulf Steel Factory",
       totalAmount: 48000,
       status: "PENDING_APPROVAL",
+      createdAt: new Date(Date.now() - 36 * 3_600_000),
     },
   });
   ids.poId = po.id;
+
+  // 4. Historical decided PO audit logs (4h turnaround) for Approvals Audit Trail report
+  const historicalPoId = "00000000-0000-4000-8000-000000000099";
+  await prisma.auditLog.create({
+    data: {
+      code: "AUD-AC-HIST-001",
+      action: "CREATE",
+      entity: "PurchaseOrder",
+      entityId: historicalPoId,
+      details: `Created PO-2026-000999 [User: Procurement Lead <proc@ac.test> (role:Procurement Manager)]`,
+      createdAt: new Date(Date.now() - 10 * 3_600_000),
+    },
+  });
+  await prisma.auditLog.create({
+    data: {
+      code: "AUD-AC-HIST-002",
+      action: "UPDATE",
+      entity: "PurchaseOrder",
+      entityId: historicalPoId,
+      details: `Updated Purchase Order PO-2026-000999 status to APPROVED [User: Finance Lead <finance@ac.test> (role:Finance Manager)]`,
+      createdAt: new Date(Date.now() - 6 * 3_600_000),
+    },
+  });
 
   const app = express();
   app.use(express.json());
@@ -179,5 +215,46 @@ describe("Unified Approvals Center API (Responsible-Person Isolation)", () => {
     const viewerCount = await getJson("/api/dashboard/approvals-count", "viewer");
     expect(viewerCount.data.actionRequiredCount).toBe(0);
     expect(viewerCount.data.totalPending).toBe(0);
+  });
+
+  it("computes real SLA overdue aging, turnaround metrics in /approvals-audit, and dispatches SLA escalations", async () => {
+    // 1. Overdue SLA detection on 36h-old PO (24h SLA -> BREACHED by ~12h)
+    const fin = await getJson("/api/dashboard/approvals-center", "finance");
+    expect(fin.status).toBe(200);
+    expect(fin.data.summary.overdueCount).toBe(1);
+    const poItem = fin.data.actionRequired.find((x: any) => x.id === ids.poId);
+    expect(poItem.slaStatus).toBe("BREACHED");
+    expect(poItem.slaTargetHours).toBe(24);
+    expect(poItem.overdueHours).toBeGreaterThanOrEqual(11.5);
+
+    // 2. Audit trail computes ~4h turnaround and respects RBAC scoping
+    const finAudit = await getJson("/api/dashboard/approvals-audit", "finance");
+    expect(finAudit.status).toBe(200);
+    expect(finAudit.data.summary.approvedCount).toBeGreaterThanOrEqual(1);
+    expect(finAudit.data.summary.approvalRatePct).toBe(100);
+    expect(finAudit.data.summary.avgTurnaroundHours).toBeCloseTo(4, 0);
+    expect(finAudit.data.summary.slaBreachedPendingCount).toBe(1);
+    const poDecision = finAudit.data.decisions.find((d: any) => d.code === "PO-2026-000999");
+    expect(poDecision).toBeTruthy();
+    expect(poDecision.decision).toBe("APPROVED");
+    expect(poDecision.actorRole).toBe("Finance Manager");
+    expect(poDecision.turnaroundHours).toBeCloseTo(4, 0);
+
+    // Viewer gets 0 audit decisions and 403 on escalation
+    const viewerAudit = await getJson("/api/dashboard/approvals-audit", "viewer");
+    expect(viewerAudit.status).toBe(200);
+    expect(viewerAudit.data.decisions).toHaveLength(0);
+    expect((await postJson("/api/dashboard/approvals-sla/escalate", "viewer")).status).toBe(403);
+
+    // 3. Authorized escalation dispatches notifications and writes ESCALATE audit log
+    const esc = await postJson("/api/dashboard/approvals-sla/escalate", "finance", { itemId: ids.poId });
+    expect(esc.status).toBe(200);
+    expect(esc.data.escalatedCount).toBe(1);
+    expect(esc.data.escalatedCodes).toContain("PO-AC-001");
+
+    const escAudit = await prisma.auditLog.findFirst({
+      where: { entity: "PurchaseOrder", entityId: ids.poId, action: "ESCALATE" },
+    });
+    expect(escAudit).toBeTruthy();
   });
 });

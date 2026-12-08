@@ -8,15 +8,21 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   ChevronRight,
-  Layers,
   Filter,
+  History,
+  Download,
+  BellRing,
+  Timer,
+  TrendingUp,
 } from "lucide-react";
 import clsx from "clsx";
 import {
   PageBreadcrumb,
   SummaryCardGrid,
   SummaryCard,
+  SegmentedTabs,
   StatusBadge,
   ActionButton,
   ApprovalAuthorityBanner,
@@ -25,6 +31,8 @@ import {
 } from "./SharedComponents";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { formatSafe } from "../lib/dateUtils";
+
+type ActiveTab = "pending" | "audit";
 
 const TYPE_META: Record<string, { labelEn: string; labelAr: string; badgeClass: string }> = {
   Proposal: {
@@ -74,14 +82,27 @@ const TYPE_META: Record<string, { labelEn: string; labelAr: string; badgeClass: 
   },
 };
 
+function formatHours(hours: number | null | undefined, isRtl: boolean): string {
+  if (hours === null || hours === undefined || !Number.isFinite(hours)) return "—";
+  if (hours >= 48) {
+    const days = Math.round((hours / 24) * 10) / 10;
+    return isRtl ? `${days} يوم` : `${days}d`;
+  }
+  return isRtl ? `${hours} س` : `${hours}h`;
+}
+
 export default function ApprovalsCenter({ role }: { role: string }) {
   const { language, isRtl } = useLanguage();
+  const [activeTab, setActiveTab] = useState<ActiveTab>("pending");
+
   const [data, setData] = useState<{
     summary: {
       actionRequiredCount: number;
       awaitingOthersCount: number;
       totalPending: number;
       highPriorityCount: number;
+      overdueCount?: number;
+      atRiskCount?: number;
       byType: Record<string, number>;
       currentRole: string;
       approvableModules: string[];
@@ -89,17 +110,42 @@ export default function ApprovalsCenter({ role }: { role: string }) {
     actionRequired: any[];
     awaitingOthers: any[];
   } | null>(null);
+
+  const [auditData, setAuditData] = useState<{
+    summary: {
+      totalDecisions: number;
+      approvedCount: number;
+      rejectedCount: number;
+      revisionCount: number;
+      approvalRatePct: number;
+      avgTurnaroundHours: number | null;
+      slaBreachedPendingCount: number;
+      slaAtRiskPendingCount: number;
+    };
+    decisions: any[];
+    overduePending: any[];
+  } | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
+  const [slaOnlyOverdue, setSlaOnlyOverdue] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [decisionFilter, setDecisionFilter] = useState<string>("ALL");
+  const [auditSearch, setAuditSearch] = useState("");
+  const [escalating, setEscalating] = useState(false);
+  const [escalationBanner, setEscalationBanner] = useState<string | null>(null);
 
   const loadApprovals = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await axios.get("/api/dashboard/approvals-center");
-      setData(res.data);
+      const [centerRes, auditRes] = await Promise.all([
+        axios.get("/api/dashboard/approvals-center"),
+        axios.get("/api/dashboard/approvals-audit").catch(() => ({ data: null })),
+      ]);
+      setData(centerRes.data);
+      if (auditRes.data) setAuditData(auditRes.data);
     } catch (err: any) {
       setError(
         err?.response?.data?.error ||
@@ -114,14 +160,46 @@ export default function ApprovalsCenter({ role }: { role: string }) {
     loadApprovals();
   }, [loadApprovals, role]);
 
+  const handleEscalate = async (itemId?: string) => {
+    setEscalating(true);
+    setEscalationBanner(null);
+    try {
+      const res = await axios.post("/api/dashboard/approvals-sla/escalate", itemId ? { itemId } : {});
+      setEscalationBanner(
+        res.data?.message ||
+          (isRtl
+            ? "تم إرسال تنبيه التصعيد للطلبات المتأخرة."
+            : "SLA escalation alert dispatched.")
+      );
+      await loadApprovals();
+    } catch (err: any) {
+      setError(err?.response?.data?.error || "Failed to dispatch SLA escalation.");
+    } finally {
+      setEscalating(false);
+    }
+  };
+
   const summary = data?.summary || {
     actionRequiredCount: 0,
     awaitingOthersCount: 0,
     totalPending: 0,
     highPriorityCount: 0,
+    overdueCount: 0,
+    atRiskCount: 0,
     byType: {},
     currentRole: role,
     approvableModules: [],
+  };
+
+  const auditSummary = auditData?.summary || {
+    totalDecisions: 0,
+    approvedCount: 0,
+    rejectedCount: 0,
+    revisionCount: 0,
+    approvalRatePct: 0,
+    avgTurnaroundHours: null,
+    slaBreachedPendingCount: summary.overdueCount || 0,
+    slaAtRiskPendingCount: summary.atRiskCount || 0,
   };
 
   // Strictly show ONLY approval requests where the signed-in user is the responsible approver
@@ -133,6 +211,7 @@ export default function ApprovalsCenter({ role }: { role: string }) {
     const q = searchQuery.trim().toLowerCase();
     return myApprovals.filter((item) => {
       if (typeFilter !== "ALL" && item.type !== typeFilter) return false;
+      if (slaOnlyOverdue && item.slaStatus !== "BREACHED" && item.slaStatus !== "AT_RISK") return false;
       if (!q) return true;
       const haystack = [
         item.code,
@@ -148,11 +227,50 @@ export default function ApprovalsCenter({ role }: { role: string }) {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [myApprovals, typeFilter, searchQuery]);
+  }, [myApprovals, typeFilter, slaOnlyOverdue, searchQuery]);
+
+  const filteredDecisions = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return (auditData?.decisions || []).filter((d) => {
+      if (decisionFilter !== "ALL" && d.decision !== decisionFilter) return false;
+      if (!q) return true;
+      return [d.code, d.entityLabelEn, d.actorName, d.actorRole, d.decision, d.details]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [auditData, decisionFilter, auditSearch]);
 
   const availableTypes = useMemo(() => {
     return Object.keys(summary.byType || {}).filter((k) => (summary.byType[k] || 0) > 0);
   }, [summary.byType]);
+
+  const exportAuditCsv = () => {
+    const rows = [
+      ["Timestamp", "Workflow", "Reference", "Decision", "Approver", "Role", "Turnaround (Hours)", "Details"],
+      ...filteredDecisions.map((d) => [
+        d.decidedAt ? new Date(d.decidedAt).toISOString() : "",
+        d.entityLabelEn || d.entity,
+        d.code || "",
+        d.decision || "",
+        d.actorName || "",
+        d.actorRole || "",
+        d.turnaroundHours !== null && d.turnaroundHours !== undefined ? String(d.turnaroundHours) : "",
+        String(d.details || "").replace(/\s+/g, " "),
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `approval_audit_sla_report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="w-full space-y-6 animate-fade-in" data-testid="approvals-center-page">
@@ -179,17 +297,33 @@ export default function ApprovalsCenter({ role }: { role: string }) {
                     {summary.actionRequiredCount} {isRtl ? "بانتظار اعتمادك" : "Pending Your Approval"}
                   </span>
                 )}
+                {(summary.overdueCount || 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                    <AlertTriangle size={12} />
+                    {summary.overdueCount} {isRtl ? "متجاوز لوقت SLA" : "SLA Overdue"}
+                  </span>
+                )}
               </div>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 {isRtl
-                  ? `يعرض فقط طلبات الاعتماد الموجهة لصلاحيتك (${translateTerm(summary.currentRole, language)}) وفق قواعد فصل المهام.`
-                  : `Showing only approval requests assigned to your role (${summary.currentRole}) under Maker-Checker governance.`}
+                  ? `يعرض فقط طلبات الاعتماد الموجهة لصلاحيتك (${translateTerm(summary.currentRole, language)}) مع تتبع وقت الاستجابة والتصعيد.`
+                  : `Showing only approval requests assigned to your role (${summary.currentRole}), with SLA overdue tracking and audit trail.`}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          {(summary.overdueCount || 0) > 0 && (
+            <ActionButton
+              variant="danger"
+              icon={BellRing}
+              loading={escalating}
+              onClick={() => handleEscalate()}
+            >
+              {isRtl ? "تصعيد المتأخرة" : "Escalate Overdue SLA"}
+            </ActionButton>
+          )}
           <ActionButton
             variant="outline"
             icon={RefreshCw}
@@ -201,208 +335,535 @@ export default function ApprovalsCenter({ role }: { role: string }) {
         </div>
       </div>
 
-      {/* KPI Summary Cards */}
-      <SummaryCardGrid>
-        <SummaryCard
-          title={isRtl ? "بانتظار اعتمادي" : "Pending My Approval"}
-          value={summary.actionRequiredCount}
-          icon={CheckCircle2}
-          color={summary.actionRequiredCount > 0 ? "purple" : "green"}
-          subtitle={isRtl ? "طلبات موجهة لك لاتخاذ القرار" : "Directed to you for sign-off"}
+      {escalationBanner && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BellRing size={15} className="text-emerald-600 shrink-0" />
+            <span>{escalationBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEscalationBanner(null)}
+            className="text-emerald-700 hover:underline text-[11px]"
+          >
+            {isRtl ? "إغلاق" : "Dismiss"}
+          </button>
+        </div>
+      )}
+
+      {/* Primary View Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          activeTab={activeTab}
+          onChange={(id) => setActiveTab(id as ActiveTab)}
+          tabs={[
+            {
+              id: "pending",
+              label: isRtl ? "طلباتي المعلقة" : "My Pending Approvals",
+              count: summary.actionRequiredCount,
+            },
+            {
+              id: "audit",
+              label: isRtl ? "سجل الاعتمادات وتقرير SLA" : "Audit Trail & SLA Report",
+              count: auditSummary.totalDecisions,
+            },
+          ]}
         />
-        <SummaryCard
-          title={isRtl ? "أولوية عالية" : "High Priority"}
-          value={summary.highPriorityCount}
-          icon={AlertCircle}
-          color={summary.highPriorityCount > 0 ? "rose" : "slate"}
-          subtitle={isRtl ? "عقود، عروض، أوامر شراء، فوترة" : "Proposals, contracts, POs & billing"}
-        />
-        <SummaryCard
-          title={isRtl ? "فئات نشطة" : "Active Categories"}
-          value={availableTypes.length}
-          icon={Layers}
-          color="amber"
-          subtitle={isRtl ? "أنواع الطلبات المعلقة حالياً" : "Workflow types awaiting your sign-off"}
-        />
-        <SummaryCard
-          title={isRtl ? "صلاحية الاعتماد الحالية" : "My Approval Authority"}
-          value={isRtl ? translateTerm(summary.currentRole, language) : summary.currentRole}
-          icon={ShieldCheck}
-          color="blue"
-          subtitle={
-            isRtl
-              ? `${summary.approvableModules.length} وحدات مخولة بالاعتماد`
-              : `${summary.approvableModules.length} approvable modules`
-          }
-        />
-      </SummaryCardGrid>
+      </div>
 
       {error && <ErrorPanel message={error} onRetry={loadApprovals} />}
 
-      {/* Filter & Search Toolbar */}
-      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search
-              size={15}
-              className={clsx(
-                "absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none",
-                isRtl ? "right-3" : "left-3"
-              )}
+      {activeTab === "pending" ? (
+        <>
+          {/* Pending KPI Cards */}
+          <SummaryCardGrid>
+            <SummaryCard
+              title={isRtl ? "بانتظار اعتمادي" : "Pending My Approval"}
+              value={summary.actionRequiredCount}
+              icon={CheckCircle2}
+              color={summary.actionRequiredCount > 0 ? "purple" : "green"}
+              subtitle={isRtl ? "طلبات موجهة لك لاتخاذ القرار" : "Directed to you for sign-off"}
             />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                isRtl
-                  ? "ابحث بالكود، العنوان، أو العميل..."
-                  : "Search your pending approvals by code, title, or client..."
+            <SummaryCard
+              title={isRtl ? "متجاوز لوقت SLA" : "SLA Overdue (>24h/48h)"}
+              value={summary.overdueCount || 0}
+              icon={AlertTriangle}
+              color={(summary.overdueCount || 0) > 0 ? "rose" : "green"}
+              subtitle={
+                (summary.atRiskCount || 0) > 0
+                  ? isRtl
+                    ? `${summary.atRiskCount} قريبة من التأخر`
+                    : `${summary.atRiskCount} approaching SLA threshold`
+                  : isRtl
+                    ? "جميع الطلبات ضمن الوقت المستهدف"
+                    : "All requests within SLA target"
               }
-              className={clsx(
-                "w-full h-9 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all",
-                isRtl ? "pr-9 pl-3" : "pl-9 pr-3"
-              )}
             />
+            <SummaryCard
+              title={isRtl ? "أولوية عالية" : "High Priority"}
+              value={summary.highPriorityCount}
+              icon={AlertCircle}
+              color={summary.highPriorityCount > 0 ? "amber" : "slate"}
+              subtitle={isRtl ? "عقود، عروض، أوامر شراء، فوترة" : "Proposals, contracts, POs & billing"}
+            />
+            <SummaryCard
+              title={isRtl ? "صلاحية الاعتماد الحالية" : "My Approval Authority"}
+              value={isRtl ? translateTerm(summary.currentRole, language) : summary.currentRole}
+              icon={ShieldCheck}
+              color="blue"
+              subtitle={
+                isRtl
+                  ? `${summary.approvableModules.length} وحدات مخولة بالاعتماد`
+                  : `${summary.approvableModules.length} approvable modules`
+              }
+            />
+          </SummaryCardGrid>
+
+          {/* Filter & Search Toolbar */}
+          <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search
+                  size={15}
+                  className={clsx(
+                    "absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none",
+                    isRtl ? "right-3" : "left-3"
+                  )}
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    isRtl
+                      ? "ابحث بالكود، العنوان، أو العميل..."
+                      : "Search your pending approvals by code, title, or client..."
+                  }
+                  className={clsx(
+                    "w-full h-9 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all",
+                    isRtl ? "pr-9 pl-3" : "pl-9 pr-3"
+                  )}
+                />
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setSlaOnlyOverdue((v) => !v)}
+                  className={clsx(
+                    "h-9 px-3 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center gap-1.5",
+                    slaOnlyOverdue
+                      ? "bg-rose-50 text-rose-700 border-rose-300"
+                      : "bg-white text-slate-600 border-brand-border hover:bg-slate-50"
+                  )}
+                >
+                  <AlertTriangle size={13} />
+                  {isRtl ? "المتأخرة فقط (SLA)" : "Overdue SLA Only"}
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <Filter size={14} className="text-slate-400 shrink-0 hidden sm:block" />
+                  <select
+                    aria-label={isRtl ? "تصفية حسب نوع الطلب" : "Filter by approval type"}
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                    className="h-9 w-full sm:w-auto border border-brand-border rounded-lg px-3 text-xs font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer"
+                  >
+                    <option value="ALL">
+                      {isRtl
+                        ? `جميع الطلبات (${summary.actionRequiredCount})`
+                        : `All Assigned (${summary.actionRequiredCount})`}
+                    </option>
+                    {availableTypes.map((typeKey) => {
+                      const meta = TYPE_META[typeKey];
+                      return (
+                        <option key={typeKey} value={typeKey}>
+                          {meta ? (isRtl ? meta.labelAr : meta.labelEn) : typeKey} ({summary.byType[typeKey]})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Filter size={14} className="text-slate-400 shrink-0 hidden sm:block" />
-            <select
-              aria-label={isRtl ? "تصفية حسب نوع الطلب" : "Filter by approval type"}
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-9 w-full sm:w-auto border border-brand-border rounded-lg px-3 text-xs font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer"
-            >
-              <option value="ALL">
-                {isRtl ? `جميع الطلبات (${summary.actionRequiredCount})` : `All Assigned (${summary.actionRequiredCount})`}
-              </option>
-              {availableTypes.map((typeKey) => {
-                const meta = TYPE_META[typeKey];
+          {/* Pending Approvals List */}
+          {loading && !data ? (
+            <div className="bg-white rounded-xl border border-brand-border p-12 text-center shadow-xs space-y-3">
+              <div className="w-8 h-8 border-2 border-indigo-200 border-t-brand-purple rounded-full animate-spin mx-auto" />
+              <p className="text-xs font-medium text-slate-500">
+                {isRtl ? "جاري تحميل طلبات الاعتماد الموجهة لك..." : "Loading approval requests assigned to you..."}
+              </p>
+            </div>
+          ) : visibleItems.length === 0 ? (
+            <EmptyState
+              icon={CheckCircle2}
+              title={
+                searchQuery || typeFilter !== "ALL" || slaOnlyOverdue
+                  ? isRtl
+                    ? "لا توجد طلبات مطابقة للتصفية"
+                    : "No matching approval requests found"
+                  : isRtl
+                    ? "لا توجد طلبات اعتماد موجهة لصلاحيتك حالياً"
+                    : "No approval requests assigned to your role"
+              }
+              description={
+                searchQuery || typeFilter !== "ALL" || slaOnlyOverdue
+                  ? isRtl
+                    ? "جرّب إزالة فلاتر البحث أو عرض جميع الطلبات."
+                    : "Try clearing your search or SLA filter to see all assigned requests."
+                  : isRtl
+                    ? "تظهر هنا فقط الطلبات التي تتطلب اعتمادك المباشر كمسؤول مخول."
+                    : "Only requests requiring your direct approval authority appear here. Your queue is completely clear."
+              }
+            />
+          ) : (
+            <div className="space-y-3" data-testid="approvals-center-list">
+              {visibleItems.map((item) => {
+                const meta = TYPE_META[item.type] || {
+                  labelEn: item.type,
+                  labelAr: item.type,
+                  badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+                };
+                const isBreached = item.slaStatus === "BREACHED";
+                const isAtRisk = item.slaStatus === "AT_RISK";
                 return (
-                  <option key={typeKey} value={typeKey}>
-                    {meta ? (isRtl ? meta.labelAr : meta.labelEn) : typeKey} ({summary.byType[typeKey]})
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        </div>
-      </div>
+                  <article
+                    key={`${item.type}-${item.id}`}
+                    className={clsx(
+                      "bg-white rounded-xl border p-5 shadow-xs hover:border-slate-300 transition-colors space-y-3.5",
+                      isBreached ? "border-rose-200/90" : "border-brand-border"
+                    )}
+                  >
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={clsx(
+                              "px-2 py-0.5 rounded-md text-[11px] font-semibold border",
+                              meta.badgeClass
+                            )}
+                          >
+                            {isRtl ? meta.labelAr : meta.labelEn}
+                          </span>
+                          <span className="text-xs font-mono font-semibold text-slate-600 bg-slate-50 border border-slate-200/80 px-2 py-0.5 rounded-md">
+                            {item.code || item.sourceRecordCode}
+                          </span>
+                          <StatusBadge status={item.status || "PENDING_APPROVAL"} />
+                          {isBreached ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                              <AlertTriangle size={11} />
+                              {isRtl
+                                ? `متأخر +${formatHours(item.overdueHours, true)} (SLA ${item.slaTargetHours}س)`
+                                : `SLA Overdue +${formatHours(item.overdueHours, false)} (${item.slaTargetHours}h SLA)`}
+                            </span>
+                          ) : isAtRisk ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                              <Clock size={11} />
+                              {isRtl
+                                ? `قريب من SLA (${formatHours(item.ageHours, true)} / ${item.slaTargetHours}س)`
+                                : `SLA At Risk (${formatHours(item.ageHours, false)} / ${item.slaTargetHours}h)`}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-50 text-slate-600 border border-slate-200/80 tabular-nums">
+                              <Clock size={11} />
+                              {formatHours(item.ageHours, isRtl)} / {item.slaTargetHours}h SLA
+                            </span>
+                          )}
+                          {item.date && (
+                            <span className="text-[11px] text-slate-400 tabular-nums">
+                              {formatSafe(item.date, "MMM d, yyyy")}
+                            </span>
+                          )}
+                        </div>
 
-      {/* Approvals List */}
-      {loading && !data ? (
-        <div className="bg-white rounded-xl border border-brand-border p-12 text-center shadow-xs space-y-3">
-          <div className="w-8 h-8 border-2 border-indigo-200 border-t-brand-purple rounded-full animate-spin mx-auto" />
-          <p className="text-xs font-medium text-slate-500">
-            {isRtl ? "جاري تحميل طلبات الاعتماد الموجهة لك..." : "Loading approval requests assigned to you..."}
-          </p>
-        </div>
-      ) : visibleItems.length === 0 ? (
-        <EmptyState
-          icon={CheckCircle2}
-          title={
-            searchQuery || typeFilter !== "ALL"
-              ? isRtl
-                ? "لا توجد طلبات مطابقة للبحث"
-                : "No matching approval requests found"
-              : isRtl
-                ? "لا توجد طلبات اعتماد موجهة لصلاحيتك حالياً"
-                : "No approval requests assigned to your role"
-          }
-          description={
-            searchQuery || typeFilter !== "ALL"
-              ? isRtl
-                ? "جرّب تعديل نص البحث أو اختيار فئة أخرى."
-                : "Try clearing your search or selecting another approval type."
-              : isRtl
-                ? "تظهر هنا فقط الطلبات التي تتطلب اعتمادك المباشر كمسؤول مخول."
-                : "Only requests requiring your direct approval authority appear here. Your queue is completely clear."
-          }
-        />
-      ) : (
-        <div className="space-y-3" data-testid="approvals-center-list">
-          {visibleItems.map((item) => {
-            const meta = TYPE_META[item.type] || {
-              labelEn: item.type,
-              labelAr: item.type,
-              badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
-            };
-            return (
-              <article
-                key={`${item.type}-${item.id}`}
-                className="bg-white rounded-xl border border-brand-border p-5 shadow-xs hover:border-slate-300 transition-colors space-y-3.5"
-              >
-                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={clsx(
-                          "px-2 py-0.5 rounded-md text-[11px] font-semibold border",
-                          meta.badgeClass
+                        <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                          {item.title}
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          {item.subtitle}
+                          {item.actionRequired ? ` • ${item.actionRequired}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0 self-end lg:self-start">
+                        {item.amount !== null && item.amount !== undefined && (
+                          <span
+                            className="text-xs sm:text-sm font-mono font-semibold text-slate-900 bg-slate-50 px-3 py-1.5 rounded-lg border border-brand-border tabular-nums whitespace-nowrap"
+                            dir="ltr"
+                          >
+                            {typeof item.amount === "number"
+                              ? `SAR ${item.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                              : item.amount}
+                          </span>
                         )}
-                      >
-                        {isRtl ? meta.labelAr : meta.labelEn}
-                      </span>
-                      <span className="text-xs font-mono font-semibold text-slate-600 bg-slate-50 border border-slate-200/80 px-2 py-0.5 rounded-md">
-                        {item.code || item.sourceRecordCode}
-                      </span>
-                      <StatusBadge status={item.status || "PENDING_APPROVAL"} />
-                      {item.priority === "HIGH" && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/80">
-                          {isRtl ? "أولوية عالية" : "HIGH PRIORITY"}
-                        </span>
-                      )}
-                      {item.date && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
-                          <Clock size={11} />
-                          {formatSafe(item.date, "MMM d, yyyy")}
-                        </span>
-                      )}
+
+                        {isBreached && (
+                          <button
+                            type="button"
+                            disabled={escalating}
+                            onClick={() => handleEscalate(item.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors whitespace-nowrap"
+                          >
+                            <BellRing size={13} />
+                            {isRtl ? "تصعيد" : "Escalate"}
+                          </button>
+                        )}
+
+                        <Link
+                          to={item.route || "/"}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap bg-brand-purple text-white hover:bg-indigo-700 shadow-xs"
+                        >
+                          {isRtl ? "مراجعة واعتماد" : "Review & Approve"}
+                          <ChevronRight size={14} className={isRtl ? "rotate-180" : ""} />
+                        </Link>
+                      </div>
                     </div>
 
-                    <h2 className="text-sm sm:text-base font-semibold text-slate-900">
-                      {item.title}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {item.subtitle}
-                      {item.actionRequired ? ` • ${item.actionRequired}` : ""}
-                    </p>
-                  </div>
+                    <ApprovalAuthorityBanner
+                      requiredRoles={item.requiredRoles || []}
+                      roleLabel={item.requiredRoleLabel}
+                      responsibleApprovers={item.responsibleApprovers || []}
+                      currentRole={role}
+                      isMakerBlocked={false}
+                      compact
+                    />
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
+      ) : (
+        /* Audit Trail & SLA Escalation Report Tab */
+        <div className="space-y-6" data-testid="approvals-audit-tab">
+          <SummaryCardGrid>
+            <SummaryCard
+              title={isRtl ? "القرارات المسجلة" : "Decisions Logged"}
+              value={auditSummary.totalDecisions}
+              icon={History}
+              color="purple"
+              subtitle={
+                isRtl
+                  ? `${auditSummary.approvedCount} معتمد • ${auditSummary.rejectedCount} مرفوض`
+                  : `${auditSummary.approvedCount} Approved • ${auditSummary.rejectedCount} Rejected`
+              }
+            />
+            <SummaryCard
+              title={isRtl ? "نسبة الاعتماد" : "Approval Rate"}
+              value={`${auditSummary.approvalRatePct}%`}
+              icon={TrendingUp}
+              color="green"
+              subtitle={isRtl ? "من إجمالي قرارات الاعتماد والرفض" : "Of decided approval requests"}
+            />
+            <SummaryCard
+              title={isRtl ? "متوسط وقت الإنجاز" : "Avg Turnaround Time"}
+              value={formatHours(auditSummary.avgTurnaroundHours, isRtl)}
+              icon={Timer}
+              color="blue"
+              subtitle={isRtl ? "من تقديم الطلب حتى القرار" : "Submission to approval decision"}
+            />
+            <SummaryCard
+              title={isRtl ? "طلبات متأخرة (SLA)" : "SLA Overdue Pending"}
+              value={auditSummary.slaBreachedPendingCount}
+              icon={AlertTriangle}
+              color={auditSummary.slaBreachedPendingCount > 0 ? "rose" : "green"}
+              subtitle={
+                isRtl
+                  ? `${auditSummary.slaAtRiskPendingCount} قريبة من انتهاء المهلة`
+                  : `${auditSummary.slaAtRiskPendingCount} at risk of breaching SLA`
+              }
+            />
+          </SummaryCardGrid>
 
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 shrink-0 self-end lg:self-start">
-                    {item.amount !== null && item.amount !== undefined && (
-                      <span
-                        className="text-xs sm:text-sm font-mono font-semibold text-slate-900 bg-slate-50 px-3 py-1.5 rounded-lg border border-brand-border tabular-nums whitespace-nowrap"
-                        dir="ltr"
-                      >
-                        {typeof item.amount === "number"
-                          ? `SAR ${item.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                          : item.amount}
-                      </span>
-                    )}
+          {/* SLA Escalation Watchlist */}
+          {(auditData?.overduePending || []).length > 0 && (
+            <div className="bg-rose-50/50 border border-rose-200 rounded-xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle size={16} className="text-rose-600" />
+                  <h3 className="text-sm font-semibold text-rose-950">
+                    {isRtl
+                      ? "قائمة مراقبة التأخير وتصعيد SLA"
+                      : "SLA Overdue & At-Risk Escalation Watchlist"}
+                  </h3>
+                </div>
+                {auditSummary.slaBreachedPendingCount > 0 && (
+                  <ActionButton
+                    variant="danger"
+                    icon={BellRing}
+                    loading={escalating}
+                    onClick={() => handleEscalate()}
+                  >
+                    {isRtl ? "إرسال تصعيد للكل" : "Escalate All Overdue"}
+                  </ActionButton>
+                )}
+              </div>
 
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(auditData?.overduePending || []).slice(0, 8).map((item: any) => (
+                  <div
+                    key={`sla-${item.type}-${item.id}`}
+                    className="bg-white rounded-lg border border-rose-200/80 p-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-mono font-semibold text-slate-800">
+                          {item.code}
+                        </span>
+                        <span
+                          className={clsx(
+                            "text-[10px] font-semibold px-2 py-0.5 rounded-full tabular-nums",
+                            item.slaStatus === "BREACHED"
+                              ? "bg-rose-100 text-rose-800"
+                              : "bg-amber-100 text-amber-800"
+                          )}
+                        >
+                          {item.slaStatus === "BREACHED"
+                            ? `+${formatHours(item.overdueHours, isRtl)} overdue`
+                            : `${formatHours(item.ageHours, isRtl)} / ${item.slaTargetHours}h`}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-slate-700 truncate mt-0.5">
+                        {item.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {item.requiredRoleLabel}
+                      </p>
+                    </div>
                     <Link
                       to={item.route || "/"}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap bg-brand-purple text-white hover:bg-indigo-700 shadow-xs"
+                      className="text-xs font-semibold text-brand-purple hover:underline whitespace-nowrap shrink-0"
                     >
-                      {isRtl ? "مراجعة واعتماد" : "Review & Approve"}
-                      <ChevronRight size={14} className={isRtl ? "rotate-180" : ""} />
+                      {isRtl ? "مراجعة ←" : "Review →"}
                     </Link>
                   </div>
-                </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-                <ApprovalAuthorityBanner
-                  requiredRoles={item.requiredRoles || []}
-                  roleLabel={item.requiredRoleLabel}
-                  responsibleApprovers={item.responsibleApprovers || []}
-                  currentRole={role}
-                  isMakerBlocked={false}
-                  compact
+          {/* Decision Audit Log Filter & Export */}
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-brand-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search
+                  size={15}
+                  className={clsx(
+                    "absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none",
+                    isRtl ? "right-3" : "left-3"
+                  )}
                 />
-              </article>
-            );
-          })}
+                <input
+                  type="text"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder={
+                    isRtl
+                      ? "ابحث في سجل القرارات بالكود، المعتمد، أو التفاصيل..."
+                      : "Search audit trail by code, approver, role, or details..."
+                  }
+                  className={clsx(
+                    "w-full h-9 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all",
+                    isRtl ? "pr-9 pl-3" : "pl-9 pr-3"
+                  )}
+                />
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  aria-label={isRtl ? "تصفية حسب القرار" : "Filter by decision"}
+                  value={decisionFilter}
+                  onChange={(e) => setDecisionFilter(e.target.value)}
+                  className="h-9 border border-brand-border rounded-lg px-3 text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer"
+                >
+                  <option value="ALL">{isRtl ? "جميع القرارات" : "All Decisions"}</option>
+                  <option value="APPROVED">{isRtl ? "معتمد" : "Approved"}</option>
+                  <option value="REJECTED">{isRtl ? "مرفوض" : "Rejected"}</option>
+                  <option value="REVISION">{isRtl ? "تعديل مطلوب" : "Revision"}</option>
+                  <option value="ESCALATED">{isRtl ? "تصعيد SLA" : "SLA Escalated"}</option>
+                </select>
+
+                <ActionButton
+                  variant="outline"
+                  icon={Download}
+                  disabled={filteredDecisions.length === 0}
+                  onClick={exportAuditCsv}
+                >
+                  {isRtl ? "تصدير CSV" : "Export CSV"}
+                </ActionButton>
+              </div>
+            </div>
+
+            {filteredDecisions.length === 0 ? (
+              <div className="p-10">
+                <EmptyState
+                  icon={History}
+                  title={isRtl ? "لا توجد قرارات اعتماد مسجلة" : "No approval audit decisions recorded"}
+                  description={
+                    isRtl
+                      ? "ستظهر هنا قرارات الاعتماد والرفض والتصعيد الخاصة بوحداتك المخولة."
+                      : "Approval, rejection, revision, and SLA escalation decisions within your authorized modules will appear here."
+                  }
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/80 border-b border-brand-border text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <th className="px-4 py-3">{isRtl ? "التاريخ" : "Date & Time"}</th>
+                      <th className="px-4 py-3">{isRtl ? "الوحدة والمرجع" : "Workflow & Ref"}</th>
+                      <th className="px-4 py-3">{isRtl ? "القرار" : "Decision"}</th>
+                      <th className="px-4 py-3">{isRtl ? "المعتمد والدور" : "Approver & Role"}</th>
+                      <th className="px-4 py-3">{isRtl ? "مدة الإنجاز" : "Turnaround"}</th>
+                      <th className="px-4 py-3">{isRtl ? "التفاصيل" : "Summary"}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredDecisions.map((entry) => (
+                      <tr key={entry.id} className="hover:bg-slate-50/60 transition-colors">
+                        <td className="px-4 py-3 text-slate-500 whitespace-nowrap tabular-nums">
+                          {formatSafe(entry.decidedAt, "MMM d, yyyy HH:mm")}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-semibold text-slate-800">
+                            {isRtl ? entry.entityLabelAr : entry.entityLabelEn}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500">{entry.code}</div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <StatusBadge
+                            status={entry.decision}
+                            variant={
+                              entry.decision === "APPROVED"
+                                ? "success"
+                                : entry.decision === "REJECTED" || entry.decision === "ESCALATED"
+                                  ? "error"
+                                  : "warning"
+                            }
+                          />
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-semibold text-slate-800">{entry.actorName}</div>
+                          <div className="text-[11px] text-brand-purple font-medium">
+                            {isRtl ? translateTerm(entry.actorRole, language) : entry.actorRole}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap font-mono font-semibold text-slate-700 tabular-nums">
+                          {formatHours(entry.turnaroundHours, isRtl)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600 max-w-md truncate" title={entry.details}>
+                          {entry.details}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
