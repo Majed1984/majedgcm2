@@ -92,7 +92,15 @@ function formatHours(hours: number | null | undefined, isRtl: boolean): string {
   return isRtl ? `${hours} س` : `${hours}h`;
 }
 
-export default function ApprovalsCenter({ role }: { role: string }) {
+export default function ApprovalsCenter({
+  role,
+  embedded = false,
+  onCountChange,
+}: {
+  role: string;
+  embedded?: boolean;
+  onCountChange?: (count: number) => void;
+}) {
   const { language, isRtl } = useLanguage();
   const [activeTab, setActiveTab] = useState<ActiveTab>("pending");
 
@@ -149,6 +157,9 @@ export default function ApprovalsCenter({ role }: { role: string }) {
         axios.get("/api/dashboard/approvals-audit").catch(() => ({ data: null })),
       ]);
       setData(centerRes.data);
+      if (typeof centerRes.data?.summary?.actionRequiredCount === "number") {
+        onCountChange?.(centerRes.data.summary.actionRequiredCount);
+      }
       if (auditRes.data) setAuditData(auditRes.data);
     } catch (err: any) {
       setError(
@@ -158,7 +169,7 @@ export default function ApprovalsCenter({ role }: { role: string }) {
     } finally {
       setLoading(false);
     }
-  }, [isRtl]);
+  }, [isRtl, onCountChange]);
 
   useEffect(() => {
     loadApprovals();
@@ -383,47 +394,62 @@ export default function ApprovalsCenter({ role }: { role: string }) {
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in" data-testid="approvals-center-page">
-      {/* Executive Header */}
-      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className={clsx("w-full animate-fade-in", embedded ? "space-y-4" : "space-y-6")} data-testid="approvals-center-page">
+      {/* Header — compact inline toolbar when embedded in My Dashboard, full executive header if standalone */}
+      <div
+        className={clsx(
+          "flex flex-col md:flex-row md:items-center justify-between gap-3",
+          embedded
+            ? "pb-3 border-b border-slate-100"
+            : "bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs gap-4"
+        )}
+      >
         <div className="min-w-0">
-          <PageBreadcrumb
-            items={[
-              { label: "Executive & Governance" },
-              { label: isRtl ? "مركز الاعتمادات" : "Approvals Center" },
-            ]}
-          />
-          <div className="flex items-center gap-3 mt-1">
-            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
-              <ShieldCheck size={18} />
+          {!embedded && (
+            <PageBreadcrumb
+              items={[
+                { label: "Executive & Governance" },
+                { label: isRtl ? "مركز الاعتمادات" : "Approvals Center" },
+              ]}
+            />
+          )}
+          <div className="flex items-center gap-3 mt-0.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+              <ShieldCheck size={16} />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                  {isRtl ? "مركز الاعتمادات الموحد" : "My Approvals Center"}
-                </h1>
+              <div className="flex items-center gap-2 flex-wrap">
+                {embedded ? (
+                  <h3 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900">
+                    {isRtl ? "مركز الاعتمادات الموحد" : "Approvals Needed"}
+                  </h3>
+                ) : (
+                  <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                    {isRtl ? "مركز الاعتمادات الموحد" : "My Approvals Center"}
+                  </h1>
+                )}
                 {summary.actionRequiredCount > 0 && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-brand-purple border border-indigo-200 tabular-nums">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-200 tabular-nums">
                     {summary.actionRequiredCount} {isRtl ? "بانتظار اعتمادك" : "Pending Your Approval"}
                   </span>
                 )}
                 {(summary.overdueCount || 0) > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
-                    <AlertTriangle size={12} />
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                    <AlertTriangle size={11} />
                     {summary.overdueCount} {isRtl ? "متجاوز لوقت SLA" : "SLA Overdue"}
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 {isRtl
                   ? `يعرض فقط طلبات الاعتماد الموجهة لصلاحيتك (${translateTerm(summary.currentRole, language)}) مع تتبع وقت الاستجابة والتصعيد.`
-                  : `Showing only approval requests assigned to your role (${summary.currentRole}), with SLA overdue tracking and audit trail.`}
+                  : `Showing only approval requests assigned to your role (${summary.currentRole}), with inline sign-off, SLA tracking, and audit trail.`}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {(summary.overdueCount || 0) > 0 && (
             <ActionButton
               variant="danger"

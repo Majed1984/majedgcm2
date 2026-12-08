@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import {
   ShieldCheck,
@@ -46,7 +46,8 @@ import {
   Building
 } from "lucide-react";
 import { clsx } from "clsx";
-import { PageBreadcrumb, ApprovalAuthorityBanner } from "./SharedComponents";
+import { PageBreadcrumb } from "./SharedComponents";
+import ApprovalsCenter from "./ApprovalsCenter";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { canAccessExecutiveDashboard, normalizeRole } from "../lib/erp-engines";
 
@@ -355,88 +356,22 @@ export function UserTaskQueue({ tasks }: { tasks: any[] }) {
   );
 }
 
-// Approval Queue Component
-export function UserApprovalQueue({ approvals, currentRole = "" }: { approvals: any[]; currentRole?: string }) {
-  const { isRtl } = useLanguage();
-  if (!approvals || approvals.length === 0) {
-    return (
-      <div className="bg-slate-50 border border-dashed border-slate-200 rounded-xl p-8 text-center">
-        <div className="w-11 h-11 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
-          <ShieldCheck className="text-slate-400" size={22} />
-        </div>
-        <h4 className="text-sm font-semibold text-slate-800">
-          {isRtl ? "لا توجد طلبات اعتماد معلقة" : "No Approvals Requested"}
-        </h4>
-        <p className="text-slate-500 text-xs mt-1">
-          {isRtl ? "لا توجد مستندات بانتظار اعتمادك حالياً." : "There are no pending documents awaiting your operational sign-off."}
-        </p>
-        <Link
-          to="/approvals"
-          className="inline-flex items-center gap-1.5 mt-4 px-3.5 py-2 rounded-lg border border-brand-border bg-white text-xs font-semibold text-brand-purple hover:bg-indigo-50/60 transition-colors"
-        >
-          {isRtl ? "استعراض مركز الاعتمادات الكامل" : "Open Unified Approvals Center"}
-          <ChevronRight size={14} className={clsx(isRtl && "rotate-180")} />
-        </Link>
-      </div>
-    );
-  }
-
+// Approval Queue Component (delegates directly to embedded ApprovalsCenter)
+export function UserApprovalQueue({
+  currentRole = "",
+  onCountChange,
+}: {
+  approvals?: any[];
+  currentRole?: string;
+  onCountChange?: (count: number) => void;
+}) {
   return (
-    <div className="space-y-3" id="user-approval-queue">
-      <div className="flex items-center justify-end">
-        <Link
-          to="/approvals"
-          className="text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1"
-        >
-          <span>{isRtl ? "فتح مركز الاعتمادات الكامل" : "Open Full Approvals Center"}</span>
-          <ChevronRight size={13} className={clsx(isRtl && "rotate-180")} />
-        </Link>
-      </div>
-      {approvals.map((app, idx) => (
-        <div
-          key={`${app.type}-${app.id || idx}`}
-          className="bg-white p-4 rounded-xl border border-brand-border flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 transition-colors"
-        >
-          <div className="space-y-1 min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-semibold uppercase border border-indigo-100">
-                {app.type} {isRtl ? "اعتماد" : "Approval"}
-              </span>
-              <span className="text-xs font-mono font-medium text-slate-500">
-                {app.sourceRecordCode || app.code}
-              </span>
-            </div>
-            <h4 className="text-sm font-semibold text-slate-900">{app.title}</h4>
-            <p className="text-xs text-slate-500">
-              {isRtl ? "الإجراء المطلوب: " : "Action: "}
-              <span className="text-slate-700 font-medium">{app.actionRequired}</span>
-            </p>
-            {app.requiredRoles && app.requiredRoles.length > 0 && (
-              <ApprovalAuthorityBanner
-                compact
-                requiredRoles={app.requiredRoles}
-                roleLabel={app.requiredRoleLabel}
-                currentRole={currentRole}
-                responsibleApprovers={app.responsibleApprovers}
-                isMakerBlocked={Boolean(app.approvalBlocker)}
-                blockerMessage={app.approvalBlocker}
-              />
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
-            <Link
-              to={app.route}
-              className="px-3.5 py-2 bg-brand-purple text-white hover:bg-indigo-700 font-semibold text-xs rounded-lg flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
-            >
-              {app.type === "Proposal"
-                ? (isRtl ? "مراجعة التسعير والاعتماد" : "Review pricing")
-                : (isRtl ? "مراجعة واعتماد" : "Review & Approve")}
-              <ChevronRight size={14} className={clsx(isRtl && "rotate-180")} />
-            </Link>
-          </div>
-        </div>
-      ))}
+    <div id="user-approval-queue">
+      <ApprovalsCenter
+        role={currentRole || localStorage.getItem("gcm_user_role") || "Admin"}
+        embedded
+        onCountChange={onCountChange}
+      />
     </div>
   );
 }
@@ -586,11 +521,58 @@ export function UserRecentRecords({ records }: { records: any[] }) {
 // User Dashboard Page Main Component
 export default function UserDashboardPage({ role, activeTab: initialTab }: { role: string; activeTab?: string }) {
   const { language, isRtl } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get("tab");
+  const resolvedInitialTab =
+    urlTab && ["overview", "tasks", "approvals", "followups", "alerts"].includes(urlTab)
+      ? urlTab
+      : initialTab || "tasks";
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState(initialTab || "tasks");
+  const [activeSubTab, setActiveSubTab] = useState(resolvedInitialTab);
+  const [liveApprovalsCount, setLiveApprovalsCount] = useState<number | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const paramTab = searchParams.get("tab");
+    if (paramTab && ["overview", "tasks", "approvals", "followups", "alerts"].includes(paramTab)) {
+      setActiveSubTab(paramTab);
+    } else if (initialTab) {
+      setActiveSubTab(initialTab);
+    }
+  }, [searchParams, initialTab]);
+
+  useEffect(() => {
+    let active = true;
+    const syncCount = () => {
+      axios
+        .get("/api/dashboard/approvals-count")
+        .then((res) => {
+          if (active && typeof res.data?.actionRequiredCount === "number") {
+            setLiveApprovalsCount(res.data.actionRequiredCount);
+          }
+        })
+        .catch(() => {});
+    };
+    syncCount();
+    window.addEventListener("gcm:approvals-updated", syncCount);
+    return () => {
+      active = false;
+      window.removeEventListener("gcm:approvals-updated", syncCount);
+    };
+  }, [role]);
+
+  const handleSelectTab = (tabId: string) => {
+    setActiveSubTab(tabId);
+    const next = new URLSearchParams(searchParams);
+    if (tabId === "approvals") {
+      next.set("tab", "approvals");
+    } else {
+      next.delete("tab");
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const generation = useRef(0);
   const sessionToken = localStorage.getItem("gcm_token");
@@ -646,7 +628,7 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
             <div className="flex border-b border-brand-border bg-slate-50/70 p-1.5 gap-1 overflow-x-auto">
               <button
                 type="button"
-                onClick={() => setActiveSubTab("overview")}
+                onClick={() => handleSelectTab("overview")}
                 className={clsx(
                   "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
                   activeSubTab === "overview" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
@@ -656,7 +638,7 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSubTab("tasks")}
+                onClick={() => handleSelectTab("tasks")}
                 className={clsx(
                   "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
                   activeSubTab === "tasks" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
@@ -666,18 +648,19 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSubTab("approvals")}
+                data-testid="my-dashboard-approvals-tab"
+                onClick={() => handleSelectTab("approvals")}
                 className={clsx(
                   "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
                   activeSubTab === "approvals" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
                 )}
               >
-                {isRtl ? "موافقات مطلوبة" : "Approvals Needed"} ({data.approvals?.length || 0})
+                {isRtl ? "موافقات مطلوبة" : "Approvals Needed"} ({liveApprovalsCount ?? data.approvals?.length ?? 0})
               </button>
               {data.user.role === "Salesperson" && (
                 <button
                   type="button"
-                  onClick={() => setActiveSubTab("followups")}
+                  onClick={() => handleSelectTab("followups")}
                   className={clsx(
                     "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
                     activeSubTab === "followups" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
@@ -688,7 +671,7 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
               )}
               <button
                 type="button"
-                onClick={() => setActiveSubTab("alerts")}
+                onClick={() => handleSelectTab("alerts")}
                 className={clsx(
                   "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
                   activeSubTab === "alerts" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
@@ -720,7 +703,13 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
                 </div>
               )}
               {activeSubTab === "tasks" && <UserTaskQueue tasks={data.tasks} />}
-              {activeSubTab === "approvals" && <UserApprovalQueue approvals={data.approvals} currentRole={data.user?.role || role} />}
+              {activeSubTab === "approvals" && (
+                <UserApprovalQueue
+                  approvals={data.approvals}
+                  currentRole={data.user?.role || role}
+                  onCountChange={setLiveApprovalsCount}
+                />
+              )}
               {activeSubTab === "followups" && <UserFollowUpList followUps={data.followUps} />}
               {activeSubTab === "alerts" && (
                 data.alerts?.length > 0 ? (

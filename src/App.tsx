@@ -74,7 +74,6 @@ const AdminModule = React.lazy(() => import("./components/AdminModule"));
 const AiCopilotModule = React.lazy(() => import("./components/AiCopilotModule"));
 
 // New Commercial Flow Pages
-const ApprovalsCenter = React.lazy(() => import("./components/ApprovalsCenter"));
 const ResourceReviewInbox = React.lazy(() => import("./components/ResourceReviewInbox"));
 const PayrollPolicyWorkspace = React.lazy(() => import("./components/PayrollPolicyWorkspace"));
 const AccountSecurity = React.lazy(() => import("./components/AccountSecurity"));
@@ -551,15 +550,16 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
             <NotificationsPanel />
 
             <Link
-              to="/approvals"
+              to="/dashboard/my?tab=approvals"
               data-testid="header-approvals-link"
               className={clsx(
                 "relative inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-lg text-xs font-semibold transition-colors",
-                location.pathname === "/approvals"
+                (location.pathname === "/dashboard/my" && new URLSearchParams(location.search).get("tab") === "approvals") ||
+                  location.pathname === "/dashboard/approvals"
                   ? "bg-indigo-50 text-brand-purple border border-indigo-200/80"
                   : "text-slate-600 hover:text-brand-purple hover:bg-slate-100/80"
               )}
-              aria-label={isRtl ? "مركز الاعتمادات" : "Approvals center"}
+              aria-label={isRtl ? "مركز الاعتمادات" : "Approvals Needed"}
             >
               <CheckCircle2 size={15} className="text-brand-purple shrink-0" />
               <span className="hidden lg:inline">{isRtl ? "الاعتمادات" : "Approvals"}</span>
@@ -878,7 +878,7 @@ export default function App() {
           <Suspense fallback={<div className="flex items-center justify-center h-screen"><span className="text-sm text-slate-500">Loading...</span></div>}>
             <Routes>
             <Route path="account/security" element={<AccountSecurity />} />
-            <Route path="approvals" element={<ApprovalsCenter role={role} />} />
+            <Route path="approvals" element={<Navigate replace to="/dashboard/my?tab=approvals" />} />
             <Route path="resource-reviews" element={<ProtectedRoute module="resource requests" role={role} allow={["Admin","System Admin","MD / Executive Director","Manpower Manager","Fleet Manager","Procurement Manager","Finance Manager","Project Manager"].includes(role)}><ResourceReviewInbox /></ProtectedRoute>} />
             <Route path="/" element={<DashboardSelector role={role} />} />
             
@@ -898,6 +898,7 @@ export default function App() {
                 }
               />
               <Route path="my" element={<UserDashboardPage role={role} />} />
+              <Route path="approvals" element={<UserDashboardPage role={role} activeTab="approvals" />} />
               <Route path="tasks" element={<UserDashboardPage role={role} activeTab="tasks" />} />
               <Route path="alerts" element={<UserDashboardPage role={role} activeTab="alerts" />} />
             </Route>

@@ -190,7 +190,7 @@ export default function NotificationsPanel() {
                 type="button"
                 onClick={() => {
                   setOpen(false);
-                  navigate("/approvals");
+                  navigate("/dashboard/my?tab=approvals");
                 }}
                 className="text-xs font-semibold text-brand-purple hover:underline cursor-pointer"
               >

@@ -682,10 +682,10 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                 {isRtl ? "بوابة الاعتمادات التنفيذية المعلقة" : "Pending Executive Approval Gate"} ({s.approvals?.length || 0})
               </span>
               <Link
-                to="/approvals"
+                to="/dashboard/my?tab=approvals"
                 className="text-xs font-semibold text-brand-purple hover:underline whitespace-nowrap"
               >
-                {isRtl ? "فتح مركز الاعتمادات ←" : "Open Approvals Center →"}
+                {isRtl ? "فتح الموافقات المطلوبة ←" : "Open Approvals Needed →"}
               </Link>
             </div>
             
