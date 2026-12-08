@@ -500,13 +500,17 @@ export default function ApprovalsCenter({ role }: { role: string }) {
               icon={AlertTriangle}
               color={(summary.overdueCount || 0) > 0 ? "rose" : "green"}
               subtitle={
-                (summary.atRiskCount || 0) > 0
+                (summary.overdueCount || 0) > 0
                   ? isRtl
-                    ? `${summary.atRiskCount} قريبة من التأخر`
-                    : `${summary.atRiskCount} approaching SLA threshold`
-                  : isRtl
-                    ? "جميع الطلبات ضمن الوقت المستهدف"
-                    : "All requests within SLA target"
+                    ? `${summary.overdueCount} تجاوزت المهلة${(summary.atRiskCount || 0) > 0 ? ` • ${summary.atRiskCount} قريبة من التأخر` : " — جاهزة للتصعيد"}`
+                    : `${summary.overdueCount} exceeded SLA${(summary.atRiskCount || 0) > 0 ? ` • ${summary.atRiskCount} at risk` : " — escalation ready"}`
+                  : (summary.atRiskCount || 0) > 0
+                    ? isRtl
+                      ? `${summary.atRiskCount} قريبة من التأخر`
+                      : `${summary.atRiskCount} approaching SLA threshold`
+                    : isRtl
+                      ? "جميع الطلبات ضمن الوقت المستهدف"
+                      : "All requests within SLA target"
               }
             />
             <SummaryCard
@@ -697,7 +701,7 @@ export default function ApprovalsCenter({ role }: { role: string }) {
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0 self-end lg:self-start">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full self-start">
                         {item.amount !== null && item.amount !== undefined && (
                           <span
                             className="text-xs sm:text-sm font-mono font-semibold text-slate-900 bg-slate-50 px-3 py-1.5 rounded-lg border border-brand-border tabular-nums whitespace-nowrap"
@@ -986,27 +990,27 @@ export default function ApprovalsCenter({ role }: { role: string }) {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50/80 border-b border-brand-border text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      <th className="px-4 py-3">{isRtl ? "التاريخ" : "Date & Time"}</th>
-                      <th className="px-4 py-3">{isRtl ? "الوحدة والمرجع" : "Workflow & Ref"}</th>
-                      <th className="px-4 py-3">{isRtl ? "القرار" : "Decision"}</th>
-                      <th className="px-4 py-3">{isRtl ? "المعتمد والدور" : "Approver & Role"}</th>
-                      <th className="px-4 py-3">{isRtl ? "مدة الإنجاز" : "Turnaround"}</th>
-                      <th className="px-4 py-3">{isRtl ? "التفاصيل" : "Summary"}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{isRtl ? "التاريخ" : "Date"}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{isRtl ? "الوحدة والمرجع" : "Workflow & Ref"}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{isRtl ? "القرار" : "Decision"}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{isRtl ? "المعتمد والدور" : "Approver & Role"}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{isRtl ? "المدة" : "SLA Time"}</th>
+                      <th className="px-3 py-2.5">{isRtl ? "التفاصيل" : "Summary"}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {filteredDecisions.map((entry) => (
-                      <tr key={entry.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="px-4 py-3 text-slate-500 whitespace-nowrap tabular-nums">
-                          {formatSafe(entry.decidedAt, "MMM d, yyyy HH:mm")}
+                      <tr key={entry.id} className="hover:bg-slate-50/60 transition-colors align-top">
+                        <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap tabular-nums">
+                          {formatSafe(entry.decidedAt, "MMM d, HH:mm")}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           <div className="font-semibold text-slate-800">
                             {isRtl ? entry.entityLabelAr : entry.entityLabelEn}
                           </div>
                           <div className="text-[11px] font-mono text-slate-500">{entry.code}</div>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           <StatusBadge
                             status={entry.decision}
                             variant={
@@ -1018,16 +1022,18 @@ export default function ApprovalsCenter({ role }: { role: string }) {
                             }
                           />
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <div className="font-semibold text-slate-800">{entry.actorName}</div>
-                          <div className="text-[11px] text-brand-purple font-medium">
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-slate-800 max-w-[170px] truncate" title={entry.actorName}>
+                            {entry.actorName}
+                          </div>
+                          <div className="text-[11px] text-brand-purple font-medium max-w-[170px] truncate">
                             {isRtl ? translateTerm(entry.actorRole, language) : entry.actorRole}
                           </div>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap font-mono font-semibold text-slate-700 tabular-nums">
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono font-semibold text-slate-700 tabular-nums">
                           {formatHours(entry.turnaroundHours, isRtl)}
                         </td>
-                        <td className="px-4 py-3 text-slate-600 max-w-md truncate" title={entry.details}>
+                        <td className="px-3 py-2.5 text-slate-600 max-w-[260px] break-words leading-snug" title={entry.details}>
                           {entry.details}
                         </td>
                       </tr>

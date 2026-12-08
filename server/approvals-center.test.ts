@@ -135,7 +135,7 @@ beforeAll(async () => {
       action: "UPDATE",
       entity: "PurchaseOrder",
       entityId: historicalPoId,
-      details: `Updated Purchase Order PO-2026-000999 status to APPROVED [User: Finance Lead <finance@ac.test> (role:Finance Manager)]`,
+      details: `Updated Purchase Order PO-2026-000999 status to APPROVED [User: Finance Lead <finance@ac.test> [id:1111-2222] (role:Finance Manager)]`,
       createdAt: new Date(Date.now() - 6 * 3_600_000),
     },
   });
@@ -240,7 +240,10 @@ describe("Unified Approvals Center API (Responsible-Person Isolation)", () => {
     const poDecision = finAudit.data.decisions.find((d: any) => d.code === "PO-2026-000999");
     expect(poDecision).toBeTruthy();
     expect(poDecision.decision).toBe("APPROVED");
+    expect(poDecision.actorName).toBe("Finance Lead");
     expect(poDecision.actorRole).toBe("Finance Manager");
+    expect(poDecision.details).not.toContain("[User:");
+    expect(poDecision.details).not.toContain("(role:");
     expect(poDecision.turnaroundHours).toBeCloseTo(4, 0);
 
     // Viewer gets 0 audit decisions and 403 on escalation

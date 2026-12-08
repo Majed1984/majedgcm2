@@ -81,16 +81,47 @@ function classifyAuditDecision(action: string, details: string): "APPROVED" | "R
   return null;
 }
 
+function extractUserTag(details: string): { fullMatch: string; inner: string } | null {
+  const text = String(details || "");
+  const start = text.indexOf("[User:");
+  if (start === -1) return null;
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "[") depth++;
+    else if (text[i] === "]") {
+      depth--;
+      if (depth === 0) {
+        return {
+          fullMatch: text.slice(start, i + 1),
+          inner: text.slice(start + "[User:".length, i).trim(),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function stripUserTags(details: string): string {
+  let out = String(details || "");
+  let tag = extractUserTag(out);
+  while (tag) {
+    out = out.replace(tag.fullMatch, " ");
+    tag = extractUserTag(out);
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
 function parseActorFromAuditDetails(details: string): { actorName: string; actorRole: string } {
-  const userTagMatch = String(details || "").match(/\[User:\s*([^\]]+)\]/);
-  if (userTagMatch) {
-    const tag = userTagMatch[1].trim();
+  const tagInfo = extractUserTag(details);
+  if (tagInfo) {
+    const tag = tagInfo.inner;
     const roleMatch = tag.match(/\(role:([^)]+)\)/i);
     const emailMatch = tag.match(/<([^>]+)>/);
     const cleanName = tag
       .replace(/\(role:[^)]+\)/gi, "")
       .replace(/<[^>]+>/g, "")
       .replace(/\[id:[^\]]+\]/g, "")
+      .replace(/\s+/g, " ")
       .trim();
     return {
       actorName: cleanName || emailMatch?.[1] || tag,
@@ -2116,9 +2147,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         }
 
         const codeMatch = String(log.details || "").match(/\b([A-Z]{2,5}-\d{4}-[A-Z0-9-]+)\b/);
-        const cleanSummary = String(log.details || "")
-          .replace(/\s*\[User:[^\]]+\]\s*/g, "")
-          .trim();
+        const cleanSummary = stripUserTags(log.details || "");
 
         decisions.push({
           id: log.id,
