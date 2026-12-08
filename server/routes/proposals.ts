@@ -548,7 +548,12 @@ export async function validateProposalAwardForContract(
         ? `Proposal Submitted to Client (${dispatchMeta.join(" | ")})`
         : `Proposal Submitted to Client`;
       await logAudit("submit", "Proposal", updated.id, auditDetails, user || role);
-      await sendNotification("Team", "Proposal submitted", `Proposal ${updated.code} has been submitted.`);
+      await notifyApproverRoles(
+        ["Sales Manager", "Salesperson"],
+        "Proposal submitted",
+        `Proposal ${updated.code} has been submitted to the client.`,
+        { excludeUserId: user?.id }
+      ).catch(() => {});
       res.json(updated);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -604,7 +609,12 @@ export async function validateProposalAwardForContract(
         return prop;
       });
 
-      await sendNotification("Team", "Revision requested", `Client requested revision on ${updated.code}`);
+      await notifyApproverRoles(
+        ["Sales Manager", "Salesperson"],
+        "Revision requested",
+        `Client requested revision on Proposal ${updated.code}.`,
+        { excludeUserId: user?.id }
+      ).catch(() => {});
       res.json(updated);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

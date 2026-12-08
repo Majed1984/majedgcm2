@@ -16,7 +16,12 @@ export default function NotificationsPanel() {
   useEffect(() => {
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 15000);
-    return () => clearInterval(interval);
+    const onApprovalsUpdated = () => fetchNotifications();
+    window.addEventListener("gcm:approvals-updated", onApprovalsUpdated);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("gcm:approvals-updated", onApprovalsUpdated);
+    };
   }, []);
 
   const fetchNotifications = async () => {
@@ -36,6 +41,15 @@ export default function NotificationsPanel() {
     try {
       await axios.post(`/api/notifications/${id}/read`);
       setNotifications(notifications.map(n => n.id === id ? { ...n, isRead: true } : n));
+    } catch (err) {
+      console.warn(err);
+    }
+  };
+
+  const markAllAsRead = async () => {
+    try {
+      await axios.post("/api/notifications/read-all");
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
     } catch (err) {
       console.warn(err);
     }
@@ -79,14 +93,23 @@ export default function NotificationsPanel() {
               isRtl ? "left-0" : "right-0"
             )}
           >
-            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/80">
               <h3 className="text-xs font-semibold text-slate-800">
                 {isRtl ? "الإشعارات وطلبات الاعتماد" : "Notifications & Approvals"}
               </h3>
               {unreadCount > 0 && (
-                <span className="text-[11px] font-semibold text-brand-purple bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-full tabular-nums">
-                  {unreadCount} {isRtl ? "جديد" : "New"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={markAllAsRead}
+                    className="text-[11px] font-semibold text-slate-600 hover:text-brand-purple transition-colors cursor-pointer"
+                  >
+                    {isRtl ? "تحديد الكل كمقروء" : "Mark all read"}
+                  </button>
+                  <span className="text-[11px] font-semibold text-brand-purple bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-full tabular-nums">
+                    {unreadCount} {isRtl ? "جديد" : "New"}
+                  </span>
+                </div>
               )}
             </div>
             <div className="max-h-96 overflow-y-auto">

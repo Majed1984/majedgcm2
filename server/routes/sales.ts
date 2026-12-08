@@ -3,11 +3,15 @@ import {
   prisma,
   generateCode,
   hasPermission,
+  shouldMask,
   maskEntity,
   logAudit,
   roundHalala,
+  getSystemSettings,
+  escapeHtml,
   withSerializableTransaction,
 } from "../utils";
+import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import {
   createSalesOrderFromQuote,
@@ -1559,6 +1563,169 @@ router.get("/commissions", async (req, res) => {
     );
   } catch (e: any) {
     res.status(500).json({ error: "Failed to calculate sales commissions", message: e.message });
+  }
+});
+
+// ============================================================================
+// 5. PRINTABLE BILINGUAL PDF EXPORTS (SALES ORDER & DELIVERY NOTE)
+// ============================================================================
+
+router.get("/orders/:id/pdf", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const order = await prisma.salesOrder.findUnique({
+      where: { id: req.params.id },
+      include: { client: true, warehouse: true, items: { include: { material: true } } },
+    });
+    if (!order) return res.status(404).json({ error: "Sales Order not found" });
+
+    const settings = await getSystemSettings();
+    const maskFin = shouldMask(role, "finance_totals");
+    const rowsHtml = (order.items || [])
+      .map(
+        (item, idx) => `<tr>
+          <td style="text-align:center">${idx + 1}</td>
+          <td><b>${escapeHtml(item.material?.code || "—")}</b></td>
+          <td>${escapeHtml(item.description)}</td>
+          <td style="text-align:right">${Number(item.quantity || 0).toLocaleString("en-US")} ${escapeHtml(item.material?.unit || "EA")}</td>
+          <td style="text-align:right">${Number(item.deliveredQuantity || 0).toLocaleString("en-US")}</td>
+          ${maskFin ? "" : `<td style="text-align:right">SAR ${Number(item.unitPrice || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</td>
+          <td style="text-align:right"><b>SAR ${Number(item.grossAmount || item.lineTotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</b></td>`}
+        </tr>`
+      )
+      .join("");
+
+    const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><title>Sales Order ${escapeHtml(order.code)}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; font-size: 11px; margin: 24px; }
+  .header { display: flex; justify-content: space-between; border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 16px; }
+  .title { font-size: 16px; font-weight: 800; color: #1e1b4b; }
+  .sub { font-size: 10px; color: #475569; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; margin-bottom: 14px; }
+  .grid label { font-size: 9px; text-transform: uppercase; color: #64748b; display: block; font-weight: 700; }
+  .grid span { font-size: 11px; font-weight: 700; color: #0f172a; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { background: #1e1b4b; color: #fff; padding: 7px 6px; text-align: left; font-size: 10px; text-transform: uppercase; }
+  td { border: 1px solid #e2e8f0; padding: 6px; font-size: 10px; }
+  .totals { margin-top: 14px; margin-left: auto; width: 260px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; background: #f8fafc; }
+  .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
+  .grand { border-top: 1px solid #cbd5e1; margin-top: 4px; padding-top: 6px; font-weight: 800; font-size: 12px; color: #1e1b4b; }
+  .sig { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 28px; }
+  .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; min-height: 70px; }
+</style></head><body>
+  <div class="header">
+    <div><div class="title">${escapeHtml(settings.companyName)}</div><div class="sub">${escapeHtml(settings.companyNameAr || "")} • CR: ${escapeHtml(settings.crNumber)} • VAT: ${escapeHtml(settings.vatRegistrationNumber || settings.vatNumber)}</div></div>
+    <div style="text-align:right"><div class="title">SALES ORDER / أمر مبيعات</div><div class="sub">Ref: <b>${escapeHtml(order.code)}</b> • Status: <b>${escapeHtml(order.status)}</b></div></div>
+  </div>
+  <div class="grid">
+    <div><label>Client / العميل</label><span>${escapeHtml(order.client?.name || "—")}</span></div>
+    <div><label>Client PO Ref</label><span>${escapeHtml(order.clientPoNumber || "—")}</span></div>
+    <div><label>Order Date</label><span>${new Date(order.orderDate).toISOString().slice(0, 10)}</span></div>
+    <div><label>Warehouse</label><span>${escapeHtml(order.warehouse?.name || "Main Warehouse")}</span></div>
+    <div><label>Salesperson</label><span>${escapeHtml(order.salespersonName || "Commercial Team")}</span></div>
+    <div><label>Payment Terms</label><span>${escapeHtml(order.client?.paymentTerms || "Net 30 Days")}</span></div>
+  </div>
+  <table>
+    <thead><tr><th style="text-align:center">#</th><th>SKU</th><th>Item Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Delivered</th>${maskFin ? "" : `<th style="text-align:right">Unit Price</th><th style="text-align:right">Line Total</th>`}</tr></thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  ${maskFin ? "" : `<div class="totals">
+    <div><span>Subtotal (Ex-VAT)</span><span>SAR ${Number(order.subtotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</span></div>
+    <div><span>VAT (15%)</span><span>SAR ${Number(order.vatTotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</span></div>
+    <div class="grand"><span>Grand Total</span><span>SAR ${Number(order.grossTotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</span></div>
+  </div>`}
+  <div class="sig">
+    <div class="sig-box"><b>Authorized Commercial Sign-Off</b><div class="sub" style="margin-top:24px">Signature / Stamp / Date</div></div>
+    <div class="sig-box"><b>Client Confirmation</b><div class="sub" style="margin-top:24px">Name / Signature / Date</div></div>
+  </div>
+</body></html>`;
+
+    const pdfBuffer = await generatePdfFromHtml(html);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="GCM_SO_${order.code}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (e: any) {
+    console.error("Failed to generate Sales Order PDF:", e);
+    res.status(500).json({ error: "Failed to generate Sales Order PDF", message: e.message });
+  }
+});
+
+router.get("/delivery-notes/:id/pdf", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view") && !hasPermission(role, "materials", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const dn = await prisma.deliveryNote.findUnique({
+      where: { id: req.params.id },
+      include: { client: true, salesOrder: true, warehouse: true, items: { include: { material: true } } },
+    });
+    if (!dn) return res.status(404).json({ error: "Delivery Note not found" });
+
+    const settings = await getSystemSettings();
+    const rowsHtml = (dn.items || [])
+      .map(
+        (item, idx) => `<tr>
+          <td style="text-align:center">${idx + 1}</td>
+          <td><b>${escapeHtml(item.material?.code || "—")}</b></td>
+          <td>${escapeHtml(item.description)}</td>
+          <td style="text-align:right"><b>${Number(item.quantity || 0).toLocaleString("en-US")}</b></td>
+          <td>${escapeHtml(item.material?.unit || "EA")}</td>
+          <td>${escapeHtml(item.batchNumber ? `Batch: ${item.batchNumber}` : "Verified Good Condition")}</td>
+        </tr>`
+      )
+      .join("");
+
+    const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><title>Delivery Note ${escapeHtml(dn.code)}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; font-size: 11px; margin: 24px; }
+  .header { display: flex; justify-content: space-between; border-bottom: 2px solid #059669; padding-bottom: 12px; margin-bottom: 16px; }
+  .title { font-size: 16px; font-weight: 800; color: #064e3b; }
+  .sub { font-size: 10px; color: #475569; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; margin-bottom: 14px; }
+  .grid label { font-size: 9px; text-transform: uppercase; color: #64748b; display: block; font-weight: 700; }
+  .grid span { font-size: 11px; font-weight: 700; color: #0f172a; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { background: #064e3b; color: #fff; padding: 7px 6px; text-align: left; font-size: 10px; text-transform: uppercase; }
+  td { border: 1px solid #e2e8f0; padding: 6px; font-size: 10px; }
+  .sig { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 30px; }
+  .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; min-height: 80px; }
+</style></head><body>
+  <div class="header">
+    <div><div class="title">${escapeHtml(settings.companyName)}</div><div class="sub">${escapeHtml(settings.companyNameAr || "")} • CR: ${escapeHtml(settings.crNumber)} • VAT: ${escapeHtml(settings.vatRegistrationNumber || settings.vatNumber)}</div></div>
+    <div style="text-align:right"><div class="title">DELIVERY NOTE / سند تسليم بضاعة</div><div class="sub">DN Ref: <b>${escapeHtml(dn.code)}</b> • Status: <b>${escapeHtml(dn.status)}</b></div></div>
+  </div>
+  <div class="grid">
+    <div><label>Client / العميل</label><span>${escapeHtml(dn.client?.name || "—")}</span></div>
+    <div><label>Sales Order</label><span>${escapeHtml(dn.salesOrder?.code || "—")}</span></div>
+    <div><label>Delivery Date</label><span>${new Date(dn.deliveryDate).toISOString().slice(0, 10)}</span></div>
+    <div><label>Warehouse</label><span>${escapeHtml(dn.warehouse?.name || "Main Warehouse")}</span></div>
+    <div><label>Driver / Vehicle</label><span>${escapeHtml([dn.driverName, dn.vehiclePlate].filter(Boolean).join(" / ") || "—")}</span></div>
+    <div><label>Remarks</label><span>${escapeHtml(dn.notes || "Dispatched in Good Order")}</span></div>
+  </div>
+  <table>
+    <thead><tr><th style="text-align:center">#</th><th>SKU</th><th>Material Description</th><th style="text-align:right">Dispatched Qty</th><th>Unit</th><th>Remarks</th></tr></thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="sig">
+    <div class="sig-box"><b>1. Warehouse Dispatch</b><div class="sub" style="margin-top:28px">Storekeeper Sign / Date</div></div>
+    <div class="sig-box"><b>2. Carrier / Driver</b><div class="sub" style="margin-top:28px">${escapeHtml(dn.driverName || "Name / ID / Sign")}</div></div>
+    <div class="sig-box"><b>3. Client Receiver</b><div class="sub" style="margin-top:28px">Goods received in good order</div></div>
+  </div>
+</body></html>`;
+
+    const pdfBuffer = await generatePdfFromHtml(html);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="GCM_DN_${dn.code}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (e: any) {
+    console.error("Failed to generate Delivery Note PDF:", e);
+    res.status(500).json({ error: "Failed to generate Delivery Note PDF", message: e.message });
   }
 });
 

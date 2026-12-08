@@ -7,6 +7,7 @@ import {
   Search,
   Clock,
   CheckCircle2,
+  XCircle,
   AlertCircle,
   AlertTriangle,
   ChevronRight,
@@ -135,6 +136,9 @@ export default function ApprovalsCenter({ role }: { role: string }) {
   const [auditSearch, setAuditSearch] = useState("");
   const [escalating, setEscalating] = useState(false);
   const [escalationBanner, setEscalationBanner] = useState<string | null>(null);
+  const [processingKey, setProcessingKey] = useState<string | null>(null);
+  const [rejectingKey, setRejectingKey] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   const loadApprovals = useCallback(async () => {
     setLoading(true);
@@ -172,10 +176,116 @@ export default function ApprovalsCenter({ role }: { role: string }) {
             : "SLA escalation alert dispatched.")
       );
       await loadApprovals();
+      window.dispatchEvent(new Event("gcm:approvals-updated"));
     } catch (err: any) {
       setError(err?.response?.data?.error || "Failed to dispatch SLA escalation.");
     } finally {
       setEscalating(false);
+    }
+  };
+
+  const resolveProposalSlotForRole = (item: any): "Admin" | "Team Lead" => {
+    const slots: string[] = Array.isArray(item.pendingSlots) ? item.pendingSlots : ["Admin", "Team Lead"];
+    const isAdminRole = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+    if (isAdminRole && slots.includes("Admin")) return "Admin";
+    if (slots.includes("Team Lead")) return "Team Lead";
+    return "Admin";
+  };
+
+  const handleInlineDecision = async (item: any, decision: "APPROVE" | "REJECT", reason?: string) => {
+    const key = `${item.type}-${item.id}`;
+    if (decision === "REJECT" && !String(reason || "").trim()) {
+      setError(isRtl ? "يرجى إدخال سبب الرفض قبل التأكيد." : "Please enter a rejection reason before confirming.");
+      return;
+    }
+    setProcessingKey(key);
+    setError(null);
+    setEscalationBanner(null);
+    const trimmedReason = String(reason || "").trim();
+    try {
+      switch (item.type) {
+        case "Proposal":
+          await axios.post(`/api/proposals/${item.id}/approve`, {
+            expectedUpdatedAt: item.updatedAt,
+            approvalRole: resolveProposalSlotForRole(item),
+            status: decision === "APPROVE" ? "Approved" : "Rejected",
+            comments: decision === "APPROVE" ? `Approved via Approvals Center (${role})` : trimmedReason,
+          });
+          break;
+        case "Contract":
+          await axios.put(`/api/contracts/${item.id}`, {
+            status: decision === "APPROVE" ? "APPROVED" : "REJECTED",
+            ...(decision === "REJECT" ? { rejectReason: trimmedReason } : {}),
+          });
+          break;
+        case "PurchaseOrder":
+          await axios.put(`/api/procurement/pos/${item.id}`, {
+            status: decision === "APPROVE" ? "APPROVED" : "REJECTED",
+          });
+          break;
+        case "SiteRequisition":
+          if (decision === "APPROVE") {
+            await axios.patch(`/api/procurement/requisitions/${item.id}/approve`);
+          } else {
+            await axios.patch(`/api/procurement/requisitions/${item.id}/reject`, { reason: trimmedReason });
+          }
+          break;
+        case "Timesheet":
+          await axios.put(`/api/manpower/group-timesheets/${item.id}/approve`, {
+            status: decision === "APPROVE" ? "APPROVED" : "REJECTED",
+            ...(decision === "REJECT" ? { comments: trimmedReason } : {}),
+          });
+          break;
+        case "ManpowerReq":
+          if (decision === "APPROVE") {
+            await axios.post(`/api/manpower/requirements/${item.id}/approve`);
+          } else {
+            await axios.post(`/api/manpower/requirements/${item.id}/reject`, { rejection_reason: trimmedReason });
+          }
+          break;
+        case "BillingClaim":
+          if (decision === "APPROVE") {
+            await axios.post(`/api/invoice-requests/${item.id}/approve`, {});
+          } else {
+            await axios.post(`/api/invoice-requests/${item.id}/reject`, { reason: trimmedReason });
+          }
+          break;
+        case "Quotation":
+          await axios.post(`/api/transactions/${item.id}/workflow`, {
+            action: decision === "APPROVE" ? "APPROVE" : "REJECT",
+            comments: decision === "APPROVE" ? `Approved via Approvals Center (${role})` : trimmedReason,
+          });
+          break;
+        case "PayrollBatch":
+          await axios.put(`/api/payroll/batches/${item.id}`, {
+            status: decision === "APPROVE" ? "APPROVED" : "REJECTED",
+          });
+          break;
+        default:
+          throw new Error(`Unsupported approval workflow type: ${item.type}`);
+      }
+
+      setRejectingKey(null);
+      setRejectReason("");
+      setEscalationBanner(
+        decision === "APPROVE"
+          ? isRtl
+            ? `تم اعتماد الطلب ${item.code || ""} بنجاح.`
+            : `Approved ${item.code || item.title} successfully.`
+          : isRtl
+            ? `تم رفض الطلب ${item.code || ""} وتسجيل السبب.`
+            : `Rejected ${item.code || item.title} and logged audit reason.`
+      );
+      await loadApprovals();
+      window.dispatchEvent(new Event("gcm:approvals-updated"));
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.error ||
+          err?.message ||
+          (isRtl ? "تعذر تنفيذ قرار الاعتماد." : "Failed to process approval decision.")
+      );
+    } finally {
+      setProcessingKey(null);
     }
   };
 
@@ -602,24 +712,87 @@ export default function ApprovalsCenter({ role }: { role: string }) {
                         {isBreached && (
                           <button
                             type="button"
-                            disabled={escalating}
+                            disabled={escalating || processingKey === `${item.type}-${item.id}`}
                             onClick={() => handleEscalate(item.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors whitespace-nowrap cursor-pointer"
                           >
                             <BellRing size={13} />
                             {isRtl ? "تصعيد" : "Escalate"}
                           </button>
                         )}
 
+                        <button
+                          type="button"
+                          disabled={processingKey !== null}
+                          onClick={() => handleInlineDecision(item, "APPROVE")}
+                          data-testid={`inline-approve-${item.code || item.id}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors whitespace-nowrap shadow-xs cursor-pointer"
+                        >
+                          <CheckCircle2 size={14} />
+                          {processingKey === `${item.type}-${item.id}`
+                            ? isRtl ? "جاري..." : "Saving..."
+                            : isRtl ? "اعتماد فوري" : "Approve"}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={processingKey !== null}
+                          onClick={() => {
+                            const key = `${item.type}-${item.id}`;
+                            setRejectingKey((prev) => (prev === key ? null : key));
+                            setRejectReason("");
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold bg-white text-rose-700 border border-rose-200 hover:bg-rose-50 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <XCircle size={14} />
+                          {isRtl ? "رفض" : "Reject"}
+                        </button>
+
                         <Link
                           to={item.route || "/"}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap bg-brand-purple text-white hover:bg-indigo-700 shadow-xs"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap bg-slate-100 text-slate-700 hover:bg-slate-200"
                         >
-                          {isRtl ? "مراجعة واعتماد" : "Review & Approve"}
+                          {isRtl ? "التفاصيل" : "Details"}
                           <ChevronRight size={14} className={isRtl ? "rotate-180" : ""} />
                         </Link>
                       </div>
                     </div>
+
+                    {rejectingKey === `${item.type}-${item.id}` && (
+                      <div className="bg-rose-50/60 border border-rose-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                        <input
+                          type="text"
+                          value={rejectReason}
+                          onChange={(e) => setRejectReason(e.target.value)}
+                          placeholder={
+                            isRtl
+                              ? "أدخل سبب الرفض الإلزامي لسجل التدقيق..."
+                              : "Enter mandatory rejection justification for audit trail..."
+                          }
+                          className="flex-1 h-9 px-3 rounded-lg border border-rose-200 bg-white text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400"
+                        />
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={processingKey !== null}
+                            onClick={() => handleInlineDecision(item, "REJECT", rejectReason)}
+                            className="h-9 px-3 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            {isRtl ? "تأكيد الرفض" : "Confirm Reject"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingKey(null);
+                              setRejectReason("");
+                            }}
+                            className="h-9 px-3 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
+                          >
+                            {isRtl ? "إلغاء" : "Cancel"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     <ApprovalAuthorityBanner
                       requiredRoles={item.requiredRoles || []}

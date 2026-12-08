@@ -272,6 +272,20 @@ export default function SalesOrdersModule() {
     }
   };
 
+  const handleDownloadPdf = async (url: string, filename: string) => {
+    try {
+      const res = await axios.get(url, { responseType: "blob" });
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch (e: any) {
+      setError(e.response?.data?.error || "Failed to download PDF document.");
+    }
+  };
+
   const handleGenerateInvoiceFromOrder = async (orderId: string, partialPercentage = 100) => {
     setError(null);
     setSuccess(null);
@@ -868,6 +882,13 @@ export default function SalesOrdersModule() {
                             {isRtl ? "إصدار فاتورة" : "Generate Invoice"}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadPdf(`/api/sales/orders/${o.id}/pdf`, `GCM_SO_${o.code}.pdf`)}
+                          className="px-2 py-1 bg-white border border-brand-border text-slate-700 rounded-md text-[11px] font-medium hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          PDF
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -911,15 +932,24 @@ export default function SalesOrdersModule() {
                     <td className="px-3 py-3 text-end font-mono font-semibold text-slate-800 tabular-nums whitespace-nowrap">{formatSAR(dn.totalCogs)}</td>
                     <td className="px-3 py-3 whitespace-nowrap"><StatusBadge status={dn.status} /></td>
                     <td className="px-3 py-3 text-end whitespace-nowrap">
-                      {dn.status === "DELIVERED" && (
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {dn.status === "DELIVERED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateInvoiceFromDn(dn.id)}
+                            className="px-2.5 py-1 bg-emerald-600 text-white rounded-md text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
+                          >
+                            {isRtl ? "فوترة من التسليم" : "Invoice from DN"}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => handleGenerateInvoiceFromDn(dn.id)}
-                          className="px-2.5 py-1 bg-emerald-600 text-white rounded-md text-xs font-medium hover:bg-emerald-700 cursor-pointer transition-colors"
+                          onClick={() => handleDownloadPdf(`/api/sales/delivery-notes/${dn.id}/pdf`, `GCM_DN_${dn.code}.pdf`)}
+                          className="px-2 py-1 bg-white border border-brand-border text-slate-700 rounded-md text-xs font-medium hover:bg-slate-50 cursor-pointer transition-colors"
                         >
-                          {isRtl ? "فوترة من التسليم" : "Invoice from DN"}
+                          PDF
                         </button>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 ))}

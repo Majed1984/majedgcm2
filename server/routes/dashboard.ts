@@ -198,6 +198,8 @@ async function buildApprovalQueue(options: {
         subtitle: `Client: ${p.client.name}`,
         amount: maskFinance ? "Restricted" : p.value,
         date: p.createdAt,
+        updatedAt: p.updatedAt.toISOString(),
+        pendingSlots: pendingInfo.pendingSlots,
         dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
         priority: "HIGH",
         status: p.status,
@@ -1185,13 +1187,13 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         closedLost: canViewProposals ? closedLostProposals : null
       };
 
-      // 5. Gather Approval Queue Items (Unified Role-Aware Routing with Responsible Approvers)
-      const approvalsList = await buildApprovalQueue({
+      // 5. Gather Approval Queue Items (Strictly Actionable for Signed-In Executive)
+      const approvalsList = (await buildApprovalQueue({
         role,
         actor: (req as any).user,
         mode: "executive",
         takePerType: 8,
-      });
+      })).filter((item) => item.canApprove === true);
 
       // 6. Gather Actionable ERP Alerts
       const alerts: any[] = [];

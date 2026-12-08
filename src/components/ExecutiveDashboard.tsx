@@ -707,6 +707,11 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                           {appr.type}
                         </span>
                         <span className="text-xs font-mono font-medium text-slate-500 shrink-0">{appr.code}</span>
+                        {appr.slaStatus === "BREACHED" && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums shrink-0">
+                            {isRtl ? `متأخر +${appr.overdueHours}س` : `SLA Overdue +${appr.overdueHours}h`}
+                          </span>
+                        )}
                       </div>
                       <p className="text-sm font-semibold text-slate-900 mt-1 truncate">{appr.title}</p>
                       <p className="text-xs text-slate-500">{appr.subtitle}</p>

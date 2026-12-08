@@ -400,6 +400,7 @@ const ALLOWED_DOWNLOAD_PATH_PATTERNS: RegExp[] = [
   /^\/api\/proposals\/[^/]+\/pdf$/i,
   /^\/api\/contracts\/[^/]+\/pdf$/i,
   /^\/api\/procurement\/pos\/[^/]+\/pdf$/i,
+  /^\/api\/sales\/(?:orders|delivery-notes)\/[^/]+\/pdf$/i,
   /^\/api\/payroll\/payslips\/[^/]+\/pdf$/i,
   /^\/api\/payroll\/batches\/[^/]+\/(?:export-sif|sif)$/i,
   /^\/api\/manpower\/group-timesheets\/[^/]+\/print-pdf$/i,

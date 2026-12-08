@@ -8,8 +8,9 @@ const fixture = await vi.hoisted(async () => {
 
 import express from "express";
 import jwt from "jsonwebtoken";
-import { prisma, authenticateToken, logAudit } from "./utils";
+import { prisma, authenticateToken, logAudit, notificationsRouter } from "./utils";
 import dashboardRouter from "./routes/dashboard";
+import salesRouter from "./routes/sales";
 
 let server: any;
 let baseUrl = "";
@@ -143,6 +144,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use("/api", authenticateToken);
   app.use("/api/dashboard", dashboardRouter);
+  app.use("/api/notifications", notificationsRouter);
+  app.use("/api/sales", salesRouter);
   server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
   });
@@ -256,5 +259,86 @@ describe("Unified Approvals Center API (Responsible-Person Isolation)", () => {
       where: { entity: "PurchaseOrder", entityId: ids.poId, action: "ESCALATE" },
     });
     expect(escAudit).toBeTruthy();
+
+    // 4. Proposal items expose updatedAt & pendingSlots for safe inline 1-click approval
+    const adminCenter = await getJson("/api/dashboard/approvals-center", "admin");
+    const adminProp = adminCenter.data.actionRequired.find((x: any) => x.id === ids.adminOnlyProposalId);
+    expect(adminProp.updatedAt).toBeTruthy();
+    expect(adminProp.pendingSlots).toEqual(["Admin"]);
   });
+
+  it("supports scoped /api/notifications/read-all and Sales Order + Delivery Note PDF exports", async () => {
+    // Seed unread notifications for Finance Manager and Procurement Manager
+    await prisma.notification.createMany({
+      data: [
+        { code: "NTF-AC-001", role: "Finance Manager", title: "Finance Alert", message: "Review PO", isRead: false },
+        { code: "NTF-AC-002", role: "Procurement Manager", title: "Procurement Alert", message: "Review SMR", isRead: false },
+      ],
+    });
+
+    const readAll = await postJson("/api/notifications/read-all", "finance", {});
+    expect(readAll.status).toBe(200);
+    expect(readAll.data.updatedCount).toBeGreaterThanOrEqual(1);
+
+    // Finance Manager notifications are all read, Procurement Manager's remain unread
+    const finNotifs = await getJson("/api/notifications", "finance");
+    expect(finNotifs.data.every((n: any) => n.isRead === true)).toBe(true);
+    const procNotifs = await getJson("/api/notifications", "procurement");
+    expect(procNotifs.data.some((n: any) => n.isRead === false)).toBe(true);
+
+    // Sales Order & Delivery Note PDF export verification
+    const client = await prisma.client.findFirstOrThrow();
+    const warehouse = await prisma.warehouse.create({
+      data: { code: "WH-PDF-01", name: "Yanbu Central", isDefault: true, isActive: true },
+    });
+    const so = await prisma.salesOrder.create({
+      data: {
+        code: "SO-PDF-001",
+        clientId: client.id,
+        warehouseId: warehouse.id,
+        status: "CONFIRMED",
+        subtotal: 10000,
+        vatTotal: 1500,
+        grossTotal: 11500,
+        items: {
+          create: [{
+            description: "Galvanized Steel Pipes",
+            quantity: 10,
+            unitPrice: 1000,
+            lineTotal: 10000,
+            vatAmount: 1500,
+            grossAmount: 11500,
+          }],
+        },
+      },
+    });
+    const dn = await prisma.deliveryNote.create({
+      data: {
+        code: "DN-PDF-001",
+        salesOrderId: so.id,
+        clientId: client.id,
+        warehouseId: warehouse.id,
+        status: "DELIVERED",
+        items: {
+          create: [{ description: "Galvanized Steel Pipes", quantity: 10 }],
+        },
+      },
+    });
+
+    const soPdfRes = await fetch(`${baseUrl}/api/sales/orders/${so.id}/pdf`, {
+      headers: { Authorization: `Bearer ${tokens.sales}` },
+    });
+    expect(soPdfRes.status).toBe(200);
+    expect(soPdfRes.headers.get("content-type")).toContain("application/pdf");
+    const soBuf = Buffer.from(await soPdfRes.arrayBuffer());
+    expect(soBuf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+
+    const dnPdfRes = await fetch(`${baseUrl}/api/sales/delivery-notes/${dn.id}/pdf`, {
+      headers: { Authorization: `Bearer ${tokens.sales}` },
+    });
+    expect(dnPdfRes.status).toBe(200);
+    expect(dnPdfRes.headers.get("content-type")).toContain("application/pdf");
+    const dnBuf = Buffer.from(await dnPdfRes.arrayBuffer());
+    expect(dnBuf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+  }, 60000);
 });

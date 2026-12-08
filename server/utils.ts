@@ -587,6 +587,23 @@ export const ai = new GoogleGenAI({
     }
   });
 
+  notificationsRouter.post("/read-all", async (req: any, res: any) => {
+    try {
+      const role = (req as any).user?.role as string;
+      const userId = (req as any).user?.id as string | undefined;
+      const where: any = userId
+        ? { isRead: false, OR: [{ userId }, { userId: null, role }] }
+        : { isRead: false, userId: null, role };
+      const result = await prisma.notification.updateMany({
+        where,
+        data: { isRead: true }
+      });
+      res.json({ success: true, updatedCount: result.count });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to mark all notifications as read" });
+    }
+  });
+
   notificationsRouter.post("/:id/read", async (req: any, res: any) => {
     try {
       const role = (req as any).user?.role as string;

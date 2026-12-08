@@ -345,9 +345,12 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     };
     fetchCount();
     const timer = setInterval(fetchCount, 30000);
+    const handleRefreshEvent = () => fetchCount();
+    window.addEventListener("gcm:approvals-updated", handleRefreshEvent);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener("gcm:approvals-updated", handleRefreshEvent);
     };
   }, [role, location.pathname]);
 
