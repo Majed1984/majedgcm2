@@ -68,10 +68,11 @@ export function computeRecoverableErrorSignature(error: unknown): string | null 
     errStr.includes("Failed to fetch dynamically imported module") ||
     errStr.includes("Importing a module script failed") ||
     errStr.includes("ChunkLoadError") ||
-    /Loading chunk\s+\S+\s+failed/i.test(errStr);
+    /Loading chunk\s+\S+\s+failed/i.test(errStr) ||
+    /The requested module\s+['"][^'"]+['"]\s+does not provide an export named/i.test(errStr);
 
   if (isStaleChunkError) {
-    const urlMatch = errStr.match(/https?:\/\/[^\s'"]+|\/assets\/[^\s'"]+/i);
+    const urlMatch = errStr.match(/https?:\/\/[^\s'"]+|\/(?:assets|src)\/[^\s'"]+/i);
     if (urlMatch) {
       try {
         const parsed = urlMatch[0].startsWith("http")

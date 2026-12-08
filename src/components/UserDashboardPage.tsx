@@ -523,25 +523,15 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const { language, isRtl } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get("tab");
-  const resolvedInitialTab =
+  const activeSubTab =
     urlTab && ["overview", "tasks", "approvals", "followups", "alerts"].includes(urlTab)
       ? urlTab
       : initialTab || "tasks";
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState(resolvedInitialTab);
   const [liveApprovalsCount, setLiveApprovalsCount] = useState<number | null>(null);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const paramTab = searchParams.get("tab");
-    if (paramTab && ["overview", "tasks", "approvals", "followups", "alerts"].includes(paramTab)) {
-      setActiveSubTab(paramTab);
-    } else if (initialTab) {
-      setActiveSubTab(initialTab);
-    }
-  }, [searchParams, initialTab]);
 
   useEffect(() => {
     let active = true;
@@ -564,13 +554,8 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   }, [role]);
 
   const handleSelectTab = (tabId: string) => {
-    setActiveSubTab(tabId);
     const next = new URLSearchParams(searchParams);
-    if (tabId === "approvals") {
-      next.set("tab", "approvals");
-    } else {
-      next.delete("tab");
-    }
+    next.set("tab", tabId);
     setSearchParams(next, { replace: true });
   };
 
