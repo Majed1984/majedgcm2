@@ -8,6 +8,21 @@ import { generateProposalHtml } from "../lib/templates/proposalPdfTemplate";
 
 const router = express.Router();
 
+const CANONICAL_PROPOSAL_SLOTS = ["Admin", "Team Lead"] as const;
+
+function isLegacySeededProposalPlaceholder(
+  slots: Array<{ approvalRole: string; approvalStatus: string }>
+): boolean {
+  return (
+    slots.length > 0 &&
+    slots.every(
+      (slot) =>
+        slot.approvalRole === "MD / Executive Director" &&
+        slot.approvalStatus === "Pending"
+    )
+  );
+}
+
 export async function getProposalCurrentRevision(proposalId: string, txClient: any = prisma): Promise<number> {
   const [versionCount, revisionAuditCount] = await Promise.all([
     txClient.proposalVersion.count({ where: { proposalId } }),
@@ -368,28 +383,51 @@ export async function validateProposalAwardForContract(
         }
       }
 
-      let approval = await prisma.proposalApproval.findFirst({
-        where: { proposalId: proposal.id, approvalRole: targetRole, approvalStatus: "Pending" }
-      });
-
-      if (!approval) {
-        return res.status(400).json({ error: `No pending approval for role ${targetRole}` });
-      }
-
+      let finalOutcome: "REJECTED" | "READY_FOR_SUBMISSION" | null = null;
       let currentRev = await getProposalCurrentRevision(proposal.id);
       const approverIdentity = formatAuditUser(user || role);
       const approverLabel = user?.name ? `${user.name} (${approverIdentity})` : approverIdentity;
 
-
-      let finalOutcome: "REJECTED" | "READY_FOR_SUBMISSION" | null = null;
       // R02: Atomic update of approval and proposal status
       await withSerializableTransaction(async (tx) => {
         finalOutcome = null;
         const version = new Date(Math.max(Date.now(), proposal.updatedAt.getTime() + 1));
         const parent = await tx.proposal.updateMany({ where: { id: proposal.id, updatedAt: proposal.updatedAt }, data: { updatedAt: version } });
         if (parent.count !== 1) throw Object.assign(new Error('Proposal changed concurrently. Refresh and review before deciding.'), { httpStatus: 409 });
-        const slots = await tx.proposalApproval.findMany({ where: { proposalId: proposal.id } });
-        if (slots.some((slot: any) => !['Admin', 'Team Lead'].includes(slot.approvalRole))) throw Object.assign(new Error('Legacy approval slots require an authorized revision before review.'), { httpStatus: 409 });
+
+        let slots = await tx.proposalApproval.findMany({ where: { proposalId: proposal.id } });
+
+        // Heal uninitialized or legacy seeded "MD / Executive Director" pending placeholder slots into canonical Admin + Team Lead dual sign-off slots
+        const isAwaitingApproval = ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING"].includes(proposal.status);
+        if (isAwaitingApproval && (slots.length === 0 || isLegacySeededProposalPlaceholder(slots))) {
+          if (slots.length > 0) {
+            await tx.proposalApproval.deleteMany({ where: { proposalId: proposal.id } });
+          }
+          await tx.proposalApproval.createMany({
+            data: [
+              { proposalId: proposal.id, approvalRole: "Admin", approvalStatus: "Pending" },
+              { proposalId: proposal.id, approvalRole: "Team Lead", approvalStatus: "Pending" }
+            ]
+          });
+          slots = await tx.proposalApproval.findMany({ where: { proposalId: proposal.id } });
+        }
+
+        if (slots.some((slot: any) => !CANONICAL_PROPOSAL_SLOTS.includes(slot.approvalRole))) {
+          throw Object.assign(new Error('Legacy approval slots require an authorized revision before review.'), { httpStatus: 409 });
+        }
+
+        const approval = slots.find((slot: any) => slot.approvalRole === targetRole && slot.approvalStatus === "Pending");
+        if (!approval) {
+          const existingSlot = slots.find((slot: any) => slot.approvalRole === targetRole);
+          const remaining = slots
+            .filter((slot: any) => slot.approvalStatus === "Pending")
+            .map((slot: any) => slot.approvalRole);
+          const detail = existingSlot
+            ? `${targetRole} approval slot is already ${existingSlot.approvalStatus}.${remaining.length ? ` Remaining pending slot(s): ${remaining.join(", ")}.` : ""}`
+            : `No pending approval for role ${targetRole}`;
+          throw Object.assign(new Error(detail), { httpStatus: 400 });
+        }
+
         const other = slots.find((slot: any) => slot.approvalRole !== targetRole && slot.approvalStatus === 'Approved');
         if (approvalStatus === 'Approved' && other && isSameActor(other.approvedBy, user, role)) throw Object.assign(new Error('Separation of duties: Two distinct authorized approvers are required.'), { httpStatus: 403 });
         currentRev = await getProposalCurrentRevision(proposal.id, tx);
@@ -902,6 +940,26 @@ export async function validateProposalAwardForContract(
           );
         }
 
+        // Ensure canonical dual-signoff slots exist when entering an internal approval pending status
+        const enteringApprovalGate =
+          updateData.status &&
+          ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"].includes(updateData.status) &&
+          !["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"].includes(original.status);
+        if (enteringApprovalGate) {
+          const currentSlots = await tx.proposalApproval.findMany({ where: { proposalId: original.id } });
+          if (currentSlots.length === 0 || isLegacySeededProposalPlaceholder(currentSlots)) {
+            if (currentSlots.length > 0) {
+              await tx.proposalApproval.deleteMany({ where: { proposalId: original.id } });
+            }
+            await tx.proposalApproval.createMany({
+              data: [
+                { proposalId: original.id, approvalRole: "Admin", approvalStatus: "Pending" },
+                { proposalId: original.id, approvalRole: "Team Lead", approvalStatus: "Pending" }
+              ]
+            });
+          }
+        }
+
         const updatedProp = await tx.proposal.update({
           where: { id: req.params.id },
           data: updateData
@@ -929,6 +987,19 @@ export async function validateProposalAwardForContract(
 
         return updatedProp;
       });
+
+      if (
+        updateData.status &&
+        ["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"].includes(updateData.status) &&
+        !["INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL"].includes(original.status)
+      ) {
+        await notifyApproverRoles(
+          APPROVAL_ROUTING_MATRIX.proposal.requiredRoles,
+          "Internal approval pending",
+          `Proposal ${prop.code} (${prop.title}) requires dual sign-off (Admin / Executive Director + Team Lead / Sales Manager).`,
+          { excludeUserId: user?.id }
+        ).catch(() => {});
+      }
       
       res.json(maskEntity(prop, role));
     } catch(e: any) {

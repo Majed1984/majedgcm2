@@ -455,16 +455,29 @@ async function main() {
       });
     }
 
-    // Proposal Approval
-    await prisma.proposalApproval.create({
-      data: {
-        proposalId: proposal.id,
-        approvalRole: "MD / Executive Director",
-        approvedBy: randEl(users).id,
-        approvalStatus: propStatus === "APPROVED" || propStatus === "WON" ? "Approved" : "Pending",
-        comments: "Commercial pricing structure, statutory margin and execution risk assessed and approved.",
-        approvedAt: new Date()
-      }
+    // Proposal Approvals (Canonical Dual Sign-Off: Admin + Team Lead)
+    const isSeedApproved = ["APPROVED", "WON", "SUBMITTED"].includes(propStatus);
+    const adminApprover = users.find(u => u.role === "MD / Executive Director" || u.role === "Admin") || users[0];
+    const leadApprover = users.find(u => (u.role === "Sales Manager" || u.role === "Team Lead") && u.id !== adminApprover.id) || users.find(u => u.id !== adminApprover.id) || adminApprover;
+    await prisma.proposalApproval.createMany({
+      data: [
+        {
+          proposalId: proposal.id,
+          approvalRole: "Admin",
+          approvedBy: isSeedApproved ? `${adminApprover.name} (${adminApprover.role} <${adminApprover.email}> [id:${adminApprover.id}])` : null,
+          approvalStatus: isSeedApproved ? "Approved" : "Pending",
+          comments: isSeedApproved ? "Executive commercial pricing and risk sign-off [Rev:1]" : null,
+          approvedAt: isSeedApproved ? new Date() : null
+        },
+        {
+          proposalId: proposal.id,
+          approvalRole: "Team Lead",
+          approvedBy: isSeedApproved ? `${leadApprover.name} (${leadApprover.role} <${leadApprover.email}> [id:${leadApprover.id}])` : null,
+          approvalStatus: isSeedApproved ? "Approved" : "Pending",
+          comments: isSeedApproved ? "Technical & commercial lead sign-off [Rev:1]" : null,
+          approvedAt: isSeedApproved ? new Date() : null
+        }
+      ]
     });
 
     // Proposal FollowUp

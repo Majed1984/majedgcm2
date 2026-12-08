@@ -178,6 +178,26 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
 
   const isMasked = shouldMask(role);
   const isRequester = isSameCreator;
+  const pendingInfo = resolveProposalPendingApproval(proposal?.approvals);
+  const alreadySignedOther = (proposal?.approvals || []).some(
+    (a: any) => a.approvalStatus === "Approved" && isSameActorAsTag(a.approvedBy, currentUser, role)
+  );
+  const roleCanSignRemaining = pendingInfo.requiredRoles.includes(role as any);
+  const isFinalizedApproval = ["READY_FOR_SUBMISSION", "APPROVED", "SUBMITTED", "WON", "LOST", "REJECTED"].includes(
+    String(proposal?.status || "")
+  );
+  const targetSlotLabel = (() => {
+    const adminRoles = ["Admin", "System Admin", "MD / Executive Director"];
+    if (adminRoles.includes(role)) {
+      const adminSlot = (proposal?.approvals || []).find((a: any) => a.approvalRole === "Admin");
+      const tlSlot = (proposal?.approvals || []).find((a: any) => a.approvalRole === "Team Lead");
+      if (adminSlot?.approvalStatus === "Approved" && (!tlSlot || tlSlot.approvalStatus === "Pending")) {
+        return "Team Lead";
+      }
+      return "Admin";
+    }
+    return "Team Lead";
+  })();
 
   if (loading) {
     return (
@@ -308,25 +328,17 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
       )}
 
       {/* Required Approver Role Banner */}
-      {(() => {
-        const pendingInfo = resolveProposalPendingApproval(proposal?.approvals);
-        const alreadySignedOther = (proposal?.approvals || []).some(
-          (a: any) => a.approvalStatus === "Approved" && isSameActorAsTag(a.approvedBy, currentUser, role)
-        );
-        return (
-          <ApprovalAuthorityBanner
-            requiredRoles={pendingInfo.primaryRoles.length ? pendingInfo.primaryRoles : APPROVAL_ROUTING_MATRIX.proposal.primaryRoles}
-            roleLabel={pendingInfo.slotSummaryEn}
-            currentRole={role}
-            isMakerBlocked={isRequester || alreadySignedOther}
-            blockerMessage={
-              alreadySignedOther
-                ? `You have already signed one approval slot. A second distinct approver in (${pendingInfo.slotSummaryEn}) must complete the remaining sign-off.`
-                : undefined
-            }
-          />
-        );
-      })()}
+      <ApprovalAuthorityBanner
+        requiredRoles={pendingInfo.primaryRoles.length ? pendingInfo.primaryRoles : APPROVAL_ROUTING_MATRIX.proposal.primaryRoles}
+        roleLabel={pendingInfo.slotSummaryEn}
+        currentRole={role}
+        isMakerBlocked={isRequester || alreadySignedOther}
+        blockerMessage={
+          alreadySignedOther
+            ? `You have already signed one approval slot. A second distinct approver in (${pendingInfo.slotSummaryEn}) must complete the remaining sign-off.`
+            : undefined
+        }
+      />
 
       {/* Required Approval Slots Matrix */}
       <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs space-y-3">
@@ -414,16 +426,27 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
             <p className="text-xs text-slate-600 leading-relaxed">
               Record your approval of the reviewed terms. Two distinct authorized approvers must sign before the proposal becomes <span className="font-semibold text-emerald-700">READY FOR SUBMISSION</span>.
             </p>
+            {!isFinalizedApproval && !isRequester && !alreadySignedOther && roleCanSignRemaining && (
+              <p className="text-[11px] font-semibold text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded-lg px-2.5 py-1.5 mt-3">
+                Your sign-off will complete the <span className="font-bold">{targetSlotLabel}</span> slot.
+              </p>
+            )}
           </div>
           <ActionButton
             variant="primary"
             icon={CheckCircle2}
-            disabled={isRequester || saving || proposal.status === "READY_FOR_SUBMISSION"}
+            disabled={isRequester || alreadySignedOther || !roleCanSignRemaining || saving || isFinalizedApproval}
             loading={saving}
             onClick={() => handleAction("APPROVED")}
             className="w-full bg-emerald-600 hover:bg-emerald-700 text-white border-none"
           >
-            {proposal.status === "READY_FOR_SUBMISSION" ? "Already Approved ✓" : "Authorize & Sign Off"}
+            {isFinalizedApproval
+              ? "Already Approved ✓"
+              : alreadySignedOther
+              ? "Awaiting Second Approver"
+              : !roleCanSignRemaining
+              ? `Requires ${pendingInfo.slotSummaryEn}`
+              : "Authorize & Sign Off"}
           </ActionButton>
         </div>
 
