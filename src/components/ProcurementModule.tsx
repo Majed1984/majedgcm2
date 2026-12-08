@@ -39,8 +39,23 @@ export default function ProcurementModule() {
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Main Procurement Tabs
-  const [activeMainTab, setActiveMainTab] = useState<"pos" | "smrs" | "bills" | "suppliers">("pos");
+  // Main Procurement Tabs — honor ?tab= deep links (e.g. /procurement?tab=requisitions)
+  const resolveTabFromSearch = (search: string): "pos" | "smrs" | "bills" | "suppliers" => {
+    const param = new URLSearchParams(search).get("tab")?.toLowerCase();
+    if (param === "requisitions" || param === "smrs" || param === "smr") return "smrs";
+    if (param === "bills" || param === "vendor-bills") return "bills";
+    if (param === "suppliers" || param === "vendors") return "suppliers";
+    return "pos";
+  };
+  const [activeMainTab, setActiveMainTab] = useState<"pos" | "smrs" | "bills" | "suppliers">(() =>
+    resolveTabFromSearch(location.search)
+  );
+
+  useEffect(() => {
+    if (location.search) {
+      setActiveMainTab(resolveTabFromSearch(location.search));
+    }
+  }, [location.search]);
 
   // New Supplier Inline Form State
   const [showSupplierForm, setShowSupplierForm] = useState(false);

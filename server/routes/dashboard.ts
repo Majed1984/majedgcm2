@@ -247,7 +247,11 @@ async function buildApprovalQueue(options: {
       take: takePerType,
     });
     for (const reqItem of pendingReqs) {
-      const canApprove = hasPermission(role, "manpower", "approve");
+      const isReqCreator = Boolean(
+        reqItem.requested_by && isSameActor(reqItem.requested_by, actor, role)
+      );
+      const isExecOverride = role === "System Admin" || role === "MD / Executive Director";
+      const canApprove = hasPermission(role, "manpower", "approve") && (isExecOverride || !isReqCreator);
       if (mode === "personal" && !canApprove) continue;
 
       items.push({
@@ -267,9 +271,11 @@ async function buildApprovalQueue(options: {
         actionRequired: "Approve manpower mobilization requisition",
         requiredRoles: reqRule.primaryRoles,
         requiredRoleLabel: reqRule.primaryRoles.join(" • "),
-        responsibleApprovers: resolveResponsibleUsers(directory, reqRule.requiredRoles),
+        responsibleApprovers: resolveResponsibleUsers(directory, reqRule.requiredRoles, reqItem.requested_by),
         canApprove,
-        approvalBlocker: !canApprove ? `Requires ${reqRule.primaryRoles.join(" / ")}` : null,
+        approvalBlocker: !canApprove
+          ? (isReqCreator ? "Maker-Checker: Creator cannot self-approve" : `Requires ${reqRule.primaryRoles.join(" / ")}`)
+          : null,
       });
     }
   }
@@ -286,7 +292,10 @@ async function buildApprovalQueue(options: {
     const creatorMap = await fetchCreatorTags("InvoiceRequest", pendingClaims.map((r) => r.id));
     for (const claim of pendingClaims) {
       const creatorTag = creatorMap.get(claim.id) || null;
-      const isCreator = Boolean(creatorTag && isSameActor(creatorTag, actor, role));
+      const isCreator = Boolean(
+        (claim.requestedById && actor?.id && claim.requestedById === actor.id) ||
+        (creatorTag && isSameActor(creatorTag, actor, role))
+      );
       const canApprove = hasPermission(role, "finance", "approve") && !isCreator;
       if (mode === "personal" && !canApprove) continue;
 
@@ -303,11 +312,11 @@ async function buildApprovalQueue(options: {
         dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         priority: "HIGH",
         status: claim.status,
-        route: `/finance/invoice-requests`,
+        route: `/invoice-requests`,
         actionRequired: "Verify valuation and approve for ZATCA invoicing",
         requiredRoles: rule.primaryRoles,
         requiredRoleLabel: rule.primaryRoles.join(" • "),
-        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, creatorTag),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, creatorTag, claim.requestedById),
         canApprove,
         approvalBlocker: isCreator ? "Maker-Checker: Creator cannot self-approve" : (!hasPermission(role, "finance", "approve") ? `Requires ${rule.primaryRoles.join(" / ")}` : null),
       });
@@ -318,7 +327,7 @@ async function buildApprovalQueue(options: {
   if (allowModule("transactions")) {
     const rule = APPROVAL_ROUTING_MATRIX.quotation;
     const pendingQuotes = await prisma.transactionHeader.findMany({
-      where: { status: "Pending Approval" },
+      where: { status: { in: ["Pending Approval", "Submitted"] } },
       include: { client: true, financialSummary: true },
       orderBy: { createdAt: "desc" },
       take: takePerType,
@@ -341,7 +350,7 @@ async function buildApprovalQueue(options: {
         date: q.createdAt,
         dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         priority: "MEDIUM",
-        status: q.status,
+        status: q.status === "Submitted" ? "Pending Approval" : q.status,
         route: `/transactions/${q.id}`,
         actionRequired: "Verify BoQ pricing & margin and approve quote",
         requiredRoles: rule.primaryRoles,
@@ -363,7 +372,8 @@ async function buildApprovalQueue(options: {
       take: takePerType,
     });
     for (const smr of pendingSmrs) {
-      const canApprove = hasPermission(role, "procurement", "approve");
+      const isCreator = Boolean(smr.requestedBy && isSameActor(smr.requestedBy, actor, role));
+      const canApprove = hasPermission(role, "procurement", "approve") && !isCreator;
       if (mode === "personal" && !canApprove) continue;
       const estTotal = roundHalala(
         (smr.items || []).reduce((sum, it) => sum + Number(it.quantity || 0) * Number(it.estimatedCost || 0), 0)
@@ -385,9 +395,13 @@ async function buildApprovalQueue(options: {
         actionRequired: "Approve site material requisition for PO sourcing",
         requiredRoles: rule.primaryRoles,
         requiredRoleLabel: rule.primaryRoles.join(" • "),
-        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, smr.requestedBy),
         canApprove,
-        approvalBlocker: !canApprove ? `Requires ${rule.primaryRoles.join(" / ")}` : null,
+        approvalBlocker: isCreator
+          ? "Maker-Checker: Requester cannot self-approve"
+          : !hasPermission(role, "procurement", "approve")
+            ? `Requires ${rule.primaryRoles.join(" / ")}`
+            : null,
       });
     }
   }
@@ -397,14 +411,14 @@ async function buildApprovalQueue(options: {
     const rule = APPROVAL_ROUTING_MATRIX.payroll_batch;
     const pendingBatches = await prisma.payrollBatch.findMany({
       where: { status: { in: ["DRAFT", "SUBMITTED", "PENDING_APPROVAL"] } },
+      include: { companySources: { select: { id: true } } },
       orderBy: { createdAt: "desc" },
       take: takePerType,
     });
     for (const batch of pendingBatches) {
-      const isCreator = Boolean(
-        (batch.createdByUserId && actor?.id && batch.createdByUserId === actor.id) ||
-        (batch.createdBy && isSameActor(batch.createdBy, actor, role))
-      );
+      const isCreator =
+        ((batch.companySources?.length || 0) > 0 && Boolean(batch.createdBy && isSameActor(batch.createdBy, actor, role))) ||
+        Boolean(batch.createdByUserId && actor?.id && batch.createdByUserId === actor.id);
       const canApprove = hasPermission(role, "payroll", "approve") && !maskPayroll && !isCreator;
       items.push({
         id: batch.id,

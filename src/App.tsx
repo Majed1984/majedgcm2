@@ -1009,6 +1009,7 @@ export default function App() {
             <Route path="treasury" element={<ProtectedRoute module="finance" role={role}><TreasuryGovernanceModule /></ProtectedRoute>} />
             <Route path="treasury/*" element={<ProtectedRoute module="finance" role={role}><TreasuryGovernanceModule /></ProtectedRoute>} />
             <Route path="invoice-requests" element={<ProtectedRoute module="finance" role={role}><InvoiceRequests /></ProtectedRoute>} />
+            <Route path="finance/invoice-requests" element={<ProtectedRoute module="finance" role={role}><InvoiceRequests /></ProtectedRoute>} />
             <Route path="finance" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard /></ProtectedRoute>} />
             <Route path="finance/invoice-ready" element={<ProtectedRoute module="finance" role={role}><FinanceDashboard defaultTab="invoice_ready" /></ProtectedRoute>} />
             <Route path="finance/invoices/new" element={<ProtectedRoute module="finance" action="create" role={role}><InvoiceForm /></ProtectedRoute>} />

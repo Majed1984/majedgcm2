@@ -7,7 +7,8 @@ import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser, isSameActor } from "../utils";
+import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 import { computeKsaWorkerRates, computeTimesheetWorkerBurdenedCost } from "../modules/manpower/manpower-economics.service";
@@ -3199,11 +3200,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (!record.lines || record.lines.length === 0) {
         return res.status(400).json({ error: "At least one requirement line is required before submission" });
       }
+      const user = (req as any).user;
       const updated = await projectOperation(prisma,'manpowerRequirement','update',{
         where: { id },
         data: {
           status: "PENDING_APPROVAL",
-          submitted_by: role,
+          submitted_by: formatAuditUser(user || role),
           submitted_at: new Date()
         }
       });
@@ -3212,8 +3214,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         "ManpowerRequirement",
         id,
         `Requirement submitted for approval by ${role}`,
-        role
+        user || role
       );
+      await notifyApproverRoles(
+        APPROVAL_ROUTING_MATRIX.manpower_requirement.requiredRoles,
+        "Manpower Requisition Pending Approval",
+        `Manpower Requisition ${updated.code} (${updated.request_title}) requires approval from Manpower Manager or Executive Director.`,
+        { excludeUserId: user?.id, projectId: updated.project_id }
+      ).catch(() => {});
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

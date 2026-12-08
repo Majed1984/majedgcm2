@@ -64,7 +64,7 @@ export default function TransactionsList() {
       );
     }
     if (statusFilter === "PENDING") {
-      return tx.status === "Pending Approval" || tx.status === "PENDING_APPROVAL";
+      return tx.status === "Pending Approval" || tx.status === "PENDING_APPROVAL" || tx.status === "Submitted";
     }
     if (statusFilter === "APPROVED") {
       return (

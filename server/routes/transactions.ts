@@ -1022,7 +1022,7 @@ router.post("/:id/workflow", async (req, res) => {
       if (!hasPermission(role, "transactions", "approve")) {
         throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
       }
-      if (txHeader.status !== "Pending Approval") {
+      if (!["Pending Approval", "Submitted"].includes(txHeader.status)) {
         throw Object.assign(new Error(`Quotation must be in 'Pending Approval' status before approval (current status: '${txHeader.status}').`),{httpStatus:400});
       }
       if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
@@ -1073,7 +1073,7 @@ router.post("/:id/workflow", async (req, res) => {
         throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
       }
 
-      if (txHeader.status !== "Pending Approval") throw Object.assign(new Error("Only a pending quotation can be rejected."), {httpStatus:409});
+      if (!["Pending Approval", "Submitted"].includes(txHeader.status)) throw Object.assign(new Error("Only a pending quotation can be rejected."), {httpStatus:409});
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
         await prisma.transactionVersion.update({

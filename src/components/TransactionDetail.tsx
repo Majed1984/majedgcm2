@@ -672,7 +672,7 @@ export default function TransactionDetail() {
               <strong className="font-semibold text-slate-800">Quotation Governance:</strong>{" "}
               {tx.status === "Draft" &&
                 "Formulate BoQ line items & commercial terms, then submit for approval."}
-              {tx.status === "Pending Approval" &&
+              {(tx.status === "Pending Approval" || tx.status === "Submitted") &&
                 "Awaiting commercial management review and margin sign-off."}
               {tx.status === "Approved" &&
                 "Approved for commercial proposal binding. Create a revision if client requests changes."}
@@ -697,7 +697,7 @@ export default function TransactionDetail() {
               </ActionButton>
             )}
 
-            {tx.status === "Pending Approval" && (
+            {(tx.status === "Pending Approval" || tx.status === "Submitted") && (
               <ActionButton
                 variant="primary"
                 icon={ThumbsUp}
@@ -708,7 +708,7 @@ export default function TransactionDetail() {
               </ActionButton>
             )}
 
-            {tx.status === "Pending Approval" && (
+            {(tx.status === "Pending Approval" || tx.status === "Submitted") && (
               <ActionButton
                 variant="danger"
                 icon={ThumbsDown}

@@ -695,7 +695,7 @@ async function main() {
         transactionType: "Quotation / Commercial Offer",
         revisionCount: 1,
         subject: `Supply and Comprehensive Service Package for ${client.name} #${i + 1}`,
-        status: randEl(["Draft", "Submitted", "Approved", "Converted"]),
+        status: randEl(["Draft", "Pending Approval", "Approved", "Converted"]),
         currency: "SAR",
         createdBy: randEl(users).id
       }
@@ -1442,7 +1442,7 @@ async function main() {
         description: mat ? mat.name : `Standard Site Material Spec Package #${r + 1}`,
         quantity: 10,
         unit: mat ? mat.unit : "PCS",
-        estimatedCost: mat ? mat.unitCost * 10 : 5000
+        estimatedCost: mat ? mat.unitCost : 500
       }
     });
     requisitions.push({ smr, smrItem });

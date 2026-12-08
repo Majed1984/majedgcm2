@@ -175,6 +175,13 @@ const router = express.Router();
 
       const requestedStatus = req.body.status;
       if (requestedStatus && requestedStatus !== original.status) {
+        if (["APPROVED", "ACTIVE", "REJECTED"].includes(requestedStatus)) {
+          if (!hasPermission(role, "contracts", "approve")) {
+            return res.status(403).json({
+              error: `Access denied: Contract approval authority required to transition contract to ${requestedStatus}.`
+            });
+          }
+        }
         if (requestedStatus === "APPROVED" || requestedStatus === "ACTIVE") {
           // Check: requester cannot approve own request (unconditional, including executives)
           const firstLog = await prisma.auditLog.findFirst({

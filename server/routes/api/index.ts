@@ -1,7 +1,8 @@
 import express from "express";
 import crypto from "crypto";
 import QRCode from "qrcode";
-import { prisma, hasPermission, shouldMask, maskEntity, logAudit, roundHalala, getSystemSettings, withSerializableTransaction } from "../../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit, roundHalala, getSystemSettings, withSerializableTransaction, notifyApproverRoles } from "../../utils";
+import { APPROVAL_ROUTING_MATRIX } from "../../../src/lib/approvalRouting";
 import { ThreeWayMatchingService } from "../../modules/procurement/three-way-matching.service";
 import { SiteRequisitionService } from "../../modules/procurement/site-requisition.service";
 import { ZatcaQrTlvService } from "../../modules/zatca/zatca-qr-tlv.service";
@@ -84,6 +85,15 @@ apiRouter.post("/procurement/requisitions", async (req, res) => {
       `Submitted Site Material Requisition ${requisition.code} for project ${projectId}`,
       user || role
     );
+
+    if (requisition.status === "PENDING_APPROVAL") {
+      await notifyApproverRoles(
+        APPROVAL_ROUTING_MATRIX.site_requisition.requiredRoles,
+        "Site Material Requisition Pending Approval",
+        `Site Material Requisition ${requisition.code} requires Procurement Manager or Finance Manager approval.`,
+        { excludeUserId: user?.id, projectId }
+      ).catch(() => {});
+    }
 
     res.status(201).json(maskEntity(requisition, role));
   } catch (e: any) {

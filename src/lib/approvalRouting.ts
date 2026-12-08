@@ -89,7 +89,7 @@ export const APPROVAL_ROUTING_MATRIX: Record<ApprovalWorkflowKey, ApprovalWorkfl
     labelAr: "اعتماد طلب مواد الموقع",
     requiredRoles: ["Procurement Manager", "Finance Manager", "MD / Executive Director", "Admin", "System Admin"],
     primaryRoles: ["Procurement Manager", "Finance Manager"],
-    requiresMakerChecker: false,
+    requiresMakerChecker: true,
   },
   timesheet: {
     key: "timesheet",
@@ -107,7 +107,7 @@ export const APPROVAL_ROUTING_MATRIX: Record<ApprovalWorkflowKey, ApprovalWorkfl
     labelAr: "اعتماد طلب القوى العاملة",
     requiredRoles: ["Manpower Manager", "MD / Executive Director", "Admin", "System Admin"],
     primaryRoles: ["Manpower Manager", "MD / Executive Director", "Admin"],
-    requiresMakerChecker: false,
+    requiresMakerChecker: true,
   },
   billing_claim: {
     key: "billing_claim",
@@ -284,7 +284,7 @@ export function resolveNotificationTargetRoute(notif: {
   if (text.includes("purchase order") || /\bpo[-\s]/.test(text) || text.includes("requisition")) return "/procurement";
   if (text.includes("timesheet")) return "/manpower/group-timesheets";
   if (text.includes("manpower")) return "/manpower/requirements";
-  if (text.includes("billing") || text.includes("invoice request") || text.includes("milestone claim")) return "/finance/invoice-requests";
+  if (text.includes("billing") || text.includes("invoice request") || text.includes("milestone claim")) return "/invoice-requests";
   if (text.includes("quotation") || text.includes("quote")) return "/transactions";
   if (text.includes("payroll")) return "/payroll";
   if (text.includes("resource review") || text.includes("site issue")) return "/resource-reviews";
