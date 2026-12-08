@@ -199,13 +199,18 @@ describe("End-to-End Verification Across All 9 ERP Approval Workflows", () => {
     expect(createSmr.status, JSON.stringify(createSmr.body)).toBe(201);
     const smrId = createSmr.body.id;
 
-    // Verify /approvals-center routes SMR to /procurement?tab=requisitions & marks PM as blocked
+    // Verify /approvals-center strictly hides SMR from requester (PM) and directs it ONLY to responsible approvers (Procurement Manager)
     const pmCenter = await reqJson("pm", "GET", "/api/dashboard/approvals-center");
     expect(pmCenter.status).toBe(200);
-    const smrForPm = [...pmCenter.body.actionRequired, ...pmCenter.body.awaitingOthers].find((i: any) => i.id === smrId);
-    expect(smrForPm).toBeTruthy();
-    expect(smrForPm.route).toBe("/procurement?tab=requisitions");
-    expect(smrForPm.canApprove).toBe(false);
+    expect(pmCenter.body.actionRequired.some((i: any) => i.id === smrId)).toBe(false);
+    expect(pmCenter.body.awaitingOthers).toHaveLength(0);
+
+    const procCenter = await reqJson("procMgr", "GET", "/api/dashboard/approvals-center");
+    expect(procCenter.status).toBe(200);
+    const smrForProc = procCenter.body.actionRequired.find((i: any) => i.id === smrId);
+    expect(smrForProc).toBeTruthy();
+    expect(smrForProc.route).toBe("/procurement?tab=requisitions");
+    expect(smrForProc.canApprove).toBe(true);
 
     expect((await reqJson("pm", "PATCH", `/api/procurement/requisitions/${smrId}/approve`)).status).toBe(403);
     expect((await reqJson("procMgr", "PATCH", `/api/procurement/requisitions/${smrId}/approve`)).status).toBe(200);

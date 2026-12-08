@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ChevronRight,
-  Users,
+  Layers,
   Filter,
 } from "lucide-react";
 import clsx from "clsx";
@@ -17,7 +17,6 @@ import {
   PageBreadcrumb,
   SummaryCardGrid,
   SummaryCard,
-  SegmentedTabs,
   StatusBadge,
   ActionButton,
   ApprovalAuthorityBanner,
@@ -26,8 +25,6 @@ import {
 } from "./SharedComponents";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { formatSafe } from "../lib/dateUtils";
-
-type ScopeTab = "mine" | "others" | "all";
 
 const TYPE_META: Record<string, { labelEn: string; labelAr: string; badgeClass: string }> = {
   Proposal: {
@@ -94,7 +91,6 @@ export default function ApprovalsCenter({ role }: { role: string }) {
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [scopeTab, setScopeTab] = useState<ScopeTab>("mine");
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -104,13 +100,6 @@ export default function ApprovalsCenter({ role }: { role: string }) {
     try {
       const res = await axios.get("/api/dashboard/approvals-center");
       setData(res.data);
-      // If user has 0 items requiring their action but has visible items waiting on other roles, default gently
-      if (
-        res.data?.summary?.actionRequiredCount === 0 &&
-        res.data?.summary?.awaitingOthersCount > 0
-      ) {
-        setScopeTab((prev) => (prev === "mine" ? "all" : prev));
-      }
     } catch (err: any) {
       setError(
         err?.response?.data?.error ||
@@ -135,17 +124,14 @@ export default function ApprovalsCenter({ role }: { role: string }) {
     approvableModules: [],
   };
 
-  const visibleItems = useMemo(() => {
-    if (!data) return [];
-    const base =
-      scopeTab === "mine"
-        ? data.actionRequired
-        : scopeTab === "others"
-          ? data.awaitingOthers
-          : [...data.actionRequired, ...data.awaitingOthers];
+  // Strictly show ONLY approval requests where the signed-in user is the responsible approver
+  const myApprovals = useMemo(() => {
+    return (data?.actionRequired || []).filter((item) => item.canApprove === true);
+  }, [data]);
 
+  const visibleItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return base.filter((item) => {
+    return myApprovals.filter((item) => {
       if (typeFilter !== "ALL" && item.type !== typeFilter) return false;
       if (!q) return true;
       const haystack = [
@@ -162,11 +148,10 @@ export default function ApprovalsCenter({ role }: { role: string }) {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [data, scopeTab, typeFilter, searchQuery]);
+  }, [myApprovals, typeFilter, searchQuery]);
 
   const availableTypes = useMemo(() => {
-    const keys = Object.keys(summary.byType || {}).filter((k) => (summary.byType[k] || 0) > 0);
-    return keys;
+    return Object.keys(summary.byType || {}).filter((k) => (summary.byType[k] || 0) > 0);
   }, [summary.byType]);
 
   return (
@@ -187,18 +172,18 @@ export default function ApprovalsCenter({ role }: { role: string }) {
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                  {isRtl ? "مركز الاعتمادات الموحد" : "Unified Approvals Center"}
+                  {isRtl ? "مركز الاعتمادات الموحد" : "My Approvals Center"}
                 </h1>
                 {summary.actionRequiredCount > 0 && (
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-brand-purple border border-indigo-200 tabular-nums">
-                    {summary.actionRequiredCount} {isRtl ? "بانتظار اعتمادك" : "Action Required"}
+                    {summary.actionRequiredCount} {isRtl ? "بانتظار اعتمادك" : "Pending Your Approval"}
                   </span>
                 )}
               </div>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 {isRtl
-                  ? "متابعة جميع طلبات الاعتماد عبر الوحدات، وتحديد الأدوار والمسؤولين المخولين وفق فصل المهام."
-                  : "Central cross-module approval hub showing required approver roles, responsible signers, and Maker-Checker routing."}
+                  ? `يعرض فقط طلبات الاعتماد الموجهة لصلاحيتك (${translateTerm(summary.currentRole, language)}) وفق قواعد فصل المهام.`
+                  : `Showing only approval requests assigned to your role (${summary.currentRole}) under Maker-Checker governance.`}
               </p>
             </div>
           </div>
@@ -219,18 +204,11 @@ export default function ApprovalsCenter({ role }: { role: string }) {
       {/* KPI Summary Cards */}
       <SummaryCardGrid>
         <SummaryCard
-          title={isRtl ? "بانتظار اعتمادي" : "Awaiting My Approval"}
+          title={isRtl ? "بانتظار اعتمادي" : "Pending My Approval"}
           value={summary.actionRequiredCount}
           icon={CheckCircle2}
           color={summary.actionRequiredCount > 0 ? "purple" : "green"}
-          subtitle={isRtl ? "جاهز لاتخاذ القرار الآن" : "Ready for your sign-off"}
-        />
-        <SummaryCard
-          title={isRtl ? "بانتظار أدوار أخرى" : "Awaiting Other Roles"}
-          value={summary.awaitingOthersCount}
-          icon={Users}
-          color="amber"
-          subtitle={isRtl ? "موجهة لمعتمدين مستقلين" : "Directed to responsible roles"}
+          subtitle={isRtl ? "طلبات موجهة لك لاتخاذ القرار" : "Directed to you for sign-off"}
         />
         <SummaryCard
           title={isRtl ? "أولوية عالية" : "High Priority"}
@@ -238,6 +216,13 @@ export default function ApprovalsCenter({ role }: { role: string }) {
           icon={AlertCircle}
           color={summary.highPriorityCount > 0 ? "rose" : "slate"}
           subtitle={isRtl ? "عقود، عروض، أوامر شراء، فوترة" : "Proposals, contracts, POs & billing"}
+        />
+        <SummaryCard
+          title={isRtl ? "فئات نشطة" : "Active Categories"}
+          value={availableTypes.length}
+          icon={Layers}
+          color="amber"
+          subtitle={isRtl ? "أنواع الطلبات المعلقة حالياً" : "Workflow types awaiting your sign-off"}
         />
         <SummaryCard
           title={isRtl ? "صلاحية الاعتماد الحالية" : "My Approval Authority"}
@@ -254,77 +239,53 @@ export default function ApprovalsCenter({ role }: { role: string }) {
 
       {error && <ErrorPanel message={error} onRetry={loadApprovals} />}
 
-      {/* Filter & Scope Toolbar */}
-      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-3.5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <SegmentedTabs
-            activeTab={scopeTab}
-            onChange={(id) => setScopeTab(id as ScopeTab)}
-            tabs={[
-              {
-                id: "mine",
-                label: isRtl ? "بانتظار اعتمادي" : "Action Required by Me",
-                count: summary.actionRequiredCount,
-              },
-              {
-                id: "others",
-                label: isRtl ? "بانتظار أدوار أخرى" : "Waiting on Other Approvers",
-                count: summary.awaitingOthersCount,
-              },
-              {
-                id: "all",
-                label: isRtl ? "جميع الطلبات المعلقة" : "All Pending",
-                count: summary.totalPending,
-              },
-            ]}
-          />
+      {/* Filter & Search Toolbar */}
+      <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search
+              size={15}
+              className={clsx(
+                "absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none",
+                isRtl ? "right-3" : "left-3"
+              )}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                isRtl
+                  ? "ابحث بالكود، العنوان، أو العميل..."
+                  : "Search your pending approvals by code, title, or client..."
+              }
+              className={clsx(
+                "w-full h-9 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all",
+                isRtl ? "pr-9 pl-3" : "pl-9 pr-3"
+              )}
+            />
+          </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 lg:max-w-lg">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search
-                size={15}
-                className={clsx(
-                  "absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none",
-                  isRtl ? "right-3" : "left-3"
-                )}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  isRtl
-                    ? "ابحث بالكود، العنوان، الدور المطلوب أو المسؤول..."
-                    : "Search by code, title, required role, or approver..."
-                }
-                className={clsx(
-                  "w-full h-9 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all",
-                  isRtl ? "pr-9 pl-3" : "pl-9 pr-3"
-                )}
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Filter size={14} className="text-slate-400 shrink-0 hidden sm:block" />
-              <select
-                aria-label={isRtl ? "تصفية حسب نوع الطلب" : "Filter by approval type"}
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
-                className="h-9 w-full sm:w-auto border border-brand-border rounded-lg px-3 text-xs font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer"
-              >
-                <option value="ALL">
-                  {isRtl ? `جميع الأنواع (${summary.totalPending})` : `All Types (${summary.totalPending})`}
-                </option>
-                {availableTypes.map((typeKey) => {
-                  const meta = TYPE_META[typeKey];
-                  return (
-                    <option key={typeKey} value={typeKey}>
-                      {meta ? (isRtl ? meta.labelAr : meta.labelEn) : typeKey} ({summary.byType[typeKey]})
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
+          <div className="flex items-center gap-1.5">
+            <Filter size={14} className="text-slate-400 shrink-0 hidden sm:block" />
+            <select
+              aria-label={isRtl ? "تصفية حسب نوع الطلب" : "Filter by approval type"}
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="h-9 w-full sm:w-auto border border-brand-border rounded-lg px-3 text-xs font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer"
+            >
+              <option value="ALL">
+                {isRtl ? `جميع الطلبات (${summary.actionRequiredCount})` : `All Assigned (${summary.actionRequiredCount})`}
+              </option>
+              {availableTypes.map((typeKey) => {
+                const meta = TYPE_META[typeKey];
+                return (
+                  <option key={typeKey} value={typeKey}>
+                    {meta ? (isRtl ? meta.labelAr : meta.labelEn) : typeKey} ({summary.byType[typeKey]})
+                  </option>
+                );
+              })}
+            </select>
           </div>
         </div>
       </div>
@@ -334,29 +295,29 @@ export default function ApprovalsCenter({ role }: { role: string }) {
         <div className="bg-white rounded-xl border border-brand-border p-12 text-center shadow-xs space-y-3">
           <div className="w-8 h-8 border-2 border-indigo-200 border-t-brand-purple rounded-full animate-spin mx-auto" />
           <p className="text-xs font-medium text-slate-500">
-            {isRtl ? "جاري تحميل طلبات الاعتماد..." : "Loading pending approval requests..."}
+            {isRtl ? "جاري تحميل طلبات الاعتماد الموجهة لك..." : "Loading approval requests assigned to you..."}
           </p>
         </div>
       ) : visibleItems.length === 0 ? (
         <EmptyState
           icon={CheckCircle2}
           title={
-            scopeTab === "mine"
+            searchQuery || typeFilter !== "ALL"
               ? isRtl
-                ? "لا توجد طلبات بانتظار اعتمادك حالياً"
-                : "No pending approvals requiring your action"
-              : isRtl
-                ? "لا توجد طلبات اعتماد مطابقة"
+                ? "لا توجد طلبات مطابقة للبحث"
                 : "No matching approval requests found"
+              : isRtl
+                ? "لا توجد طلبات اعتماد موجهة لصلاحيتك حالياً"
+                : "No approval requests assigned to your role"
           }
           description={
-            scopeTab === "mine"
+            searchQuery || typeFilter !== "ALL"
               ? isRtl
-                ? "جميع الطلبات الموجهة لدورك الوظيفي مكتملة."
-                : "Your personal approval queue is completely clear. Switch tabs to inspect items awaiting other roles."
+                ? "جرّب تعديل نص البحث أو اختيار فئة أخرى."
+                : "Try clearing your search or selecting another approval type."
               : isRtl
-                ? "جرّب تعديل معايير البحث أو التصفية."
-                : "Try clearing your search or selecting a different approval category."
+                ? "تظهر هنا فقط الطلبات التي تتطلب اعتمادك المباشر كمسؤول مخول."
+                : "Only requests requiring your direct approval authority appear here. Your queue is completely clear."
           }
         />
       ) : (
@@ -422,36 +383,22 @@ export default function ApprovalsCenter({ role }: { role: string }) {
                     )}
 
                     <Link
-                      to={item.route}
-                      className={clsx(
-                        "h-9 px-4 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap",
-                        item.canApprove
-                          ? "bg-brand-purple hover:bg-indigo-700 text-white shadow-xs"
-                          : "bg-white hover:bg-slate-50 text-slate-700 border border-brand-border"
-                      )}
+                      to={item.route || "/"}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap bg-brand-purple text-white hover:bg-indigo-700 shadow-xs"
                     >
-                      <span>
-                        {item.canApprove
-                          ? isRtl
-                            ? "مراجعة واعتماد"
-                            : "Review & Approve"
-                          : isRtl
-                            ? "عرض الملف"
-                            : "View Dossier"}
-                      </span>
-                      <ChevronRight size={14} className={clsx(isRtl && "rotate-180")} />
+                      {isRtl ? "مراجعة واعتماد" : "Review & Approve"}
+                      <ChevronRight size={14} className={isRtl ? "rotate-180" : ""} />
                     </Link>
                   </div>
                 </div>
 
-                {/* Required Approver Role & Responsible Approvers Strip */}
                 <ApprovalAuthorityBanner
-                  requiredRoles={item.requiredRoles}
+                  requiredRoles={item.requiredRoles || []}
                   roleLabel={item.requiredRoleLabel}
-                  currentRole={summary.currentRole}
-                  responsibleApprovers={item.responsibleApprovers}
-                  isMakerBlocked={Boolean(item.approvalBlocker && item.approvalBlocker.includes("Maker-Checker"))}
-                  blockerMessage={item.approvalBlocker}
+                  responsibleApprovers={item.responsibleApprovers || []}
+                  currentRole={role}
+                  isMakerBlocked={false}
+                  compact
                 />
               </article>
             );

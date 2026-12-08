@@ -34,6 +34,7 @@ async function getJson(path: string, roleKey: string) {
 beforeAll(async () => {
   const users = await Promise.all([
     prisma.user.create({ data: { email: "director@ac.test", name: "Executive Director", role: "MD / Executive Director", passwordHash: "x", isActive: true } }),
+    prisma.user.create({ data: { email: "admin@ac.test", name: "System Admin User", role: "Admin", passwordHash: "x", isActive: true } }),
     prisma.user.create({ data: { email: "finance@ac.test", name: "Finance Lead", role: "Finance Manager", passwordHash: "x", isActive: true } }),
     prisma.user.create({ data: { email: "proc@ac.test", name: "Procurement Lead", role: "Procurement Manager", passwordHash: "x", isActive: true } }),
     prisma.user.create({ data: { email: "sales@ac.test", name: "Sales Manager", role: "Sales Manager", passwordHash: "x", isActive: true } }),
@@ -41,16 +42,44 @@ beforeAll(async () => {
   ]);
 
   tokens.director = makeToken(users[0]);
-  tokens.finance = makeToken(users[1]);
-  tokens.procurement = makeToken(users[2]);
-  tokens.sales = makeToken(users[3]);
-  tokens.viewer = makeToken(users[4]);
+  tokens.admin = makeToken(users[1]);
+  tokens.finance = makeToken(users[2]);
+  tokens.procurement = makeToken(users[3]);
+  tokens.sales = makeToken(users[4]);
+  tokens.viewer = makeToken(users[5]);
 
   const client = await prisma.client.create({
     data: { code: "CL-AC-001", name: "Saudi Trading Co." },
   });
+  const rfq = await prisma.rfq.create({
+    data: { code: "RFQ-AC-001", clientId: client.id, title: "Admin-Only Bid Review", status: "Accepted" },
+  });
 
-  // 1. Contract created by Sales Manager (Maker-Checker: Sales Manager blocked, Director can approve)
+  // 1. Proposal where Team Lead slot is ALREADY approved, so ONLY Admin / Executive Director slot remains pending
+  const adminOnlyProposal = await prisma.proposal.create({
+    data: {
+      code: "PROP-AC-ADMIN-ONLY",
+      title: "Executive Sign-Off Only Bid",
+      clientId: client.id,
+      rfqId: rfq.id,
+      value: 500000,
+      status: "PENDING_APPROVAL",
+      approvals: {
+        create: [
+          { approvalRole: "Admin", approvalStatus: "Pending" },
+          {
+            approvalRole: "Team Lead",
+            approvalStatus: "Approved",
+            approvedBy: `${users[4].name} (${users[4].role} <${users[4].email}> [id:${users[4].id}])`,
+            approvedAt: new Date(),
+          },
+        ],
+      },
+    },
+  });
+  ids.adminOnlyProposalId = adminOnlyProposal.id;
+
+  // 2. Contract created by Sales Manager (Maker-Checker: Sales Manager blocked, Admin/Director can approve)
   const contract = await prisma.contract.create({
     data: {
       code: "CON-AC-001",
@@ -61,9 +90,9 @@ beforeAll(async () => {
     },
   });
   ids.contractId = contract.id;
-  await logAudit("CREATE", "Contract", contract.id, "Created contract draft", users[3]);
+  await logAudit("CREATE", "Contract", contract.id, "Created contract draft", users[4]);
 
-  // 2. Purchase Order awaiting Procurement / Finance / Director approval
+  // 3. Purchase Order awaiting Procurement / Finance / Admin / Director approval
   const po = await prisma.purchaseOrder.create({
     data: {
       code: "PO-AC-001",
@@ -90,57 +119,65 @@ afterAll(async () => {
   fixture.cleanup();
 });
 
-describe("Unified Approvals Center API", () => {
-  it("directs each approval to independent responsible roles and exposes requiredRoles + responsibleApprovers", async () => {
-    const dir = await getJson("/api/dashboard/approvals-center", "director");
-    expect(dir.status).toBe(200);
-    expect(dir.data.summary.actionRequiredCount).toBe(2);
+describe("Unified Approvals Center API (Responsible-Person Isolation)", () => {
+  it("shows an Admin-only pending request ONLY in Admin / Executive approval centers, never in other roles", async () => {
+    const adminRes = await getJson("/api/dashboard/approvals-center", "admin");
+    const directorRes = await getJson("/api/dashboard/approvals-center", "director");
+    const salesRes = await getJson("/api/dashboard/approvals-center", "sales");
+    const financeRes = await getJson("/api/dashboard/approvals-center", "finance");
+    const procRes = await getJson("/api/dashboard/approvals-center", "procurement");
+    const viewerRes = await getJson("/api/dashboard/approvals-center", "viewer");
 
-    const conItem = dir.data.actionRequired.find((x: any) => x.id === ids.contractId);
-    expect(conItem).toBeTruthy();
-    expect(conItem.route).toBe(`/contracts/${ids.contractId}/approval`);
-    expect(conItem.requiredRoles).toContain("MD / Executive Director");
-    expect(conItem.responsibleApprovers.some((u: any) => u.email === "director@ac.test")).toBe(true);
-    // Maker-Checker excludes creator (Sales Manager) from responsibleApprovers
-    expect(conItem.responsibleApprovers.some((u: any) => u.email === "sales@ac.test")).toBe(false);
+    // Admin & Executive Director see the Admin-only proposal
+    expect(adminRes.data.actionRequired.some((x: any) => x.id === ids.adminOnlyProposalId)).toBe(true);
+    expect(directorRes.data.actionRequired.some((x: any) => x.id === ids.adminOnlyProposalId)).toBe(true);
 
-    const poItem = dir.data.actionRequired.find((x: any) => x.id === ids.poId);
-    expect(poItem).toBeTruthy();
-    expect(poItem.route).toBe(`/procurement/pos/${ids.poId}/approval`);
-    expect(poItem.requiredRoles).toContain("Procurement Manager");
-    expect(poItem.requiredRoles).toContain("Finance Manager");
+    // Other roles MUST NOT see the Admin-only proposal anywhere in their Approval Center
+    for (const other of [salesRes, financeRes, procRes, viewerRes]) {
+      expect(other.data.actionRequired.some((x: any) => x.id === ids.adminOnlyProposalId)).toBe(false);
+      expect(other.data.awaitingOthers).toHaveLength(0);
+    }
   });
 
-  it("moves self-created contracts into awaitingOthers with Maker-Checker blocker for creator", async () => {
+  it("hides self-created contracts from the creator's approval center (Maker-Checker) while showing to independent approvers", async () => {
     const sales = await getJson("/api/dashboard/approvals-center", "sales");
     expect(sales.status).toBe(200);
     expect(sales.data.actionRequired.some((x: any) => x.id === ids.contractId)).toBe(false);
+    expect(sales.data.awaitingOthers).toHaveLength(0);
+    expect(sales.data.summary.totalPending).toBe(0);
 
-    const waitingCon = sales.data.awaitingOthers.find((x: any) => x.id === ids.contractId);
-    expect(waitingCon).toBeTruthy();
-    expect(waitingCon.canApprove).toBe(false);
-    expect(waitingCon.approvalBlocker).toContain("Maker-Checker");
-    expect(waitingCon.responsibleApprovers.some((u: any) => u.email === "director@ac.test")).toBe(true);
+    const dir = await getJson("/api/dashboard/approvals-center", "director");
+    const conItem = dir.data.actionRequired.find((x: any) => x.id === ids.contractId);
+    expect(conItem).toBeTruthy();
+    expect(conItem.route).toBe(`/contracts/${ids.contractId}/approval`);
+    expect(conItem.responsibleApprovers.some((u: any) => u.email === "sales@ac.test")).toBe(false);
   });
 
-  it("enforces role scoping and RBAC amount masking for Viewer and Finance Manager", async () => {
+  it("strictly scopes each role's approval center and live count to only requests they can approve", async () => {
+    // Finance Manager sees ONLY the PO (not Contract, not Admin-only Proposal)
     const fin = await getJson("/api/dashboard/approvals-center", "finance");
     expect(fin.status).toBe(200);
-    // Finance Manager can approve PO, cannot approve Contract (view-only)
-    expect(fin.data.actionRequired.some((x: any) => x.id === ids.poId)).toBe(true);
-    expect(fin.data.actionRequired.some((x: any) => x.id === ids.contractId)).toBe(false);
-    expect(fin.data.awaitingOthers.some((x: any) => x.id === ids.contractId)).toBe(true);
+    expect(fin.data.actionRequired.map((x: any) => x.id)).toEqual([ids.poId]);
+    expect(fin.data.awaitingOthers).toHaveLength(0);
+    expect(fin.data.summary.totalPending).toBe(1);
 
+    // Procurement Manager sees ONLY the PO
+    const proc = await getJson("/api/dashboard/approvals-center", "procurement");
+    expect(proc.data.actionRequired.map((x: any) => x.id)).toEqual([ids.poId]);
+    const procCount = await getJson("/api/dashboard/approvals-count", "procurement");
+    expect(procCount.data.actionRequiredCount).toBe(1);
+    expect(procCount.data.totalPending).toBe(1);
+
+    // Viewer sees NOTHING in Approval Center and 0 count
     const viewer = await getJson("/api/dashboard/approvals-center", "viewer");
     expect(viewer.status).toBe(200);
-    expect(viewer.data.summary.actionRequiredCount).toBe(0);
     expect(viewer.data.actionRequired).toHaveLength(0);
-    const viewerCon = viewer.data.awaitingOthers.find((x: any) => x.id === ids.contractId);
-    expect(viewerCon).toBeTruthy();
-    expect(viewerCon.amount).toBe("Restricted");
+    expect(viewer.data.awaitingOthers).toHaveLength(0);
+    expect(viewer.data.summary.actionRequiredCount).toBe(0);
+    expect(viewer.data.summary.totalPending).toBe(0);
 
-    const countRes = await getJson("/api/dashboard/approvals-count", "procurement");
-    expect(countRes.status).toBe(200);
-    expect(countRes.data.actionRequiredCount).toBe(1);
+    const viewerCount = await getJson("/api/dashboard/approvals-count", "viewer");
+    expect(viewerCount.data.actionRequiredCount).toBe(0);
+    expect(viewerCount.data.totalPending).toBe(0);
   });
 });

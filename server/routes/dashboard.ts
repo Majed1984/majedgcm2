@@ -65,7 +65,9 @@ async function buildApprovalQueue(options: {
   const maskPayroll = shouldMask(role, "payroll_salaries");
 
   const allowModule = (mod: string) =>
-    mode === "personal" ? hasPermission(role, mod, "approve") : hasPermission(role, mod, "view");
+    mode === "personal" || mode === "center"
+      ? hasPermission(role, mod, "approve")
+      : hasPermission(role, mod, "view");
 
   // 1. Proposals (Dual-Slot Sign-Off)
   if (allowModule("proposals")) {
@@ -450,6 +452,11 @@ async function buildApprovalQueue(options: {
 
   // Sort newest first across all approval types
   items.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+
+  // In personal and center modes, strictly return ONLY requests the signed-in user is responsible for approving
+  if (mode === "personal" || mode === "center") {
+    return items.filter((item) => item.canApprove === true);
+  }
 
   return items;
 }
@@ -1875,18 +1882,15 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         return res.status(403).json({ error: "Access denied" });
       }
 
-      const allItems = await buildApprovalQueue({
+      const actionRequired = await buildApprovalQueue({
         role,
         actor: (req as any).user,
         mode: "center",
         takePerType: 30,
       });
 
-      const actionRequired = allItems.filter((item) => item.canApprove === true);
-      const awaitingOthers = allItems.filter((item) => item.canApprove !== true);
-
       const byType: Record<string, number> = {};
-      for (const item of allItems) {
+      for (const item of actionRequired) {
         byType[item.type] = (byType[item.type] || 0) + 1;
       }
 
@@ -1897,15 +1901,15 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       res.json({
         summary: {
           actionRequiredCount: actionRequired.length,
-          awaitingOthersCount: awaitingOthers.length,
-          totalPending: allItems.length,
+          awaitingOthersCount: 0,
+          totalPending: actionRequired.length,
           highPriorityCount: actionRequired.filter((item) => item.priority === "HIGH").length,
           byType,
           currentRole: role,
           approvableModules,
         },
         actionRequired,
-        awaitingOthers,
+        awaitingOthers: [],
       });
     } catch (e: any) {
       console.error("Dashboard /approvals-center error:", e);
@@ -1922,17 +1926,17 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         return res.status(403).json({ error: "Access denied" });
       }
 
-      const allItems = await buildApprovalQueue({
+      const actionRequired = await buildApprovalQueue({
         role,
         actor: (req as any).user,
         mode: "center",
         takePerType: 25,
       });
 
-      const actionRequiredCount = allItems.filter((item) => item.canApprove === true).length;
+      const actionRequiredCount = actionRequired.length;
       res.json({
         actionRequiredCount,
-        totalPending: allItems.length,
+        totalPending: actionRequiredCount,
       });
     } catch (e: any) {
       res.status(500).json({ error: "Failed to count pending approvals" });
