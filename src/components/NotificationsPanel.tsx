@@ -162,6 +162,18 @@ export default function NotificationsPanel() {
                 </div>
               )}
             </div>
+            <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  navigate("/approvals");
+                }}
+                className="text-xs font-semibold text-brand-purple hover:underline cursor-pointer"
+              >
+                {isRtl ? "فتح مركز الاعتمادات الموحد ←" : "Open Unified Approvals Center →"}
+              </button>
+            </div>
           </div>
         </>
       )}

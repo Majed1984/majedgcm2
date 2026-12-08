@@ -370,12 +370,28 @@ export function UserApprovalQueue({ approvals, currentRole = "" }: { approvals: 
         <p className="text-slate-500 text-xs mt-1">
           {isRtl ? "لا توجد مستندات بانتظار اعتمادك حالياً." : "There are no pending documents awaiting your operational sign-off."}
         </p>
+        <Link
+          to="/approvals"
+          className="inline-flex items-center gap-1.5 mt-4 px-3.5 py-2 rounded-lg border border-brand-border bg-white text-xs font-semibold text-brand-purple hover:bg-indigo-50/60 transition-colors"
+        >
+          {isRtl ? "استعراض مركز الاعتمادات الكامل" : "Open Unified Approvals Center"}
+          <ChevronRight size={14} className={clsx(isRtl && "rotate-180")} />
+        </Link>
       </div>
     );
   }
 
   return (
     <div className="space-y-3" id="user-approval-queue">
+      <div className="flex items-center justify-end">
+        <Link
+          to="/approvals"
+          className="text-xs font-semibold text-brand-purple hover:underline inline-flex items-center gap-1"
+        >
+          <span>{isRtl ? "فتح مركز الاعتمادات الكامل" : "Open Full Approvals Center"}</span>
+          <ChevronRight size={13} className={clsx(isRtl && "rotate-180")} />
+        </Link>
+      </div>
       {approvals.map((app, idx) => (
         <div
           key={`${app.type}-${app.id || idx}`}

@@ -676,14 +676,17 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         {/* Executive Approvals & Activity Timeline Grid Row */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors lg:col-span-2">
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100">
               <span className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <FileCheck size={16} className="text-emerald-600" />
                 {isRtl ? "بوابة الاعتمادات التنفيذية المعلقة" : "Pending Executive Approval Gate"} ({s.approvals?.length || 0})
               </span>
-              <span className="text-[11px] font-medium text-slate-400">
-                {isRtl ? "يتطلب اعتماد" : "Requires Action"}
-              </span>
+              <Link
+                to="/approvals"
+                className="text-xs font-semibold text-brand-purple hover:underline whitespace-nowrap"
+              >
+                {isRtl ? "فتح مركز الاعتمادات ←" : "Open Approvals Center →"}
+              </Link>
             </div>
             
             <div className="flex-1 overflow-y-auto max-h-[320px] divide-y divide-slate-100 pe-1">

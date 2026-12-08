@@ -74,6 +74,7 @@ const AdminModule = React.lazy(() => import("./components/AdminModule"));
 const AiCopilotModule = React.lazy(() => import("./components/AiCopilotModule"));
 
 // New Commercial Flow Pages
+const ApprovalsCenter = React.lazy(() => import("./components/ApprovalsCenter"));
 const ResourceReviewInbox = React.lazy(() => import("./components/ResourceReviewInbox"));
 const PayrollPolicyWorkspace = React.lazy(() => import("./components/PayrollPolicyWorkspace"));
 const AccountSecurity = React.lazy(() => import("./components/AccountSecurity"));
@@ -287,6 +288,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
   const [searchIndex, setSearchIndex] = useState(0);
   const [mobileViewport, setMobileViewport] = useState(() => window.matchMedia("(max-width: 767px)").matches);
   const [previewMode, setPreviewMode] = useState(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
@@ -328,6 +330,26 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const fetchCount = () => {
+      axios
+        .get("/api/dashboard/approvals-count")
+        .then((res) => {
+          if (active && typeof res.data?.actionRequiredCount === "number") {
+            setPendingApprovalsCount(res.data.actionRequiredCount);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchCount();
+    const timer = setInterval(fetchCount, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [role, location.pathname]);
 
   useEffect(() => {
     setIsMobileMenuOpen(false);
@@ -524,6 +546,29 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
             </button>
 
             <NotificationsPanel />
+
+            <Link
+              to="/approvals"
+              data-testid="header-approvals-link"
+              className={clsx(
+                "relative inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-lg text-xs font-semibold transition-colors",
+                location.pathname === "/approvals"
+                  ? "bg-indigo-50 text-brand-purple border border-indigo-200/80"
+                  : "text-slate-600 hover:text-brand-purple hover:bg-slate-100/80"
+              )}
+              aria-label={isRtl ? "مركز الاعتمادات" : "Approvals center"}
+            >
+              <CheckCircle2 size={15} className="text-brand-purple shrink-0" />
+              <span className="hidden lg:inline">{isRtl ? "الاعتمادات" : "Approvals"}</span>
+              {pendingApprovalsCount > 0 && (
+                <span
+                  data-testid="header-approvals-badge"
+                  className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-brand-purple text-white text-[10px] font-semibold tabular-nums"
+                >
+                  {pendingApprovalsCount > 99 ? "99+" : pendingApprovalsCount}
+                </span>
+              )}
+            </Link>
 
             {["Admin","System Admin","MD / Executive Director","Manpower Manager","Fleet Manager","Procurement Manager","Finance Manager","Project Manager"].includes(role) && (
               <Link
@@ -830,6 +875,7 @@ export default function App() {
           <Suspense fallback={<div className="flex items-center justify-center h-screen"><span className="text-sm text-slate-500">Loading...</span></div>}>
             <Routes>
             <Route path="account/security" element={<AccountSecurity />} />
+            <Route path="approvals" element={<ApprovalsCenter role={role} />} />
             <Route path="resource-reviews" element={<ProtectedRoute module="resource requests" role={role} allow={["Admin","System Admin","MD / Executive Director","Manpower Manager","Fleet Manager","Procurement Manager","Finance Manager","Project Manager"].includes(role)}><ResourceReviewInbox /></ProtectedRoute>} />
             <Route path="/" element={<DashboardSelector role={role} />} />
             

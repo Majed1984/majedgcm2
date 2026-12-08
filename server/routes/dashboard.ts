@@ -54,7 +54,7 @@ async function fetchCreatorTags(entity: string, ids: string[]): Promise<Map<stri
 async function buildApprovalQueue(options: {
   role: string;
   actor: any;
-  mode: "executive" | "personal";
+  mode: "executive" | "personal" | "center";
   takePerType?: number;
 }) {
   const { role, actor, mode, takePerType = 8 } = options;
@@ -62,9 +62,10 @@ async function buildApprovalQueue(options: {
   const items: any[] = [];
   const maskFinance = shouldMask(role, "finance_totals");
   const maskProcurement = shouldMask(role, "procurement_costs");
+  const maskPayroll = shouldMask(role, "payroll_salaries");
 
   const allowModule = (mod: string) =>
-    mode === "executive" ? hasPermission(role, mod, "view") : hasPermission(role, mod, "approve");
+    mode === "personal" ? hasPermission(role, mod, "approve") : hasPermission(role, mod, "view");
 
   // 1. Proposals (Dual-Slot Sign-Off)
   if (allowModule("proposals")) {
@@ -351,6 +352,90 @@ async function buildApprovalQueue(options: {
       });
     }
   }
+
+  // 7. Site Material Requisitions (Procurement Approval)
+  if (allowModule("procurement")) {
+    const rule = APPROVAL_ROUTING_MATRIX.site_requisition;
+    const pendingSmrs = await prisma.siteMaterialRequisition.findMany({
+      where: { status: "PENDING_APPROVAL" },
+      include: { project: true, items: true },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    for (const smr of pendingSmrs) {
+      const canApprove = hasPermission(role, "procurement", "approve");
+      if (mode === "personal" && !canApprove) continue;
+      const estTotal = roundHalala(
+        (smr.items || []).reduce((sum, it) => sum + Number(it.quantity || 0) * Number(it.estimatedCost || 0), 0)
+      );
+      items.push({
+        id: smr.id,
+        type: "SiteRequisition",
+        sourceModule: "procurement",
+        code: smr.code,
+        sourceRecordCode: smr.code,
+        title: `Site Requisition: ${smr.project?.title || smr.code}`,
+        subtitle: `Requested by ${smr.requestedBy} • ${(smr.items || []).length} items`,
+        amount: maskProcurement ? "Restricted" : (estTotal > 0 ? estTotal : null),
+        date: smr.createdAt,
+        dueDate: (smr.requiredDate || new Date(Date.now() + 48 * 60 * 60 * 1000)).toISOString(),
+        priority: "MEDIUM",
+        status: smr.status,
+        route: `/procurement?tab=requisitions`,
+        actionRequired: "Approve site material requisition for PO sourcing",
+        requiredRoles: rule.primaryRoles,
+        requiredRoleLabel: rule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles),
+        canApprove,
+        approvalBlocker: !canApprove ? `Requires ${rule.primaryRoles.join(" / ")}` : null,
+      });
+    }
+  }
+
+  // 8. Payroll Batches (Finance / Executive Approval — included in center & executive views)
+  if (mode !== "personal" && allowModule("payroll")) {
+    const rule = APPROVAL_ROUTING_MATRIX.payroll_batch;
+    const pendingBatches = await prisma.payrollBatch.findMany({
+      where: { status: { in: ["DRAFT", "SUBMITTED", "PENDING_APPROVAL"] } },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    for (const batch of pendingBatches) {
+      const isCreator = Boolean(
+        (batch.createdByUserId && actor?.id && batch.createdByUserId === actor.id) ||
+        (batch.createdBy && isSameActor(batch.createdBy, actor, role))
+      );
+      const canApprove = hasPermission(role, "payroll", "approve") && !maskPayroll && !isCreator;
+      items.push({
+        id: batch.id,
+        type: "PayrollBatch",
+        sourceModule: "payroll",
+        code: batch.code,
+        sourceRecordCode: batch.code,
+        title: `Payroll Batch: ${batch.name}`,
+        subtitle: `Prepared by ${batch.createdBy || "HR / Payroll"}`,
+        amount: maskPayroll ? "Restricted" : batch.totalAmount,
+        date: batch.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: batch.status,
+        route: `/payroll/batches/${batch.id}`,
+        actionRequired: "Verify payroll totals, GOSI & deductions, then approve batch",
+        requiredRoles: rule.primaryRoles,
+        requiredRoleLabel: rule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, batch.createdBy, batch.createdByUserId),
+        canApprove,
+        approvalBlocker: isCreator
+          ? "Maker-Checker: Creator cannot self-approve"
+          : !hasPermission(role, "payroll", "approve")
+            ? `Requires ${rule.primaryRoles.join(" / ")}`
+            : null,
+      });
+    }
+  }
+
+  // Sort newest first across all approval types
+  items.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
 
   return items;
 }
@@ -1762,6 +1847,81 @@ async function peopleWorkflowQueue(role: string, actor: any) {
     } catch (e: any) {
       console.error("Dashboard /my error:", e);
       res.status(500).json({ error: "Failed to fetch user dashboard data", details: e?.message });
+    }
+  });
+
+  // --- Unified Approvals Center Endpoints ---
+
+  router.get("/approvals-center", async (req, res) => {
+    try {
+      const role = ((req as any).user?.role as string) || "";
+      const normalized = role.trim().toUpperCase();
+      const isValidRole = ROLES.some((r) => r.trim().toUpperCase() === normalized);
+      if (!isValidRole) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const allItems = await buildApprovalQueue({
+        role,
+        actor: (req as any).user,
+        mode: "center",
+        takePerType: 30,
+      });
+
+      const actionRequired = allItems.filter((item) => item.canApprove === true);
+      const awaitingOthers = allItems.filter((item) => item.canApprove !== true);
+
+      const byType: Record<string, number> = {};
+      for (const item of allItems) {
+        byType[item.type] = (byType[item.type] || 0) + 1;
+      }
+
+      const approvableModules = Object.keys(PERMISSIONS).filter((mod) =>
+        hasPermission(role, mod, "approve")
+      );
+
+      res.json({
+        summary: {
+          actionRequiredCount: actionRequired.length,
+          awaitingOthersCount: awaitingOthers.length,
+          totalPending: allItems.length,
+          highPriorityCount: actionRequired.filter((item) => item.priority === "HIGH").length,
+          byType,
+          currentRole: role,
+          approvableModules,
+        },
+        actionRequired,
+        awaitingOthers,
+      });
+    } catch (e: any) {
+      console.error("Dashboard /approvals-center error:", e);
+      res.status(500).json({ error: "Failed to load Approvals Center" });
+    }
+  });
+
+  router.get("/approvals-count", async (req, res) => {
+    try {
+      const role = ((req as any).user?.role as string) || "";
+      const normalized = role.trim().toUpperCase();
+      const isValidRole = ROLES.some((r) => r.trim().toUpperCase() === normalized);
+      if (!isValidRole) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const allItems = await buildApprovalQueue({
+        role,
+        actor: (req as any).user,
+        mode: "center",
+        takePerType: 25,
+      });
+
+      const actionRequiredCount = allItems.filter((item) => item.canApprove === true).length;
+      res.json({
+        actionRequiredCount,
+        totalPending: allItems.length,
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: "Failed to count pending approvals" });
     }
   });
 
