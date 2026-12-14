@@ -35,12 +35,12 @@ export default function TimelineTab({ project }: { project: any }) {
           {milestones.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-6">No scheduled milestones</p>
           ) : (
-            <div className="space-y-3 relative before:absolute before:inset-0 before:left-3 before:w-0.5 before:bg-indigo-100">
+            <div className="space-y-3 relative before:absolute before:inset-0 before:start-3 before:w-0.5 before:bg-indigo-100">
               {milestones.map((m: any, idx: number) => {
                 const isCompleted = m.status === "COMPLETED" || Number(m.progress || 0) >= 100;
 
                 return (
-                  <div key={m.id} className="relative flex items-start gap-3 pl-1">
+                  <div key={m.id} className="relative flex items-start gap-3 ps-1">
                     <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 z-10 text-[11px] font-bold ${
                       isCompleted 
                         ? "bg-emerald-600 text-white" 

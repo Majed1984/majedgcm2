@@ -407,11 +407,11 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
             <table className="w-full text-start border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-3 text-start">{isRtl ? "رمز واسم المشروع" : "Project Code & Name"}</th>
-                  <th className="py-3 px-3 text-start">{isRtl ? "العميل والعقد" : "Client & Contract"}</th>
-                  <th className="py-3 px-3 text-start">{isRtl ? "مدير المشروع / الموقع" : "Project Manager / Site"}</th>
-                  <th className="py-3 px-3 text-start min-w-[130px]">{isRtl ? "الإنجاز الفعلي" : "Physical Progress"}</th>
-                  <th className="py-3 px-3 text-start">{isRtl ? "الميزانية / القيمة" : "Budget / Value"}</th>
+                  <th className="py-3 px-3 text-start min-w-[200px]">{isRtl ? "رمز واسم المشروع" : "Project Code & Name"}</th>
+                  <th className="py-3 px-3 text-start min-w-[160px]">{isRtl ? "العميل والعقد" : "Client & Contract"}</th>
+                  <th className="py-3 px-3 text-start min-w-[140px]">{isRtl ? "مدير المشروع / الموقع" : "Project Manager / Site"}</th>
+                  <th className="py-3 px-3 text-start min-w-[125px]">{isRtl ? "الإنجاز الفعلي" : "Physical Progress"}</th>
+                  <th className="py-3 px-3 text-start min-w-[120px]">{isRtl ? "الميزانية / القيمة" : "Budget / Value"}</th>
                   <th className="py-3 px-3 text-start">{isRtl ? "الحالة" : "Status"}</th>
                   <th className="py-3 px-3 text-end">{isRtl ? "وصول سريع" : "Quick Navigation"}</th>
                 </tr>
@@ -504,7 +504,7 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                           const util = Math.min(150, Math.round((Number(p.actualCost || 0) / Number(p.estimatedCost)) * 100));
                           const overBudget = Number(p.actualCost || 0) > Number(p.estimatedCost);
                           return (
-                            <span className={`text-[10px] font-semibold block ${overBudget ? "text-rose-600" : "text-slate-400"}`}>
+                            <span className={`text-[10px] font-semibold block whitespace-nowrap ${overBudget ? "text-rose-600" : "text-slate-400"}`}>
                               {isRtl ? `المصروف ${util}%` : `Spent ${util}% of BAC`}
                             </span>
                           );
@@ -523,45 +523,45 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
 
                       {/* Quick Sub-tab Navigation Links */}
                       <td className="py-3 px-3 text-end">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1">
                           <Link
                             to={`/projects/${p.id}?tab=overview`}
                             title="Overview"
-                            className="p-1.5 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
+                            className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
                           >
                             <HardHat size={14} />
                           </Link>
                           <Link
                             to={`/projects/${p.id}?tab=scope`}
                             title="Scope & Deliverables"
-                            className="p-1.5 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
+                            className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
                           >
                             <List size={14} />
                           </Link>
                           <Link
                             to={`/projects/${p.id}?tab=milestones`}
                             title="Milestones & Gates"
-                            className="p-1.5 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
+                            className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
                           >
                             <Activity size={14} />
                           </Link>
                           <Link
                             to={`/projects/${p.id}?tab=costs`}
                             title="Cost Control"
-                            className="p-1.5 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
+                            className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
                           >
                             <DollarSign size={14} />
                           </Link>
                           <Link
                             to={`/projects/${p.id}?tab=billing`}
                             title="Progress Billing"
-                            className="p-1.5 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
+                            className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-brand-purple transition-colors"
                           >
                             <FileText size={14} />
                           </Link>
                           <Link
                             to={`/projects/${p.id}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-brand-purple border border-brand-border rounded-lg font-semibold text-[11px] ms-1 transition-all"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-brand-purple border border-brand-border rounded-lg font-semibold text-[11px] ms-1 transition-all whitespace-nowrap"
                           >
                             <span>Open</span>
                             <ArrowRight size={11} />

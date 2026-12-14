@@ -15,6 +15,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [confirmDeleteScopeId, setConfirmDeleteScopeId] = useState<string | null>(null);
 
   // Wave P4: Itemized BOQ & Quantity Measurement state
   const [boqData, setBoqData] = useState<{ items: any[]; summary: any }>({
@@ -172,10 +173,10 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
   };
 
   const handleDeleteScope = async (scopeId: string) => {
-    if (!window.confirm("Remove this BOQ scope item from the project?")) return;
     setError(null);
     try {
       await axios.delete(`/api/projects/${project.id}/scopes/${scopeId}`);
+      setConfirmDeleteScopeId(null);
       onUpdate();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to delete scope item.");
@@ -371,14 +372,14 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full text-start border-collapse text-xs">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5">Title & Description</th>
                   <th className="px-5 py-3.5">Quantity</th>
                   <th className="px-5 py-3.5">Unit</th>
-                  <th className="px-5 py-3.5 text-right">Contract Value</th>
-                  <th className="px-5 py-3.5 text-right">Actions</th>
+                  <th className="px-5 py-3.5 text-end">Contract Value</th>
+                  <th className="px-5 py-3.5 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -391,19 +392,38 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                     </td>
                     <td className="px-5 py-3.5 font-mono font-semibold text-slate-700">{s.quantity}</td>
                     <td className="px-5 py-3.5 text-slate-600 font-medium">{s.unit}</td>
-                    <td className="px-5 py-3.5 font-mono font-bold text-slate-900 text-right">
+                    <td className="px-5 py-3.5 font-mono font-bold text-slate-900 text-end">
                       {isFinancialMasked ? "***" : `SAR ${(Number(s.contractValue) || 0).toLocaleString()}`}
                     </td>
                     <td className="px-5 py-3.5 text-end">
                       {canEdit && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteScope(s.id)}
-                          title="Delete Scope Item"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        confirmDeleteScopeId === s.id ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteScope(s.id)}
+                              className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteScopeId(null)}
+                              className="px-2 py-1 rounded border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteScopeId(s.id)}
+                            title="Delete Scope Item"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )
                       )}
                     </td>
                   </tr>

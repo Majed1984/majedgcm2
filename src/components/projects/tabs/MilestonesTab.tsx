@@ -132,16 +132,28 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
       });
       onUpdate();
     } catch (err: any) {
-      alert(err.response?.data?.error || "Failed to update stage progress.");
+      setStageError(err.response?.data?.error || "Failed to update stage progress.");
     } finally {
       setUpdatingStageId(null);
     }
   };
 
   const totalMilestoneWeight = (project.milestones || []).reduce((sum: number, m: any) => sum + (Number(m.weight) || 0), 0);
+  const weightBalanced = Math.abs(totalMilestoneWeight - 100) <= 0.001 && (project.milestones || []).length > 0;
 
   return (
     <div className="space-y-6 w-full animate-fade-in">
+      {stageError && !activeStageFormMsId && (
+        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={14} className="shrink-0" />
+            <span>{stageError}</span>
+          </div>
+          <button type="button" onClick={() => setStageError(null)} className="text-[11px] font-bold hover:underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
@@ -153,10 +165,19 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="text-right hidden sm:block">
+          <div className="text-end hidden sm:block">
             <span className="text-[11px] uppercase font-bold text-slate-400 block">Total Configured Weight</span>
-            <span className={`text-sm font-mono font-bold ${totalMilestoneWeight > 100 ? 'text-rose-600' : 'text-slate-800'}`}>
+            <span className={`text-sm font-mono font-bold ${
+              weightBalanced
+                ? "text-emerald-700"
+                : totalMilestoneWeight > 100
+                ? "text-rose-600"
+                : "text-amber-700"
+            }`}>
               {totalMilestoneWeight.toFixed(1)}% / 100%
+            </span>
+            <span className="block text-[10px] font-semibold text-slate-500">
+              {weightBalanced ? "Baseline Ready" : "Must equal 100% for Gate 2 Baseline"}
             </span>
           </div>
           <ActionButton
@@ -361,7 +382,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
 
                   <div className="flex items-center gap-6">
                     {/* Progress Bar & Number */}
-                    <div className="w-36 text-right">
+                    <div className="w-36 text-end">
                       <div className="flex justify-between text-[11px] font-bold mb-1">
                         <span className="text-slate-400">Progress</span>
                         <span className="text-brand-purple font-mono">{progress.toFixed(0)}%</span>
@@ -374,7 +395,7 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                       </div>
                     </div>
 
-                    <div className="text-right hidden sm:block min-w-[90px]">
+                    <div className="text-end hidden sm:block min-w-[90px]">
                       <span className="text-[11px] uppercase font-bold text-slate-400 block">Est. Value</span>
                       <span className="text-xs font-mono font-bold text-slate-800">
                         {isFinancialMasked ? "***" : `SAR ${(Number(ms.estimatedValue) || 0).toLocaleString()}`}

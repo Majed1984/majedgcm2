@@ -22,6 +22,9 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
   const [showVoForm, setShowVoForm] = useState(false);
   const [savingVo, setSavingVo] = useState(false);
   const [voProcessingId, setVoProcessingId] = useState<string | null>(null);
+  const [confirmDeleteCostId, setConfirmDeleteCostId] = useState<string | null>(null);
+  const [rejectingVoId, setRejectingVoId] = useState<string | null>(null);
+  const [voRejectReason, setVoRejectReason] = useState("");
   const [voForm, setVoForm] = useState({
     type: "VARIATION_ORDER",
     description: "",
@@ -113,10 +116,10 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
   };
 
   const handleDeleteCost = async (costId: string) => {
-    if (!window.confirm("Delete this manual cost entry and recalculate project totals?")) return;
     setError(null);
     try {
       await axios.delete(`/api/projects/${project.id}/costs/${costId}`);
+      setConfirmDeleteCostId(null);
       onUpdate();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to delete cost entry.");
@@ -194,14 +197,15 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
   };
 
   const handleRejectVo = async (amdId: string) => {
-    const reason = window.prompt("Enter rejection reason for this Variation Order:");
-    if (reason === null) return;
+    const reason = voRejectReason.trim() || "Rejected during review";
     setVoProcessingId(amdId);
     setError(null);
     try {
       await axios.post(`/api/projects/${project.id}/amendments/${amdId}/reject`, {
-        reason: reason.trim() || "Rejected during review"
+        reason
       });
+      setRejectingVoId(null);
+      setVoRejectReason("");
       onUpdate();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to reject variation order.");
@@ -285,7 +289,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
           <div className="text-xl font-semibold font-mono mt-1">
             {isFinancialMasked ? "***" : `SAR ${Math.abs(variance).toLocaleString()}`}
             {!isFinancialMasked && (
-              <span className="text-xs font-bold ml-1.5 font-sans">
+              <span className="text-xs font-bold ms-1.5 font-sans">
                 ({variancePercent >= 0 ? "+" : ""}{variancePercent.toFixed(1)}%)
               </span>
             )}
@@ -546,15 +550,15 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/50">
                 <tr>
                   <th className="px-5 py-3">Code</th>
                   <th className="px-5 py-3">Category & Source</th>
                   <th className="px-5 py-3">Description</th>
-                  <th className="px-5 py-3 text-right">Est. Cost</th>
-                  <th className="px-5 py-3 text-right">Act. Cost</th>
-                  <th className="px-5 py-3 text-right">Action</th>
+                  <th className="px-5 py-3 text-end">Est. Cost</th>
+                  <th className="px-5 py-3 text-end">Act. Cost</th>
+                  <th className="px-5 py-3 text-end">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -577,24 +581,43 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                     </td>
                     <td className="px-5 py-3.5 font-medium text-slate-900">
                       {c.description}
-                      {c.unit && <span className="ml-2 text-slate-400 text-[11px]">({c.quantity} {c.unit} @ SAR {c.unitCost})</span>}
+                      {c.unit && <span className="ms-2 text-slate-400 text-[11px]">({c.quantity} {c.unit} @ SAR {c.unitCost})</span>}
                     </td>
-                    <td className="px-5 py-3.5 text-slate-600 text-right font-mono">
+                    <td className="px-5 py-3.5 text-slate-600 text-end font-mono">
                       {isFinancialMasked ? "***" : `SAR ${(c.estimatedCost || 0).toLocaleString()}`}
                     </td>
-                    <td className="px-5 py-3.5 text-brand-purple font-bold text-right font-mono">
+                    <td className="px-5 py-3.5 text-brand-purple font-bold text-end font-mono">
                       {isFinancialMasked ? "***" : `SAR ${(c.actualCost || 0).toLocaleString()}`}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-5 py-3.5 text-end">
                       {(!c.sourceModule || c.sourceModule === "MANUAL") && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCost(c.id)}
-                          title="Delete manual cost entry"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        confirmDeleteCostId === c.id ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCost(c.id)}
+                              className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCostId(null)}
+                              className="px-2 py-1 rounded border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCostId(c.id)}
+                            title="Delete manual cost entry"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )
                       )}
                     </td>
                   </tr>
@@ -905,14 +928,14 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3">VO Code</th>
                   <th className="px-5 py-3">Type & Description</th>
-                  <th className="px-5 py-3 text-right">Value Impact</th>
+                  <th className="px-5 py-3 text-end">Value Impact</th>
                   <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Governance Action</th>
+                  <th className="px-5 py-3 text-end">Governance Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -920,7 +943,7 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                   <tr key={amd.id} className="hover:bg-slate-50">
                     <td className="px-5 py-3 font-mono font-bold text-brand-purple">{amd.code}</td>
                     <td className="px-5 py-3">
-                      <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 mr-2">
+                      <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 me-2">
                         {amd.type}
                       </span>
                       <span className="font-bold text-slate-800">{amd.description}</span>
@@ -948,36 +971,67 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
                       />
                     </td>
                     <td className="px-5 py-3 text-end">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handlePrintVoPdf(amd.id)}
-                          title="Print Official Bilingual Variation Order PDF"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
-                        >
-                          <Printer size={12} /> PDF
-                        </button>
-                        {amd.status === "PENDING" && canApproveVo ? (
-                          <>
+                      <div className="flex flex-col items-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintVoPdf(amd.id)}
+                            title="Print Official Bilingual Variation Order PDF"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Printer size={12} /> PDF
+                          </button>
+                          {amd.status === "PENDING" && canApproveVo ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={voProcessingId === amd.id}
+                                onClick={() => {
+                                  setRejectingVoId(rejectingVoId === amd.id ? null : amd.id);
+                                  setVoRejectReason("");
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <XCircle size={12} /> Reject
+                              </button>
+                              <button
+                                type="button"
+                                disabled={voProcessingId === amd.id}
+                                onClick={() => handleApproveVo(amd.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <Check size={12} /> Approve
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">{amd.approvedBy ? `By ${amd.approvedBy.slice(0, 24)}` : "—"}</span>
+                          )}
+                        </div>
+                        {rejectingVoId === amd.id && (
+                          <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                            <input
+                              type="text"
+                              value={voRejectReason}
+                              onChange={(e) => setVoRejectReason(e.target.value)}
+                              placeholder="VO rejection reason..."
+                              className="px-2 py-1 border border-rose-200 rounded text-[11px] bg-white min-w-[170px]"
+                            />
                             <button
                               type="button"
-                              disabled={voProcessingId === amd.id}
+                              disabled={voProcessingId === amd.id || !voRejectReason.trim()}
                               onClick={() => handleRejectVo(amd.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
                             >
-                              <XCircle size={12} /> Reject
+                              Confirm
                             </button>
                             <button
                               type="button"
-                              disabled={voProcessingId === amd.id}
-                              onClick={() => handleApproveVo(amd.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              onClick={() => setRejectingVoId(null)}
+                              className="px-2 py-1 rounded border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
                             >
-                              <Check size={12} /> Approve
+                              Cancel
                             </button>
-                          </>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">{amd.approvedBy ? `By ${amd.approvedBy.slice(0, 24)}` : "—"}</span>
+                          </div>
                         )}
                       </div>
                     </td>

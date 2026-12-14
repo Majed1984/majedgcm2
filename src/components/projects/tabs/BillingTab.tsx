@@ -583,7 +583,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                 <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-900 text-xs font-sans">
                   <strong>Automated SOCPA GL Posted:</strong> Journal Entry <span className="font-mono font-bold">{zatcaModalData.journalEntry.code}</span>
                   {Array.isArray(zatcaModalData.journalEntry.lines) && zatcaModalData.journalEntry.lines.length > 0 && (
-                    <span className="font-mono ml-1">
+                    <span className="font-mono ms-1">
                       ({zatcaModalData.journalEntry.lines
                         .map((l: any) => `${Number(l.debit) > 0 ? "Dr" : "Cr"} ${l.account?.code || l.accountId}`)
                         .join(" / ")})
@@ -621,16 +621,16 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5">Code</th>
                   <th className="px-5 py-3.5">Description</th>
                   <th className="px-5 py-3.5">Stage / Milestone</th>
                   <th className="px-5 py-3.5">Date</th>
-                  <th className="px-5 py-3.5 text-right">Amount (SAR)</th>
+                  <th className="px-5 py-3.5 text-end">Amount (SAR)</th>
                   <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">ZATCA Clearance</th>
+                  <th className="px-5 py-3.5 text-end">ZATCA Clearance</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -705,7 +705,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                         {r.stage?.name || r.milestone?.name || "General Project"}
                       </td>
                       <td className="px-5 py-3.5 text-slate-500">{formatSafe(r.createdAt, "MMM d, yyyy")}</td>
-                      <td className="px-5 py-3.5 text-slate-900 font-bold font-mono text-right">
+                      <td className="px-5 py-3.5 text-slate-900 font-bold font-mono text-end">
                         {isFinancialMasked ? "***" : `SAR ${Number(r.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
                       </td>
                       <td className="px-5 py-3.5">
@@ -720,7 +720,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                           }
                         />
                       </td>
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-5 py-3.5 text-end">
                         <div className="flex items-center justify-end gap-1.5 flex-wrap">
                           <button
                             type="button"

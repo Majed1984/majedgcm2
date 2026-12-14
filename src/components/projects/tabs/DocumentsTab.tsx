@@ -280,14 +280,14 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-start text-xs border-collapse">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5">Category</th>
                   <th className="px-5 py-3.5">Document Title</th>
                   <th className="px-5 py-3.5">Code</th>
                   <th className="px-5 py-3.5">Date Uploaded</th>
-                  <th className="px-5 py-3.5 text-right">Actions</th>
+                  <th className="px-5 py-3.5 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -309,7 +309,7 @@ export default function DocumentsTab({ project, onUpdate }: { project: any; onUp
                     </td>
                     <td className="px-5 py-3.5 font-mono text-[11px] text-slate-600 font-semibold">{d.code || "DOC-REF"}</td>
                     <td className="px-5 py-3.5 text-slate-500">{formatSafe(d.createdAt, "MMM d, yyyy")}</td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-5 py-3.5 text-end">
                       <button
                         onClick={() => handleDownload(d)}
                         className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold text-brand-purple bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 rounded-lg transition-colors cursor-pointer"

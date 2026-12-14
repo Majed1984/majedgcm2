@@ -458,7 +458,7 @@ export default function OverviewTab({ project }: { project: any }) {
               {project.equipmentAssignments.slice(0, 5).map((ea: any) => (
                 <div key={ea.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
                   <div>
-                    <span className="font-mono font-bold text-brand-purple mr-2">{ea.equipment?.code || ea.code}</span>
+                    <span className="font-mono font-bold text-brand-purple me-2">{ea.equipment?.code || ea.code}</span>
                     <span className="font-bold text-slate-800">{ea.equipment?.name || "Equipment Unit"}</span>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {ea.equipment?.category || "Heavy Machinery"} • Operator: {ea.operatorName || "Assigned"}
@@ -496,7 +496,7 @@ export default function OverviewTab({ project }: { project: any }) {
               {project.siteMaterialRequisitions.slice(0, 5).map((smr: any) => (
                 <div key={smr.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
                   <div>
-                    <span className="font-mono font-bold text-brand-purple mr-2">{smr.code}</span>
+                    <span className="font-mono font-bold text-brand-purple me-2">{smr.code}</span>
                     <span className="font-bold text-slate-800">{smr.title || smr.description || "Site Requisition"}</span>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {smr.items?.length || 0} line item(s) • Priority: {smr.priority || "NORMAL"}

@@ -281,13 +281,13 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                 Linked Client Partner
               </label>
               <div className="relative">
-                <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                <Building2 className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="text"
                   readOnly
                   placeholder="Auto-populated from Contract"
                   value={formData.clientName}
-                  className="w-full pl-9 pr-3 py-2 bg-slate-100/70 border border-slate-200 rounded-lg text-xs font-medium text-slate-600 focus:outline-none cursor-not-allowed"
+                  className="w-full ps-9 pe-3 py-2 bg-slate-100/70 border border-slate-200 rounded-lg text-xs font-medium text-slate-600 focus:outline-none cursor-not-allowed"
                 />
               </div>
             </div>

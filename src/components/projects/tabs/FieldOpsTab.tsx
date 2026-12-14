@@ -42,6 +42,8 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
   const [rfiForm, setRfiForm] = useState({ subject: "", question: "", discipline: "Civil", priority: "NORMAL" });
   const [snagForm, setSnagForm] = useState({ title: "", location: "", discipline: "Civil", severity: "MAJOR" });
   const [dlpMonths, setDlpMonths] = useState("12");
+  const [answeringRfiId, setAnsweringRfiId] = useState<string | null>(null);
+  const [rfiReplyText, setRfiReplyText] = useState("");
 
   const loadFieldOps = async () => {
     if (!project?.id) return;
@@ -86,11 +88,15 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
   };
 
   const handleAnswerRfi = async (rfiId: string) => {
-    const response = window.prompt("Enter consultant/engineering response for this RFI:");
+    const response = rfiReplyText.trim();
     if (!response) return;
     setError(null);
+    setSuccess(null);
     try {
       await axios.post(`/api/projects/${project.id}/rfis/${rfiId}/answer`, { response, status: "ANSWERED" });
+      setAnsweringRfiId(null);
+      setRfiReplyText("");
+      setSuccess("Engineering RFI response recorded.");
       await loadFieldOps();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to answer RFI.");
@@ -302,9 +308,48 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
                 <p className="text-slate-600">{r.question}</p>
                 {r.response && <p className="text-emerald-700 bg-emerald-50 p-1.5 rounded">Ans: {r.response}</p>}
                 {r.status === "OPEN" && canEdit && (
-                  <button type="button" onClick={() => handleAnswerRfi(r.id)} className="text-[11px] font-bold text-brand-purple hover:underline cursor-pointer">
-                    Record Response
-                  </button>
+                  answeringRfiId === r.id ? (
+                    <div className="space-y-2 pt-2 border-t border-slate-100">
+                      <textarea
+                        rows={2}
+                        value={rfiReplyText}
+                        onChange={(e) => setRfiReplyText(e.target.value)}
+                        placeholder="Enter consultant/engineering response..."
+                        className="w-full px-2 py-1.5 bg-white border border-brand-border rounded text-xs"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!rfiReplyText.trim()}
+                          onClick={() => handleAnswerRfi(r.id)}
+                          className="px-2.5 py-1 rounded bg-brand-purple text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                        >
+                          Save Response
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAnsweringRfiId(null);
+                            setRfiReplyText("");
+                          }}
+                          className="px-2.5 py-1 rounded border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnsweringRfiId(r.id);
+                        setRfiReplyText("");
+                      }}
+                      className="text-[11px] font-bold text-brand-purple hover:underline cursor-pointer"
+                    >
+                      Record Response
+                    </button>
+                  )
                 )}
               </div>
             ))}

@@ -205,13 +205,13 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const totalPendingApprovals = pendingStageCount + pendingBillingCount + pendingVoCount;
 
   const workspaces = [
-    { id: "controls", label: tr("Actions & Governance", "الإجراءات والحوكمة"), icon: <Clock size={15} /> },
     { id: "overview", label: tr("Overview & Resources", "نظرة عامة والموارد"), icon: <HardHat size={15} /> },
     { id: "wbs", label: tr("Plan & WBS", "الخطة وهيكل العمل"), icon: <List size={15} /> },
     { id: "requisitions", label: tr("Resource Requisitions", "طلبات الموارد"), icon: <Truck size={15} /> },
     { id: "personnel", label: tr("Personnel & Timesheets", "الكوادر وساعات العمل"), icon: <Clock size={15} /> },
     { id: "costs", label: tr("Cost & Forecast", "التكاليف والتوقعات"), icon: <DollarSign size={15} /> },
     { id: "billing", label: tr("Claims & Changes", "المطالبات والتغييرات"), icon: <FileText size={15} />, badge: totalPendingApprovals },
+    { id: "controls", label: tr("Actions & Governance", "الإجراءات والحوكمة"), icon: <Clock size={15} /> },
     { id: "documents", label: tr("Documents & Dossier", "المستندات والملف"), icon: <FolderOpen size={15} /> },
     { id: "timeline", label: tr("Audit History", "سجل التدقيق"), icon: <Clock size={15} /> },
   ];
@@ -244,9 +244,9 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         <div className="min-w-0">
           <PageBreadcrumb
             items={[
-              { label: "Operations & Projects" },
-              { label: "Projects Control", href: "/projects" },
-              { label: project.code || "Project Detail" },
+              { label: tr("Operations & Projects", "العمليات والمشاريع") },
+              { label: tr("Projects Control", "إدارة المشاريع"), href: "/projects" },
+              { label: project.code || tr("Project Detail", "تفاصيل المشروع") },
             ]}
           />
           <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
@@ -267,7 +267,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             )}
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {project.description || "Project work breakdown structure (WBS), physical milestones, cost attribution, and invoicing."}
+            {project.description || tr("Project work breakdown structure (WBS), physical milestones, cost attribution, and invoicing.", "هيكل تجزئة الأعمال (WBS)، والمراحل التنفيذية، وضبط التكاليف، والفوترة.")}
           </p>
         </div>
 
@@ -277,7 +277,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             variant="outline"
             onClick={() => navigate("/projects")}
           >
-            All Projects
+            {tr("All Projects", "جميع المشاريع")}
           </ActionButton>
           {canEditProject && (
             <ActionButton
@@ -285,7 +285,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               variant="outline"
               onClick={() => navigate(`/projects/${project.id}/edit`)}
             >
-              Edit Project
+              {tr("Edit Project", "تعديل المشروع")}
             </ActionButton>
           )}
           {canCreateBilling && (
@@ -294,7 +294,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               variant="primary"
               onClick={() => setActiveTab("billing")}
             >
-              Billing Request
+              {tr("Billing Request", "طلب مستخلص")}
             </ActionButton>
           )}
         </div>
@@ -313,12 +313,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Physical Progress</span>
+              <span className="text-xs font-medium text-slate-500">{tr("Physical Progress", "الإنجاز الفعلي")}</span>
               <Activity size={15} className="text-brand-purple" />
             </div>
             <div className="flex items-baseline gap-2 mt-1.5">
               <span className="text-2xl font-semibold tabular-nums text-brand-purple">{progressPercent}%</span>
-              <span className="text-[11px] text-slate-500 font-medium">WBS Completion</span>
+              <span className="text-[11px] text-slate-500 font-medium">{tr("WBS Completion", "اكتمال هيكل العمل")}</span>
             </div>
           </div>
           <div className="w-full bg-slate-100 rounded-full h-2 mt-3 overflow-hidden">
@@ -341,7 +341,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Contract Commitment</span>
+              <span className="text-xs font-medium text-slate-500">{tr("Contract Commitment", "قيمة العقد المعتمدة")}</span>
               <DollarSign size={15} className="text-emerald-600" />
             </div>
             <div className="flex items-baseline gap-2 mt-1.5">
@@ -353,7 +353,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             </div>
           </div>
           <span className="text-[11px] text-slate-500 mt-2 block">
-            {project.contract ? `Linked Contract: ${project.contract.code}` : "Direct operational delivery"}
+            {project.contract ? `${tr("Linked Contract:", "العقد المرتبط:")} ${project.contract.code}` : tr("Direct operational delivery", "تنفيذ تشغيلي مباشر")}
           </span>
         </div>
 
@@ -361,7 +361,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Estimated Cost</span>
+              <span className="text-xs font-medium text-slate-500">{tr("Estimated Cost (BAC)", "التكلفة التقديرية (BAC)")}</span>
               <TrendingUp size={15} className="text-blue-600" />
             </div>
             <div className="flex items-baseline gap-2 mt-1.5">
@@ -373,7 +373,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             </div>
           </div>
           <span className="text-[11px] text-slate-500 mt-2 block">
-            Labor, equipment & subcontractor allocations
+            {tr("Labor, equipment & subcontractor allocations", "مخصصات العمالة والمعدات ومقاولي الباطن")}
           </span>
         </div>
 
@@ -381,29 +381,29 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Project Leadership</span>
+              <span className="text-xs font-medium text-slate-500">{tr("Project Leadership", "قيادة المشروع")}</span>
               <HardHat size={15} className="text-amber-600" />
             </div>
             <div className="mt-1.5">
               <span className="text-sm font-semibold text-slate-900 block truncate">
-                {project.projectManager || "Unassigned PM"}
+                {project.projectManager || tr("Unassigned PM", "بدون مدير مشروع")}
               </span>
               <span className="text-xs text-slate-500 block truncate mt-0.5">
-                Site: {project.site || project.location || "Industrial Site"}
+                {tr("Site:", "الموقع:")} {project.site || project.location || tr("Industrial Site", "موقع صناعي")}
               </span>
             </div>
           </div>
           <div className="text-[11px] text-slate-500 mt-2 flex items-center gap-1">
             <Calendar size={12} />
-            <span>Target End: {formatSafe(project.targetEndDate, "MMM d, yyyy") || "Open-ended"}</span>
+            <span>{tr("Target End:", "تاريخ الانتهاء:")} {formatSafe(project.targetEndDate, "MMM d, yyyy") || tr("Open-ended", "مفتوح")}</span>
           </div>
         </div>
       </div>
 
       {/* Consolidated Workspace Navigation Bar & Contextual Sub-Switchers */}
       <div className="space-y-4">
-        <div className="bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl overflow-x-auto">
-          <div className="flex items-center gap-1 min-w-max">
+        <div className="bg-slate-100/90 border border-slate-200/80 p-1.5 rounded-xl">
+          <div className="flex flex-wrap items-center gap-1">
             {workspaces.map((ws) => {
               const isActive = activeWorkspace === ws.id;
               return (
@@ -411,10 +411,10 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                   key={ws.id}
                   type="button"
                   onClick={() => setActiveTab(ws.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
                       ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
-                      : "text-slate-600 hover:text-slate-900"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
                   }`}
                 >
                   {ws.icon}
@@ -435,7 +435,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Workspace 2 (WBS, BOQ & Schedule) */}
         {activeWorkspace === "wbs" && (
           <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 me-1">WBS View:</span>
+            <span className="text-[11px] font-semibold text-slate-500 me-1">{tr("WBS View:", "عرض الهيكل:")}</span>
             <button
               type="button"
               onClick={() => setActiveTab("milestones")}
@@ -443,7 +443,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "milestones" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Milestones & Stage Gates ({project._count?.milestones??project.milestones?.length??0})
+              {tr("Milestones & Stage Gates", "المراحل وبوابات الإنجاز")} ({project._count?.milestones??project.milestones?.length??0})
             </button>
             <button
               type="button"
@@ -452,7 +452,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "scope" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Commercial BOQ & Scope ({(project._count?.boqItems ?? project.boqItems?.length ?? 0) + (project._count?.scopes ?? project.scopes?.length ?? 0)})
+              {tr("Commercial BOQ & Scope", "جدول الكميات والنطاق")} ({(project._count?.boqItems ?? project.boqItems?.length ?? 0) + (project._count?.scopes ?? project.scopes?.length ?? 0)})
             </button>
           </div>
         )}
@@ -460,7 +460,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Workspace 4 (IPC Billing & Approvals) */}
         {activeWorkspace === "billing" && (
           <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 me-1">Billing & Gates:</span>
+            <span className="text-[11px] font-semibold text-slate-500 me-1">{tr("Billing & Gates:", "الفوترة والاعتماد:")}</span>
             <button
               type="button"
               onClick={() => setActiveTab("billing")}
@@ -468,7 +468,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 billingSubTab === "billing" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              FIDIC IPC & Claims ({project._count?.invoiceRequests??project.invoiceRequests?.length??0})
+              {tr("FIDIC IPC & Claims", "مستخلصات FIDIC والمطالبات")} ({project._count?.invoiceRequests??project.invoiceRequests?.length??0})
             </button>
             <button
               type="button"
@@ -477,7 +477,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 billingSubTab === "approval" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Gate Sign-Off Queue ({totalPendingApprovals})
+              {tr("Gate Sign-Off Queue", "قائمة الاعتمادات المعلقة")} ({totalPendingApprovals})
             </button>
           </div>
         )}
@@ -485,7 +485,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Workspace 5 (Documents & PDF Dossier) */}
         {activeWorkspace === "documents" && (
           <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 me-1">Dossier:</span>
+            <span className="text-[11px] font-semibold text-slate-500 me-1">{tr("Dossier:", "الملف:")}</span>
             <button
               type="button"
               onClick={() => setActiveTab("documents")}
@@ -493,7 +493,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 docsSubTab === "documents" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Technical Documents ({project._count?.documents ?? project.documents?.length ?? 0})
+              {tr("Technical Documents", "المستندات الفنية")} ({project._count?.documents ?? project.documents?.length ?? 0})
             </button>
             <button
               type="button"
@@ -502,7 +502,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 docsSubTab === "report" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Official PDF Reports
+              {tr("Official PDF Reports", "التقارير الرسمية PDF")}
             </button>
           </div>
         )}
@@ -510,7 +510,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Cost Control, Subcontracts & IFRS 15 WIP */}
         {activeWorkspace === "costs" && (
           <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 me-1">Cost View:</span>
+            <span className="text-[11px] font-semibold text-slate-500 me-1">{tr("Cost View:", "عرض التكاليف:")}</span>
             <button
               type="button"
               onClick={() => setActiveTab("costs")}
@@ -518,7 +518,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 costsSubTab === "costs" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              4-Col Cost Ledger &amp; VOs
+              {tr("4-Col Cost Ledger & VOs", "دفتر التكاليف وأوامر التغيير")}
             </button>
             <button
               type="button"
@@ -527,7 +527,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 costsSubTab === "subcontracts" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Subcontracts &amp; IFRS 15 WIP
+              {tr("Subcontracts & IFRS 15 WIP", "مقاولو الباطن والأعمال تحت التنفيذ")}
             </button>
           </div>
         )}
@@ -535,7 +535,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         {/* Contextual Sub-Switcher for Personnel, Daily Site Reports, RFIs, Snags & DLP */}
         {activeWorkspace === "personnel" && (
           <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 me-1">Site Ops:</span>
+            <span className="text-[11px] font-semibold text-slate-500 me-1">{tr("Site Ops:", "العمليات الميدانية:")}</span>
             <button
               type="button"
               onClick={() => setActiveTab("personnel")}
@@ -543,7 +543,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 personnelSubTab === "personnel" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Roster &amp; Timesheets
+              {tr("Roster & Timesheets", "الكوادر وساعات العمل")}
             </button>
             <button
               type="button"
@@ -552,7 +552,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 personnelSubTab === "field" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Daily Reports, RFIs, Snags &amp; PAC/FAC
+              {tr("Daily Reports, RFIs, Snags & PAC/FAC", "التقارير اليومية وRFIs والملاحظات وPAC/FAC")}
             </button>
           </div>
         )}

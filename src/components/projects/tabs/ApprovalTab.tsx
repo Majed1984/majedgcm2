@@ -2,7 +2,7 @@ import { useState } from "react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { CheckCircle2, Clock, Check, AlertCircle, Settings, ShieldCheck, XCircle, FileDiff } from "lucide-react";
 import { ActionButton, EmptyState } from "../../SharedComponents";
-import { shouldMask } from "../../../lib/erp-engines";
+import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
@@ -10,9 +10,13 @@ const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 export default function ApprovalTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canApproveStage = hasPermission(role, "projects", "approve");
+  const canApproveCommercial = hasPermission(role, "finance", "approve") || hasPermission(role, "projects", "approve");
 
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rejectingKey, setRejectingKey] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   // Collect stages needing progress approval
   const pendingStages: Array<{ milestone: any; stage: any }> = [];
@@ -73,20 +77,21 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
   };
 
   const handleRejectInvoice = async (invoiceRequestId: string) => {
-    const reason = window.prompt("Enter rejection reason for this billing claim:");
-    if (reason === null) return;
+    const reason = rejectReason.trim() || "Rejected during gate review";
     setError(null);
     setProcessingId(`inv-${invoiceRequestId}`);
     try {
       const res = await apiFetch(`/api/projects/${project.id}/billing/${invoiceRequestId}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: reason.trim() || "Rejected during gate review" }),
+        body: JSON.stringify({ reason }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || "Failed to reject billing request");
       }
+      setRejectingKey(null);
+      setRejectReason("");
       onUpdate();
     } catch (err: any) {
       setError(err.message || "Rejection failed");
@@ -96,12 +101,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
   };
 
   const handleAmendmentAction = async (amdId: string, action: "approve" | "reject") => {
-    let reason = "";
-    if (action === "reject") {
-      const prompted = window.prompt("Enter rejection reason for this Variation Order:");
-      if (prompted === null) return;
-      reason = prompted.trim() || "Rejected during review";
-    }
+    const reason = action === "reject" ? (rejectReason.trim() || "Rejected during review") : "";
     setError(null);
     setProcessingId(`amd-${amdId}`);
     try {
@@ -114,6 +114,8 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to ${action} variation order`);
       }
+      setRejectingKey(null);
+      setRejectReason("");
       onUpdate();
     } catch (err: any) {
       setError(err.message || "Action failed");
@@ -193,7 +195,7 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                 </div>
 
                 <div className="flex items-center gap-6">
-                  <div className="text-right">
+                  <div className="text-end">
                     <div className="text-[11px] uppercase font-bold text-slate-400">Approved vs Claimed</div>
                     <div className="text-xs font-bold text-slate-700">
                       <span className="text-slate-400 font-mono">{stage.approvedProgress || 0}%</span> →{" "}
@@ -201,14 +203,20 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                     </div>
                   </div>
 
-                  <ActionButton
-                    icon={Check}
-                    variant="primary"
-                    loading={processingId === `stage-${stage.id}`}
-                    onClick={() => handleApproveStage(stage.id, stage.progress)}
-                  >
-                    {processingId === `stage-${stage.id}` ? "Approving..." : "Approve Progress"}
-                  </ActionButton>
+                  {canApproveStage ? (
+                    <ActionButton
+                      icon={Check}
+                      variant="primary"
+                      loading={processingId === `stage-${stage.id}`}
+                      onClick={() => handleApproveStage(stage.id, stage.progress)}
+                    >
+                      {processingId === `stage-${stage.id}` ? "Approving..." : "Approve Progress"}
+                    </ActionButton>
+                  ) : (
+                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">
+                      Approver Authority Required
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
@@ -254,35 +262,72 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                   </p>
                 </div>
 
-                <div className="flex items-center gap-6">
-                  <div className="text-right">
-                    <div className="text-[11px] uppercase font-bold text-slate-400">Requested Amount</div>
-                    <div className="text-sm font-mono font-bold text-slate-900">
-                      {isFinancialMasked ? "***" : `SAR ${Number(inv.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+                <div className="flex flex-col items-end gap-2">
+                  <div className="flex items-center gap-6">
+                    <div className="text-end">
+                      <div className="text-[11px] uppercase font-bold text-slate-400">Requested Amount</div>
+                      <div className="text-sm font-mono font-bold text-slate-900">
+                        {isFinancialMasked ? "***" : `SAR ${Number(inv.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2">
-                    <ActionButton
-                      type="button"
-                      icon={XCircle}
-                      variant="outline"
-                      loading={processingId === `inv-${inv.id}`}
-                      onClick={() => handleRejectInvoice(inv.id)}
-                      className="text-rose-700 border-rose-200 hover:bg-rose-50"
-                    >
-                      Reject
-                    </ActionButton>
-                    <ActionButton
-                      type="button"
-                      icon={Check}
-                      variant="primary"
-                      loading={processingId === `inv-${inv.id}`}
-                      onClick={() => handleApproveInvoice(inv.id)}
-                    >
-                      {processingId === `inv-${inv.id}` ? "Approving..." : "Approve Claim"}
-                    </ActionButton>
+                    {canApproveCommercial ? (
+                      <div className="flex items-center gap-2">
+                        <ActionButton
+                          type="button"
+                          icon={XCircle}
+                          variant="outline"
+                          loading={processingId === `inv-${inv.id}`}
+                          onClick={() => {
+                            setRejectingKey(rejectingKey === `inv-${inv.id}` ? null : `inv-${inv.id}`);
+                            setRejectReason("");
+                          }}
+                          className="text-rose-700 border-rose-200 hover:bg-rose-50"
+                        >
+                          Reject
+                        </ActionButton>
+                        <ActionButton
+                          type="button"
+                          icon={Check}
+                          variant="primary"
+                          loading={processingId === `inv-${inv.id}`}
+                          onClick={() => handleApproveInvoice(inv.id)}
+                        >
+                          {processingId === `inv-${inv.id}` ? "Approving..." : "Approve Claim"}
+                        </ActionButton>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">
+                        Finance / Project Approver Required
+                      </span>
+                    )}
                   </div>
+                  {rejectingKey === `inv-${inv.id}` && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 w-full justify-end">
+                      <input
+                        type="text"
+                        value={rejectReason}
+                        onChange={(e) => setRejectReason(e.target.value)}
+                        placeholder="Rejection reason for billing claim..."
+                        className="px-3 py-1.5 border border-rose-200 rounded-lg text-xs bg-white min-w-[220px]"
+                      />
+                      <ActionButton
+                        type="button"
+                        variant="primary"
+                        disabled={processingId === `inv-${inv.id}` || !rejectReason.trim()}
+                        onClick={() => handleRejectInvoice(inv.id)}
+                      >
+                        Confirm Reject
+                      </ActionButton>
+                      <ActionButton
+                        type="button"
+                        variant="outline"
+                        onClick={() => setRejectingKey(null)}
+                      >
+                        Cancel
+                      </ActionButton>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -325,34 +370,71 @@ export default function ApprovalTab({ project, onUpdate }: { project: any; onUpd
                   {amd.reason && <p className="text-[11px] text-slate-500">Justification: {amd.reason}</p>}
                 </div>
 
-                <div className="flex items-center gap-4">
-                  <div className="text-right">
-                    <div className="text-[11px] uppercase font-bold text-slate-400">Value Delta</div>
-                    <div className={`text-sm font-mono font-bold ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                      {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
+                <div className="flex flex-col items-end gap-2">
+                  <div className="flex items-center gap-4">
+                    <div className="text-end">
+                      <div className="text-[11px] uppercase font-bold text-slate-400">Value Delta</div>
+                      <div className={`text-sm font-mono font-bold ${Number(amd.valueChange || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                        {isFinancialMasked ? "***" : `${Number(amd.valueChange || 0) >= 0 ? "+" : ""}SAR ${Number(amd.valueChange || 0).toLocaleString()}`}
+                      </div>
                     </div>
+                    {canApproveCommercial ? (
+                      <div className="flex items-center gap-2">
+                        <ActionButton
+                          type="button"
+                          icon={XCircle}
+                          variant="outline"
+                          loading={processingId === `amd-${amd.id}`}
+                          onClick={() => {
+                            setRejectingKey(rejectingKey === `amd-${amd.id}` ? null : `amd-${amd.id}`);
+                            setRejectReason("");
+                          }}
+                          className="text-rose-700 border-rose-200 hover:bg-rose-50"
+                        >
+                          Reject
+                        </ActionButton>
+                        <ActionButton
+                          type="button"
+                          icon={Check}
+                          variant="primary"
+                          loading={processingId === `amd-${amd.id}`}
+                          onClick={() => handleAmendmentAction(amd.id, "approve")}
+                        >
+                          Approve VO
+                        </ActionButton>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">
+                        Commercial Approver Required
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <ActionButton
-                      type="button"
-                      icon={XCircle}
-                      variant="outline"
-                      loading={processingId === `amd-${amd.id}`}
-                      onClick={() => handleAmendmentAction(amd.id, "reject")}
-                      className="text-rose-700 border-rose-200 hover:bg-rose-50"
-                    >
-                      Reject
-                    </ActionButton>
-                    <ActionButton
-                      type="button"
-                      icon={Check}
-                      variant="primary"
-                      loading={processingId === `amd-${amd.id}`}
-                      onClick={() => handleAmendmentAction(amd.id, "approve")}
-                    >
-                      Approve VO
-                    </ActionButton>
-                  </div>
+                  {rejectingKey === `amd-${amd.id}` && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 w-full justify-end">
+                      <input
+                        type="text"
+                        value={rejectReason}
+                        onChange={(e) => setRejectReason(e.target.value)}
+                        placeholder="Rejection reason for Variation Order..."
+                        className="px-3 py-1.5 border border-rose-200 rounded-lg text-xs bg-white min-w-[220px]"
+                      />
+                      <ActionButton
+                        type="button"
+                        variant="primary"
+                        disabled={processingId === `amd-${amd.id}` || !rejectReason.trim()}
+                        onClick={() => handleAmendmentAction(amd.id, "reject")}
+                      >
+                        Confirm Reject
+                      </ActionButton>
+                      <ActionButton
+                        type="button"
+                        variant="outline"
+                        onClick={() => setRejectingKey(null)}
+                      >
+                        Cancel
+                      </ActionButton>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
