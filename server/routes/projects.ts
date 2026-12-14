@@ -331,6 +331,8 @@ router.get("/dashboard/stats", async (req, res) => {
 
     const averageProgress = projects.length > 0 ? roundHalala(totalProgressSum / projects.length) : 0;
     const grossMargin = roundHalala(overallContractValue - totalActualCost);
+    const grossMarginPct = overallContractValue > 0 ? roundHalala((grossMargin / overallContractValue) * 100) : 0;
+    const budgetUtilizationPct = totalEstimatedCost > 0 ? roundHalala((totalActualCost / totalEstimatedCost) * 100) : 0;
     const maskFinancials = shouldMask(role, "projects");
 
     res.json({
@@ -341,11 +343,20 @@ router.get("/dashboard/stats", async (req, res) => {
       projectsClosing: closing,
       completedProjects: completed,
       atRiskProjects,
+      lifecycleBreakdown: {
+        initiationAndPlanning: notStarted,
+        activeExecution: active,
+        onHold,
+        handoverAndClosing: closing,
+        completedOrClosed: completed,
+      },
 
       overallContractValue: maskFinancials ? null : roundHalala(overallContractValue),
       totalEstimatedCost: maskFinancials ? null : roundHalala(totalEstimatedCost),
       totalActualCost: maskFinancials ? null : roundHalala(totalActualCost),
       grossMargin: maskFinancials ? null : grossMargin,
+      grossMarginPct: maskFinancials ? null : grossMarginPct,
+      budgetUtilizationPct: maskFinancials ? null : budgetUtilizationPct,
       totalApprovedClaims: maskFinancials ? null : roundHalala(totalApprovedClaims),
       totalInvoiced: maskFinancials ? null : roundHalala(totalInvoiced),
       averageProgress
@@ -1329,6 +1340,9 @@ router.get("/:id/analytics", async (req, res) => {
         forecastBasis: "Indicative linear elapsed-date plan; certified progress only",
         spi: ledger.evm.spi,
         cpi: m(ledger.evm.cpi),
+        scheduleHealth: ledger.evm.scheduleHealth,
+        costHealth: m(ledger.evm.costHealth),
+        overallHealth: m(ledger.evm.overallHealth),
       },
       evm: {
         forecastBasis:
@@ -1343,8 +1357,19 @@ router.get("/:id/analytics", async (req, res) => {
         pv: m(ledger.evm.pv),
         ev: m(ledger.evm.ev),
         ac: m(ledger.evm.ac),
+        sv: m(ledger.evm.sv),
+        cv: m(ledger.evm.cv),
+        svPct: ledger.evm.svPct,
+        cvPct: m(ledger.evm.cvPct),
+        spi: ledger.evm.spi,
+        cpi: m(ledger.evm.cpi),
         eac: m(ledger.evm.eac),
+        etc: m(ledger.evm.etc),
         vac: m(ledger.evm.vac),
+        tcpi: m(ledger.evm.tcpi),
+        scheduleHealth: ledger.evm.scheduleHealth,
+        costHealth: m(ledger.evm.costHealth),
+        overallHealth: m(ledger.evm.overallHealth),
         projectedMargin: m(ledger.evm.projectedGrossMargin),
         projectedMarginPct: m(ledger.evm.projectedMarginPct),
         totalInvoiced: m(ledger.billingPosition.totalInvoiced),

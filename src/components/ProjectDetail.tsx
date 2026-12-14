@@ -24,6 +24,8 @@ import {
   ActionButton,
 } from "./SharedComponents";
 import { shouldMask, hasPermission } from "../lib/erp-engines";
+import { useLanguage } from "../lib/i18n";
+import ProjectLifecycleRibbon from "./projects/ProjectLifecycleRibbon";
 
 // Lazy-loaded workspaces & tabs (Wave P3 code-splitting: shrinks initial ProjectDetail bundle from ~190kB to ~30kB)
 const ProjectControlsWorkspace = lazy(() => import("./projects/ProjectControlsWorkspace"));
@@ -80,6 +82,8 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { language, isRtl } = useLanguage();
+  const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
   const role = propRole || getRole();
   const isFinancialMasked = shouldMask(role, "projects");
   const canEditProject = hasPermission(role, "projects", "edit");
@@ -201,15 +205,15 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const totalPendingApprovals = pendingStageCount + pendingBillingCount + pendingVoCount;
 
   const workspaces = [
-    {id:"controls",label:"Actions & Governance",icon:<Clock size={15}/>},
-    { id: "overview", label: "Overview & Resources", icon: <HardHat size={15} /> },
-    { id: "personnel", label: "Personnel & Timesheets", icon: <Clock size={15} /> },
-    { id: "requisitions", label: "Resource Requisitions", icon: <Truck size={15} /> },
-    { id: "wbs", label: "Plan & WBS", icon: <List size={15} /> },
-    { id: "costs", label: "Cost & Forecast", icon: <DollarSign size={15} /> },
-    { id: "billing", label: "Claims & Changes", icon: <FileText size={15} />, badge: totalPendingApprovals },
-    { id: "documents", label: "Documents & Dossier", icon: <FolderOpen size={15} /> },
-    { id: "timeline", label: "Audit History", icon: <Clock size={15} /> },
+    { id: "controls", label: tr("Actions & Governance", "الإجراءات والحوكمة"), icon: <Clock size={15} /> },
+    { id: "overview", label: tr("Overview & Resources", "نظرة عامة والموارد"), icon: <HardHat size={15} /> },
+    { id: "wbs", label: tr("Plan & WBS", "الخطة وهيكل العمل"), icon: <List size={15} /> },
+    { id: "requisitions", label: tr("Resource Requisitions", "طلبات الموارد"), icon: <Truck size={15} /> },
+    { id: "personnel", label: tr("Personnel & Timesheets", "الكوادر وساعات العمل"), icon: <Clock size={15} /> },
+    { id: "costs", label: tr("Cost & Forecast", "التكاليف والتوقعات"), icon: <DollarSign size={15} /> },
+    { id: "billing", label: tr("Claims & Changes", "المطالبات والتغييرات"), icon: <FileText size={15} />, badge: totalPendingApprovals },
+    { id: "documents", label: tr("Documents & Dossier", "المستندات والملف"), icon: <FolderOpen size={15} /> },
+    { id: "timeline", label: tr("Audit History", "سجل التدقيق"), icon: <Clock size={15} /> },
   ];
 
   const mapProjectStatusVariant = (status: string): "success" | "warning" | "error" | "info" | "purple" | "neutral" => {
@@ -234,7 +238,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const progressPercent = Math.min(100, Math.max(0, Number(project.progress) || 0));
 
   return (
-    <div className="w-full space-y-6 animate-fade-in">
+    <div dir={isRtl ? "rtl" : "ltr"} className="w-full space-y-6 animate-fade-in">
       {/* Top Breadcrumb & Actions Bar */}
       <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="min-w-0">
@@ -296,23 +300,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
         </div>
       </div>
 
-      {/* Project Operations Execution Summary */}
-      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-700">
-              Project Operations Execution Lifecycle
-            </span>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
-              Interactive Stage Control
-            </span>
-          </div>
-          <span className="text-xs font-medium text-slate-500">
-            Active Workspace: <span className="text-brand-purple uppercase font-semibold">{activeWorkspace}</span>
-          </span>
-        </div>
-        <p className="text-xs sm:text-sm text-slate-600">Project workspaces · Review Actions &amp; Governance for evidence-based readiness and blockers.</p>
-      </div>
+      {/* Unified ISO 21502 / PMI / FIDIC Project Lifecycle Stage-Gate Ribbon */}
+      <ProjectLifecycleRibbon
+        project={project}
+        activeWorkspace={activeWorkspace}
+        onNavigateTab={setActiveTab}
+      />
 
       {/* Project Meta Summary Header Card */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

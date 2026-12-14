@@ -240,6 +240,10 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
 
   const pv = roundHalala((bac * plannedProgress) / 100);
   const ev = roundHalala((bac * certifiedProgress) / 100);
+  const sv = roundHalala(ev - pv);
+  const cv = roundHalala(ev - ac);
+  const svPct = pv > 0 ? roundHalala((sv / pv) * 100) : 0;
+  const cvPct = ev > 0 ? roundHalala((cv / ev) * 100) : 0;
   const cpi = ac > 0 ? Number((ev / ac).toFixed(3)) : ev > 0 ? 1.0 : 1.0;
   const spi = pv > 0 ? Number((ev / pv).toFixed(3)) : 1.0;
 
@@ -252,7 +256,23 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
             cpi > 0 && ev > 0 ? bac / cpi : Math.max(bac, ac + totalCommitted)
           )
         );
+  const etc = roundHalala(Math.max(0, computedEac - ac));
   const vac = roundHalala(bac - computedEac);
+  const remainingWork = bac - ev;
+  const remainingFunds = bac - ac;
+  const tcpi = remainingFunds > 0 && remainingWork > 0 ? Number((remainingWork / remainingFunds).toFixed(3)) : null;
+
+  type HealthStatus = "ON_TRACK" | "WATCH" | "AT_RISK";
+  const scheduleHealth: HealthStatus =
+    pv <= 0 || spi >= 0.95 ? "ON_TRACK" : spi >= 0.85 ? "WATCH" : "AT_RISK";
+  const costHealth: HealthStatus =
+    ac <= 0 || cpi >= 0.95 ? "ON_TRACK" : cpi >= 0.85 ? "WATCH" : "AT_RISK";
+  const overallHealth: HealthStatus =
+    scheduleHealth === "AT_RISK" || costHealth === "AT_RISK"
+      ? "AT_RISK"
+      : scheduleHealth === "WATCH" || costHealth === "WATCH"
+      ? "WATCH"
+      : "ON_TRACK";
 
   // Finalize per-category EAC & Variance
   const byCategory: Record<
@@ -345,10 +365,19 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
       pv,
       ev,
       ac,
+      sv,
+      cv,
+      svPct,
+      cvPct,
       cpi,
       spi,
       eac: computedEac,
+      etc,
       vac,
+      tcpi,
+      scheduleHealth,
+      costHealth,
+      overallHealth,
       plannedProgress,
       physicalProgress: Number(project.progress || 0),
       certifiedProgress,

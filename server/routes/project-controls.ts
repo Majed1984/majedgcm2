@@ -1,12 +1,13 @@
 import { projectFinancialBlockers, projectFinancialSignature, projectSettlementSnapshot, transferableProjectBalances, blocksProjectFinancialClose } from '../services/project-financial-close';
 import { projectRequestProgress } from '../services/project-request-progress';
+import { computeProjectLifecycleSummary } from '../services/project-lifecycle';
 import express from 'express';
 import crypto from 'node:crypto';
 import { prisma, withSerializableTransaction, hasPermission, logAudit, maskEntity, shouldMask } from '../utils';
 import { assertProjectDependencies, projectPlanSignature, rollupProgress, finiteNumber, validDate, lockProject, projectFault, projectError, terminalProject } from '../services/project-controls';
 export const projectControlsRouter = express.Router();
 const approvalKinds = ['BASELINE', 'PROGRESS_REPORT', 'HANDOVER', 'FINANCIAL_CLOSE'];
-const kinds = [...approvalKinds, 'FORECAST', 'RISK', 'QUALITY_ISSUE', 'DEPENDENCY', 'SETTLEMENT'];
+const kinds = [...approvalKinds, 'CHARTER', 'STAKEHOLDER', 'FORECAST', 'RISK', 'QUALITY_ISSUE', 'DEPENDENCY', 'SETTLEMENT', 'LESSONS_LEARNED'];
 function controlForRole(record: any, role: string) {
   const financial = ['BASELINE', 'FORECAST', 'FINANCIAL_CLOSE', 'SETTLEMENT'].includes(record.kind);
   if(financial && shouldMask(role, 'projects')) return { ...record, title: 'Restricted project financial control', description: 'Financial review is available to authorized roles.', reference: null, amount: null, payload: '{}' };
@@ -43,7 +44,14 @@ export async function projectReadiness(db: any, projectId: string) {
   const certifiedProgress = rollupProgress(await db.milestone.findMany({ where: { projectId }, select: { weight: true, approvedProgress: true } }), "approvedProgress");
   const items = [['requests', 'Open resource requests'], ['time', 'Unreviewed operational time'], ['claims', 'Pending billing claims'], ['changes', 'Pending variations'], ['equipment', 'Equipment awaiting return'], ['assignments', 'Personnel awaiting demobilization'], ['issues', 'Open risks or quality issues']].map(([key, label]) => ({ key, label, count: (counts as any)[key] }));
   const financialItems = [...await projectFinancialBlockers(db, projectId), { key: 'financialRequests', label: 'Resources awaiting financial closure', count: counts.financialRequests }, { key: 'unbilled', label: 'Approved claims awaiting invoicing', count: counts.unbilled }, { key: 'invoices', label: 'Customer invoices awaiting collection', count: counts.invoices }];
-  return { projectId, status: p.status, physicalProgress: p.progress, certifiedProgress, items, financialItems, hasBaseline: planMatches, hasHandover: counts.handovers > 0, canComplete: items.every(i => i.count === 0) && counts.handovers > 0 && p.progress >= 100 && certifiedProgress >= 100 };
+  const canComplete = items.every(i => i.count === 0) && counts.handovers > 0 && p.progress >= 100 && certifiedProgress >= 100;
+  const lifecycle = await computeProjectLifecycleSummary(db, p, counts, financialItems, {
+    hasBaseline: planMatches,
+    physicalProgress: p.progress,
+    certifiedProgress,
+    canComplete,
+  });
+  return { projectId, status: p.status, physicalProgress: p.progress, certifiedProgress, items, financialItems, hasBaseline: planMatches, hasHandover: counts.handovers > 0, canComplete, lifecycle };
 }
 projectControlsRouter.get('/actions', async (req, res) => {
   const actor = (req as any).user; if(!hasPermission(actor?.role, 'projects', 'view')) return res.status(403).json({ error: 'Access denied' });
@@ -58,6 +66,10 @@ projectControlsRouter.get('/:projectId/settlement-owners',async(req,res)=>{
  try{const users=await prisma.user.findMany({where:{isActive:true},select:{id:true,name:true,role:true},orderBy:{name:'asc'}});res.json(users.filter(u=>hasPermission(u.role,'finance','approve')).map(({id,name})=>({id,name})));}catch(error){projectError(res,error);}
 });
 projectControlsRouter.get('/:projectId/workflow', async (req, res) => {
+  const actor = (req as any).user; if(!hasPermission(actor?.role, 'projects', 'view')) return res.status(403).json({ error: 'Access denied' });
+  try { res.json(await projectReadiness(prisma, req.params.projectId)); } catch(error) { projectError(res, error); }
+});
+projectControlsRouter.get('/:projectId/lifecycle', async (req, res) => {
   const actor = (req as any).user; if(!hasPermission(actor?.role, 'projects', 'view')) return res.status(403).json({ error: 'Access denied' });
   try { res.json(await projectReadiness(prisma, req.params.projectId)); } catch(error) { projectError(res, error); }
 });
@@ -94,7 +106,7 @@ projectControlsRouter.post('/:projectId/controls', async (req, res) => {
       const project = await lockProject(db, req.params.projectId, false);
       const prior = await db.projectControlRecord.findUnique({ where: { idempotencyKey } });
       if(prior) { if(JSON.parse(prior.payload).fingerprint !== fingerprint) throw projectFault('Submission key belongs to another record.', 409); return prior; }
-      if(project.status === 'ARCHIVED' || (terminalProject(project.status) && kind !== 'FINANCIAL_CLOSE')) throw projectFault('Closed projects only accept financial closeout records.', 409);
+      if(project.status === 'ARCHIVED' || (terminalProject(project.status) && !['FINANCIAL_CLOSE', 'LESSONS_LEARNED'].includes(kind))) throw projectFault('Closed projects only accept financial closeout records.', 409);
       if(payloadInput.ownerId && !await db.user.findFirst({ where: { id: payloadInput.ownerId, isActive: true } })) throw projectFault('Choose an active responsible user.');
       const stage = payloadInput.stageId ? await db.stage.findFirst({ where: { id: payloadInput.stageId, milestone: { projectId: project.id } } }) : null;
       if(payloadInput.stageId && !stage) throw projectFault('Stage does not belong to this project.');
@@ -159,7 +171,7 @@ projectControlsRouter.post('/:projectId/controls/:id/review', async (req, res) =
       const finance = ['FINANCIAL_CLOSE','SETTLEMENT'].includes(row.kind);
       const allowed = decision === 'RESOLVED' ? hasPermission(actor?.role, row.kind==='SETTLEMENT'?'finance':'projects', row.kind==='SETTLEMENT'?'approve':'edit') : hasPermission(actor?.role, finance ? 'finance' : 'projects', 'approve');
       if(!allowed) throw projectFault('Review authority required.', 403);
-      if(p.status === 'ARCHIVED' && row.kind!=='SETTLEMENT' || (terminalProject(p.status) && !finance)) throw projectFault('Project is closed for operational decisions.', 409);
+      if(p.status === 'ARCHIVED' && row.kind!=='SETTLEMENT' || (terminalProject(p.status) && !finance && row.kind !== 'LESSONS_LEARNED')) throw projectFault('Project is closed for operational decisions.', 409);
       if(approvalKinds.includes(row.kind) && row.createdById === actor.id) throw projectFault('A different authorized reviewer must approve this record.', 403);
       if(row.version !== version || !['OPEN', 'SUBMITTED'].includes(row.status)) throw projectFault('Record changed or was already reviewed. Refresh before retrying.', 409);
       if((approvalKinds.includes(row.kind) && decision === 'RESOLVED') || (!approvalKinds.includes(row.kind) && decision !== 'RESOLVED')) throw projectFault('Decision does not apply to this record.');

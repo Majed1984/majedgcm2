@@ -255,6 +255,62 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
         />
       </SummaryCardGrid>
 
+      {/* Portfolio Lifecycle Distribution & Financial Health Strip */}
+      {stats && (
+        <div className="bg-white p-4 sm:p-5 rounded-xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+                {isRtl ? "توزيع دورة حياة المحفظة والأداء المالي" : "Portfolio Lifecycle Distribution & Margin Health"}
+              </span>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-purple border border-indigo-100">
+                ISO 21502 · PMI
+              </span>
+            </div>
+            {!isFinancialMasked && (
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="text-slate-500">
+                  {isRtl ? "استهلاك الميزانية:" : "Budget Utilization:"}{" "}
+                  <strong className="font-mono text-slate-900">
+                    {Number(stats.budgetUtilizationPct ?? 0).toFixed(1)}%
+                  </strong>
+                </span>
+                <span className="text-slate-500">
+                  {isRtl ? "الهامش الإجمالي:" : "Portfolio Margin:"}{" "}
+                  <strong className={`font-mono ${Number(stats.grossMarginPct ?? 0) >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                    {Number(stats.grossMarginPct ?? 0).toFixed(1)}%
+                  </strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {[
+              { id: "PLANNED", labelEn: "Initiation & Baseline", labelAr: "التأسيس والتخطيط", count: stats.lifecycleBreakdown?.initiationAndPlanning ?? statusTabCounts.PLANNED ?? 0, tone: "bg-slate-50 border-slate-200 text-slate-800" },
+              { id: "ACTIVE", labelEn: "Active Execution", labelAr: "التنفيذ النشط", count: stats.lifecycleBreakdown?.activeExecution ?? statusTabCounts.ACTIVE ?? 0, tone: "bg-emerald-50/60 border-emerald-200 text-emerald-900" },
+              { id: "ON_HOLD", labelEn: "On Hold / Watch", labelAr: "معلق / مراقبة", count: stats.lifecycleBreakdown?.onHold ?? statusTabCounts.ON_HOLD ?? 0, tone: "bg-amber-50/70 border-amber-200 text-amber-900" },
+              { id: "CLOSING", labelEn: "Handover & DLP", labelAr: "التسليم والضمان", count: stats.lifecycleBreakdown?.handoverAndClosing ?? statusTabCounts.CLOSING ?? 0, tone: "bg-indigo-50/70 border-indigo-200 text-indigo-900" },
+              { id: "COMPLETED", labelEn: "Closed / Archive", labelAr: "مكتمل ومغلق", count: stats.lifecycleBreakdown?.completedOrClosed ?? statusTabCounts.COMPLETED ?? 0, tone: "bg-slate-50 border-slate-200 text-slate-700" },
+            ].map((stage) => (
+              <button
+                key={stage.id}
+                type="button"
+                onClick={() => handleStatusFilterChange(stage.id as any)}
+                className={`p-3 rounded-xl border text-start transition-all hover:shadow-xs cursor-pointer ${stage.tone} ${
+                  activeStatusFilter === stage.id ? "ring-2 ring-brand-purple/30" : ""
+                }`}
+              >
+                <div className="text-[11px] font-medium opacity-80 truncate">
+                  {isRtl ? stage.labelAr : stage.labelEn}
+                </div>
+                <div className="text-lg font-mono font-bold mt-0.5">{stage.count}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Search & Segmented Status Filter Tabs */}
       <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -444,7 +500,17 @@ export default function ProjectsDashboard({ role: propRole }: { role?: string } 
                         <span className="font-mono font-semibold text-slate-900 block text-[11px] whitespace-nowrap">
                           {displayBudget}
                         </span>
-                        <span className="text-[11px] text-slate-400 block">{isRtl ? "ملتزم به" : "Committed"}</span>
+                        {!isFinancialMasked && Number(p.estimatedCost) > 0 ? (() => {
+                          const util = Math.min(150, Math.round((Number(p.actualCost || 0) / Number(p.estimatedCost)) * 100));
+                          const overBudget = Number(p.actualCost || 0) > Number(p.estimatedCost);
+                          return (
+                            <span className={`text-[10px] font-semibold block ${overBudget ? "text-rose-600" : "text-slate-400"}`}>
+                              {isRtl ? `المصروف ${util}%` : `Spent ${util}% of BAC`}
+                            </span>
+                          );
+                        })() : (
+                          <span className="text-[11px] text-slate-400 block">{isRtl ? "ملتزم به" : "Committed"}</span>
+                        )}
                       </td>
 
                       {/* Status */}

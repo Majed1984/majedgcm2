@@ -608,18 +608,64 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
       {/* Live Earned Value Management (EVM) Card */}
       {analytics && (
         <div className="bg-white rounded-xl border border-brand-border shadow-xs p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
               <Activity size={16} className="text-brand-purple" />
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
-                Indicative EVM & Margin Forecast — Certified Progress
+                PMI Earned Value Management (EVM) &amp; Margin Forecast
               </h4>
             </div>
-            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">
-              Certified: {analytics.progress?.approvedProgress ?? 0}% • Physical: {analytics.progress?.physicalProgress ?? 0}%
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {analytics.progress?.scheduleHealth && (
+                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                  analytics.progress.scheduleHealth === "AT_RISK"
+                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                    : analytics.progress.scheduleHealth === "WATCH"
+                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                }`}>
+                  Schedule: {analytics.progress.scheduleHealth.replace("_", " ")}
+                </span>
+              )}
+              {!isFinancialMasked && analytics.progress?.costHealth && analytics.progress.costHealth !== "Restricted" && (
+                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                  analytics.progress.costHealth === "AT_RISK"
+                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                    : analytics.progress.costHealth === "WATCH"
+                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                }`}>
+                  Cost: {String(analytics.progress.costHealth).replace("_", " ")}
+                </span>
+              )}
+              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-brand-purple border border-indigo-100">
+                Planned: {analytics.progress?.plannedProgress ?? 0}% • Certified: {analytics.progress?.approvedProgress ?? 0}% • Physical: {analytics.progress?.physicalProgress ?? 0}%
+              </span>
+            </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+
+          {/* Budget Exposure Composition Bar */}
+          {!isFinancialMasked && typeof analytics.costControl?.budget === "number" && analytics.costControl.budget > 0 && (() => {
+            const bacVal = Number(analytics.costControl.budget);
+            const actPct = Math.min(100, Math.round((Number(analytics.costControl.actual || 0) / bacVal) * 100));
+            const comPct = Math.min(100 - actPct, Math.round((Number(analytics.costControl.committed || 0) / bacVal) * 100));
+            return (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap justify-between text-[11px] font-medium text-slate-600">
+                  <span>Budget Exposure Breakdown (% of BAC: SAR {bacVal.toLocaleString()})</span>
+                  <span className="font-mono">
+                    Actual {actPct}% + Open Commitments {comPct}% = {actPct + comPct}%
+                  </span>
+                </div>
+                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex">
+                  <div className="h-full bg-brand-purple" style={{ width: `${actPct}%` }} title={`Actual: ${actPct}%`} />
+                  <div className="h-full bg-amber-400" style={{ width: `${comPct}%` }} title={`Committed: ${comPct}%`} />
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
               <span className="text-[11px] font-bold uppercase text-slate-400 block">Cost Perf. Index (CPI)</span>
               <span className={`text-lg font-semibold font-mono ${typeof analytics.progress?.cpi === "number" && analytics.progress.cpi < 1 ? "text-rose-600" : "text-emerald-700"}`}>
@@ -627,29 +673,59 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[11px] font-bold uppercase text-slate-400 block">Schedule Perf. Index (SPI)</span>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Schedule Perf. (SPI)</span>
               <span className={`text-lg font-semibold font-mono ${Number(analytics.progress?.spi || 1) < 1 ? "text-amber-700" : "text-emerald-700"}`}>
                 {Number(analytics.progress?.spi || 1).toFixed(2)}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[11px] font-bold uppercase text-slate-400 block">Estimate at Completion (EAC)</span>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Planned Value (PV)</span>
+              <span className="text-sm font-semibold font-mono text-slate-900">
+                {isFinancialMasked || analytics.evm?.pv === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.pv || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Earned Value (EV)</span>
+              <span className="text-sm font-semibold font-mono text-emerald-700">
+                {isFinancialMasked || analytics.evm?.ev === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.ev || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Schedule Var (SV)</span>
+              <span className={`text-sm font-semibold font-mono ${typeof analytics.evm?.sv === "number" && analytics.evm.sv < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                {isFinancialMasked || analytics.evm?.sv === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.sv || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Cost Variance (CV)</span>
+              <span className={`text-sm font-semibold font-mono ${typeof analytics.evm?.cv === "number" && analytics.evm.cv < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                {isFinancialMasked || analytics.evm?.cv === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.cv || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Estimate at Compl. (EAC)</span>
               <span className="text-sm font-semibold font-mono text-slate-900">
                 {isFinancialMasked || analytics.evm?.eac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.eac || 0).toLocaleString()}`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[11px] font-bold uppercase text-slate-400 block">Projected Gross Margin</span>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Estimate to Compl. (ETC)</span>
+              <span className="text-sm font-semibold font-mono text-slate-800">
+                {isFinancialMasked || analytics.evm?.etc === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.etc || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Variance at Compl. (VAC)</span>
+              <span className={`text-sm font-semibold font-mono ${typeof analytics.evm?.vac === "number" && analytics.evm.vac < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                {isFinancialMasked || analytics.evm?.vac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.vac || 0).toLocaleString()}`}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Projected Margin</span>
               <span className="text-sm font-semibold font-mono text-emerald-700">
                 {isFinancialMasked || analytics.evm?.projectedMargin === "Restricted"
                   ? "***"
                   : `SAR ${Number(analytics.evm?.projectedMargin || 0).toLocaleString()} (${Number(analytics.evm?.projectedMarginPct || 0).toFixed(1)}%)`}
-              </span>
-            </div>
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[11px] font-bold uppercase text-slate-400 block">Variance at Completion (VAC)</span>
-              <span className={`text-sm font-semibold font-mono ${typeof analytics.evm?.vac === "number" && analytics.evm.vac < 0 ? "text-rose-600" : "text-emerald-700"}`}>
-                {isFinancialMasked || analytics.evm?.vac === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.vac || 0).toLocaleString()}`}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
@@ -659,18 +735,28 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[11px] font-bold uppercase text-slate-400 block">Unbilled Earned Value (WIP)</span>
+              <span className="text-[11px] font-bold uppercase text-slate-400 block">Unbilled Earned Val (WIP)</span>
               <span className="text-sm font-semibold font-mono text-indigo-700">
                 {isFinancialMasked || analytics.evm?.unbilledEarnedValue === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.unbilledEarnedValue || 0).toLocaleString()}`}
               </span>
             </div>
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-[11px] font-bold uppercase text-slate-400 block">Approved VOs Δ</span>
-              <span className="text-sm font-semibold font-mono text-slate-900">
-                {isFinancialMasked || analytics.evm?.approvedVoDelta === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.approvedVoDelta || 0).toLocaleString()}`}
-              </span>
-            </div>
           </div>
+          {!isFinancialMasked && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1">
+              <span>
+                Approved VOs Δ:{" "}
+                <strong className="font-mono text-slate-800">
+                  {analytics.evm?.approvedVoDelta === "Restricted" ? "***" : `SAR ${Number(analytics.evm?.approvedVoDelta || 0).toLocaleString()}`}
+                </strong>
+              </span>
+              {analytics.evm?.tcpi !== null && analytics.evm?.tcpi !== undefined && analytics.evm?.tcpi !== "Restricted" && (
+                <span>
+                  To-Complete Perf. Index (TCPI):{" "}
+                  <strong className="font-mono text-slate-800">{Number(analytics.evm.tcpi).toFixed(2)}</strong>
+                </span>
+              )}
+            </div>
+          )}
           {Array.isArray(analytics.bySource) && analytics.bySource.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-[11px]">
               <span className="font-bold text-slate-500 uppercase text-[11px]">Actual Cost by Source:</span>
