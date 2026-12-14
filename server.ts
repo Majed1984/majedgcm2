@@ -331,11 +331,11 @@ async function triggerDemoSeedIfEmpty(): Promise<void> {
   }
 
   try {
-    const [clientCount, maintenanceCount] = await Promise.all([
+    const [clientCount, projectCount] = await Promise.all([
       prisma.client.count(),
-      prisma.equipmentMaintenance.count().catch(() => 0),
+      prisma.project.count().catch(() => 0),
     ]);
-    const needsSeed = clientCount === 0 || (isDev && maintenanceCount === 0);
+    const needsSeed = clientCount === 0 && projectCount === 0;
     if (!needsSeed) {
       return;
     }
@@ -363,7 +363,7 @@ async function triggerDemoSeedIfEmpty(): Promise<void> {
       return;
     }
 
-    console.log(`[AUTO-SEED] Unseeded database detected (${isAiStudioHostedPreview ? "AI Studio Hosted Preview" : "Development"}, clients=${clientCount}, maintenance=${maintenanceCount}). Seeding all ERP modules...`);
+    console.log(`[AUTO-SEED] Unseeded database detected (${isAiStudioHostedPreview ? "AI Studio Hosted Preview" : "Development"}, clients=${clientCount}, projects=${projectCount}). Seeding all ERP modules...`);
     const child = spawn(cmd, args, {
       cwd: process.cwd(),
       env: { ...process.env },

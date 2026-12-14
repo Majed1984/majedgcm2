@@ -15,6 +15,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "seed": "tsx prisma/seed.ts",
+    "seed:projects": "tsx prisma/seed-projects.ts",
     "reseed": "tsx prisma/seed.ts",
     "re-seed": "tsx prisma/seed.ts",
     "test": "tsx scripts/run-tests.ts",
