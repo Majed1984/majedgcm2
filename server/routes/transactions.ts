@@ -949,6 +949,12 @@ router.post("/:id/workflow", async (req, res) => {
   const { action, comments } = req.body;
 
   try {
+    let postCommitNotify: {
+      roles: string[];
+      title: string;
+      message: string;
+    } | null = null;
+
     await withSerializableTransaction(async db => {
     const prisma = db;
     await prisma.transactionHeader.updateMany({where:{id:transactionId},data:{id:transactionId}});
@@ -1012,12 +1018,11 @@ router.post("/:id/workflow", async (req, res) => {
         `Submitted quotation ${txHeader.code} (Rev ${txHeader.revisionCount}) for commercial approval. ${comments ? `Notes: ${comments}` : ""}`,
         user || role, prisma
       );
-      await notifyApproverRoles(
-        ["Sales Manager", "MD / Executive Director", "Admin", "System Admin"],
-        "Quotation Pending Approval",
-        `Commercial quote ${txHeader.code} (${txHeader.subject}) requires Sales Manager / Executive approval.`,
-        { excludeUserId: user?.id }
-      ).catch(() => {});
+      postCommitNotify = {
+        roles: ["Sales Manager", "MD / Executive Director", "Admin", "System Admin"],
+        title: "Quotation Pending Approval",
+        message: `Commercial quote ${txHeader.code} (${txHeader.subject}) requires Sales Manager / Executive approval.`,
+      };
     } else if (normalizedAction === "APPROVE") {
       if (!hasPermission(role, "transactions", "approve")) {
         throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
@@ -1068,6 +1073,11 @@ router.post("/:id/workflow", async (req, res) => {
         `Approved Commercial Quotation ${txHeader.code} (Rev ${txHeader.revisionCount}). ${comments ? `Comments: ${comments}` : ""}`,
         user || role, prisma
       );
+      postCommitNotify = {
+        roles: ["Salesperson", "Sales Manager"],
+        title: "Quotation Approved",
+        message: `Commercial quote ${txHeader.code} (${txHeader.subject}) has been approved.`,
+      };
     } else if (normalizedAction === "REJECT") {
       if (!hasPermission(role, "transactions", "approve")) {
         throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
@@ -1094,6 +1104,11 @@ router.post("/:id/workflow", async (req, res) => {
         `Rejected Commercial Quotation ${txHeader.code}. Reason: ${comments || "Cost/margin adjustment required"}`,
         user || role, prisma
       );
+      postCommitNotify = {
+        roles: ["Salesperson", "Sales Manager"],
+        title: "Quotation Rejected",
+        message: `Commercial quote ${txHeader.code} (${txHeader.subject}) was rejected: ${comments || "Cost/margin adjustment required"}`,
+      };
     } else if (normalizedAction === "REVISE") {
       if (!hasPermission(role, "transactions", "edit")) {
         throw Object.assign(new Error("Access denied"),{httpStatus:403});
@@ -1156,6 +1171,15 @@ router.post("/:id/workflow", async (req, res) => {
     }
 
     });
+
+    if (postCommitNotify) {
+      await notifyApproverRoles(
+        postCommitNotify.roles,
+        postCommitNotify.title,
+        postCommitNotify.message,
+        { excludeUserId: user?.id }
+      ).catch(() => {});
+    }
     const updated = await getEnrichedTransactionById(transactionId);
     res.json(maskEntity(updated, role));
   } catch (e: any) {

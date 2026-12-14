@@ -390,16 +390,23 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
     expect(myAsset.fuelLiters).toBe(200);
     expect(myAsset.fuelSpend).toBe(230);
 
-    // 6. Verify DELETE /fleet/fuel-logs/:id removes both fuel log and linked ProjectCost
-    const delRes = await fetch(`${baseUrl}/fleet/fuel-logs/${fuelLog.id}`, {
+    // 6. Verify hard-delete of GL-posted fuel log is blocked (409) and POST /reverse removes ProjectCost & posts reversing GL
+    const delBlockedRes = await fetch(`${baseUrl}/fleet/fuel-logs/${fuelLog.id}`, {
       method: "DELETE",
       headers: { Authorization: adminAuth },
     });
-    expect(delRes.status).toBe(200);
-    cleanup.fuelLogId = "";
-    const costAfterDel = await prisma.projectCost.findFirst({
+    expect(delBlockedRes.status).toBe(409);
+
+    const revRes = await fetch(`${baseUrl}/fleet/fuel-logs/${fuelLog.id}/reverse`, {
+      method: "POST",
+      headers: { Authorization: adminAuth },
+    });
+    expect(revRes.status).toBe(200);
+    const revBody = await revRes.json();
+    expect(revBody.reversalJournalEntry?.totalDebit).toBe(230);
+    const costAfterRev = await prisma.projectCost.findFirst({
       where: { sourceKey: `FLEET-FUEL-${fuelLog.id}` },
     });
-    expect(costAfterDel).toBeNull();
+    expect(costAfterRev).toBeNull();
   });
 });

@@ -279,6 +279,9 @@ export function resolveNotificationTargetRoute(notif: {
   projectId?: string | null;
 }): string | null {
   const text = `${notif.title || ""} ${notif.message || ""}`.toLowerCase();
+  if (text.includes("sla") || text.includes("escalation") || text.includes("approval needed")) {
+    return "/dashboard/my?tab=approvals";
+  }
   if (text.includes("proposal")) return "/proposals";
   if (text.includes("contract")) return "/contracts";
   if (text.includes("purchase order") || /\bpo[-\s]/.test(text) || text.includes("requisition")) return "/procurement";

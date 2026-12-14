@@ -556,7 +556,11 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const handleSelectTab = (tabId: string) => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", tabId);
-    setSearchParams(next, { replace: true });
+    if (initialTab) {
+      navigate(`/dashboard/my?${next.toString()}`, { replace: true });
+    } else {
+      setSearchParams(next, { replace: true });
+    }
   };
 
   const generation = useRef(0);

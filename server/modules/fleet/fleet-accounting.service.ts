@@ -268,6 +268,37 @@ export async function postFleetFuelGl(
   });
 }
 
+export async function reverseFleetFuelGl(
+  tx: any,
+  params: {
+    fuelLogId: string;
+    fuelLogCode: string;
+    equipmentCode: string;
+    sourceType: "YARD_STOCK" | "EXTERNAL_STATION" | string;
+    liters: number;
+    amount: number;
+    entryDate: Date;
+    actor: any;
+  }
+) {
+  const isYard = String(params.sourceType || "").toUpperCase() === "YARD_STOCK";
+  return postTwoLineFleetJournal(tx, {
+    jvPrefix: "JV-FLTF-REV",
+    referenceType: "FLEET_FUEL_REVERSAL",
+    referenceId: params.fuelLogId,
+    entryDate: params.entryDate,
+    amount: params.amount,
+    description: `Reversal of Fleet Fuel Refill ${params.fuelLogCode} (${isYard ? "Yard Tank" : "External Station"}) — ${params.equipmentCode} (${params.liters} L)`,
+    debitAccountMeta: isYard ? FLEET_COA.INVENTORY : FLEET_COA.ACCOUNTS_PAYABLE,
+    creditAccountMeta: FLEET_COA.DIRECT_COGS,
+    debitLineDesc: isYard
+      ? `Debit 1300 Inventory: Restore reversed yard fuel (${params.fuelLogCode})`
+      : `Debit 2010 Accounts Payable: Reversal of fuel accrual (${params.fuelLogCode})`,
+    creditLineDesc: `Credit 5010 Direct Operating Fuel: Reversal of ${params.liters}L dispensed to ${params.equipmentCode}`,
+    actor: params.actor,
+  });
+}
+
 /**
  * 3. Internal Project Plant Recharge (Consolidated Plant Timesheet Approval):
  *    Dr 5010 Direct Project Plant Cost

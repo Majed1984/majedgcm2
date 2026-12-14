@@ -110,6 +110,8 @@ export interface FleetFuelLog {
   operatorName?: string | null;
   stationRef?: string | null;
   notes?: string | null;
+  sourceType?: string | null;
+  journalEntryId?: string | null;
   equipment?: { id: string; code: string; name: string; type: string; plateNumber?: string | null; meterHours?: number };
   project?: { id: string; code: string; title: string } | null;
 }

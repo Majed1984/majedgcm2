@@ -2020,7 +2020,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         role,
         actor: (req as any).user,
         mode: "center",
-        takePerType: 30,
+        takePerType: 50,
       });
 
       const byType: Record<string, number> = {};
@@ -2294,7 +2294,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         role,
         actor: (req as any).user,
         mode: "center",
-        takePerType: 25,
+        takePerType: 50,
       });
 
       const actionRequiredCount = actionRequired.length;

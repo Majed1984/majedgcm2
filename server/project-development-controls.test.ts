@@ -202,7 +202,8 @@ it('keeps fleet fuel costs and their reversal consistent with project actual tot
   const { p } = await setup(); const equipment = await prisma.equipment.create({ data: { code: 'FUEL-PROJECTION-EQ', name: 'Fuel projection fixture', type: 'Excavator', dailyRate: 100, status: 'AVAILABLE' } });
   const response = await asRole('Admin', '/fleet/fuel-logs', { equipmentId: equipment.id, projectId: p.id, logDate: '2026-11-01', liters: 5, unitPrice: 10 }); expect(response.status).toBe(201);
   expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(50);
-  expect((await asRole('Admin', `/fleet/fuel-logs/${response.data.id}`, undefined, 'DELETE')).status).toBe(200);
+  expect((await asRole('Admin', `/fleet/fuel-logs/${response.data.id}`, undefined, 'DELETE')).status).toBe(409);
+  expect((await asRole('Admin', `/fleet/fuel-logs/${response.data.id}/reverse`, {})).status).toBe(200);
   expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(0); expect(await prisma.projectCost.count({ where: { projectId: p.id } })).toBe(0);
 });
 

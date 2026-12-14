@@ -59,4 +59,9 @@ export async function seedEnterpriseWaves(db:Prisma.TransactionClient,employee:a
  await db.campBedAssignment.create({data:{campId:camp.id,roomId:room.id,workerId:worker.id,bedNumber:'1',notes:label}});
  const loan=await db.workerLoan.findUniqueOrThrow({where:{code:'LOAN-DEMO-COMPANY'}}),source=await db.companyPayrollSource.findFirstOrThrow({where:{workerId:employee.id}});
  await db.payrollLoanRecovery.create({data:{payrollBatchId:source.payrollBatchId,workerLoanId:loan.id,workerId:employee.id,amount:25,status:'REVERSED',reversedAt:date}});
+ const matRfq=(await db.rfq.findFirst({where:{enquiryCategory:'MATERIAL'}}))||(await db.rfq.findFirst());
+ const salesOwner=users.find(u=>u.role==='Sales Manager');
+ if(matRfq){
+  await db.vendorQuoteBid.create({data:{code:'VBID-DEMO-ENTERPRISE',rfqId:matRfq.id,materialId:part.id,description:part.name,quantity:10,unit:part.unit||'PCS',vendorId:vendor.id,unitCost:10,currency:'SAR',leadTimeDays:5,isSelected:true,notes:label,createdBy:salesOwner?.email||pm.email}});
+ }
 }

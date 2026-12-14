@@ -34,7 +34,7 @@ import {
   assertEquipmentStatusEditable,
   syncEquipmentDerivedStatus,
 } from "../modules/fleet/fleet-state.service";
-import { postFleetFuelGl } from "../modules/fleet/fleet-accounting.service";
+import { postFleetFuelGl, reverseFleetFuelGl } from "../modules/fleet/fleet-accounting.service";
 import {
   generateConsolidatedPlantTimesheet,
   decideConsolidatedPlantTimesheet,
@@ -1026,6 +1026,111 @@ router.post("/fuel-logs", async (req, res) => {
       return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
     }
     res.status(500).json({ error: "Failed to log fleet fuel consumption", details: e.message });
+  }
+});
+
+router.post("/fuel-logs/:id/reverse", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "edit")) {
+    return res.status(403).json({ error: "Access denied: Role cannot reverse fleet fuel logs." });
+  }
+  try {
+    const actorTag = formatAuditUser(user || role);
+    const result = await withSerializableTransaction(async (tx) => {
+      const existing = await tx.equipmentFuelLog.findUnique({
+        where: { id: req.params.id },
+        include: {
+          equipment: { select: { id: true, code: true, name: true } },
+        },
+      });
+      if (!existing) {
+        throw Object.assign(new Error("Fuel log not found."), { httpStatus: 404, code: "NOT_FOUND" });
+      }
+      if (String(existing.notes || "").includes("[REVERSED]")) {
+        throw Object.assign(new Error(`Fuel log ${existing.code} has already been reversed.`), {
+          httpStatus: 409,
+          code: "FUEL_LOG_ALREADY_REVERSED",
+        });
+      }
+
+      const reversalJv =
+        existing.totalCost > 0
+          ? await reverseFleetFuelGl(tx, {
+              fuelLogId: existing.id,
+              fuelLogCode: existing.code,
+              equipmentCode: existing.equipment?.code || existing.equipmentId,
+              sourceType: existing.sourceType,
+              liters: existing.liters,
+              amount: existing.totalCost,
+              entryDate: new Date(),
+              actor: user || role,
+            })
+          : null;
+
+      if (existing.sourceType === "YARD_STOCK" && existing.warehouseId && existing.materialId && existing.liters > 0) {
+        await tx.warehouseStock.updateMany({
+          where: { warehouseId: existing.warehouseId, materialId: existing.materialId },
+          data: { quantity: { increment: existing.liters } },
+        });
+        await tx.material.updateMany({
+          where: { id: existing.materialId },
+          data: { quantity: { increment: existing.liters } },
+        });
+        await tx.materialMovement.create({
+          data: {
+            code: await generateUniqueFleetCode("MOV", "materialMovement"),
+            materialId: existing.materialId,
+            warehouseId: existing.warehouseId,
+            type: "RETURN",
+            quantity: existing.liters,
+            unitCost: existing.unitPrice || 0,
+            reference: `${existing.code}-REV`,
+            notes: `Reversed yard fuel issue ${existing.code}`,
+            createdBy: actorTag,
+          },
+        });
+      }
+
+      await projectOperation(tx, "projectCost", "deleteMany", {
+        where: { sourceKey: `FLEET-FUEL-${existing.id}` },
+      });
+      if (existing.projectId) {
+        await recalculateCosts(tx, existing.projectId);
+      }
+
+      const reverseMarker = `[REVERSED: ${existing.liters}L / SAR ${Number(existing.totalCost || 0).toFixed(2)}]`;
+      const updated = await projectOperation(tx, "equipmentFuelLog", "update", {
+        where: { id: existing.id },
+        data: {
+          liters: 0,
+          totalCost: 0,
+          notes: existing.notes ? `${reverseMarker} ${existing.notes}` : reverseMarker,
+        },
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
+          project: { select: { id: true, code: true, title: true } },
+        },
+      });
+
+      await logAudit(
+        "REVERSE",
+        "EquipmentFuelLog",
+        existing.id,
+        `Reversed fuel log ${existing.code} (${existing.liters}L, SAR ${Number(existing.totalCost || 0).toFixed(2)})${reversalJv ? ` and posted ${reversalJv.code}` : ""}`,
+        user || role,
+        tx
+      );
+
+      return { fuelLog: updated, reversalJournalEntry: reversalJv };
+    });
+
+    res.json(maskEntity(result, role));
+  } catch (e: any) {
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to reverse fuel log", details: e.message });
   }
 });
 

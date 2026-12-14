@@ -12,6 +12,7 @@ import {
   X,
   AlertTriangle,
   Eye,
+  RotateCcw,
 } from 'lucide-react';
 import {
   FleetEquipment,
@@ -540,7 +541,14 @@ export default function FuelAndPnlTab() {
                     fuelLogs.map((l) => (
                       <tr key={l.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-4 font-mono">
-                          <div className="font-bold text-brand-purple">{l.code}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-brand-purple">{l.code}</span>
+                            {String(l.notes || '').includes('[REVERSED') && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                {isRtl ? 'معكوس' : 'Reversed'}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-400">{l.logDate?.slice(0, 10)}</div>
                         </td>
                         <td className="py-3 px-4">
@@ -557,15 +565,51 @@ export default function FuelAndPnlTab() {
                         </td>
                         {canEdit && (
                           <td className="py-3 px-4 text-end">
-                            <button
-                              onClick={async () => {
-                                await FleetAPI.deleteFuelLog(l.id);
-                                await loadData();
-                              }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                            {String(l.notes || '').includes('[REVERSED') ? (
+                              <span className="text-[11px] text-slate-400">—</span>
+                            ) : l.journalEntryId || l.sourceType === 'YARD_STOCK' ? (
+                              <button
+                                type="button"
+                                title={isRtl ? 'عكس القيد المحاسبي للوقود' : 'Reverse GL Fuel Entry'}
+                                onClick={async () => {
+                                  setPageError(null);
+                                  setActionBanner(null);
+                                  try {
+                                    await FleetAPI.reverseFuelLog(l.id);
+                                    await loadData();
+                                    setActionBanner(
+                                      isRtl
+                                        ? `تم عكس قيد الوقود ${l.code} وإعادة رصيد التكلفة بنجاح.`
+                                        : `Reversed fuel entry ${l.code} and posted balancing GL journal.`
+                                    );
+                                  } catch (err) {
+                                    setPageError(extractApiError(err, 'Failed to reverse fuel log.'));
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 cursor-pointer"
+                              >
+                                <RotateCcw size={12} />
+                                {isRtl ? 'عكس القيد' : 'Reverse'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                title={isRtl ? 'حذف السجل' : 'Delete Draft Fuel Log'}
+                                onClick={async () => {
+                                  setPageError(null);
+                                  setActionBanner(null);
+                                  try {
+                                    await FleetAPI.deleteFuelLog(l.id);
+                                    await loadData();
+                                  } catch (err) {
+                                    setPageError(extractApiError(err, 'Failed to delete fuel log.'));
+                                  }
+                                }}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
                           </td>
                         )}
                       </tr>

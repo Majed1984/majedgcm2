@@ -528,6 +528,11 @@ export const FleetAPI = {
     await axios.delete(`/api/fleet/fuel-logs/${id}`);
   },
 
+  reverseFuelLog: async (id: string): Promise<any> => {
+    const res = await axios.post(`/api/fleet/fuel-logs/${id}/reverse`);
+    return res.data;
+  },
+
   // Wave F4: Consolidated Monthly Plant Timesheets (SoD)
   getTimesheets: async (params?: { status?: string; equipmentId?: string }): Promise<FleetPlantTimesheet[]> => {
     const res = await axios.get('/api/fleet/timesheets', { params });

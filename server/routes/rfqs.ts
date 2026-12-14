@@ -2,7 +2,7 @@ import { classificationError, enquiryCategorySchema, projectDisciplineSchema } f
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
 import {
   listRfqVendorBids,
   createRfqVendorBid,
@@ -194,7 +194,12 @@ const router = express.Router();
         await sendNotification("Admin", "RFQ Declined", `RFQ ${rfq.code} was declined`);
         await sendNotification("MD / Executive Director", "RFQ Declined", `RFQ ${rfq.code} was declined`);
       } else {
-        await sendNotification("Team", "RFQ Accepted", `RFQ ${rfq.code} was accepted`);
+        await notifyApproverRoles(
+          ["Sales Manager", "Team Lead", "Salesperson"],
+          "RFQ Accepted",
+          `RFQ ${rfq.code} was accepted`,
+          { excludeUserId: user?.id }
+        );
       }
       res.json(maskEntity(rfq, role));
     } catch(e) {
@@ -230,7 +235,12 @@ const router = express.Router();
         }
       });
       await logAudit("update", "Rfq", rfq.id, `RFQ Assigned`, user || role);
-      await sendNotification("Team", "RFQ Assigned", `You have been assigned to RFQ ${rfq.code}`);
+      await notifyApproverRoles(
+        ["Sales Manager", "Team Lead", "Salesperson"],
+        "RFQ Assigned",
+        `RFQ ${rfq.code} has been assigned for sourcing`,
+        { excludeUserId: user?.id }
+      );
       res.json(maskEntity(rfq, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to assign RFQ" });
@@ -255,7 +265,12 @@ const router = express.Router();
         data: { status: "On Sourcing" }
       });
       await logAudit("update", "Rfq", rfq.id, `RFQ Sourcing Started`, user || role);
-      await sendNotification("Team", "Sourcing Started", `Sourcing started for RFQ ${rfq.code}`);
+      await notifyApproverRoles(
+        ["Sales Manager", "Team Lead", "Salesperson"],
+        "Sourcing Started",
+        `Sourcing started for RFQ ${rfq.code}`,
+        { excludeUserId: user?.id }
+      );
       res.json(maskEntity(rfq, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to start sourcing" });
@@ -354,7 +369,13 @@ const router = express.Router();
         }
       });
       await logAudit("create", "RfqMessage", message.id, `Message added to RFQ`, role);
-      await sendNotification("Team", "Team message received", `New message on RFQ ${req.params.id}`);
+      const rfqRecord = await prisma.rfq.findUnique({ where: { id: req.params.id }, select: { code: true } });
+      await notifyApproverRoles(
+        ["Sales Manager", "Team Lead", "Salesperson"],
+        "RFQ Discussion Update",
+        `New message on RFQ ${rfqRecord?.code || req.params.id}`,
+        { excludeUserId: (req as any).user?.id }
+      );
       res.json(message);
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
