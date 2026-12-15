@@ -211,3 +211,25 @@ it('F03/F04 diagnostic dry runs cannot replace persisted invoice identities or u
  vi.mocked(zatcaProvider.isSimulationMode).mockReturnValue(false);
  expect((await request('/admin/simulate-pipeline',{})).status).toBe(403);expect(await prisma.financeInvoice.count()).toBe(before.length);
 });
+
+it('clears partial PO accruals at receipt value and posts only supplier totals to payables', async () => {
+  const {po: order} = await po('DIRECT_SITE');
+  const itemId = order.items[0].id;
+  const path = '/procurement/pos/' + order.id;
+  const opening = (await prisma.account.findUniqueOrThrow({where:{code:'2020'}})).balance;
+  for (const n of [1, 2]) {
+    const receipt = await request(path + '/grn', {items:[{itemId, receivedQuantity:1}], deliveryNote:'PART-'+n});
+    expect(receipt.status, JSON.stringify(receipt.data)).toBe(201);
+  }
+  for (const n of [1, 2]) {
+    const bill = await request(path + '/vendor-invoices/approve', {invoiceNumber:'PART-BILL-'+n,
+      billItems:[{poItemId:itemId, quantityBilled:1, unitPrice:9}]});
+    expect([200,201], JSON.stringify(bill.data)).toContain(bill.status);
+    const journal = await prisma.journalEntry.findFirstOrThrow({where:{referenceType:'VENDOR_BILL',referenceId:bill.data.vendorBill.id},include:{lines:{include:{account:true}}}});
+    expect(journal.lines.find(l=>l.account.code==='2020')?.debit).toBe(10);
+    expect(journal.lines.find(l=>l.account.code==='5010')?.credit).toBe(1);
+    expect(journal.lines.find(l=>l.account.code==='2010')?.credit).toBe(10.35);
+    expect(journal.totalDebit).toBe(journal.totalCredit);
+    expect((await prisma.account.findUniqueOrThrow({where:{code:'2020'}})).balance).toBeCloseTo(opening+20-10*n);
+  }
+});

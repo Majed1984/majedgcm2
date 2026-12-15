@@ -115,16 +115,26 @@ export function extractX509CertDetails(certificatePem: string): {
     const publicKeyDer = cert.publicKey.export({ type: "spki", format: "der" });
 
     const rawDer = cert.raw;
-    // In standard X.509 DER, the signatureValue is the trailing BIT STRING (tag 0x03)
-    const lastBitString = rawDer.lastIndexOf(0x03);
-    let signatureBytes: Buffer;
-    if (lastBitString !== -1 && lastBitString > rawDer.length - 256) {
-      const bitStringLen = rawDer[lastBitString + 1];
-      // Skip the 1-byte unused-bits indicator inside BIT STRING
-      signatureBytes = rawDer.subarray(lastBitString + 3, lastBitString + 2 + bitStringLen);
-    } else {
-      signatureBytes = crypto.createHash("sha256").update(rawDer).digest();
+    // Walk the three top-level X.509 elements. A signature may itself contain 0x03.
+    function element(offset: number, expected: number) {
+      if (rawDer[offset++] !== expected) throw new Error("Invalid certificate element");
+      let length = rawDer[offset++];
+      if (length >= 128) {
+        const count = length - 128;
+        if (!count || count > 4) throw new Error("Invalid DER length");
+        length = rawDer.readUIntBE(offset, count);
+        offset += count;
+      }
+      if (!length || offset + length > rawDer.length) throw new Error("Truncated certificate");
+      return { offset, end: offset + length };
     }
+    const root = element(0, 0x30);
+    const tbs = element(root.offset, 0x30);
+    const algorithm = element(tbs.end, 0x30);
+    const signature = element(algorithm.end, 0x03);
+    if (signature.end !== root.end || rawDer[signature.offset] !== 0 || signature.end <= signature.offset + 1)
+      throw new Error("Invalid certificate signature");
+    const signatureBytes = rawDer.subarray(signature.offset + 1, signature.end);
 
     return { publicKeyDer, signatureBytes };
   } catch {

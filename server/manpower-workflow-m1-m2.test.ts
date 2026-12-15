@@ -327,6 +327,40 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
     expect(mobCount).toBeGreaterThanOrEqual(1);
   });
 
+  it("rejects terminated replacements and rolls the outgoing release back on mobilization failure", async () => {
+    const replace = (id: string) => fetch(`${baseUrl}/manpower/deployment-groups/${createdIds.groupBId}/workers/${createdIds.workerMobId}/replace`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({ replacement_worker_id: id })
+    });
+    const blocked = await replace(createdIds.workerTermId);
+    expect(blocked.status).toBe(409);
+    expect((await blocked.json()).code).toBe("WORKER_NOT_ASSIGNABLE");
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_incoming BEFORE INSERT ON "MobilizationRecord" BEGIN SELECT RAISE(ABORT, 'injected failure'); END`);
+    try { expect((await replace(createdIds.workerStandbyId)).status).toBe(500); }
+    finally { await prisma.$executeRawUnsafe("DROP TRIGGER fail_incoming"); }
+    expect(await prisma.deploymentGroupWorker.count({where:{worker_id:createdIds.workerMobId, deployment_group_id:createdIds.groupBId,status:"ACTIVE"}})).toBe(1);
+    expect(await prisma.workerAssignment.count({where:{worker_id:createdIds.workerStandbyId}})).toBe(0);
+  });
+
+  it("rolls back the whole attendance batch for duplicate, invalid or unassigned rows", async () => {
+    const first = {worker_id:createdIds.workerMobId, work_date:"2026-11-06", regular_hours:8};
+    const next = {...first, work_date:"2026-11-07"};
+    for (const [row, code] of [
+      [first, "DUPLICATE_ATTENDANCE"],
+      [{...next, worker_id:createdIds.workerStandbyId}, "CREW_ASSIGNMENT_REQUIRED"],
+      [{...next, attendance_status:"UNKNOWN"}, "INVALID_ATTENDANCE_STATUS"],
+      [{...next, regular_hours:true}, "INVALID_ATTENDANCE_HOURS"],
+      [{...next, work_date:"2026-02-30"}, "INVALID_DATE"]
+    ] as const) {
+      const response = await fetch(`${baseUrl}/manpower/attendance`, {
+        method:"POST", headers:{"Content-Type":"application/json", Authorization:adminAuth},
+        body:JSON.stringify({deployment_group_id:createdIds.groupBId, records:[first,row]})
+      });
+      expect((await response.json()).code).toBe(code);
+      expect(await prisma.attendance.count({where:{worker_id:first.worker_id,work_date:new Date(first.work_date)}})).toBe(0);
+    }
+  });
+
   it("M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF", async () => {
     // 1. Multi-day Weekly Muster Matrix batch save (Sun 8h+2OT, Mon 8h, Tue ABSENT -> auto-zeroed)
     const attSaveRes = await fetch(`${baseUrl}/manpower/attendance`, {

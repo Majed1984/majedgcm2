@@ -721,7 +721,7 @@ const router = express.Router();
       if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
         return res.status(409).json({
           error: e.message,
-          code: "DUPLICATE_VENDOR_BILL",
+          code: e.code || "DUPLICATE_VENDOR_BILL",
           existingBillId: e.existingBillId,
         });
       }
@@ -784,7 +784,7 @@ const router = express.Router();
       if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
         return res.status(409).json({
           error: e.message,
-          code: "DUPLICATE_VENDOR_BILL",
+          code: e.code || "DUPLICATE_VENDOR_BILL",
           existingBillId: e.existingBillId,
         });
       }
