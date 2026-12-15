@@ -39,7 +39,6 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   { name: 'Audit Trail', arabicName: 'سجل التدقيق', path: '/audit', group: 'governance', module: 'admin', icon: 'History', keywords: ['audit', 'log', 'trail', 'socpa'] },
   { name: 'AI Copilot', arabicName: 'المساعد الذكي', path: '/ai-copilot', group: 'governance', module: 'ai', icon: 'Bot', keywords: ['ai', 'copilot', 'assistant', 'advisor'] },
   { name: 'Log Equipment Usage', arabicName: 'تسجيل استخدام المعدات', path: '/fleet?tab=usage&action=log', group: 'operations', module: 'fleet', icon: 'Truck', action: 'create', sidebar: false, keywords: ['usage', 'hours', 'equipment'] },
-  { name: 'Pipeline Simulator & UAT', arabicName: 'محاكي العمليات والاختبار', path: '/admin/simulator', group: 'governance', module: 'admin', icon: 'Settings', sidebar: false, keywords: ['simulator', 'pipeline', 'uat', 'test', 'lifecycle'] },
 ];
 export function visibleNavigation(role: string, sidebar = false) {
   return NAVIGATION_ITEMS.filter(item => (!sidebar || item.sidebar !== false) && (!item.executiveOnly || canAccessExecutiveDashboard(role)) && (item.modules || [item.module]).some(module => hasPermission(role, module, 'view')) && (!item.action || hasPermission(role, item.module, item.action)));

@@ -21,7 +21,6 @@
     "verify-backup": "tsx scripts/verify-backup.ts",
     "production-check": "tsx scripts/production-readiness-check.ts",
     "pre-deploy": "tsx scripts/verify-db-sync.ts && tsx scripts/production-readiness-check.ts",
-    "smoke-test": "tsx scripts/smoke-test-pipeline.ts",
     "init-admin": "tsx scripts/init-production-admin.ts",
     "check-email-conflicts": "tsx scripts/check-email-conflicts.ts",
     "deploy": "bash scripts/deploy-production.sh",

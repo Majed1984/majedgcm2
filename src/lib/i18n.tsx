@@ -735,8 +735,6 @@ export const ARABIC_TERMS: Record<string, string> = {
 
   // Authentication & Login
   "Enterprise Management System • Sign In": "نظام الإدارة المؤسسية • تسجيل الدخول",
-  "Quick Demo Accounts (Click to Fill)": "حسابات تجريبية سريعة (انقر للتعبئة)",
-  "Password: Password123!": "كلمة المرور: Password123!",
   "Email Address": "البريد الإلكتروني",
   "Password": "كلمة المرور",
   "Signing in...": "جاري الدخول...",
@@ -1346,7 +1344,6 @@ const translations: Record<Language, Record<string, string>> = {
     "nav.admin": "Master Admin Console",
     "nav.audit": "SOCPA Audit Trail",
     "nav.zatca": "ZATCA EGS Compliance",
-    "nav.simulator": "Pipeline Simulator & UAT",
     "nav.ai_copilot": "ERP AI Copilot",
 
     // Common UI Labels
@@ -1390,8 +1387,6 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Login screen
     "login.subtitle": "Enterprise Management System • Sign In",
-    "login.demo_header": "Quick Demo Accounts (Click to Fill)",
-    "login.password_label": "Password: Password123!",
     "login.email_field": "Email Address",
     "login.password_field": "Password",
     "login.sign_in_btn": "Sign In to ERP",
@@ -1436,7 +1431,6 @@ const translations: Record<Language, Record<string, string>> = {
     "nav.admin": "لوحة التحكم الإدارية",
     "nav.audit": "سجل التدقيق النظامي (SOCPA)",
     "nav.zatca": "الربط والامتثال لهيئة الزكاة (ZATCA)",
-    "nav.simulator": "محاكي دورة العمليات والفحص (UAT)",
     "nav.ai_copilot": "المساعد الذكي للمؤسسة",
 
     // Common UI Labels
@@ -1480,8 +1474,6 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Login screen
     "login.subtitle": "نظام الإدارة المؤسسية • تسجيل الدخول",
-    "login.demo_header": "حسابات تجريبية سريعة (انقر للتعبئة)",
-    "login.password_label": "كلمة المرور: Password123!",
     "login.email_field": "البريد الإلكتروني",
     "login.password_field": "كلمة المرور",
     "login.sign_in_btn": "تسجيل الدخول إلى النظام",
