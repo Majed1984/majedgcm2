@@ -314,6 +314,21 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
       poItemId = po.items[0].id;
     });
 
+    it("does not add receipt details to the PO rollup or accept a repeated receipt identity", () => {
+      const input = {
+        poItems: [{id:poItemId, quantity:10, unitPrice:10, receivedQuantity:5}],
+        billItems: [{poItemId, quantityBilled:6, unitPrice:10}]
+      };
+      const line = {id:"receipt-line", poItemId, receivedQuantity:5};
+      const evaluate = (grnItems: typeof line[]) => ThreeWayMatchingService.evaluateMatch({...input, grnItems});
+      expect(evaluate([]).summary.totalReceivedQty).toBe(0);
+      expect(evaluate([line]).summary.totalReceivedQty).toBe(5);
+      expect(evaluate([line]).isMatched).toBe(false);
+      expect(evaluate([line, line]).summary.totalReceivedQty).toBe(5);
+      expect(evaluate([line, line]).discrepancies.some(d=>d.discrepancyType==="UNACCEPTED_GOODS")).toBe(true);
+      expect(evaluate([line, {...line, id:"second"}]).isMatched).toBe(true);
+    });
+
     it("detects UNACCEPTED_GOODS discrepancy when bill is submitted before GRN", async () => {
       const matchResult = ThreeWayMatchingService.evaluateMatch({
         poItems: [

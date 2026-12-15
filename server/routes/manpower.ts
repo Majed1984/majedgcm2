@@ -2118,7 +2118,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const deployment_group_id = req.params.id || req.body.deployment_group_id;
       const work_date = req.body.work_date || req.body.date || new Date().toISOString().split("T")[0];
       const attendance_rows = req.body.attendance_rows || req.body.attendance_records || req.body.records || [];
-      if (!deployment_group_id || !work_date || !Array.isArray(attendance_rows)) {
+      if (!deployment_group_id || !work_date || !Array.isArray(attendance_rows) || !attendance_rows.length) {
         return res.status(400).json({ error: "Missing required attendance parameters" });
       }
 
@@ -2130,6 +2130,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const count = await withSerializableTransaction(async tx => {
         await tx.deploymentGroup.update({ where: { id: dg.id }, data: { id: dg.id } });
         const savedAttendance = [];
+        const workerDays = new Set<string>();
         for (const row of attendance_rows) {
           if (!row || typeof row.worker_id !== "string" || !row.worker_id.trim())
             throw makeHttpError(400, "Select a worker for every attendance row.", "INVALID_WORKERS");
@@ -2142,27 +2143,18 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           const worker_assignment_id = assignment.id;
 
           const attStatus = String(row.attendance_status || row.status || "PRESENT").trim().toUpperCase();
-          const isZeroHoursStatus = ["ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus);
-          const regHours = isZeroHoursStatus
-            ? 0
-            : row.regular_hours !== undefined
-              ? Number(row.regular_hours)
-              : 8.0;
-          const otHours = isZeroHoursStatus
-            ? 0
-            : row.overtime_hours !== undefined
-              ? Number(row.overtime_hours)
-              : 0.0;
-          const holidayHours = isZeroHoursStatus
-            ? 0
-            : row.holiday_hours !== undefined
-              ? Number(row.holiday_hours)
-              : 0;
-          const nightShiftHours = isZeroHoursStatus
-            ? 0
-            : row.night_shift_hours !== undefined
-              ? Number(row.night_shift_hours)
-              : 0;
+          if (!["PRESENT", "LATE", "HALF_DAY", "ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus))
+            throw makeHttpError(400, "Select a valid attendance status.", "INVALID_ATTENDANCE_STATUS");
+          const hours = (value: unknown, fallback = 0) => {
+            if (!["PRESENT", "LATE", "HALF_DAY"].includes(attStatus)) return 0;
+            if (value === undefined) return fallback;
+            if (typeof value === "number") return value;
+            return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
+          };
+          const regHours = hours(row.regular_hours, attStatus === "HALF_DAY" ? NaN : 8);
+          const otHours = hours(row.overtime_hours);
+          const holidayHours = hours(row.holiday_hours);
+          const nightShiftHours = hours(row.night_shift_hours);
 
           // Wave M4 (P0-6): Enforce finite non-negative hours and KSA 24-hour daily cap
           if (
@@ -2175,7 +2167,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             throw makeHttpError(400, "Enter valid daily hours between 0 and 24.", "INVALID_ATTENDANCE_HOURS");
           }
 
-          const rowDateStr = String(row.work_date || row.date || work_date).slice(0, 10);
+          const rowDateStr = String(row.work_date ?? row.date ?? work_date);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(rowDateStr))
+            throw makeHttpError(400, "Use YYYY-MM-DD for attendance.", "INVALID_DATE");
+          const workerDay = row.worker_id + ":" + rowDateStr;
+          if (workerDays.has(workerDay))
+            throw makeHttpError(400, "Enter each worker only once per day.", "DUPLICATE_ATTENDANCE");
+          workerDays.add(workerDay);
           const dayStart = new Date(`${rowDateStr}T00:00:00.000Z`);
           if (!Number.isFinite(dayStart.getTime()) || dayStart.toISOString().slice(0, 10) !== rowDateStr)
             throw makeHttpError(400, "Invalid attendance date.", "INVALID_DATE");
