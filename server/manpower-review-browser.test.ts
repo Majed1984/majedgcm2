@@ -17,7 +17,7 @@ beforeAll(async()=>{
  const manager=await prisma.user.create({data:{email:'manager@review.invalid',name:'Submitting manager',role:'Manpower Manager',passwordHash:await bcrypt.hash(password,10),isActive:true}});
  await prisma.user.create({data:{email:'reviewer@review.invalid',name:'Independent reviewer',role:'Admin',passwordHash:await bcrypt.hash(password,10),isActive:true}});
  data=await setup();sheet=(await createManpowerTimesheet({groupId:data.group.id,periodStart:'2026-11-10',periodEnd:'2026-11-10'},manager)).timesheet;
- const app=express();app.use(express.json());app.use('/api/auth',auth);app.use('/api',authenticateToken);app.use('/api/manpower',manpower);app.use('/api/notifications',notificationsRouter);app.use('/api/dashboard',dashboard);app.use(express.static(path.resolve('dist')));app.get(/.*/,(_req,res)=>res.sendFile(path.resolve('dist/index.html')));
+ const app=express();app.use(express.json());app.use('/api/auth',auth);app.use('/api',authenticateToken);app.use('/api/manpower',manpower);app.use('/api/notifications',notificationsRouter);app.use('/api/dashboard',dashboard);app.use(express.static(path.resolve('dist/public')));app.get(/.*/,(_req,res)=>res.sendFile(path.resolve('dist/public/index.html')));
  server=await new Promise<any>(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});base='http://127.0.0.1:'+server.address().port;
 },60000);
 afterAll(async()=>{if(server)await new Promise<void>(r=>server.close(()=>r()));await prisma.$disconnect();fixture.cleanup();});

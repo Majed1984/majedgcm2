@@ -1194,13 +1194,13 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
 
   describe("14: Headless Chromium Browser Setup & Preview Mode Verification (English LTR & Arabic RTL)", () => {
     it("verifies disabled-by-default notice, authorized bootstrap with wrong/valid credentials, EN/AR RTL UI, ephemeral preview banner, and absence of setup credential in built dist/ assets and server logs", async () => {
-      const distIndexPath = path.join(process.cwd(), "dist", "index.html");
+      const distIndexPath = path.join(process.cwd(), "dist", "public", "index.html");
       if (!fs.existsSync(distIndexPath)) {
         childProcess.execFileSync("npm", ["run", "build"], { cwd: process.cwd(), stdio: "pipe" });
       }
 
       // Verify built frontend bundle does NOT leak the setup credential or any token constant
-      const assetsDir = path.join(process.cwd(), "dist", "assets");
+      const assetsDir = path.join(process.cwd(), "dist", "public", "assets");
       if (fs.existsSync(assetsDir)) {
         const assetFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith(".js"));
         for (const file of assetFiles) {

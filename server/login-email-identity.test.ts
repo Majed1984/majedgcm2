@@ -1010,7 +1010,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
 
   describe("Headless Chromium Browser Login Compatibility & Stale-Token Recovery (EN/AR)", () => {
     it("verifies mixed-case account browser login, expired & malformed gcm_token recovery, public request reachability, session replacement, and clear EN/AR error messages", async () => {
-      const distIndexPath = path.join(process.cwd(), "dist", "index.html");
+      const distIndexPath = path.join(process.cwd(), "dist", "public", "index.html");
       if (!fs.existsSync(distIndexPath)) {
         childProcess.execFileSync("npm", ["run", "build"], { cwd: process.cwd(), stdio: "pipe" });
       }
@@ -1397,7 +1397,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
     });
 
     it("protects newer authenticated sessions across all five controlled browser regression scenarios", async () => {
-      const distIndexPath = path.join(process.cwd(), "dist", "index.html");
+      const distIndexPath = path.join(process.cwd(), "dist", "public", "index.html");
       if (!fs.existsSync(distIndexPath)) {
         childProcess.execFileSync("npm", ["run", "build"], { cwd: process.cwd(), stdio: "pipe" });
       }

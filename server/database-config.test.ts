@@ -1125,7 +1125,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
     process.env.ZATCA_SIMULATION_MODE = "true";
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const distPath = path.resolve(process.cwd(), "dist");
+    const distPath = path.resolve(process.cwd(), "dist", "public");
     if (!fs.existsSync(path.join(distPath, "index.html"))) {
       const { execSync } = await import("child_process");
       execSync("npm run build", { cwd: process.cwd(), stdio: "pipe" });
@@ -1894,7 +1894,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
     process.env.ZATCA_SIMULATION_MODE = "true";
     await AccountingAutomationService.ensureChartOfAccounts();
 
-    const distPath = path.resolve(process.cwd(), "dist");
+    const distPath = path.resolve(process.cwd(), "dist", "public");
     if (!fs.existsSync(path.join(distPath, "index.html"))) {
       const { execSync } = await import("child_process");
       execSync("npm run build", { cwd: process.cwd(), stdio: "pipe" });

@@ -51,7 +51,7 @@ beforeAll(async () => {
   const app = express(); app.use(express.json());
   app.use('/api/auth', auth); app.use('/api', authenticateToken); app.use('/api/notifications', notificationsRouter);
   app.use('/api', api); app.use('/api/projects', projects); app.use('/api/dashboard', dashboard);
-  const dist = path.resolve('dist'); app.use(express.static(dist)); app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+  const dist = path.resolve('dist/public'); app.use(express.static(dist)); app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
   server = await new Promise<Server>(resolve => { const value = app.listen(0, '127.0.0.1', () => resolve(value)); }); base = `http://127.0.0.1:${(server.address() as any).port}`;
 }, 60000);
 afterAll(async () => { if (server) await new Promise<void>(resolve => server.close(() => resolve())); await prisma.$disconnect(); fixture.cleanup(); });

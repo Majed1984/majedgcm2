@@ -11,8 +11,8 @@ async function request(kind='MATERIAL',mode='PROJECT'){const r=await call('Proje
 const path=(r:any,action:string)=>`/projects/${project.id}/requisitions/${r.id}/${action}`;
 async function dispatched(){const r=await request('EQUIPMENT','DEPARTMENT');expect((await call('Fleet Manager',`/fleet/requisitions/${r.id}/review`,{decision:'ACCEPTED',note:'Available'})).status).toBe(200);for(let i=0;i<2;i++){const e=await prisma.equipment.create({data:{code:'GOV-E-'+seq+'-'+i,name:'Crane',type:'Crane',dailyRate:100}});expect((await call('Fleet Manager',`/fleet/requisitions/${r.id}/dispatch`,{equipmentId:e.id,itemIndex:0,dailyRate:100})).status).toBe(200);}return await(await call('Project Manager',`/projects/${project.id}/requisitions`,undefined,'GET')).json()as any[];}
 beforeAll(async()=>{for(const role of['Project Manager','Supervisor','Fleet Manager','Procurement Manager','Finance Manager','Admin'])users[role]=await prisma.user.create({data:{email:role.replace(/\W/g,'')+'@governance.invalid',name:role,role,passwordHash:'fixture',isActive:true}});project=await prisma.project.create({data:{code:'GOV-P',title:'Governed project',status:'ACTIVE',estimatedCost:1000}});for(const role of['Project Manager','Supervisor'])await prisma.projectMembership.create({data:{userId:users[role].id,projectId:project.id,assignedBy:'EXPLICIT_TEST_FIXTURE'}});const app=express();app.use(express.json());
- app.use(express.static(resolve('dist')));
- app.get('/resource-reviews',(_req,res)=>res.sendFile(resolve('dist/index.html')));
+ app.use(express.static(resolve('dist/public')));
+ app.get('/resource-reviews',(_req,res)=>res.sendFile(resolve('dist/public/index.html')));
  app.use('/api/auth',auth);
  app.use(authenticateToken);
  app.use('/api/projects',projects);

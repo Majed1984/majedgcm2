@@ -23,7 +23,7 @@ beforeAll(async () => {
   proposal = await prisma.proposal.create({ data: { code: 'APR-UI-P', title: 'Original commercial scope', rfqId: rfq.id, clientId: client.id, status: 'PENDING_APPROVAL', value: 1000, approvals: { create: [{ approvalRole: 'Admin' }, { approvalRole: 'Team Lead' }] } } });
   const app = express(); app.use(express.json()); app.use('/api/auth', auth); app.use('/api', authenticateToken);
   app.use('/api/proposals', proposals); app.use('/api/audit', audit); app.use('/api/dashboard', dashboard); app.use('/api/notifications', notificationsRouter);
-  app.use(express.static(path.resolve('dist'))); app.get(/.*/, (_req, res) => res.sendFile(path.resolve('dist/index.html')));
+  app.use(express.static(path.resolve('dist/public'))); app.get(/.*/, (_req, res) => res.sendFile(path.resolve('dist/public/index.html')));
   server = await new Promise<Server>(resolve => { const value = app.listen(0, '127.0.0.1', () => resolve(value)); }); base = `http://127.0.0.1:${(server.address() as any).port}`;
 }, 60000);
 afterAll(async () => { if (server) await new Promise<void>(resolve => server.close(() => resolve())); await prisma.$disconnect(); fixture.cleanup(); });

@@ -289,7 +289,7 @@ describe("ErrorBoundary — Bounded Automatic Error Recovery Regressions", () =>
   });
 
   it("6. Headless Chromium verifies built ErrorBoundary bundle persists finite recovery budget across reloads and leaves manual controls usable", async () => {
-    const distPath = path.join(process.cwd(), "dist");
+    const distPath = path.join(process.cwd(), "dist", "public");
     if (!fs.existsSync(path.join(distPath, "index.html"))) {
       childProcess.execFileSync("npm", ["run", "build"], { cwd: process.cwd(), stdio: "pipe" });
     }

@@ -90,7 +90,7 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
     const auditRouter = (await import("./routes/audit")).default;
     const geminiRouter = (await import("./routes/gemini")).default;
 
-    const distPath = path.resolve(process.cwd(), "dist");
+    const distPath = path.resolve(process.cwd(), "dist", "public");
     if (!fs.existsSync(path.join(distPath, "index.html"))) {
       const { execFileSync } = await import("child_process");
       execFileSync("npm", ["run", "build"], { cwd: process.cwd(), stdio: "pipe" });
