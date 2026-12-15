@@ -13,6 +13,7 @@ import {
   WorkflowStepper, 
   getProposalWorkflowSteps, 
   ActionButton, 
+  ConfirmModal,
   StatusBadge, 
   SummaryCardGrid, 
   SummaryCard, 
@@ -28,6 +29,7 @@ export default function ProposalDetail() {
   const [converting, setConverting] = useState(false);
   const [creatingSo, setCreatingSo] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmConvertOpen, setConfirmConvertOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "approvals" | "contract">("overview");
 
   useEffect(() => {
@@ -64,22 +66,24 @@ export default function ProposalDetail() {
     }
   };
 
-  const convertToContract = async () => {
+  const convertToContract = () => {
     if (proposal.contract) {
       setFormError("This proposal has already been converted to a contract.");
       return;
     }
-    
-    if (window.confirm("Are you sure you want to convert this won proposal into an active contract?")) {
-      setFormError(null);
-      setConverting(true);
-      try {
-        const res = await axios.post(`/api/proposals/${id}/convert`);
-        navigate(`/contracts/${res.data.id}`);
-      } catch (err: any) {
-        setFormError(err.response?.data?.error || "Failed to convert to contract.");
-        setConverting(false);
-      }
+    setConfirmConvertOpen(true);
+  };
+
+  const executeConvertToContract = async () => {
+    setConfirmConvertOpen(false);
+    setFormError(null);
+    setConverting(true);
+    try {
+      const res = await axios.post(`/api/proposals/${id}/convert`);
+      navigate(`/contracts/${res.data.id}`);
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to convert to contract.");
+      setConverting(false);
     }
   };
 
@@ -703,6 +707,16 @@ export default function ProposalDetail() {
           </div>
         </div>
       )}
+      <ConfirmModal
+        open={confirmConvertOpen}
+        onClose={() => setConfirmConvertOpen(false)}
+        onConfirm={executeConvertToContract}
+        title="Convert Proposal to Contract"
+        message="Are you sure you want to convert this won proposal into an active contract?"
+        confirmLabel="Convert to Contract"
+        variant="primary"
+        busy={converting}
+      />
     </div>
   );
 }

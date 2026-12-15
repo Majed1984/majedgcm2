@@ -412,5 +412,61 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
       },
     });
     expect(auditCount).toBeGreaterThanOrEqual(4);
+
+    // 5. P0/P1 Audit Hardening checks:
+    // 5a. Saved calendar holidays serialize as an Array (not Set -> {}), and cross-project calendar/gate IDOR returns 404
+    const savedCal = await api("POST", `/api/projects/${projectId}/calendars`, "pm", {
+      name: "Workweek With Holiday",
+      durationBasis: "WORKING_DAYS",
+      workingDays: ["SUN", "MON", "TUE", "WED", "THU"],
+      holidays: ["2027-03-11"],
+      isDefault: true,
+    });
+    expect(savedCal.status).toBe(201);
+    const planWithCal = await api("GET", `/api/projects/${projectId}/planning`, "pm");
+    expect(Array.isArray(planWithCal.data.activeCalendar.holidays)).toBe(true);
+    expect(planWithCal.data.activeCalendar.holidays).toContain("2027-03-11");
+
+    const otherProject = await prisma.project.create({
+      data: { code: "PRJ-OTHER-IDOR", title: "Other Project", status: "ACTIVE" },
+    });
+    const gateRow = await prisma.projectReadinessGate.findFirstOrThrow({ where: { projectId } });
+    const idorCal = await api("POST", `/api/projects/${otherProject.id}/calendars`, "admin", {
+      id: savedCal.data.id,
+      name: "Hijacked",
+    });
+    expect(idorCal.status).toBe(404);
+    const idorGate = await api("POST", `/api/projects/${otherProject.id}/readiness-gates`, "admin", {
+      id: gateRow.id,
+      gateType: "PERMIT",
+      title: "Hijacked Gate",
+      status: "APPROVED",
+    });
+    expect(idorGate.status).toBe(404);
+
+    // 5b. Negative adjustment reducing net approved below already-reserved returns 409 ADJUSTMENT_BELOW_RESERVED
+    const badAdj = await api("POST", `/api/projects/${projectId}/execution-progress/${approvedExcavEntryId}/adjust`, "admin", {
+      deltaQty: -500,
+      reason: "Over-reduction test",
+    });
+    expect(badAdj.status).toBe(409);
+    expect(badAdj.data.code).toBe("ADJUSTMENT_BELOW_RESERVED");
+
+    // 5c. Releasing claim1 (600 m3) restores 600 m3 to queue & marks claim REJECTED; 100% retention claim keeps netPayable = 0
+    const relRes = await api("POST", `/api/projects/${projectId}/claims-queue/${claim1.data.claim.id}/release`, "admin", {
+      reason: "Audit release check",
+    });
+    expect(relRes.status).toBe(200);
+    expect(relRes.data.releasedCount).toBe(1);
+    const claim1Reloaded = await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: claim1.data.claim.id } });
+    expect(claim1Reloaded.status).toBe("REJECTED");
+
+    const zeroNetClaim = await api("POST", `/api/projects/${projectId}/claims-queue/reserve`, "pm", {
+      allocations: [{ measurementEntryId: approvedExcavEntryId, claimQty: 100 }],
+      retentionRate: 100,
+    });
+    expect(zeroNetClaim.status).toBe(201);
+    expect(zeroNetClaim.data.claim.netPayable).toBe(0);
+    expect(zeroNetClaim.data.claim.amount).toBe(0);
   });
 });

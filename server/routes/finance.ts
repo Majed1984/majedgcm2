@@ -768,11 +768,26 @@ router.get("/aging", async (req, res) => {
       prisma.account.findUnique({ where: { code: "1010" } }),
     ]);
 
+    const issuedAdjustments = invoices.length > 0
+      ? await prisma.financeInvoice.findMany({
+          where: {
+            originalInvoiceId: { in: invoices.map((i) => i.id) },
+            isIssued: true,
+            status: { not: "CANCELLED" },
+          },
+          select: { originalInvoiceId: true, invoiceTypeCode: true, amount: true, vatAmount: true, grossAmount: true },
+        })
+      : [];
+
     const arBuckets = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90Plus: 0, totalOutstanding: 0 };
     const arByClientMap = new Map<string, { clientId: string; clientName: string; invoiceCount: number; outstanding: number; oldestDays: number }>();
 
     for (const inv of invoices) {
-      const gross = roundHalala(Number(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0))));
+      const baseGross = roundHalala(Number(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0))));
+      const invAdjs = issuedAdjustments.filter((n) => n.originalInvoiceId === inv.id);
+      const creditedGross = roundHalala(invAdjs.filter((n) => n.invoiceTypeCode === "381").reduce((s, n) => s + roundHalala(Number(n.grossAmount ?? (Number(n.amount || 0) + Number(n.vatAmount || 0)))), 0));
+      const debitedGross = roundHalala(invAdjs.filter((n) => n.invoiceTypeCode === "383").reduce((s, n) => s + roundHalala(Number(n.grossAmount ?? (Number(n.amount || 0) + Number(n.vatAmount || 0)))), 0));
+      const gross = roundHalala(Math.max(0, baseGross - creditedGross + debitedGross));
       const paid = roundHalala((inv.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0));
       const due = roundHalala(Math.max(0, gross - paid));
       if (due <= 0.01) continue;
@@ -1257,10 +1272,16 @@ router.post("/invoices", async (req, res) => {
       });
 
       if (resolvedRequestId) {
-        await tx.invoiceRequest.update({
+        const linkedReq = await tx.invoiceRequest.update({
           where: { id: resolvedRequestId },
           data: { status: "INVOICED" },
         });
+        if (linkedReq.milestoneId) {
+          await tx.milestone.updateMany({
+            where: { id: linkedReq.milestoneId },
+            data: { invoiceStatus: "INVOICED" },
+          });
+        }
       }
 
       if (resolvedIrrId) {
@@ -1676,10 +1697,16 @@ router.post("/invoices/:id/cancel", async (req, res) => {
       }
 
       if (inv.requestId) {
-        await tx.invoiceRequest.update({
+        const revertedReq = await tx.invoiceRequest.update({
           where: { id: inv.requestId },
           data: { status: "APPROVED" },
         });
+        if (revertedReq.milestoneId) {
+          await tx.milestone.updateMany({
+            where: { id: revertedReq.milestoneId },
+            data: { invoiceStatus: "INVOICE_READY" },
+          });
+        }
       }
 
       await logAudit(
@@ -3175,13 +3202,30 @@ router.get("/statements/vat-return", async (req, res) => {
     const inputVat = Math.max(inputVatFromBills, glInputVat);
     const netVatPayable = roundHalala(outputVat - inputVat);
 
-    // Saudi Zakat Provision Estimate (2.5% of positive Zakatable base: Equity + Net Profit)
+    // Saudi Zakat Provision Estimate (2.5% of positive Zakatable base: Cumulative Equity through endDate + Period Net Profit)
+    const equityAccounts = await prisma.account.findMany({
+      where: { type: "EQUITY" },
+      include: {
+        lines: {
+          where: {
+            journalEntry: {
+              status: { in: ["POSTED", "REVERSED"] },
+              ...(dateFilter.lte ? { entryDate: { lte: dateFilter.lte } } : {}),
+            },
+          },
+        },
+      },
+    });
     let equityBase = 0;
+    for (const eqAcc of equityAccounts) {
+      const dr = eqAcc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
+      const cr = eqAcc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
+      equityBase += (cr - dr);
+    }
     let netProfitBase = 0;
     for (const acc of accounts) {
       const dr = acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
       const cr = acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
-      if (acc.type === "EQUITY") equityBase += (cr - dr);
       if (acc.type === "REVENUE") netProfitBase += (cr - dr);
       if (acc.type === "EXPENSE") netProfitBase -= (dr - cr);
     }

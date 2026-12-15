@@ -3,6 +3,7 @@ import {
   prisma,
   hasPermission,
   maskEntity,
+  shouldMask,
   logAudit,
   withSerializableTransaction,
 } from "../utils";
@@ -91,14 +92,19 @@ projectPlanningRouter.post("/:id/calendars", async (req, res) => {
       if (isDefault) {
         await tx.projectCalendar.updateMany({ where: { projectId: req.params.id }, data: { isDefault: false } });
       }
-      const saved = req.body.id
-        ? await tx.projectCalendar.update({
-            where: { id: String(req.body.id) },
-            data: { name, durationBasis, workingDays, holidays, isDefault },
-          })
-        : await tx.projectCalendar.create({
-            data: { projectId: req.params.id, name, durationBasis, workingDays, holidays, isDefault },
-          });
+      let saved;
+      if (req.body.id) {
+        const existingCal = await tx.projectCalendar.findFirst({ where: { id: String(req.body.id), projectId: req.params.id } });
+        if (!existingCal) throw projectFault("Calendar not found on this project.", 404);
+        saved = await tx.projectCalendar.update({
+          where: { id: existingCal.id },
+          data: { name, durationBasis, workingDays, holidays, isDefault },
+        });
+      } else {
+        saved = await tx.projectCalendar.create({
+          data: { projectId: req.params.id, name, durationBasis, workingDays, holidays, isDefault },
+        });
+      }
       await logAudit("UPDATE", "ProjectCalendar", saved.id, `Saved calendar '${name}' (${durationBasis})`, user, tx);
       return saved;
     });
@@ -401,8 +407,8 @@ projectPlanningRouter.get("/:id/claims-queue", async (req, res) => {
 
 projectPlanningRouter.post("/:id/claims-queue/reserve", async (req, res) => {
   const user = (req as any).user;
-  if (!hasPermission(user?.role, "projects", "edit") && !hasPermission(user?.role, "finance", "create")) {
-    return res.status(403).json({ error: "Permission required to create claim reservations." });
+  if ((!hasPermission(user?.role, "projects", "edit") && !hasPermission(user?.role, "finance", "create")) || shouldMask(user?.role, "projects")) {
+    return res.status(403).json({ error: "Unmasked Project Edit or Finance Billing permission required to create claim reservations." });
   }
   try {
     res.status(201).json(await createClaimFromMeasurementQueue(req.params.id, req.body, user));

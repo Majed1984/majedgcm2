@@ -309,7 +309,34 @@ export function resolveNotificationTargetRoute(notif: {
   title?: string | null;
   message?: string | null;
   projectId?: string | null;
+  proposalId?: string | null;
+  contractId?: string | null;
+  invoiceId?: string | null;
+  poId?: string | null;
+  purchaseOrderId?: string | null;
+  rfqId?: string | null;
+  clientId?: string | null;
+  entityType?: string | null;
+  entityId?: string | null;
 }): string | null {
+  if (notif.proposalId) return `/proposals/${notif.proposalId}`;
+  if (notif.contractId) return `/contracts/${notif.contractId}`;
+  if (notif.invoiceId) return `/finance/invoices/${notif.invoiceId}`;
+  if (notif.poId || notif.purchaseOrderId) return `/procurement/pos/${notif.poId || notif.purchaseOrderId}`;
+  if (notif.rfqId) return `/rfqs/${notif.rfqId}`;
+  if (notif.clientId) return `/clients/${notif.clientId}`;
+  if (notif.entityType && notif.entityId) {
+    const et = notif.entityType.trim().toLowerCase();
+    if (et === "proposal") return `/proposals/${notif.entityId}`;
+    if (et === "contract") return `/contracts/${notif.entityId}`;
+    if (et === "project") return `/projects/${notif.entityId}`;
+    if (et === "invoice" || et === "financeinvoice") return `/finance/invoices/${notif.entityId}`;
+    if (et === "purchaseorder" || et === "po") return `/procurement/pos/${notif.entityId}`;
+    if (et === "rfq") return `/rfqs/${notif.entityId}`;
+    if (et === "client") return `/clients/${notif.entityId}`;
+  }
+  if (notif.projectId) return `/projects/${notif.projectId}`;
+
   const text = `${notif.title || ""} ${notif.message || ""}`.toLowerCase();
   if (text.includes("sla") || text.includes("escalation") || text.includes("approval needed")) {
     return "/dashboard/my?tab=approvals";
@@ -326,6 +353,5 @@ export function resolveNotificationTargetRoute(notif: {
   if (text.includes("payroll")) return "/payroll";
   if (text.includes("resource review") || text.includes("site issue")) return "/resource-reviews";
   if (text.includes("rfq") || text.includes("enquiry")) return "/rfqs";
-  if (notif.projectId) return `/projects/${notif.projectId}`;
   return null;
 }

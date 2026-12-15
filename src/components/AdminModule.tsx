@@ -18,6 +18,7 @@ import { useLanguage } from "../lib/i18n";
 import { 
   PageBreadcrumb, 
   ActionButton, 
+  ConfirmModal,
   WorkflowStepper, 
   WorkflowStep, 
   SummaryCardGrid, 
@@ -114,10 +115,11 @@ export default function AdminModule() {
   // Simulation & Pipeline Inspector State
   const [runningSimulation, setRunningSimulation] = useState(false);
   const [pruningSimulation, setPruningSimulation] = useState(false);
+  const [confirmPruneOpen, setConfirmPruneOpen] = useState(false);
   const [simulationResult, setSimulationResult] = useState<any | null>(null);
   const [simulationQrUrl, setSimulationQrUrl] = useState<string | null>(null);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
 
   // Route to active tab mapping
   const path = location.pathname;
@@ -446,11 +448,14 @@ export default function AdminModule() {
     }
   };
 
-  const handlePruneSimulation = async () => {
+  const handlePruneSimulation = () => {
     if (!simulationResult?.runId) return;
-    if (!window.confirm(`Are you sure you want to prune and purge all test records generated for Run ID ${simulationResult.runId}? This action is irreversible.`)) {
-      return;
-    }
+    setConfirmPruneOpen(true);
+  };
+
+  const executePruneSimulation = async () => {
+    if (!simulationResult?.runId) return;
+    setConfirmPruneOpen(false);
     setPruningSimulation(true);
     setFormError(null);
     try {
@@ -2096,6 +2101,15 @@ export default function AdminModule() {
           )}
         </div>
       )}
+      <ConfirmModal
+        open={confirmPruneOpen}
+        onClose={() => setConfirmPruneOpen(false)}
+        onConfirm={executePruneSimulation}
+        title="Purge Simulation Records"
+        message={simulationResult?.runId ? `Are you sure you want to prune and purge all test records generated for Run ID ${simulationResult.runId}? This action is irreversible.` : ""}
+        confirmLabel="Purge Records"
+        busy={pruningSimulation}
+      />
     </div>
   );
 }

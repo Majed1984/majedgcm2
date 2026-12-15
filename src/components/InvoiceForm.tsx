@@ -86,7 +86,7 @@ export default function InvoiceForm() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
   const isMountedRef = useRef(true);
   const selectedClientIdRef = useRef(selectedClientId);
   selectedClientIdRef.current = selectedClientId;

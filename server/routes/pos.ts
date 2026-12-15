@@ -585,7 +585,7 @@ router.post("/sales", async (req, res) => {
         id: txResult.invoice.id,
         code: txResult.invoice.code,
         uuid: txResult.invoice.zatcaUuid || crypto.randomUUID(),
-        icv: txResult.invoice.icv || 1,
+        icv: txResult.invoice.icv ?? undefined,
         invoiceTypeCode: "388",
         invoiceSubtype: "0200000",
         clientId: txResult.invoice.clientId,
@@ -944,7 +944,7 @@ router.post("/sales/:id/refund", async (req, res) => {
         id: txOut.creditNote.id,
         code: txOut.creditNote.code,
         uuid: txOut.creditNote.zatcaUuid || crypto.randomUUID(),
-        icv: txOut.creditNote.icv || 1,
+        icv: txOut.creditNote.icv ?? undefined,
         previousInvoiceHash: prevHash,
         invoiceTypeCode: "381",
         invoiceSubtype: "0200000",
@@ -971,22 +971,56 @@ router.post("/sales/:id/refund", async (req, res) => {
         })),
         strictValidation: false,
       }, true);
+      const reported = zRes.status === "REPORTED" || zRes.status === "CLEARED";
       await prisma.financeInvoice.update({
         where: { id: txOut.creditNote.id },
         data: {
+          zatcaUuid: zRes.uuid,
           zatcaInvoiceHash: zRes.invoiceHash,
           zatcaPreviousInvoiceHash: zRes.previousInvoiceHash || prevHash,
           zatcaQrCode: zRes.qrCode,
           zatcaSignedXml: zRes.clearedInvoiceXml || null,
-          zatcaClearanceStatus: zRes.status === "REPORTED" || zRes.status === "CLEARED" ? "REPORTED" : "REJECTED",
+          zatcaClearanceStatus: reported ? "REPORTED" : "REJECTED",
+          zatcaComplianceStatus: zRes.complianceStatus,
           zatcaSubmittedAt: new Date(),
+          zatcaGatewayResponse: JSON.stringify(zRes),
         },
       });
-    } catch {
-      // Non-blocking fallback — stays PENDING for /b2c-queue/sync retry
+      await prisma.posSale.update({
+        where: { id: txOut.sale.id },
+        data: {
+          zatcaReportingState: reported ? "REPORTED" : "REJECTED",
+          zatcaReportedAt: reported ? new Date() : txOut.sale.zatcaReportedAt,
+          zatcaLastError: reported ? null : (zRes.rejectionReason || "Credit note rejected by ZATCA B2C Reporting"),
+        },
+      });
+    } catch (zErr: any) {
+      await prisma.posSale.update({
+        where: { id: txOut.sale.id },
+        data: {
+          zatcaReportingState: "QUEUED_RETRY",
+          zatcaRetryCount: { increment: 1 },
+          zatcaLastError: zErr?.message || "Credit note queued for ZATCA B2C Reporting retry",
+        },
+      });
     }
 
-    res.json(maskEntity({ sale: txOut.sale, creditNote: txOut.creditNote, refundJournalEntry: txOut.refundJv }, role));
+    const [freshSale, freshCreditNote] = await Promise.all([
+      prisma.posSale.findUnique({
+        where: { id: txOut.sale.id },
+        include: { items: true, payments: true, invoice: true, refundCreditNote: true },
+      }),
+      prisma.financeInvoice.findUnique({
+        where: { id: txOut.creditNote.id },
+        include: { lines: true },
+      }),
+    ]);
+
+    res.json(maskEntity({
+      sale: freshSale || txOut.sale,
+      creditNote: freshCreditNote || txOut.creditNote,
+      refundJournalEntry: txOut.refundJv,
+    }, role));
   } catch (e: any) {
     res.status(e.httpStatus || 500).json({ error: e.message || "Failed to process POS refund" });
   }
@@ -1110,8 +1144,22 @@ router.post("/b2c-queue/sync", async (req, res) => {
 
     const settings = await getSystemSettings();
     const queuedSales = await prisma.posSale.findMany({
-      where: { zatcaReportingState: { in: ["PENDING", "QUEUED_RETRY"] }, invoiceId: { not: null } },
-      include: { invoice: { include: { lines: true } } },
+      where: {
+        OR: [
+          { zatcaReportingState: { in: ["PENDING", "QUEUED_RETRY"] }, invoiceId: { not: null } },
+          {
+            refundCreditNoteId: { not: null },
+            refundCreditNote: {
+              invoiceTypeCode: "381",
+              OR: [{ zatcaClearanceStatus: "PENDING" }, { zatcaClearanceStatus: null }],
+            },
+          },
+        ],
+      },
+      include: {
+        invoice: { include: { lines: true } },
+        refundCreditNote: { include: { lines: true } },
+      },
       take: 25,
     });
 
@@ -1119,66 +1167,102 @@ router.post("/b2c-queue/sync", async (req, res) => {
     let failedCount = 0;
 
     for (const sale of queuedSales) {
-      if (!sale.invoice) continue;
-      try {
-        const prevInv = await prisma.financeInvoice.findFirst({
-          where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: sale.invoice.id } },
-          orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
-          select: { zatcaInvoiceHash: true },
-        });
-        const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
+      const docsToSync: any[] = [];
+      if (sale.invoice && !["REPORTED", "CLEARED"].includes(String(sale.invoice.zatcaClearanceStatus || ""))) {
+        docsToSync.push(sale.invoice);
+      }
+      if (
+        sale.refundCreditNote &&
+        sale.refundCreditNote.invoiceTypeCode === "381" &&
+        (!sale.refundCreditNote.zatcaClearanceStatus || sale.refundCreditNote.zatcaClearanceStatus === "PENDING")
+      ) {
+        docsToSync.push(sale.refundCreditNote);
+      }
+      if (docsToSync.length === 0) {
+        if (sale.invoice && ["REPORTED", "CLEARED"].includes(String(sale.invoice.zatcaClearanceStatus || ""))) {
+          await prisma.posSale.update({
+            where: { id: sale.id },
+            data: { zatcaReportingState: "REPORTED", zatcaReportedAt: sale.zatcaReportedAt || new Date(), zatcaLastError: null },
+          });
+          reportedCount++;
+        }
+        continue;
+      }
 
-        const resZ = await submitFiscalDocument({
-          id: sale.invoice.id,
-          code: sale.invoice.code,
-          uuid: sale.invoice.zatcaUuid || crypto.randomUUID(),
-          icv: sale.invoice.icv || 1,
-          previousInvoiceHash: prevHash,
-          invoiceTypeCode: (sale.invoice.invoiceTypeCode === "381" ? "381" : sale.invoice.invoiceTypeCode === "383" ? "383" : "388"),
-          invoiceSubtype: "0200000",
-          clientId: sale.invoice.clientId,
-          amount: sale.invoice.amount,
-          vatAmount: sale.invoice.vatAmount || 0,
-          issueDate: sale.createdAt,
-          sellerName: settings.companyName,
-          vatRegistrationNumber: settings.vatRegistrationNumber || settings.vatNumber,
-          sellerCrNumber: settings.crNumber,
-          sellerStreet: settings.street || settings.address,
-          sellerCity: settings.city,
-          clientName: sale.customerName,
-          lines: sale.invoice.lines.map((l) => ({
-            id: String(l.lineNumber),
-            name: l.name,
-            quantity: l.quantity,
-            unitCode: l.unitCode,
-            unitPrice: l.unitPrice,
-            taxCategoryCode: l.taxCategoryCode,
-            vatRate: l.vatRate,
-          })),
-          strictValidation: false,
-        }, true);
-        const ok = resZ.status === "REPORTED" || resZ.status === "CLEARED";
-        await prisma.financeInvoice.update({
-          where: { id: sale.invoice.id },
-          data: {
-            zatcaInvoiceHash: resZ.invoiceHash,
-            zatcaPreviousInvoiceHash: resZ.previousInvoiceHash || prevHash,
-            zatcaQrCode: resZ.qrCode,
-            zatcaSignedXml: resZ.clearedInvoiceXml || null,
-            zatcaClearanceStatus: ok ? "REPORTED" : "REJECTED",
-            zatcaSubmittedAt: new Date(),
-          },
-        });
+      try {
+        let allOk = true;
+        let lastRejectionReason: string | null = null;
+
+        for (const doc of docsToSync) {
+          const prevInv = await prisma.financeInvoice.findFirst({
+            where: { isIssued: true, zatcaInvoiceHash: { not: null }, id: { not: doc.id } },
+            orderBy: [{ zatcaSubmittedAt: "desc" }, { createdAt: "desc" }],
+            select: { zatcaInvoiceHash: true },
+          });
+          const prevHash = prevInv?.zatcaInvoiceHash || ZATCA_GENESIS_PIH;
+
+          const resZ = await submitFiscalDocument({
+            id: doc.id,
+            code: doc.code,
+            uuid: doc.zatcaUuid || crypto.randomUUID(),
+            icv: doc.icv ?? undefined,
+            previousInvoiceHash: prevHash,
+            invoiceTypeCode: doc.invoiceTypeCode === "381" ? "381" : doc.invoiceTypeCode === "383" ? "383" : "388",
+            invoiceSubtype: "0200000",
+            billingReferenceId: doc.invoiceTypeCode === "381" ? sale.invoice?.code || undefined : undefined,
+            adjustmentReason: doc.invoiceTypeCode === "381" ? (doc.adjustmentReason || sale.refundReason || undefined) : undefined,
+            clientId: doc.clientId,
+            amount: doc.amount,
+            vatAmount: doc.vatAmount || 0,
+            issueDate: doc.createdAt || sale.createdAt,
+            sellerName: settings.companyName,
+            vatRegistrationNumber: settings.vatRegistrationNumber || settings.vatNumber,
+            sellerCrNumber: settings.crNumber,
+            sellerStreet: settings.street || settings.address,
+            sellerCity: settings.city,
+            clientName: sale.customerName,
+            lines: (doc.lines || []).map((l: any) => ({
+              id: String(l.lineNumber),
+              name: l.name,
+              quantity: l.quantity,
+              unitCode: l.unitCode,
+              unitPrice: l.unitPrice,
+              taxCategoryCode: l.taxCategoryCode,
+              vatRate: l.vatRate,
+            })),
+            strictValidation: false,
+          }, true);
+          const ok = resZ.status === "REPORTED" || resZ.status === "CLEARED";
+          await prisma.financeInvoice.update({
+            where: { id: doc.id },
+            data: {
+              zatcaUuid: resZ.uuid,
+              zatcaInvoiceHash: resZ.invoiceHash,
+              zatcaPreviousInvoiceHash: resZ.previousInvoiceHash || prevHash,
+              zatcaQrCode: resZ.qrCode,
+              zatcaSignedXml: resZ.clearedInvoiceXml || null,
+              zatcaClearanceStatus: ok ? "REPORTED" : "REJECTED",
+              zatcaComplianceStatus: resZ.complianceStatus,
+              zatcaSubmittedAt: new Date(),
+              zatcaGatewayResponse: JSON.stringify(resZ),
+            },
+          });
+          if (!ok) {
+            allOk = false;
+            lastRejectionReason = resZ.rejectionReason || "Rejected";
+          }
+        }
+
         await prisma.posSale.update({
           where: { id: sale.id },
           data: {
-            zatcaReportingState: ok ? "REPORTED" : "REJECTED",
-            zatcaReportedAt: ok ? new Date() : null,
+            zatcaReportingState: allOk ? "REPORTED" : "REJECTED",
+            zatcaReportedAt: allOk ? new Date() : sale.zatcaReportedAt,
             zatcaRetryCount: { increment: 1 },
-            zatcaLastError: ok ? null : (resZ.rejectionReason || "Rejected"),
+            zatcaLastError: allOk ? null : (lastRejectionReason || "Rejected"),
           },
         });
-        if (ok) reportedCount++;
+        if (allOk) reportedCount++;
         else failedCount++;
       } catch (err: any) {
         failedCount++;

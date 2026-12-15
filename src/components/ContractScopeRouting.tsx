@@ -31,6 +31,7 @@ import {
   SummaryCardGrid, 
   SummaryCard, 
   ActionButton,
+  ConfirmModal,
   getContractWorkflowSteps
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
@@ -99,6 +100,7 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
   const [autoPartitioning, setAutoPartitioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [confirmScopeId, setConfirmScopeId] = useState<string | null>(null);
 
   // Form states
   const [category, setCategory] = useState("Manpower Supply");
@@ -202,8 +204,14 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
     }
   };
 
-  const handleRemoveScope = async (scopeId: string) => {
-    if (!window.confirm("Are you sure you want to revoke this routed operational scope?")) return;
+  const handleRemoveScope = (scopeId: string) => {
+    setConfirmScopeId(scopeId);
+  };
+
+  const executeRemoveScope = async () => {
+    const scopeId = confirmScopeId;
+    if (!scopeId) return;
+    setConfirmScopeId(null);
     try {
       await axios.delete(`/api/contracts/${id}/scope-routing/${scopeId}`);
       setRoutedScopes((prev) => prev.filter((s) => s.id !== scopeId));
@@ -891,6 +899,14 @@ export default function ContractScopeRouting({ role: propRole }: { role?: string
           </div>
         </div>
       </div>
+      <ConfirmModal
+        open={Boolean(confirmScopeId)}
+        onClose={() => setConfirmScopeId(null)}
+        onConfirm={executeRemoveScope}
+        title="Revoke Operational Scope"
+        message="Are you sure you want to revoke this routed operational scope?"
+        confirmLabel="Revoke Scope"
+      />
     </div>
   );
 }

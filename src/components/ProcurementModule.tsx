@@ -437,7 +437,7 @@ export default function ProcurementModule() {
                   <th className="p-3.5">Category</th>
                   <th className="p-3.5">VAT / CR</th>
                   <th className="p-3.5">Contact</th>
-                  <th className="p-3.5 text-right">PO Activity</th>
+                  <th className="p-3.5 text-end">PO Activity</th>
                   <th className="p-3.5">Status</th>
                 </tr>
               </thead>
@@ -459,7 +459,7 @@ export default function ProcurementModule() {
                         <div>{s.contactPerson || "—"}</div>
                         <div className="text-[11px] text-slate-400">{s.email || s.phone || ""}</div>
                       </td>
-                      <td className="p-3.5 text-right font-mono">
+                      <td className="p-3.5 text-end font-mono">
                         <div className="font-bold text-slate-900">{s.poCount ?? 0} POs</div>
                         <div className="text-[11px] text-slate-500">
                           {isCostMasked || s.totalCommitted === "Restricted"
@@ -527,7 +527,7 @@ export default function ProcurementModule() {
       {/* Live Search & Segmented Filtering Bar */}
       <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[240px] max-w-md">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+          <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
           <input
             type="text"
             placeholder="Search by PO code, supplier, or project..."
@@ -536,7 +536,7 @@ export default function ProcurementModule() {
               setSearchTerm(e.target.value);
               setCurrentPage(1);
             }}
-            className="w-full pl-10 pr-4 py-2 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple bg-white"
+            className="w-full ps-9 pe-4 py-2 border border-brand-border rounded-xl text-xs font-semibold text-brand-text-primary placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-purple focus:border-brand-purple bg-white"
           />
         </div>
 
@@ -617,9 +617,9 @@ export default function ProcurementModule() {
                     <th className="px-3 py-3 whitespace-nowrap">PO Number</th>
                     <th className="px-3 py-3">Supplier & Project Allocation</th>
                     <th className="px-3 py-3 whitespace-nowrap">Line Items & Fulfillment</th>
-                    <th className="px-3 py-3 text-right whitespace-nowrap">Total Amount (SAR)</th>
+                    <th className="px-3 py-3 text-end whitespace-nowrap">Total Amount (SAR)</th>
                     <th className="px-3 py-3 text-center whitespace-nowrap">Status</th>
-                    <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
+                    <th className="px-3 py-3 text-end whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -673,7 +673,7 @@ export default function ProcurementModule() {
                           </span>
                         </td>
 
-                        <td className="px-3 py-3 text-right font-mono font-bold text-brand-text-primary tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-3 text-end font-mono font-bold text-brand-text-primary tabular-nums whitespace-nowrap">
                           {isCostMasked ? (
                             <span className="text-brand-purple">SAR [RESTRICTED]</span>
                           ) : (
@@ -688,7 +688,7 @@ export default function ProcurementModule() {
                           />
                         </td>
 
-                        <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <td className="px-3 py-3 text-end whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
                             <Link
                               to={`/procurement/pos/${p.id}/approval`}
@@ -1042,7 +1042,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
                   <th className="px-4 py-2.5 w-28 text-center">Quantity *</th>
                   <th className="px-4 py-2.5 w-28 text-center">Unit</th>
                   <th className="px-4 py-2.5 w-36 text-center">Unit Price (SAR) *</th>
-                  <th className="px-4 py-2.5 w-36 text-right">Line Total (SAR)</th>
+                  <th className="px-4 py-2.5 w-36 text-end">Line Total (SAR)</th>
                   <th className="px-4 py-2.5 w-16 text-center"></th>
                 </tr>
               </thead>
@@ -1123,7 +1123,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
                         </div>
                       </td>
 
-                      <td className="px-4 py-2 text-right font-mono font-bold text-slate-800 tabular-nums">
+                      <td className="px-4 py-2 text-end font-mono font-bold text-slate-800 tabular-nums">
                         SAR {Number(lineTotal).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
 
@@ -1395,7 +1395,7 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
                   <th className="px-4 py-2.5">Line Description</th>
                   <th className="px-4 py-2.5 text-center">Ordered Qty</th>
                   <th className="px-4 py-2.5 text-center">Unit Price (SAR)</th>
-                  <th className="px-4 py-2.5 text-right">Line Total (SAR)</th>
+                  <th className="px-4 py-2.5 text-end">Line Total (SAR)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1406,7 +1406,7 @@ function PoApprovalView({ id, currentRole, onDone }: any) {
                     <td className="px-4 py-2.5 text-center font-mono font-bold text-slate-700 tabular-nums">
                       SAR {Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-bold text-brand-text-primary tabular-nums">
+                    <td className="px-4 py-2.5 text-end font-mono font-bold text-brand-text-primary tabular-nums">
                       SAR {Number(item.quantity * item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </td>
                   </tr>
@@ -1873,6 +1873,19 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
     fetchPo();
   }, [id]);
 
+  const handleDownloadPdf = async () => {
+    if (!po?.id) return;
+    setFormError(null);
+    try {
+      const resourcePath = `/api/procurement/pos/${po.id}/pdf`;
+      const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
+      const scopedToken = tokenRes.data.downloadToken;
+      window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
+    } catch (e: any) {
+      setFormError(e?.response?.data?.error || "Failed to generate secure purchase order PDF link.");
+    }
+  };
+
   const handleDispatchOrder = async () => {
     setFormError(null);
     try {
@@ -2004,15 +2017,13 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             Back to Directory
           </ActionButton>
 
-          <a
-            href={`/api/procurement/pos/${po.id}/pdf`}
-            download={`GCM_PO_${po.code}.pdf`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs"
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-brand-border bg-white hover:bg-slate-50 text-brand-text-primary text-xs font-bold rounded-lg transition-colors shadow-2xs cursor-pointer"
           >
             <Download size={14} className="text-brand-purple" /> Download Official PDF
-          </a>
+          </button>
 
           <Link
             to={`/procurement/pos/${po.id}/approval`}
@@ -2107,7 +2118,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                 <th className="px-5 py-3 text-center">Ordered Qty</th>
                 <th className="px-5 py-3 text-center">Received Qty</th>
                 <th className="px-5 py-3 text-center">Unit Price (SAR)</th>
-                <th className="px-5 py-3 text-right">Line Total (SAR)</th>
+                <th className="px-5 py-3 text-end">Line Total (SAR)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -2121,7 +2132,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                   <td className="px-5 py-3 text-center font-mono text-slate-700 tabular-nums">
                     {isCostMasked ? "SAR •.••" : `SAR ${Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </td>
-                  <td className="px-5 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">
+                  <td className="px-5 py-3 text-end font-mono font-bold text-slate-900 tabular-nums">
                     {isCostMasked ? "SAR •.••" : `SAR ${Number(item.quantity * item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </td>
                 </tr>
@@ -2175,7 +2186,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                 <th className="p-3 text-center">PO Price (SAR)</th>
                 <th className="p-3 text-center">Invoice Price (SAR)</th>
                 <th className="p-3 text-center">Tolerance Variances</th>
-                <th className="p-3 text-right">Invoice Line Total (SAR)</th>
+                <th className="p-3 text-end">Invoice Line Total (SAR)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -2246,7 +2257,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                         </span>
                       )}
                     </td>
-                    <td className="p-3 text-right font-mono font-bold text-slate-800 tabular-nums">
+                    <td className="p-3 text-end font-mono font-bold text-slate-800 tabular-nums">
                       {isCostMasked ? "SAR •.••" : `SAR ${(override.quantity * override.unitPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                     </td>
                   </tr>
@@ -2278,7 +2289,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             </div>
 
             {matchResult.discrepancies && matchResult.discrepancies.length > 0 && (
-              <div className="space-y-1.5 pl-6 pt-1">
+              <div className="space-y-1.5 ps-6 pt-1">
                 <span className="font-semibold block">Identified Tolerances & Discrepancies:</span>
                 {matchResult.discrepancies.map((d: any, idx: number) => (
                   <div key={idx} className="bg-white/80 p-2.5 rounded-lg border border-red-200 text-[11px] font-mono">

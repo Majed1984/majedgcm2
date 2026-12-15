@@ -356,25 +356,33 @@ const router = express.Router();
 
 
   router.post("/:id/messages", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "edit")) return res.status(403).json({ error: "Access denied" });
     try {
+      const text = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+      if (!text) {
+        return res.status(400).json({ error: "Message content is required." });
+      }
+      const rfqRecord = await prisma.rfq.findUnique({ where: { id: req.params.id }, select: { id: true, code: true } });
+      if (!rfqRecord) {
+        return res.status(404).json({ error: "RFQ not found" });
+      }
       const message = await prisma.rfqMessage.create({
         data: {
-          rfqId: req.params.id,
-          senderId: role,
+          rfqId: rfqRecord.id,
+          senderId: user?.id || role,
           senderRole: role,
-          message: req.body.message,
+          message: text,
           attachmentId: req.body.attachmentId || null
         }
       });
-      await logAudit("create", "RfqMessage", message.id, `Message added to RFQ`, role);
-      const rfqRecord = await prisma.rfq.findUnique({ where: { id: req.params.id }, select: { code: true } });
+      await logAudit("create", "RfqMessage", message.id, `Message added to RFQ ${rfqRecord.code}`, user || role);
       await notifyApproverRoles(
         ["Sales Manager", "Team Lead", "Salesperson"],
         "RFQ Discussion Update",
-        `New message on RFQ ${rfqRecord?.code || req.params.id}`,
-        { excludeUserId: (req as any).user?.id }
+        `New message on RFQ ${rfqRecord.code}`,
+        { excludeUserId: user?.id }
       );
       res.json(message);
     } catch(e) {
@@ -471,12 +479,39 @@ const router = express.Router();
 
 
   router.delete("/:id", async (req, res) => {
-    const role = (req as any).user?.role as string;
+    const user = (req as any).user;
+    const role = user?.role as string;
     if (!hasPermission(role, "rfqs", "delete")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      await prisma.rfq.delete({ where: { id: req.params.id } });
+      const rfq = await prisma.rfq.findUnique({
+        where: { id: req.params.id },
+        include: {
+          _count: {
+            select: {
+              proposals: true,
+              salesOrders: true,
+              purchaseOrders: true,
+            },
+          },
+        },
+      });
+      if (!rfq) {
+        return res.status(404).json({ error: "RFQ not found" });
+      }
+      const links: string[] = [];
+      if (rfq._count.proposals > 0) links.push(`${rfq._count.proposals} proposal(s)`);
+      if (rfq._count.salesOrders > 0) links.push(`${rfq._count.salesOrders} sales order(s)`);
+      if (rfq._count.purchaseOrders > 0) links.push(`${rfq._count.purchaseOrders} purchase order(s)`);
+      if (links.length > 0) {
+        return res.status(409).json({
+          error: `Cannot delete RFQ ${rfq.code} because it is referenced by ${links.join(", ")}.`,
+          code: "RFQ_REFERENCED",
+        });
+      }
+      await prisma.rfq.delete({ where: { id: rfq.id } });
+      await logAudit("delete", "Rfq", rfq.id, `Deleted RFQ ${rfq.code} (${rfq.title})`, user || role);
       res.json({ success: true });
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

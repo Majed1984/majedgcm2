@@ -388,9 +388,9 @@ export default function HrPortalModule() {
       </div>
 
       {canStatutory && (
-        <a href="/hr/payroll-policy" className="inline-block text-xs sm:text-sm text-brand-purple hover:text-indigo-700 underline font-semibold">
+        <Link to="/hr/payroll-policy" className="inline-block text-xs sm:text-sm text-brand-purple hover:text-indigo-700 underline font-semibold">
           Review statutory policies and contribution categories
-        </a>
+        </Link>
       )}
       <FormError message={error} />
       <FormSuccess message={success} />

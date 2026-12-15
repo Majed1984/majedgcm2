@@ -1137,8 +1137,9 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         });
         totalReceivables = roundHalala(
           invoices.reduce((sum, inv) => {
+            const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
             const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
-            return sum + gross;
+            return sum + sign * gross;
           }, 0)
         );
         totalPaid = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
@@ -1318,8 +1319,9 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           include: { payments: true }
         });
         const totalReceivables = invoices.reduce((sum, inv) => {
+          const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
           const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
-          return sum + gross;
+          return sum + sign * gross;
         }, 0);
         const totalPaid = invoices.reduce((sum, inv) => {
           const pSum = inv.payments?.reduce((s, p) => s + p.amount, 0) || 0;
@@ -1808,12 +1810,16 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       const totalReceivablesRaw = roundHalala(
         invoices.reduce((sum, inv) => {
+          const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
           const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
-          return sum + gross;
+          return sum + sign * gross;
         }, 0)
       );
       const totalVatOutputRaw = roundHalala(
-        invoices.reduce((sum, inv) => sum + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)), 0)
+        invoices.reduce((sum, inv) => {
+          const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
+          return sum + sign * (inv.vatAmount ?? roundHalala(inv.amount * 0.15));
+        }, 0)
       );
       const totalPaidRaw = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
       const accountsReceivableRaw = roundHalala(Math.max(0, totalReceivablesRaw - totalPaidRaw));

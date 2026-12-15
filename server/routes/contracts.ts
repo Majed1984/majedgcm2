@@ -1,7 +1,7 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction, isUniqueConstraintViolation } from "../utils";
 import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateContractHtml } from "../lib/templates/contractPdfTemplate";
@@ -111,53 +111,75 @@ const router = express.Router();
       if (!clientId) {
         return res.status(400).json({ error: "Client is required to create a contract." });
       }
-      const clientRecord = await prisma.client.findUnique({ where: { id: clientId } });
-      if (!clientRecord) {
-        return res.status(404).json({ error: "Client not found." });
-      }
-      if (clientRecord.status === "ARCHIVED") {
-        return res.status(400).json({ error: "Cannot create a contract for an archived client." });
-      }
 
-      if (cleanProposalId) {
-        const awardCheck = await validateProposalAwardForContract(cleanProposalId, clientId);
-        if (!awardCheck.valid) {
-          return res.status(awardCheck.status || 400).json({ error: awardCheck.error });
+      const result = await withSerializableTransaction(async (tx) => {
+        const clientRecord = await tx.client.findUnique({ where: { id: clientId } });
+        if (!clientRecord) {
+          const err: any = new Error("Client not found.");
+          err.httpStatus = 404;
+          throw err;
         }
-        const existingContract = await prisma.contract.findUnique({ where: { proposalId: cleanProposalId } });
-        if (existingContract) {
-          return res.json(maskEntity(existingContract, role));
+        if (clientRecord.status === "ARCHIVED") {
+          const err: any = new Error("Cannot create a contract for an archived client.");
+          err.httpStatus = 400;
+          throw err;
         }
-      }
 
-      const code = req.body.code || (await generateCode("Contract", "contracts"));
-      
-      const contract = await prisma.contract.create({
-        data: {
-          code,
-          title: title || "New Contract",
-          description: description !== undefined && description !== null && String(description).trim() !== "" ? String(description).trim() : null,
-          clientId: clientId,
-          proposalId: cleanProposalId,
-          value: parseFloat(value || 0),
-          type: type || "Project",
-          status: status || "DRAFT",
-          startDate: parsedStartDate,
-          endDate: parsedEndDate,
-          rejectReason: rejectReason !== undefined && rejectReason !== null && String(rejectReason).trim() !== "" ? String(rejectReason).trim() : null
+        if (cleanProposalId) {
+          const awardCheck = await validateProposalAwardForContract(cleanProposalId, clientId, tx);
+          if (!awardCheck.valid) {
+            const err: any = new Error(awardCheck.error || "Invalid proposal award for contract.");
+            err.httpStatus = awardCheck.status || 400;
+            throw err;
+          }
+          const existingContract = await tx.contract.findUnique({ where: { proposalId: cleanProposalId } });
+          if (existingContract) {
+            return existingContract;
+          }
         }
+
+        const code = req.body.code ? String(req.body.code).trim() : (await generateCode("Contract", "contracts", undefined, tx));
+
+        const contract = await tx.contract.create({
+          data: {
+            code,
+            title: title || "New Contract",
+            description: description !== undefined && description !== null && String(description).trim() !== "" ? String(description).trim() : null,
+            clientId: clientId,
+            proposalId: cleanProposalId,
+            value: parseFloat(value || 0),
+            type: type || "Project",
+            status: status || "DRAFT",
+            startDate: parsedStartDate,
+            endDate: parsedEndDate,
+            rejectReason: rejectReason !== undefined && rejectReason !== null && String(rejectReason).trim() !== "" ? String(rejectReason).trim() : null
+          }
+        });
+
+        await logAudit(
+          "create",
+          "Contract",
+          contract.id,
+          `Created Contract ${contract.title} (${code})`,
+          user || role,
+          tx
+        );
+
+        return contract;
       });
-      
-      await logAudit(
-        "create",
-        "Contract",
-        contract.id,
-        `Created Contract ${contract.title} (${code})`,
-        user || role
-      );
-      
-      res.json(maskEntity(contract, role));
-    } catch(e: any) {
+
+      res.json(maskEntity(result, role));
+    } catch (e: any) {
+      if (isUniqueConstraintViolation(e)) {
+        const target = Array.isArray(e?.meta?.target) ? e.meta.target.join(", ") : String(e?.meta?.target || "");
+        const msg = target.includes("proposalId")
+          ? "A contract already exists for this proposal."
+          : "Contract code or unique reference already exists.";
+        return res.status(409).json({ error: msg, code: "CONFLICT" });
+      }
+      if (e?.httpStatus) {
+        return res.status(e.httpStatus).json({ error: e.message });
+      }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create Contract" });
     }
@@ -618,8 +640,27 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      await prisma.contractScopeRoute.delete({
+      const contract = await prisma.contract.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, status: true }
+      });
+      if (!contract) {
+        return res.status(404).json({ error: "Contract not found" });
+      }
+      if (["CLOSED", "COMPLETED", "CANCELLED", "TERMINATED", "REJECTED"].includes(String(contract.status || "").toUpperCase())) {
+        return res.status(400).json({
+          error: `Cannot delete scope route on a ${contract.status} contract.`,
+          code: "CONTRACT_CLOSED"
+        });
+      }
+      const route = await prisma.contractScopeRoute.findFirst({
         where: { id: req.params.routeId, contractId: req.params.id }
+      });
+      if (!route) {
+        return res.status(404).json({ error: "Scope route not found" });
+      }
+      await prisma.contractScopeRoute.delete({
+        where: { id: route.id }
       });
       await logAudit(
         "contract_scope_route_deleted",

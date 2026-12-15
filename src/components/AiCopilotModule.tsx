@@ -8,6 +8,7 @@ import axios from "axios";
 import { 
   PageBreadcrumb, 
   ActionButton, 
+  ConfirmModal,
   SummaryCardGrid, 
   SummaryCard, 
   StatusBadge, 
@@ -41,6 +42,7 @@ export default function AiCopilotModule() {
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([INITIAL_GREETING]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -76,9 +78,11 @@ export default function AiCopilotModule() {
   };
 
   const handleClearConversation = () => {
-    if (window.confirm("Are you sure you want to clear the active advisory session?")) {
-      setChatHistory([INITIAL_GREETING]);
-    }
+    setConfirmClearOpen(true);
+  };
+  const executeClearConversation = () => {
+    setChatHistory([INITIAL_GREETING]);
+    setConfirmClearOpen(false);
   };
 
   const handleExportTranscript = () => {
@@ -318,6 +322,14 @@ export default function AiCopilotModule() {
           </form>
         </div>
       </div>
+      <ConfirmModal
+        open={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        onConfirm={executeClearConversation}
+        title="Clear Advisory Session"
+        message="Are you sure you want to clear the active advisory session?"
+        confirmLabel="Clear Session"
+      />
     </div>
   );
 }

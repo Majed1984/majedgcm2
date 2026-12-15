@@ -16,16 +16,9 @@ import {
   FormError, 
   StatusBadge 
 } from "./SharedComponents";
-import { hasPermission } from "../lib/erp-engines";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
-
-function shouldMask(role: string): boolean {
-  if (role === "Admin" || role === "System Admin" || role === "MD / Executive Director") {
-    return false;
-  }
-  return !["Finance Manager", "Sales Manager"].includes(role);
-}
+const getRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
 
 export default function ClientsList() {
   const navigate = useNavigate();
@@ -116,7 +109,7 @@ export default function ClientsList() {
   // Permissions & Visibility
   const canCreate = hasPermission(role, "crm", "create");
   const canEdit = hasPermission(role, "crm", "edit");
-  const maskFinance = shouldMask(role);
+  const maskFinance = shouldMask(role, "finance_totals");
 
   // Filtered dataset
   const filteredClients = useMemo(() => {

@@ -335,7 +335,8 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         if (Number.isNaN(uc) || uc < 0) {
           return res.status(400).json({ error: "unitCost must be a non-negative number." });
         }
-        data.unitCost = Math.round((uc + Number.EPSILON) * 100) / 100;
+        const roundedUc = Math.round((uc + Number.EPSILON) * 100) / 100;
+        data.unitCost = roundedUc;
       }
       if (req.body.sellingPrice !== undefined && req.body.sellingPrice !== "" && req.body.sellingPrice !== "Restricted") {
         const sp = parseFloat(req.body.sellingPrice);

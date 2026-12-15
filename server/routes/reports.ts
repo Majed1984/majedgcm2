@@ -680,7 +680,10 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         where: { status: { notIn: ["DRAFT", "CANCELLED"] } },
         include: { client: true }
       });
-      const totalSum = invoices.reduce((s, i) => s + Number(i.grossAmount ?? i.amount ?? 0), 0);
+      const totalSum = invoices.reduce((s, i) => {
+        const sign = String(i.invoiceTypeCode || "388") === "381" ? -1 : 1;
+        return s + sign * Number(i.grossAmount ?? i.amount ?? 0);
+      }, 0);
       templateData = {
         title: customTitle || "Financial Accounts Receivable Report",
         reportType: "Finance",
@@ -698,13 +701,17 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
           { header: "Date", key: "date" },
           { header: "Gross Amount", key: "amount", align: "right" },
         ],
-        rows: invoices.map((i) => ({
-          code: i.code,
-          client: i.client?.name || "N/A",
-          status: i.status,
-          date: new Date(i.createdAt).toLocaleDateString(),
-          amount: `SAR ${Number(i.grossAmount ?? i.amount ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
-        })),
+        rows: invoices.map((i) => {
+          const sign = String(i.invoiceTypeCode || "388") === "381" ? -1 : 1;
+          const signedGross = sign * Number(i.grossAmount ?? i.amount ?? 0);
+          return {
+            code: i.code,
+            client: i.client?.name || "N/A",
+            status: i.status,
+            date: new Date(i.createdAt).toLocaleDateString(),
+            amount: `SAR ${signedGross.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          };
+        }),
       };
     } else if (reportType === "payroll") {
       const slips = await reportRows("payslip", { include: { worker: true } });
@@ -866,7 +873,10 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
         reportRows("financeInvoice", { where: { isIssued: true, status: { not: "CANCELLED" } } }),
         reportRows("purchaseOrder", { where: { status: { notIn: ["CANCELLED", "REJECTED"] } } }),
       ]);
-      const invoicedTotal = invoices.reduce((s, i) => s + Number(i.amount || 0), 0);
+      const invoicedTotal = invoices.reduce((s, i) => {
+        const sign = String(i.invoiceTypeCode || "388") === "381" ? -1 : 1;
+        return s + sign * Number(i.amount || 0);
+      }, 0);
       const poTotal = pos.reduce((s, p) => s + Number(p.totalAmount || 0), 0);
       templateData = {
         title: customTitle || "GCM SMART ERP — Executive Consolidated Summary Report",

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { Link } from "react-router-dom";
 import { 
   FolderOpen, Folder, ShieldCheck, HardHat, FileCode, Upload, 
   Trash2, Download, Link2, AlertTriangle, CheckCircle, RefreshCw,
   FileText, Search, Plus, Filter, Calendar, Shield, Clock, FileCheck2,
-  FileSpreadsheet, ArrowLeft, ArrowUpRight
+  FileSpreadsheet, ArrowLeft, ArrowUpRight, X
 } from "lucide-react";
 import axios from "axios";
 import { formatLocaleStringSafe } from "../lib/dateUtils";
@@ -46,6 +47,7 @@ export default function DocumentsModule() {
   const [docs, setDocs] = useState<DocItem[]>([]);
   const loadVersion = useRef(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   const [showPendingCleanup, setShowPendingCleanup] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [activeStep, setActiveStep] = useState<"directory" | "upload" | "audit">("directory");
@@ -57,6 +59,9 @@ export default function DocumentsModule() {
   const [confidentiality, setConfidentiality] = useState("Internal Company");
   const [linkModule, setLinkModule] = useState("Project");
   const [linkRecordId, setLinkRecordId] = useState("");
+  const [entitySearch, setEntitySearch] = useState("");
+  const [entityOptions, setEntityOptions] = useState<Array<{ id: string; code?: string; label: string }>>([]);
+  const [entityOptionsLoading, setEntityOptionsLoading] = useState(false);
   const [expiryDate, setExpiryDate] = useState("");
   const [notes, setNotes] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -65,7 +70,22 @@ export default function DocumentsModule() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+
+  const resolveEntityRoute = (entityType?: string | null, entityId?: string | null): string | null => {
+    if (!entityType || !entityId) return null;
+    const t = entityType.trim().toLowerCase();
+    const encodedId = encodeURIComponent(entityId);
+    if (t === "project" || t === "projects") return `/projects/${encodedId}`;
+    if (t === "contract" || t === "contracts") return `/contracts/${encodedId}`;
+    if (t === "proposal" || t === "proposals") return `/proposals/${encodedId}`;
+    if (t === "invoice" || t === "financeinvoice" || t === "finance_invoice") return `/finance/invoices/${encodedId}`;
+    if (t === "client" || t === "clients") return `/clients/${encodedId}`;
+    if (t === "worker" || t === "workers" || t === "employee" || t === "manpower") return `/manpower/workers/${encodedId}`;
+    if (t === "purchaseorder" || t === "purchase_order" || t === "po") return `/procurement/pos/${encodedId}`;
+    if (t === "rfq" || t === "rfqs") return `/rfqs/${encodedId}`;
+    return null;
+  };
 
   const loadDocuments = async () => {
     const version = ++loadVersion.current;
@@ -89,6 +109,67 @@ export default function DocumentsModule() {
     loadDocuments();
     return () => { loadVersion.current++; };
   }, [activeRole, showPendingCleanup]);
+
+  useEffect(() => {
+    if (activeStep !== "upload") return;
+    let cancelled = false;
+    const endpointMap: Record<string, string> = {
+      Project: "/api/projects",
+      Contract: "/api/contracts",
+      Proposal: "/api/proposals",
+      FinanceInvoice: "/api/finance/invoices",
+      Client: "/api/clients",
+      Worker: "/api/manpower/workers",
+      PurchaseOrder: "/api/procurement/pos",
+    };
+    const endpoint = endpointMap[linkModule];
+    if (!endpoint) {
+      setEntityOptions([]);
+      return;
+    }
+    setEntityOptionsLoading(true);
+    axios
+      .get(endpoint, {
+        headers: { "x-user-role": activeRole },
+        params: { page: 1, pageSize: 100 },
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data?.items)
+            ? res.data.items
+            : [];
+        setEntityOptions(
+          rows.map((item: any) => {
+            const code = item.code || item.id;
+            const title = item.title || item.name || item.full_name || item.supplierName || "";
+            return {
+              id: item.id,
+              code: item.code,
+              label: title ? `${code} — ${title}` : String(code),
+            };
+          })
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setEntityOptions([]);
+      })
+      .finally(() => {
+        if (!cancelled) setEntityOptionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStep, linkModule, activeRole]);
+
+  const filteredEntityOptions = useMemo(() => {
+    const q = entitySearch.trim().toLowerCase();
+    if (!q) return entityOptions;
+    return entityOptions.filter((opt) =>
+      opt.label.toLowerCase().includes(q) || opt.id.toLowerCase().includes(q)
+    );
+  }, [entityOptions, entitySearch]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -169,23 +250,28 @@ export default function DocumentsModule() {
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
+  const handleDelete = (id: string, name: string) => {
     if (deletingId) return;
-    if (!confirm(`Are you sure you want to remove access to "${name}" and request file deletion?`)) {
-      return;
-    }
+    setDeleteTarget({ id, name });
+  };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget || deletingId) return;
+    const { id, name } = deleteTarget;
     setDeletingId(id);
     try {
       const response = await axios.delete(`/api/documents/${id}`, {
         headers: { "x-user-role": activeRole }
       });
+      setDeleteTarget(null);
       await loadDocuments();
       setFormSuccess(response.data.deletionPending ? `Document "${name}" is no longer accessible. Storage cleanup is pending; use Pending cleanup to retry.` : `Document "${name}" deleted.`);
     } catch (err) {
       console.warn(err);
       setFormError("Deletion could not be completed. Refresh the list and check Pending storage cleanup before retrying.");
-    } finally { setDeletingId(null); }
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const handleDownload = async (doc: DocItem) => {
@@ -297,6 +383,13 @@ export default function DocumentsModule() {
             {refreshing ? "Refreshing..." : "Reload Vault"}
           </ActionButton>
           <ActionButton
+            variant={activeStep === "audit" ? "primary" : "outline"}
+            icon={ShieldCheck}
+            onClick={() => setActiveStep(activeStep === "audit" ? "directory" : "audit")}
+          >
+            {activeStep === "audit" ? "Vault Directory" : "Compliance Audit"}
+          </ActionButton>
+          <ActionButton
             variant="primary"
             icon={Upload}
             onClick={() => setActiveStep("upload")}
@@ -304,6 +397,31 @@ export default function DocumentsModule() {
             + Upload Document
           </ActionButton>
         </div>
+      </div>
+
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
+        {[
+          { id: "directory" as const, label: `Vault Directory (${docs.length})`, icon: FolderOpen },
+          { id: "upload" as const, label: "Upload & Link Document", icon: Upload },
+          { id: "audit" as const, label: "Compliance & Integrity Audit", icon: ShieldCheck },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveStep(tab.id)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                activeStep === tab.id
+                  ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Icon size={13} />
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       <FormError message={formError} />
@@ -344,7 +462,7 @@ export default function DocumentsModule() {
           <div className="bg-white border border-brand-border rounded-xl p-4 shadow-xs space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="relative flex-1">
-                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
+                <Search size={16} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
                 <input
                   type="text"
                   placeholder="Search document code, filename, drawing title, or linked entity reference..."
@@ -353,7 +471,7 @@ export default function DocumentsModule() {
                     setSearch(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="w-full pl-10 pr-4 py-2 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary placeholder-brand-text-secondary bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  className="w-full ps-10 pe-4 py-2 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary placeholder-brand-text-secondary bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
                 />
               </div>
 
@@ -430,7 +548,7 @@ export default function DocumentsModule() {
                       <th className="px-5 py-3.5 text-xs font-semibold text-slate-600">
                         Upload Date
                       </th>
-                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600 text-right">
+                      <th className="px-5 py-3.5 text-xs font-semibold text-slate-600 text-end">
                         Actions
                       </th>
                     </tr>
@@ -474,12 +592,24 @@ export default function DocumentsModule() {
                             </div>
                           </td>
                           <td className="px-5 py-3.5">
-                            {doc.entityType && doc.entityId ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-slate-100 text-slate-800 rounded-md text-[11px] font-bold border border-slate-200">
-                                <Link2 size={11} className="text-brand-purple" />
-                                {doc.entityType} #{doc.entityId}
-                              </span>
-                            ) : (
+                            {doc.entityType && doc.entityId ? (() => {
+                              const targetRoute = resolveEntityRoute(doc.entityType, doc.entityId);
+                              return targetRoute ? (
+                                <Link
+                                  to={targetRoute}
+                                  className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-indigo-50 text-brand-purple hover:bg-indigo-100 rounded-md text-[11px] font-bold border border-indigo-200 transition-colors"
+                                >
+                                  <Link2 size={11} />
+                                  {doc.entityType} #{doc.entityId.slice(0, 8)}
+                                  <ArrowUpRight size={11} />
+                                </Link>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-slate-100 text-slate-800 rounded-md text-[11px] font-bold border border-slate-200">
+                                  <Link2 size={11} className="text-brand-purple" />
+                                  {doc.entityType} #{doc.entityId.slice(0, 8)}
+                                </span>
+                              );
+                            })() : (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded text-[11px] font-bold border border-amber-200">
                                 <AlertTriangle size={10} /> Unlinked Entity
                               </span>
@@ -491,7 +621,7 @@ export default function DocumentsModule() {
                           <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
                             {formatLocaleStringSafe(doc.createdAt)}
                           </td>
-                          <td className="px-5 py-3.5 text-right">
+                          <td className="px-5 py-3.5 text-end">
                             <div className="inline-flex items-center justify-end gap-2">
                               <button
                                 onClick={() => handleDownload(doc)}
@@ -628,31 +758,66 @@ export default function DocumentsModule() {
                   </label>
                   <select
                     value={linkModule}
-                    onChange={(e) => setLinkModule(e.target.value)}
+                    onChange={(e) => {
+                      setLinkModule(e.target.value);
+                      setLinkRecordId("");
+                      setEntitySearch("");
+                    }}
                     className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
                   >
                     <option value="Project">Project (Civil Works / Subcontract)</option>
                     <option value="Contract">Contract (Master Agreement / Scope)</option>
+                    <option value="Proposal">Proposal / Commercial Bid</option>
+                    <option value="FinanceInvoice">Customer Invoice (ZATCA Billing)</option>
                     <option value="Client">Client Account (Corporate / Aramco)</option>
                     <option value="Worker">Worker / Manpower (Iqama / Medical)</option>
                     <option value="PurchaseOrder">Purchase Order (Procurement / Vendor)</option>
                   </select>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
-                    Target Entity Record ID or Code *
+                    Target Entity Record Selector or Manual ID *
                   </label>
+                  <div className="relative">
+                    <Search size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder={`Filter ${linkModule} records by code or title...`}
+                      value={entitySearch}
+                      onChange={(e) => setEntitySearch(e.target.value)}
+                      className="w-full ps-8 pe-3 py-2 bg-white border border-brand-border rounded-lg text-xs font-medium text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                    />
+                  </div>
+                  <select
+                    value={entityOptions.some((o) => o.id === linkRecordId) ? linkRecordId : ""}
+                    onChange={(e) => setLinkRecordId(e.target.value)}
+                    disabled={entityOptionsLoading}
+                    className="w-full px-3.5 py-2 bg-white border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                  >
+                    <option value="">
+                      {entityOptionsLoading
+                        ? `Loading ${linkModule} records...`
+                        : filteredEntityOptions.length > 0
+                          ? `-- Select ${linkModule} record (${filteredEntityOptions.length}) --`
+                          : `-- No matching ${linkModule} records (enter ID below) --`}
+                    </option>
+                    {filteredEntityOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. PRJ-2026-001 or Database UUID"
+                    placeholder="Or enter record ID / code manually (e.g. PRJ-2026-001)"
                     value={linkRecordId}
                     onChange={(e) => setLinkRecordId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-mono font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
+                    className="w-full px-3.5 py-2 bg-white border border-brand-border rounded-lg text-xs font-mono font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
                   />
                   <p className="text-[11px] text-brand-text-secondary">
-                    Anti-orphan policy strictly enforces mapping to a valid database record code.
+                    Anti-orphan policy strictly enforces mapping to a valid database record code or ID.
                   </p>
                 </div>
               </div>
@@ -794,9 +959,26 @@ export default function DocumentsModule() {
                     <td className="p-3 font-mono font-bold text-brand-purple">{d.code}</td>
                     <td className="p-3 font-semibold text-brand-text-primary">{d.name}</td>
                     <td className="p-3">
-                      <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-mono">
-                        {d.entityType || "Unlinked"} #{d.entityId || "N/A"}
-                      </span>
+                      {d.entityType && d.entityId ? (() => {
+                        const targetRoute = resolveEntityRoute(d.entityType, d.entityId);
+                        return targetRoute ? (
+                          <Link
+                            to={targetRoute}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-brand-purple hover:bg-indigo-100 rounded text-[11px] font-semibold border border-indigo-200 transition-colors"
+                          >
+                            {d.entityType} #{d.entityId.slice(0, 8)}
+                            <ArrowUpRight size={11} />
+                          </Link>
+                        ) : (
+                          <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-mono">
+                            {d.entityType} #{d.entityId.slice(0, 8)}
+                          </span>
+                        );
+                      })() : (
+                        <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-mono">
+                          Unlinked
+                        </span>
+                      )}
                     </td>
                     <td className="p-3">
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
@@ -808,6 +990,54 @@ export default function DocumentsModule() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Confirm Document Deletion</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Access will be revoked immediately.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deletingId !== null}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-slate-700 leading-relaxed">
+              Are you sure you want to remove access to <span className="font-semibold text-slate-900">&ldquo;{deleteTarget.name}&rdquo;</span> and request file deletion?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <ActionButton
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deletingId !== null}
+              >
+                Cancel
+              </ActionButton>
+              <ActionButton
+                type="button"
+                variant="danger"
+                icon={Trash2}
+                onClick={confirmDelete}
+                disabled={deletingId !== null}
+              >
+                {deletingId ? "Deleting..." : "Remove Document"}
+              </ActionButton>
+            </div>
           </div>
         </div>
       )}

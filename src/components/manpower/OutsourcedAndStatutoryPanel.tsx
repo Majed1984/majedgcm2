@@ -30,6 +30,7 @@ export default function OutsourcedAndStatutoryPanel() {
 
   const loadAll = async () => {
     setLoading(true);
+    setError(null);
     try {
       const [gRes, sRes, aRes, wRes] = await Promise.all([
         apiFetch("/api/manpower/gosi-remittances", { headers: { "x-user-role": activeRole } }),
@@ -37,12 +38,34 @@ export default function OutsourcedAndStatutoryPanel() {
         apiFetch("/api/manpower/vendor-accruals", { headers: { "x-user-role": activeRole } }),
         apiFetch("/api/manpower/workers?page=1&pageSize=200", { headers: { "x-user-role": activeRole } }),
       ]);
-      if (gRes.ok) setGosiRows(await gRes.json());
-      if (sRes.ok) setSettlements(await sRes.json());
-      if (aRes.ok) setAccruals(await aRes.json());
+      const errors: string[] = [];
+      if (gRes.ok) {
+        setGosiRows(await gRes.json());
+      } else {
+        const body = await gRes.json().catch(() => ({}));
+        errors.push(body.error || `GOSI remittances (${gRes.status})`);
+      }
+      if (sRes.ok) {
+        setSettlements(await sRes.json());
+      } else {
+        const body = await sRes.json().catch(() => ({}));
+        errors.push(body.error || `Final settlements (${sRes.status})`);
+      }
+      if (aRes.ok) {
+        setAccruals(await aRes.json());
+      } else {
+        const body = await aRes.json().catch(() => ({}));
+        errors.push(body.error || `Vendor accruals (${aRes.status})`);
+      }
       if (wRes.ok) {
         const wData = await wRes.json();
         setWorkers(wData.items || []);
+      } else {
+        const body = await wRes.json().catch(() => ({}));
+        errors.push(body.error || `Workers roster (${wRes.status})`);
+      }
+      if (errors.length > 0) {
+        setError(`Failed to load statutory data: ${errors.join("; ")}`);
       }
     } catch (e: any) {
       setError(e?.message || "Failed to load statutory panels");
@@ -303,10 +326,15 @@ export default function OutsourcedAndStatutoryPanel() {
                 {settlements.length === 0 ? (
                   <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">No final settlements prepared yet.</td></tr>
                 ) : (
-                  settlements.map((s) => (
+                  settlements.map((s) => {
+                    const matchedWorker = s.worker || workers.find((w) => w.id === s.workerId);
+                    const workerDisplay = matchedWorker
+                      ? [matchedWorker.code, matchedWorker.full_name].filter(Boolean).join(" — ")
+                      : "Assigned Worker";
+                    return (
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3 font-mono font-semibold text-slate-800">{s.code}</td>
-                      <td className="px-4 py-3 font-semibold">{s.worker?.full_name || s.workerId}</td>
+                      <td className="px-4 py-3 font-semibold">{workerDisplay}</td>
                       <td className="px-4 py-3">{s.terminationType}</td>
                       <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(s.eosbAward)}</td>
                       <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(s.leaveEncashment)}</td>
@@ -332,7 +360,8 @@ export default function OutsourcedAndStatutoryPanel() {
                         )}
                       </td>
                     </tr>
-                  ))
+                  );
+                  })
                 )}
               </tbody>
             </table>
@@ -362,8 +391,12 @@ export default function OutsourcedAndStatutoryPanel() {
                 accruals.map((a) => (
                   <tr key={a.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono font-semibold text-slate-800">{a.code}</td>
-                    <td className="px-4 py-3 font-semibold">{a.vendor?.name || a.vendorId}</td>
-                    <td className="px-4 py-3 font-mono">{a.groupTimesheet?.code || a.groupTimesheetId}</td>
+                    <td className="px-4 py-3 font-semibold">
+                      {a.vendor ? [a.vendor.code, a.vendor.name].filter(Boolean).join(" — ") : "Outsourced Labor Vendor"}
+                    </td>
+                    <td className="px-4 py-3 font-mono">
+                      {a.groupTimesheet?.code || (a.groupTimesheetId ? "Approved Timesheet" : "—")}
+                    </td>
                     <td className="px-4 py-3 text-end font-mono">{a.workerCount}</td>
                     <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(a.subtotalAmount)}</td>
                     <td className="px-4 py-3 text-end font-mono">{formatManpowerMoney(a.vatAmount)}</td>

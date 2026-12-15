@@ -35,7 +35,9 @@ const PREFIX_MAP: Record<string, string> = {
   FinanceInvoice: "INV",
   Payment: "PAYM",
   Document: "DOC",
-  AuditLog: "AUD"
+  AuditLog: "AUD",
+  StockTransfer: "TRF",
+  StockAdjustment: "ADJ"
 };
 
 const CANONICAL_RECORD_TYPE: Record<string, string> = {
@@ -53,7 +55,9 @@ const CANONICAL_RECORD_TYPE: Record<string, string> = {
   INV: "FinanceInvoice",
   PAYM: "Payment",
   DOC: "Document",
-  AUD: "AuditLog"
+  AUD: "AuditLog",
+  TRF: "StockTransfer",
+  ADJ: "StockAdjustment"
 };
 
 export async function generateCode(recordType: string, _module: string, branchCode?: string, client?: any): Promise<string> {

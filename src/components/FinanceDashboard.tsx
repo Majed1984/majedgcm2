@@ -61,7 +61,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   const [journalEntries, setJournalEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeRole, setActiveRole] = useState<string>("Admin");
+  const [activeRole, setActiveRole] = useState<string>(() => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer");
   
   // Search & Filters
   const [invoiceSearch, setInvoiceSearch] = useState("");
@@ -168,7 +168,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     setLoading(true);
     setError(null);
     try {
-      const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+      const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
       setActiveRole(role);
       
       const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await loadFinanceData(role, url => axios.get(url));
@@ -939,13 +939,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
             <div className="relative w-full lg:w-72">
-              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 placeholder="Search ready records..."
                 value={readySearch}
                 onChange={e => setReadySearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
               />
             </div>
           </div>
@@ -960,7 +960,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   <th className="p-3.5">Client Partner</th>
                   <th className="p-3.5">Unbilled Amount</th>
                   <th className="p-3.5">Verification Date</th>
-                  <th className="p-3.5 text-right">Release Action</th>
+                  <th className="p-3.5 text-end">Release Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -994,7 +994,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                       <td className="p-3.5 font-mono text-slate-500">
                         {formatSafe(r.createdAt, "yyyy-MM-dd HH:mm")}
                       </td>
-                      <td className="p-3.5 text-right">
+                      <td className="p-3.5 text-end">
                         <div className="flex items-center justify-end gap-1.5">
                           {(r.groupTimesheetId || r.group_timesheet_id) && (
                             <button
@@ -1072,13 +1072,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
             </div>
 
             <div className="relative w-full lg:w-72">
-              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 placeholder="Search invoice code or client..."
                 value={invoiceSearch}
                 onChange={e => setInvoiceSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
               />
             </div>
           </div>
@@ -1096,7 +1096,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   <th className="p-3.5">Gross Due</th>
                   <th className="p-3.5">ZATCA Status</th>
                   <th className="p-3.5">Status</th>
-                  <th className="p-3.5 text-right">Actions</th>
+                  <th className="p-3.5 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -1168,7 +1168,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                           />
                         </td>
 
-                        <td className="p-3.5 text-right">
+                        <td className="p-3.5 text-end">
                           <div className="flex items-center justify-end gap-1.5">
                             <Link
                               to={`/finance/invoices/${inv.id}`}
@@ -1265,7 +1265,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                     <th className="p-3.5">Total (Incl. VAT)</th>
                     <th className="p-3.5">3-Way Match</th>
                     <th className="p-3.5">AP Status</th>
-                    <th className="p-3.5 text-right">Settlement Action</th>
+                    <th className="p-3.5 text-end">Settlement Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -1324,7 +1324,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             }
                           />
                         </td>
-                        <td className="p-3.5 text-right">
+                        <td className="p-3.5 text-end">
                           {bill.status === "APPROVED" ? (
                             <button
                               type="button"
@@ -1336,7 +1336,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                               {payingBillId === bill.id ? "Settling..." : "Pay Bill"}
                             </button>
                           ) : bill.status === "PAID" ? (
-                            <div className="text-right">
+                            <div className="text-end">
                               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
                                 <CheckCircle2 size={13} /> Paid
                               </span>
@@ -1383,7 +1383,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   <th className="p-3.5">Committed Amount</th>
                   <th className="p-3.5">3-Way Match Status</th>
                   <th className="p-3.5">Procurement Stage</th>
-                  <th className="p-3.5 text-right">AP Reconciliation</th>
+                  <th className="p-3.5 text-end">AP Reconciliation</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -1419,7 +1419,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                       <td className="p-3.5">
                         <StatusBadge status={p.status} variant="info" />
                       </td>
-                      <td className="p-3.5 text-right">
+                      <td className="p-3.5 text-end">
                         <Link
                           to={`/procurement/pos/${p.id}`}
                           className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-all"
@@ -1665,13 +1665,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               </div>
 
               <div className="relative w-full sm:w-72">
-                <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   placeholder="Search entries..."
                   value={jvSearch}
                   onChange={e => setJvSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
                 />
               </div>
             </div>
@@ -1686,7 +1686,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                     <th className="p-3.5">Description</th>
                     <th className="p-3.5">Debit Total</th>
                     <th className="p-3.5">Credit Total</th>
-                    <th className="p-3.5 text-right">Details</th>
+                    <th className="p-3.5 text-end">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -1726,7 +1726,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             <td className="p-3.5 font-mono font-bold tabular-nums text-slate-900">
                               {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(jv.totalCredit || 0))}
                             </td>
-                            <td className="p-3.5 text-right">
+                            <td className="p-3.5 text-end">
                               <button
                                 onClick={() => setExpandedJvId(isExpanded ? null : jv.id)}
                                 className="text-brand-purple font-bold hover:underline"
@@ -1813,13 +1813,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </select>
 
                 <div className="relative w-full sm:w-64">
-                  <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     placeholder="Search accounts..."
                     value={coaSearch}
                     onChange={e => setCoaSearch(e.target.value)}
-                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
                   />
                 </div>
               </div>
@@ -1834,7 +1834,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                     <th className="p-3.5">Arabic Name</th>
                     <th className="p-3.5">Classification</th>
                     <th className="p-3.5">Category</th>
-                    <th className="p-3.5 text-right">Live Balance (SAR)</th>
+                    <th className="p-3.5 text-end">Live Balance (SAR)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -1874,7 +1874,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                         <td className="p-3.5 text-slate-600 font-mono text-[11px]">
                           {acc.category || "GENERAL"}
                         </td>
-                        <td className="p-3.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                        <td className="p-3.5 text-end font-mono font-semibold text-slate-900 tabular-nums">
                           {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(acc.balance || 0))}
                         </td>
                       </tr>
@@ -2018,10 +2018,10 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                             <th className="p-3">Code</th>
                             <th className="p-3">Account</th>
                             <th className="p-3">Type</th>
-                            <th className="p-3 text-right">Period Dr</th>
-                            <th className="p-3 text-right">Period Cr</th>
-                            <th className="p-3 text-right">Closing Dr</th>
-                            <th className="p-3 text-right">Closing Cr</th>
+                            <th className="p-3 text-end">Period Dr</th>
+                            <th className="p-3 text-end">Period Cr</th>
+                            <th className="p-3 text-end">Closing Dr</th>
+                            <th className="p-3 text-end">Closing Cr</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono">
@@ -2030,20 +2030,20 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                               <td className="p-3 font-bold text-brand-purple">{r.code}</td>
                               <td className="p-3 font-sans font-semibold text-slate-800">{r.name}</td>
                               <td className="p-3 font-sans text-slate-500">{r.type}</td>
-                              <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(r.periodDebit)}</td>
-                              <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(r.periodCredit)}</td>
-                              <td className="p-3 text-right font-bold">{r.debitBalance > 0 ? (isCostMasked ? "[RESTRICTED]" : formatSAR(r.debitBalance)) : "—"}</td>
-                              <td className="p-3 text-right font-bold">{r.creditBalance > 0 ? (isCostMasked ? "[RESTRICTED]" : formatSAR(r.creditBalance)) : "—"}</td>
+                              <td className="p-3 text-end">{isCostMasked ? "[RESTRICTED]" : formatSAR(r.periodDebit)}</td>
+                              <td className="p-3 text-end">{isCostMasked ? "[RESTRICTED]" : formatSAR(r.periodCredit)}</td>
+                              <td className="p-3 text-end font-bold">{r.debitBalance > 0 ? (isCostMasked ? "[RESTRICTED]" : formatSAR(r.debitBalance)) : "—"}</td>
+                              <td className="p-3 text-end font-bold">{r.creditBalance > 0 ? (isCostMasked ? "[RESTRICTED]" : formatSAR(r.creditBalance)) : "—"}</td>
                             </tr>
                           ))}
                         </tbody>
                         <tfoot className="bg-slate-100 font-mono font-semibold border-t-2 border-slate-300">
                           <tr>
                             <td colSpan={3} className="p-3 font-sans uppercase">Totals</td>
-                            <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodDebit || 0)}</td>
-                            <td className="p-3 text-right">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodCredit || 0)}</td>
-                            <td className="p-3 text-right text-emerald-800">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.debitBalance || 0)}</td>
-                            <td className="p-3 text-right text-emerald-800">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.creditBalance || 0)}</td>
+                            <td className="p-3 text-end">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodDebit || 0)}</td>
+                            <td className="p-3 text-end">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.periodCredit || 0)}</td>
+                            <td className="p-3 text-end text-emerald-800">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.debitBalance || 0)}</td>
+                            <td className="p-3 text-end text-emerald-800">{isCostMasked ? "[RESTRICTED]" : formatSAR(statementData.tb.totals?.creditBalance || 0)}</td>
                           </tr>
                         </tfoot>
                       </table>

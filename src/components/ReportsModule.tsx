@@ -20,7 +20,6 @@ import {
   LoadingSkeleton 
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
-import ManpowerReportsView from "./manpower/Reports";
 
 export default function ReportsModule() {
   const [loading, setLoading] = useState(false);
@@ -46,22 +45,28 @@ export default function ReportsModule() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 8;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
   const isFinanceMasked = shouldMask(activeRole, "finance_totals");
   const isPayrollMasked = shouldMask(activeRole, "payroll_salaries");
   const isProcurementMasked = shouldMask(activeRole, "procurement_costs");
+  const isFleetMasked = shouldMask(activeRole, "fleet_rates");
 
   const fetchReportData = async () => {
     setLoading(true);
     setFormError(null);
     try {
+      const params: Record<string, string> = {};
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
       const res = await axios.get(`/api/reports/${selectedDomain}`, {
+        params,
         headers: { "x-user-role": activeRole }
       });
       setReportData(res.data);
       setCurrentPage(1);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Error loading reports data:", err);
+      setFormError(err?.response?.data?.error || "Failed to load report data.");
       setReportData(null);
     } finally {
       setLoading(false);
@@ -89,7 +94,7 @@ export default function ReportsModule() {
     } else {
       fetchExportHistory();
     }
-  }, [selectedDomain, activeTab, activeRole]);
+  }, [selectedDomain, activeTab, activeRole, startDate, endDate]);
 
   const handleExport = async (formatOverride?: "PDF" | "XLSX" | "CSV") => {
     const targetFormat = formatOverride || exportFormat;
@@ -160,11 +165,20 @@ export default function ReportsModule() {
   const rawRows: any[] = useMemo(() => {
     if (!reportData) return [];
     if (Array.isArray(reportData)) return reportData;
+    if (selectedDomain === "commercial" && reportData.data && !Array.isArray(reportData.data)) {
+      const proposalRows = Array.isArray(reportData.data.proposals)
+        ? reportData.data.proposals.map((p: any) => ({ ...p, recordType: "Proposal" }))
+        : [];
+      const contractRows = Array.isArray(reportData.data.contracts)
+        ? reportData.data.contracts.map((c: any) => ({ ...c, recordType: "Contract" }))
+        : [];
+      return [...proposalRows, ...contractRows];
+    }
     if (Array.isArray(reportData.data)) return reportData.data;
     if (Array.isArray(reportData.projects)) return reportData.projects;
     if (Array.isArray(reportData.invoices)) return reportData.invoices;
     return [];
-  }, [reportData]);
+  }, [reportData, selectedDomain]);
 
   // Filter preview rows
   const filteredRows = useMemo(() => {
@@ -192,13 +206,13 @@ export default function ReportsModule() {
       case "payroll":
         return ["Payslip / Batch Code", "Employee Name", "Designation", "Net Salary", "WPS Status", "Disbursal Date"];
       case "commercial":
-        return ["Proposal Code", "Client Entity", "Scope Scope", "Total Proposal Value", "DOA Status", "Submission Date"];
+        return ["Record Code", "Client Entity", "Title & Scope", "Total Value (SAR)", "Status", "Record Date"];
       case "projects":
         return ["Project Code", "Project Name", "Client Account", "Contract Value", "Progress %", "Execution Status"];
       case "fleet":
-        return ["Asset Code", "Machinery Name", "Category", "Daily Rental Rate", "Operational Status", "Site Deployment"];
+        return ["Asset Code", "Machinery Name", "Category / Type", "Daily Rental Rate", "Operational Status"];
       case "materials":
-        return ["Material SKU", "Item Description", "Current Yard Stock", "Weighted Unit Cost", "Inventory Valuation", "Depot Location"];
+        return ["Material SKU", "Item Description", "Current Stock", "Min Stock", "Unit Cost", "Status"];
       default:
         return ["Record Code", "Entity Context", "Metric Value", "Audit Status", "Timestamp"];
     }
@@ -379,7 +393,7 @@ export default function ReportsModule() {
                   Search Filter
                 </label>
                 <div className="relative">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
+                  <Search size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
                   <input
                     type="text"
                     placeholder="Search by code, client, or keyword..."
@@ -388,7 +402,7 @@ export default function ReportsModule() {
                       setFilterQuery(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                    className="w-full ps-8 pe-3 py-2 bg-slate-50 border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
                   />
                 </div>
               </div>
@@ -430,17 +444,7 @@ export default function ReportsModule() {
           </div>
 
           {/* Data Preview Table */}
-          {selectedDomain === "manpower" ? (
-            <div className="space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-1.5">
-                <Eye size={14} className="text-brand-purple" /> Manpower Analytics & Deployment Preview
-              </h3>
-              <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
-                <ManpowerReportsView />
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
+          <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-1.5">
                   <Eye size={14} className="text-brand-purple" /> Real-Time Live Ledger Preview
@@ -481,26 +485,60 @@ export default function ReportsModule() {
                           const code = row.code || row.id || `REC-${idx + 1}`;
                           const status = row.status || "ACTIVE";
 
-                          if (selectedDomain === "finance") {
+                          if (selectedDomain === "commercial") {
                             return (
-                              <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                              <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
                                 <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
                                   {code}
                                 </td>
                                 <td className="px-5 py-3.5 text-xs font-bold text-brand-text-primary">
-                                  {row.client?.name || row.clientName || row.description || "GCM Corporate"}
+                                  {typeof row.client === "string" ? row.client : (row.client?.name || "N/A")}
+                                </td>
+                                <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
+                                  <span className="font-semibold text-slate-800 block">{row.title || "Commercial Record"}</span>
+                                  <span className="text-[11px] text-slate-400">
+                                    {row.recordType || "Record"}{row.type ? ` • ${row.type}` : ""}
+                                  </span>
                                 </td>
                                 <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-primary">
-                                  {formatSAR(row.netAmount || row.amount || row.totalAmount, isFinanceMasked)}
+                                  {row.value === "Restricted" ? "SAR [RESTRICTED]" : formatSAR(row.value, isFinanceMasked)}
+                                </td>
+                                <td className="px-5 py-3.5">
+                                  <StatusBadge
+                                    status={status}
+                                    variant={status === "WON" || status === "ACTIVE" ? "success" : status === "LOST" || status === "REJECTED" ? "error" : "info"}
+                                  />
+                                </td>
+                                <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
+                                  {formatLocaleSafe(row.date || row.createdAt)}
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          if (selectedDomain === "finance") {
+                            const amountVal = row.netAmount ?? row.amount ?? row.totalAmount;
+                            const isAmountRestricted = amountVal === "Restricted" || isFinanceMasked;
+                            const vatVal = row.vatAmount ?? (Number.isFinite(Number(amountVal)) ? Number(amountVal) * 0.15 : 0);
+                            return (
+                              <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
+                                  {code}
+                                </td>
+                                <td className="px-5 py-3.5 text-xs font-bold text-brand-text-primary">
+                                  {typeof row.client === "string" ? row.client : (row.client?.name || row.clientName || row.description || "GCM Corporate")}
+                                </td>
+                                <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-primary">
+                                  {isAmountRestricted ? "SAR [RESTRICTED]" : formatSAR(amountVal, false)}
                                 </td>
                                 <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-secondary">
-                                  {formatSAR(row.vatAmount || (row.netAmount ? row.netAmount * 0.15 : 0), isFinanceMasked)}
+                                  {isAmountRestricted ? "SAR [RESTRICTED]" : formatSAR(vatVal, false)}
                                 </td>
                                 <td className="px-5 py-3.5">
                                   <StatusBadge status={status} variant={status === "PAID" ? "success" : "info"} />
                                 </td>
                                 <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
-                                  {formatLocaleSafe(row.createdAt || row.issueDate)}
+                                  {formatLocaleSafe(row.date || row.createdAt || row.issueDate)}
                                 </td>
                               </tr>
                             );
@@ -508,24 +546,24 @@ export default function ReportsModule() {
 
                           if (selectedDomain === "payroll") {
                             return (
-                              <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                              <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
                                 <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
                                   {code}
                                 </td>
                                 <td className="px-5 py-3.5 text-xs font-bold text-brand-text-primary">
-                                  {row.worker?.name || row.employeeName || "Worker " + (row.workerId || idx + 1)}
+                                  {row.employee || row.worker?.name || row.employeeName || "Employee"}
                                 </td>
                                 <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
-                                  {row.worker?.designation || row.role || "Technician"}
+                                  {row.role || row.worker?.designation || "Technician"}
                                 </td>
                                 <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-primary">
-                                  {formatSAR(row.netSalary || row.amount, isPayrollMasked)}
+                                  {row.netSalary === "Restricted" ? "SAR [RESTRICTED]" : formatSAR(row.netSalary ?? row.amount, isPayrollMasked)}
                                 </td>
                                 <td className="px-5 py-3.5">
                                   <StatusBadge status={status} variant={status === "PAID" ? "success" : "warning"} />
                                 </td>
                                 <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
-                                  {formatLocaleSafe(row.issuedAt || row.createdAt)}
+                                  {formatLocaleSafe(row.date || row.issuedAt || row.createdAt)}
                                 </td>
                               </tr>
                             );
@@ -533,7 +571,7 @@ export default function ReportsModule() {
 
                           if (selectedDomain === "projects") {
                             return (
-                              <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                              <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
                                 <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
                                   {code}
                                 </td>
@@ -544,7 +582,7 @@ export default function ReportsModule() {
                                   {row.clientName || row.client?.name || "Contractor"}
                                 </td>
                                 <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-primary">
-                                  {formatSAR(row.contractValue, isFinanceMasked)}
+                                  {row.contractValue === "Restricted" ? "SAR [RESTRICTED]" : formatSAR(row.contractValue, isFinanceMasked)}
                                 </td>
                                 <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-700">
                                   {row.progress || 0}%
@@ -556,9 +594,64 @@ export default function ReportsModule() {
                             );
                           }
 
+                          if (selectedDomain === "fleet") {
+                            return (
+                              <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
+                                  {code}
+                                </td>
+                                <td className="px-5 py-3.5 text-xs font-bold text-brand-text-primary">
+                                  {row.name || "Fleet Asset"}
+                                </td>
+                                <td className="px-5 py-3.5 text-xs text-brand-text-secondary">
+                                  {row.type || row.category || "Heavy Equipment"}
+                                </td>
+                                <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-primary">
+                                  {row.dailyRate === "Restricted" ? "SAR [RESTRICTED]" : formatSAR(row.dailyRate, isFleetMasked)}
+                                </td>
+                                <td className="px-5 py-3.5">
+                                  <StatusBadge
+                                    status={status}
+                                    variant={status === "AVAILABLE" ? "success" : status === "MAINTENANCE" ? "warning" : "info"}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          if (selectedDomain === "materials") {
+                            const qty = Number(row.quantity ?? 0);
+                            const minQty = Number(row.minStock ?? 0);
+                            return (
+                              <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
+                                  {code}
+                                </td>
+                                <td className="px-5 py-3.5 text-xs font-bold text-brand-text-primary">
+                                  {row.name || "Material Item"}
+                                </td>
+                                <td className="px-5 py-3.5 font-mono tabular-nums text-xs font-bold text-brand-text-primary">
+                                  {qty.toLocaleString()}
+                                </td>
+                                <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-brand-text-secondary">
+                                  {minQty.toLocaleString()}
+                                </td>
+                                <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-xs text-brand-text-primary">
+                                  {row.unitCost === "Restricted" ? "SAR [RESTRICTED]" : formatSAR(row.unitCost, isProcurementMasked)}
+                                </td>
+                                <td className="px-5 py-3.5">
+                                  <StatusBadge
+                                    status={status}
+                                    variant={qty <= minQty ? "warning" : "success"}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          }
+
                           // Default fallback row rendering
                           return (
-                            <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                            <tr key={row.id || idx} className="hover:bg-slate-50/70 transition-colors">
                               <td className="px-5 py-3.5 font-mono text-xs font-bold text-brand-purple">
                                 {code}
                               </td>
@@ -594,7 +687,6 @@ export default function ReportsModule() {
                 </div>
               )}
             </div>
-          )}
         </div>
       ) : (
         /* Report Export Audit History Tab */

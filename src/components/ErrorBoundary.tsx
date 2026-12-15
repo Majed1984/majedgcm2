@@ -325,22 +325,22 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div
           data-testid="error-boundary-fallback"
-          className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-6"
+          className="min-h-screen bg-brand-bg text-slate-900 flex items-center justify-center p-6"
         >
-          <div className="max-w-lg w-full bg-slate-800/80 border border-slate-700/60 rounded-2xl p-8 shadow-2xl backdrop-blur-xl">
-            <div className="w-14 h-14 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-6">
+          <div className="max-w-lg w-full bg-white border border-brand-border rounded-2xl p-8 shadow-xl">
+            <div className="w-14 h-14 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mb-6">
               <AlertTriangle className="w-7 h-7" />
             </div>
 
-            <h1 className="text-xl font-bold text-white mb-2">
+            <h1 className="text-xl font-bold text-slate-900 mb-2">
               Something went wrong
             </h1>
-            <p className="text-sm text-slate-300 mb-6 leading-relaxed">
+            <p className="text-sm text-slate-600 mb-6 leading-relaxed">
               An unexpected issue occurred in the interface. Your ERP session and database records remain safe and unaffected.
             </p>
 
             {this.state.error?.message && (
-              <div className="mb-6 p-3.5 bg-slate-950/60 border border-slate-800 rounded-lg text-xs font-mono text-slate-400 overflow-x-auto max-h-36">
+              <div className="mb-6 p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-700 overflow-x-auto max-h-36">
                 {this.state.error.message}
               </div>
             )}
@@ -349,7 +349,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 data-testid="error-boundary-reload"
                 onClick={this.handleReset}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors shadow-lg shadow-blue-600/20"
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-purple hover:bg-indigo-700 text-white text-sm font-medium transition-colors shadow-xs cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
                 Reload Application
@@ -357,7 +357,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 data-testid="error-boundary-home"
                 onClick={this.handleGoHome}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm font-medium transition-colors"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition-colors cursor-pointer"
               >
                 <Home className="w-4 h-4" />
                 Return to Dashboard

@@ -37,7 +37,7 @@ export default function InvoiceDetail() {
   const navigate = useNavigate();
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [activeRole, setActiveRole] = useState<string>("Admin");
+  const [activeRole, setActiveRole] = useState<string>(() => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer");
   
   // Forms & Actions State
   const [showPaymentForm, setShowPaymentForm] = useState(false);
@@ -120,7 +120,7 @@ export default function InvoiceDetail() {
     }
   };
 
-  const getActiveRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const getActiveRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
 
   const fetchInvoice = async () => {
     try {
@@ -324,7 +324,16 @@ export default function InvoiceDetail() {
   };
 
   if (loading) {
-    return (
+    const latestPayment = (invoice.payments || [])
+    .slice()
+    .sort((a: any, b: any) => {
+      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
+      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
+      return tb - ta;
+    })[0];
+  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
+
+  return (
       <div className="w-full text-center py-16 text-xs text-brand-text-secondary">
         <RefreshCw className="animate-spin text-brand-purple mx-auto mb-2" size={24} />
         Loading invoice dossier...
@@ -333,7 +342,16 @@ export default function InvoiceDetail() {
   }
 
   if (!invoice) {
-    return (
+    const latestPayment = (invoice.payments || [])
+    .slice()
+    .sort((a: any, b: any) => {
+      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
+      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
+      return tb - ta;
+    })[0];
+  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
+
+  return (
       <div className="w-full p-8">
         <EmptyState
           icon={AlertTriangle}
@@ -368,6 +386,15 @@ export default function InvoiceDetail() {
     invoice.status === "PAID" ? "payment" :
     invoice.status === "CANCELLED" ? "audit" :
     invoice.zatcaClearanceStatus === "CLEARED" ? "zatca" : "issue";
+
+  const latestPayment = (invoice.payments || [])
+    .slice()
+    .sort((a: any, b: any) => {
+      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
+      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
+      return tb - ta;
+    })[0];
+  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
@@ -913,7 +940,16 @@ export default function InvoiceDetail() {
                         : Number.isFinite(Number(ln.grossAmount))
                         ? Number(ln.grossAmount)
                         : (lineNet + lineVat);
-                      return (
+                      const latestPayment = (invoice.payments || [])
+    .slice()
+    .sort((a: any, b: any) => {
+      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
+      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
+      return tb - ta;
+    })[0];
+  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
+
+  return (
                         <tr key={ln.id || idx} className="hover:bg-slate-50/70 transition-colors">
                           <td className="p-3.5 font-bold text-slate-800">
                             {ln.name || ln.description || `Line ${idx + 1}`}
@@ -1182,7 +1218,7 @@ export default function InvoiceDetail() {
                 <div className="relative">
                   <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-600 ring-4 ring-white"></span>
                   <span className="font-bold text-slate-900 block">Payment Collection Logged ({formatSAR(totalPaid)})</span>
-                  <span className="text-[11px] text-slate-400 font-mono">{formatSafe(new Date(), "yyyy-MM-dd")}</span>
+                  <span className="text-[11px] text-slate-400 font-mono">{formatSafe(latestPaymentTimestamp, "yyyy-MM-dd HH:mm")}</span>
                 </div>
               )}
 

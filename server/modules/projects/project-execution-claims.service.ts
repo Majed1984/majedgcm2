@@ -176,6 +176,25 @@ export async function upsertReadinessGate(projectId: string, body: any, actor: a
       activityId = act.id;
     }
 
+    if (body.id) {
+      const existingGate = await tx.projectReadinessGate.findFirst({ where: { id: String(body.id), projectId } });
+      if (!existingGate) throw projectFault("Readiness gate not found on this project.", 404);
+    }
+    if (body.purchaseOrderId) {
+      const po = await tx.purchaseOrder.findFirst({ where: { id: String(body.purchaseOrderId), projectId } });
+      if (!po) throw projectFault("Purchase Order does not belong to this project.", 400);
+    }
+    if (body.requisitionId) {
+      const reqRow = await tx.siteMaterialRequisition.findFirst({ where: { id: String(body.requisitionId), projectId } });
+      if (!reqRow) throw projectFault("Material requisition does not belong to this project.", 400);
+    }
+    if (body.documentId) {
+      const doc = await tx.document.findFirst({
+        where: { id: String(body.documentId), OR: [{ projectId }, { entityType: "Project", entityId: projectId }] },
+      });
+      if (!doc) throw projectFault("Linked document does not belong to this project.", 400);
+    }
+
     const receivedQty = Number(body.receivedQty ?? 0) || 0;
     const acceptedQty = Number(body.acceptedQty ?? 0) || 0;
     const requiredQty = body.requiredQty !== undefined && body.requiredQty !== null && body.requiredQty !== "" ? Number(body.requiredQty) : null;
@@ -474,9 +493,36 @@ export async function createMeasurementAdjustment(
 
   return withSerializableTransaction(async (tx) => {
     await lockProject(tx, projectId, false);
-    const parent = await tx.progressMeasurementEntry.findFirst({ where: { id: parentEntryId, projectId } });
-    if (!parent || parent.status !== "APPROVED") {
-      throw projectFault("Adjustments can only be linked to an APPROVED measurement entry.", 400);
+    const parent = await tx.progressMeasurementEntry.findFirst({
+      where: { id: parentEntryId, projectId },
+      include: { boqItem: true },
+    });
+    if (!parent || parent.status !== "APPROVED" || parent.isAdjustment) {
+      throw projectFault("Adjustments can only be linked to a primary APPROVED measurement entry.", 400);
+    }
+
+    const [priorAdjs, resAgg] = await Promise.all([
+      tx.progressMeasurementEntry.aggregate({
+        where: { projectId, parentEntryId: parent.id, status: { in: ["APPROVED", "ADJUSTMENT"] } },
+        _sum: { approvedQty: true },
+      }),
+      tx.claimQuantityReservation.aggregate({
+        where: { projectId, measurementEntryId: parent.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
+        _sum: { reservedQty: true },
+      }),
+    ]);
+    const currentNet = roundHalala(Number(parent.approvedQty || 0) + Number(priorAdjs._sum?.approvedQty || 0));
+    const reservedQty = roundHalala(Number(resAgg._sum?.reservedQty || 0));
+    const postAdjNet = roundHalala(currentNet + deltaQty);
+    if (postAdjNet < 0) {
+      throw projectFault(`Adjustment would reduce net approved quantity below zero (${currentNet} + ${deltaQty}).`, 400);
+    }
+    if (postAdjNet < reservedQty - 0.0001) {
+      throw projectFault(
+        `Cannot reduce net approved quantity to ${postAdjNet} ${parent.unit}; ${reservedQty} ${parent.unit} is already allocated to active claims.`,
+        409,
+        "ADJUSTMENT_BELOW_RESERVED"
+      );
     }
 
     const code = await generateCode("PMA", "projects", undefined, tx);
@@ -504,6 +550,20 @@ export async function createMeasurementAdjustment(
         notes: reason,
       },
     });
+
+    if (parent.boqItemId) {
+      const allApprovedForBoq = await tx.progressMeasurementEntry.findMany({
+        where: { projectId, boqItemId: parent.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
+      });
+      const cumApproved = roundHalala(Math.max(0, allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0)));
+      await tx.boqItem.update({
+        where: { id: parent.boqItemId },
+        data: {
+          measuredQty: Math.max(Number(parent.boqItem?.measuredQty || 0), cumApproved),
+          certifiedQty: cumApproved,
+        },
+      });
+    }
 
     await logAudit("UPDATE", "ProgressMeasurementEntry", adj.id, `Adjustment ${adj.code} against ${parent.code}: ${deltaQty > 0 ? "+" : ""}${deltaQty} ${parent.unit} (${reason})`, actor, tx);
     return adj;
@@ -601,7 +661,7 @@ export async function computeQuantitativeProgress(db: any, projectId: string, st
         overallLocationPct = roundHalala(
           locAllocs.reduce((sum: number, a: any) => {
             const locApprovedForItem = locEntries
-              .filter((e: any) => e.boqItemId === a.boqItemId)
+              .filter((e: any) => e.boqItemId === a.boqItemId && (!a.sectorId || e.sectorId === a.sectorId))
               .reduce((q: number, e: any) => q + Number(e.approvedQty || 0), 0);
             const pct = a.allocatedQty > 0 ? Math.min(100, (locApprovedForItem / a.allocatedQty) * 100) : 0;
             return sum + (pct * Number(a.approvedWeightPct || 0)) / allocWeightTotal;
@@ -624,26 +684,34 @@ export async function computeQuantitativeProgress(db: any, projectId: string, st
     };
   });
 
-  // Planned cumulative curve through statusDate (evenly distributed activity finish schedule basis)
+  // Planned cumulative curve through statusDate (duration-weighted over scheduled activities)
+  const effectiveCutoff = cutoff || new Date().toISOString().slice(0, 10);
   let plannedPctThroughCutoff = 0;
-  if (cutoff && activities.length > 0) {
-    const dated = activities.filter((a: any) => a.plannedStartDate && a.plannedFinishDate && a.activityType !== "GROUP");
+  if (activities.length > 0) {
+    const datedActivities = activities.filter(
+      (a: any) => a.plannedStartDate && a.plannedFinishDate && a.activityType === "ACTIVITY" && Number(a.durationDays || 0) > 0
+    );
+    const dated = datedActivities.length > 0
+      ? datedActivities
+      : activities.filter((a: any) => a.plannedStartDate && a.plannedFinishDate && a.activityType !== "GROUP");
     if (dated.length > 0) {
-      const doneFractionSum = dated.reduce((sum: number, a: any) => {
-        if (cutoff < a.plannedStartDate) return sum;
-        if (cutoff >= a.plannedFinishDate) return sum + 1;
+      const totalWeight = dated.reduce((s: number, a: any) => s + Math.max(1, Number(a.durationDays || 1)), 0);
+      const weightedDone = dated.reduce((sum: number, a: any) => {
+        const w = Math.max(1, Number(a.durationDays || 1));
+        if (effectiveCutoff < a.plannedStartDate) return sum;
+        if (effectiveCutoff >= a.plannedFinishDate) return sum + w;
         const startMs = Date.parse(`${a.plannedStartDate}T00:00:00Z`);
         const endMs = Date.parse(`${a.plannedFinishDate}T00:00:00Z`);
-        const curMs = Date.parse(`${cutoff}T00:00:00Z`);
+        const curMs = Date.parse(`${effectiveCutoff}T00:00:00Z`);
         const span = Math.max(1, endMs - startMs);
-        return sum + Math.min(1, Math.max(0, (curMs - startMs) / span));
+        return sum + w * Math.min(1, Math.max(0, (curMs - startMs) / span));
       }, 0);
-      plannedPctThroughCutoff = roundHalala((doneFractionSum / dated.length) * 100);
+      plannedPctThroughCutoff = roundHalala((weightedDone / Math.max(1, totalWeight)) * 100);
     }
   }
 
   return {
-    statusDate: cutoff || new Date().toISOString().slice(0, 10),
+    statusDate: effectiveCutoff,
     weightSource,
     explicitWeightSum,
     overallApprovedProgressPct,
@@ -759,9 +827,18 @@ export async function getClaimsQueue(db: any, projectId: string, role: string) {
   if (!project) throw projectFault("Project not found.", 404);
 
   const readinessMap = new Map(readiness.items.map((r: any) => [r.activityId, r]));
+  const adjByParent = new Map<string, number>();
+  for (const e of entries) {
+    if (e.isAdjustment && e.parentEntryId) {
+      adjByParent.set(e.parentEntryId, roundHalala((adjByParent.get(e.parentEntryId) || 0) + Number(e.approvedQty || 0)));
+    }
+  }
 
-  const queueItems = entries.map((entry: any) => {
-    const approvedQty = roundHalala(Number(entry.approvedQty || 0));
+  const queueItems = entries
+    .filter((entry: any) => !entry.isAdjustment)
+    .map((entry: any) => {
+      const adjDelta = adjByParent.get(entry.id) || 0;
+      const approvedQty = roundHalala(Math.max(0, Number(entry.approvedQty || 0) + adjDelta));
     const entryReservations = reservations.filter((r: any) => r.measurementEntryId === entry.id);
     const reservedQty = roundHalala(entryReservations.reduce((s: number, r: any) => s + Number(r.reservedQty || 0), 0));
     const availableQty = roundHalala(Math.max(0, approvedQty - reservedQty));
@@ -826,14 +903,16 @@ export async function createClaimFromMeasurementQueue(
   },
   actor: any
 ) {
-  if (!hasPermission(actor?.role, "projects", "edit") && !hasPermission(actor?.role, "finance", "create")) {
-    throw projectFault("Permission required to create project claim drafts.", 403);
+  if ((!hasPermission(actor?.role, "projects", "edit") && !hasPermission(actor?.role, "finance", "create")) || shouldMask(actor?.role, "projects")) {
+    throw projectFault("Unmasked Project Edit or Finance Billing permission required to create claim reservations.", 403);
   }
   const allocations = Array.isArray(body.allocations) ? body.allocations : [];
   if (!allocations.length) throw projectFault("Select at least one measurement entry quantity to reserve.", 400);
 
   return withSerializableTransaction(async (tx) => {
     const project = await lockProject(tx, projectId, false);
+    const readiness = await evaluateActivityReadiness(tx, projectId);
+    const readinessByActivity = new Map(readiness.items.map((r: any) => [r.activityId, r]));
 
     // First verify & reserve atomically using optimistic count/aggregate inside Serializable tx
     const resolvedLines: Array<{ entry: any; claimQty: number; unitRate: number; amount: number }> = [];
@@ -843,11 +922,11 @@ export async function createClaimFromMeasurementQueue(
 
       // Lock entry row explicitly inside transaction for SQLite/Postgres concurrent safety
       const lockedCount = await tx.progressMeasurementEntry.updateMany({
-        where: { id: line.measurementEntryId, projectId, status: "APPROVED" },
+        where: { id: line.measurementEntryId, projectId, status: "APPROVED", isAdjustment: false },
         data: { updatedAt: new Date() },
       });
       if (lockedCount.count !== 1) {
-        throw projectFault(`Measurement entry '${line.measurementEntryId}' is not APPROVED on this project.`, 400);
+        throw projectFault(`Measurement entry '${line.measurementEntryId}' is not a claimable APPROVED entry on this project.`, 400);
       }
 
       const entry = await tx.progressMeasurementEntry.findUnique({
@@ -855,13 +934,30 @@ export async function createClaimFromMeasurementQueue(
         include: { boqItem: true },
       });
       if (!entry) throw projectFault("Measurement entry not found.", 404);
+      if (!entry.eligibleForClaim) {
+        throw projectFault(`Measurement ${entry.code} is not marked eligible for claim yet.`, 400);
+      }
+      if (!entry.boqItemId) {
+        throw projectFault(`Measurement ${entry.code} must be linked to a BOQ item before claiming.`, 400);
+      }
+      const actReady: any = readinessByActivity.get(entry.activityId);
+      if (actReady && !actReady.isReady) {
+        throw projectFault(`Activity readiness gates are blocking claim on ${entry.code} (${actReady.reasons.length} blocked gates).`, 400);
+      }
 
-      const activeAgg = await tx.claimQuantityReservation.aggregate({
-        where: { measurementEntryId: entry.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
-        _sum: { reservedQty: true },
-      });
+      const [activeAgg, adjAgg] = await Promise.all([
+        tx.claimQuantityReservation.aggregate({
+          where: { measurementEntryId: entry.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
+          _sum: { reservedQty: true },
+        }),
+        tx.progressMeasurementEntry.aggregate({
+          where: { projectId, parentEntryId: entry.id, status: { in: ["APPROVED", "ADJUSTMENT"] } },
+          _sum: { approvedQty: true },
+        }),
+      ]);
+      const netApproved = roundHalala(Math.max(0, Number(entry.approvedQty || 0) + Number(adjAgg._sum?.approvedQty || 0)));
       const alreadyReserved = roundHalala(Number(activeAgg._sum?.reservedQty || 0));
-      const available = roundHalala(Number(entry.approvedQty || 0) - alreadyReserved);
+      const available = roundHalala(Math.max(0, netApproved - alreadyReserved));
 
       if (claimQty > available + 0.0001) {
         throw projectFault(
@@ -892,10 +988,23 @@ export async function createClaimFromMeasurementQueue(
     const retentionRate = body.retentionRate !== undefined ? finiteNumber(body.retentionRate, "retentionRate", 100) : 10;
     const advanceDeducted = body.advanceDeducted !== undefined ? finiteNumber(body.advanceDeducted, "advanceDeducted") : 0;
     const retentionDeducted = roundHalala((grossAmount * retentionRate) / 100);
-    const netPayable = roundHalala(Math.max(0, grossAmount - retentionDeducted - advanceDeducted));
+    if (retentionDeducted + advanceDeducted > grossAmount + 0.001) {
+      throw projectFault("Retention and advance deductions cannot exceed gross claim amount.", 400);
+    }
+    const netPayable = roundHalala(grossAmount - retentionDeducted - advanceDeducted);
 
-    if (project.contractValue > 0 && grossAmount > project.contractValue + 0.001) {
-      throw projectFault("Claim gross amount exceeds project contract value.", 400);
+    if (project.contractValue > 0) {
+      const priorClaimsAgg = await tx.invoiceRequest.aggregate({
+        where: { projectId, status: { not: "REJECTED" } },
+        _sum: { currentWorkVal: true, amount: true },
+      });
+      const priorGross = roundHalala(Number(priorClaimsAgg._sum?.currentWorkVal ?? priorClaimsAgg._sum?.amount ?? 0));
+      if (priorGross + grossAmount > project.contractValue + 0.001) {
+        throw projectFault(
+          `Cumulative project claims (${(priorGross + grossAmount).toFixed(2)}) would exceed project contract value (${Number(project.contractValue).toFixed(2)}).`,
+          400
+        );
+      }
     }
 
     const code = await generateCode("BREQ", "BillingRequest", undefined, tx);
@@ -905,13 +1014,13 @@ export async function createClaimFromMeasurementQueue(
         projectId,
         requestedById: actor?.id || null,
         requestType: "QUANTITY",
-        amount: netPayable > 0 ? netPayable : grossAmount,
+        amount: netPayable,
         quantity: totalQtyReserved,
         currentWorkVal: grossAmount,
         retentionRate,
         retentionDeducted,
         advanceDeducted,
-        netPayable: netPayable > 0 ? netPayable : grossAmount,
+        netPayable,
         status: "PENDING",
         description:
           body.description ||
@@ -961,6 +1070,15 @@ export async function releaseClaimReservations(projectId: string, invoiceRequest
 
   return withSerializableTransaction(async (tx) => {
     await lockProject(tx, projectId, false);
+    const claim = await tx.invoiceRequest.findFirst({
+      where: { id: invoiceRequestId, projectId },
+      include: { invoices: { where: { status: { not: "CANCELLED" } } } },
+    });
+    if (!claim) throw projectFault("Claim request not found on this project.", 404);
+    if (claim.status === "INVOICED" || (claim.invoices && claim.invoices.length > 0)) {
+      throw projectFault("Cannot release quantities from a claim that has already been invoiced.", 409);
+    }
+
     const active = await tx.claimQuantityReservation.findMany({
       where: { projectId, invoiceRequestId, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
     });
@@ -975,11 +1093,25 @@ export async function releaseClaimReservations(projectId: string, invoiceRequest
       },
     });
 
+    if (["PENDING", "APPROVED"].includes(claim.status)) {
+      await tx.invoiceRequest.update({
+        where: { id: claim.id },
+        data: {
+          status: "REJECTED",
+          description: `${claim.description ? `${claim.description} | ` : ""}[Released: ${cleanReason}]`,
+        },
+      });
+      await tx.invoiceReadyRecord.updateMany({
+        where: { source_key: claim.id, status: { in: ["PENDING", "READY"] } },
+        data: { status: "CANCELLED" },
+      });
+    }
+
     await logAudit(
       "UPDATE",
       "ClaimQuantityReservation",
       invoiceRequestId,
-      `Released ${active.length} quantity reservations on claim ${invoiceRequestId}: ${cleanReason}`,
+      `Released ${active.length} quantity reservations on claim ${claim.code} (status -> REJECTED): ${cleanReason}`,
       actor,
       tx
     );

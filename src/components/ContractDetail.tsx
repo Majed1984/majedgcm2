@@ -31,6 +31,7 @@ import {
   StatusBadge, 
   SummaryCardGrid, 
   SummaryCard,
+  FormError,
   getContractWorkflowSteps
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
@@ -90,6 +91,7 @@ export default function ContractDetail() {
   const [contract, setContract] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "scopes" | "projects" | "compliance" | "docs">("overview");
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -115,12 +117,13 @@ export default function ContractDetail() {
 
   const updateStatus = async (newStatus: string) => {
     setActionLoading(true);
+    setActionError(null);
     try {
       await axios.put(`/api/contracts/${id}`, { status: newStatus });
       await fetchContract();
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.error || "Failed to update contract lifecycle status.");
+      setActionError(err.response?.data?.error || "Failed to update contract lifecycle status.");
     } finally {
       setActionLoading(false);
     }
@@ -128,13 +131,14 @@ export default function ContractDetail() {
 
   const handleDownloadPdf = async () => {
     if (!contract?.id) return;
+    setActionError(null);
     try {
       const resourcePath = `/api/contracts/${contract.id}/pdf`;
       const tokenRes = await axios.post("/api/auth/download-token", { resourcePath });
       const scopedToken = tokenRes.data.downloadToken;
       window.open(`${resourcePath}?downloadToken=${encodeURIComponent(scopedToken)}`, "_blank", "noopener,noreferrer");
     } catch (e: any) {
-      setError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
+      setActionError(e?.response?.data?.error || "Failed to generate secure contract PDF link.");
     }
   };
 
@@ -311,6 +315,7 @@ export default function ContractDetail() {
       </div>
 
       {/* 5-step Workflow Pipeline Stepper */}
+      <FormError message={actionError} />
       <WorkflowStepper
         steps={getContractWorkflowSteps(contract.id, contract.status, "overview")}
         title="Contract Execution Lifecycle / دورة حياة العقد التنفيذي"

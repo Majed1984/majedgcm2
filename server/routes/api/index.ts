@@ -455,15 +455,20 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
 
       // Wave C3/C5: Optional Treasury BankAccount balance sync & structural FK persistence on AP payment
       let resolvedBankId: string | null = null;
-      if (req.body?.bankAccountId) {
-        const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
-        if (bank) {
-          resolvedBankId = bank.id;
-          await tx.bankAccount.update({
-            where: { id: bank.id },
-            data: { currentBalance: { decrement: amount } },
-          });
+      const requestedBankId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : "";
+      if (requestedBankId) {
+        const bank = await tx.bankAccount.findUnique({ where: { id: requestedBankId } });
+        if (!bank || !bank.isActive) {
+          const err: any = new Error("Selected bank account does not exist or is inactive.");
+          err.httpStatus = 400;
+          err.code = "INVALID_BANK_ACCOUNT";
+          throw err;
         }
+        resolvedBankId = bank.id;
+        await tx.bankAccount.update({
+          where: { id: bank.id },
+          data: { currentBalance: { decrement: amount } },
+        });
       }
 
       const updatedBill = await tx.vendorBill.update({
@@ -492,7 +497,7 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to settle vendor bill" });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to settle vendor bill", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

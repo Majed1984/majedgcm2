@@ -14,12 +14,34 @@ import {
   Layers,
   MapPin,
   RefreshCw,
+  Search,
+  Edit2,
+  X,
+  ZoomIn,
 } from "lucide-react";
 import { ActionButton, StatusBadge, EmptyState } from "../../SharedComponents";
 import { hasPermission } from "../../../lib/erp-engines";
 import { useLanguage } from "../../../lib/i18n";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+
+function parseHolidaysArray(cal: any): string[] {
+  if (!cal) return [];
+  if (Array.isArray(cal.holidays)) {
+    return cal.holidays.map((h: any) => String(h).trim()).filter((s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s));
+  }
+  if (typeof cal.holidays === "string") {
+    try {
+      const parsed = JSON.parse(cal.holidays);
+      if (Array.isArray(parsed)) {
+        return parsed.map((h: any) => String(h).trim()).filter((s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s));
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
 
 export default function PlanningGanttTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const { language, isRtl } = useLanguage();
@@ -28,6 +50,10 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
   const canEdit = hasPermission(role, "projects", "edit");
   const canApprove = hasPermission(role, "projects", "approve");
 
+  const defaultStatusDate = project?.startDate
+    ? String(project.startDate).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+
   const [planning, setPlanning] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,9 +61,14 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
 
   const [fullPage, setFullPage] = useState(false);
   const [locationFilter, setLocationFilter] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [criticalOnly, setCriticalOnly] = useState(false);
+  const [ganttZoom, setGanttZoom] = useState<"DAY" | "WEEK" | "MONTH">("WEEK");
+
   const [durationBasis, setDurationBasis] = useState<"CALENDAR_DAYS" | "WORKING_DAYS">("CALENDAR_DAYS");
   const [holidaysText, setHolidaysText] = useState("");
-  const [statusDate, setStatusDate] = useState("2027-01-03");
+  const [loadedCalSnapshot, setLoadedCalSnapshot] = useState<{ id?: string; name?: string; durationBasis: string; holidaysKey: string } | null>(null);
+  const [statusDate, setStatusDate] = useState(defaultStatusDate);
   const [draftSim, setDraftSim] = useState<any>(null);
 
   // Modals / Inline Forms
@@ -53,8 +84,23 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
   const [baselineLabel, setBaselineLabel] = useState("");
   const [baselineReason, setBaselineReason] = useState("");
 
+  const [editingActivity, setEditingActivity] = useState<any>(null);
+  const [activityForm, setActivityForm] = useState({
+    actualStartDate: "",
+    actualFinishDate: "",
+    remainingDurationDays: "0",
+    notes: "",
+  });
+  const [savingActivity, setSavingActivity] = useState(false);
+
   const [locForm, setLocForm] = useState({ code: "", name: "" });
   const [secForm, setSecForm] = useState({ code: "", name: "", locationId: "" });
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(null), 5000);
+    return () => clearTimeout(timer);
+  }, [success]);
 
   const loadPlanning = async () => {
     if (!project?.id) return;
@@ -62,12 +108,26 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
     try {
       const res = await axios.get(`/api/projects/${project.id}/planning`);
       setPlanning(res.data);
-      if (res.data?.activeCalendar?.durationBasis) {
-        setDurationBasis(res.data.activeCalendar.durationBasis);
-      }
-      if (res.data?.activeCalendar?.holidays) {
-        setHolidaysText(Array.from(res.data.activeCalendar.holidays || []).join(", "));
-      }
+      const rawDefaultCal =
+        (res.data?.calendars || []).find((c: any) => c.isDefault) ||
+        (res.data?.calendars || [])[0] ||
+        res.data?.activeCalendar;
+      const basis =
+        res.data?.activeCalendar?.durationBasis ||
+        rawDefaultCal?.durationBasis ||
+        "CALENDAR_DAYS";
+      setDurationBasis(basis === "WORKING_DAYS" ? "WORKING_DAYS" : "CALENDAR_DAYS");
+
+      const parsedHolidays = parseHolidaysArray(rawDefaultCal).length
+        ? parseHolidaysArray(rawDefaultCal)
+        : parseHolidaysArray(res.data?.activeCalendar);
+      setHolidaysText(parsedHolidays.join(", "));
+      setLoadedCalSnapshot({
+        id: rawDefaultCal?.id || res.data?.activeCalendar?.id || undefined,
+        name: rawDefaultCal?.name || res.data?.activeCalendar?.name || undefined,
+        durationBasis: basis === "WORKING_DAYS" ? "WORKING_DAYS" : "CALENDAR_DAYS",
+        holidaysKey: parsedHolidays.join(","),
+      });
       setDraftSim(res.data?.simulation || null);
       setError(null);
     } catch (err: any) {
@@ -89,6 +149,28 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
       .map((s) => s.trim())
       .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s));
     try {
+      const calChanged =
+        loadedCalSnapshot &&
+        (loadedCalSnapshot.durationBasis !== durationBasis ||
+          loadedCalSnapshot.holidaysKey !== holidays.join(","));
+      if (canEdit && calChanged) {
+        await axios.post(`/api/projects/${project.id}/calendars`, {
+          id: loadedCalSnapshot?.id,
+          name:
+            loadedCalSnapshot?.name ||
+            (durationBasis === "CALENDAR_DAYS" ? "Inclusive Calendar (7d/wk)" : "Saudi Workweek (Sun–Thu)"),
+          durationBasis,
+          holidays,
+          isDefault: true,
+        });
+        setLoadedCalSnapshot({
+          id: loadedCalSnapshot?.id,
+          name: loadedCalSnapshot?.name,
+          durationBasis,
+          holidaysKey: holidays.join(","),
+        });
+      }
+
       const res = await axios.post(`/api/projects/${project.id}/planning/recalculate`, {
         durationBasis,
         holidays,
@@ -198,6 +280,59 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
     }
   };
 
+  const handleApproveBaselineRevision = async (baseline: any) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await axios.post(`/api/projects/${project.id}/planning/baselines`, {
+        action: "APPROVE",
+        label: baseline.label || undefined,
+        reason: baseline.reason || `Approved ${baseline.label}`,
+        statusDate: baseline.statusDate || statusDate,
+        calendarId: baseline.calendarId || undefined,
+      });
+      setSuccess(tr(`Approved baseline revision ${baseline.label}.`, `تم اعتماد خط الأساس ${baseline.label}.`));
+      await loadPlanning();
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to approve baseline revision.");
+    }
+  };
+
+  const openActivityEditor = (act: any) => {
+    setEditingActivity(act);
+    setActivityForm({
+      actualStartDate: act.actualStartDate || "",
+      actualFinishDate: act.actualFinishDate || "",
+      remainingDurationDays: String(act.remainingDurationDays ?? act.durationDays ?? 0),
+      notes: act.notes || "",
+    });
+  };
+
+  const handleSaveActivityActuals = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingActivity) return;
+    setSavingActivity(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await axios.put(`/api/projects/${project.id}/planning/activities/${editingActivity.id}`, {
+        actualStartDate: activityForm.actualStartDate || null,
+        actualFinishDate: activityForm.actualFinishDate || null,
+        remainingDurationDays: Number.parseInt(activityForm.remainingDurationDays, 10) || 0,
+        notes: activityForm.notes,
+      });
+      setSuccess(tr(`Updated actuals & remaining duration for ${editingActivity.sourceActivityId}.`, `تم تحديث التواريخ الفعلية والمدة المتبقية للنشاط ${editingActivity.sourceActivityId}.`));
+      setEditingActivity(null);
+      await loadPlanning();
+      onUpdate();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to update activity dates.");
+    } finally {
+      setSavingActivity(false);
+    }
+  };
+
   const handleAddLocation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!locForm.code.trim() || !locForm.name.trim()) return;
@@ -232,14 +367,32 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
 
   const activities = planning?.activities || [];
   const filteredActivities = useMemo(() => {
-    if (locationFilter === "ALL") return activities;
-    return activities.filter(
-      (a: any) =>
-        a.activityType === "GROUP" ||
-        a.location?.code === locationFilter ||
-        (locationFilter === "SHARED" && !a.locationId)
-    );
-  }, [activities, locationFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    const matchesLoc = (a: any) =>
+      locationFilter === "ALL" ||
+      a.location?.code === locationFilter ||
+      (locationFilter === "SHARED" && !a.locationId);
+    const matchesLeaf = (a: any) => {
+      if (!matchesLoc(a)) return false;
+      const sim = simById.get(a.id);
+      const isCrit = sim ? sim.calculatedCritical : a.calculatedCritical;
+      if (criticalOnly && !isCrit) return false;
+      if (q) {
+        const hay = `${a.sourceActivityId || ""} ${a.wbsCode || ""} ${a.name || ""} ${a.wbsGroup || ""} ${a.location?.code || ""} ${a.sector?.code || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    };
+
+    const nonGroups = activities.filter((a: any) => a.activityType !== "GROUP" && matchesLeaf(a));
+    return activities.filter((a: any) => {
+      if (a.activityType !== "GROUP") return matchesLeaf(a);
+      if (!q && !criticalOnly && locationFilter === "ALL") return true;
+      return nonGroups.some(
+        (child: any) => child.wbsCode === a.wbsCode || (a.wbsCode && child.wbsCode?.startsWith(`${a.wbsCode}.`))
+      );
+    });
+  }, [activities, locationFilter, searchQuery, criticalOnly, simById]);
 
   const ganttBounds = useMemo(() => {
     const starts: number[] = [];
@@ -251,11 +404,27 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
       if (s) starts.push(Date.parse(`${s}T00:00:00Z`));
       if (f) ends.push(Date.parse(`${f}T00:00:00Z`));
     }
-    const minMs = starts.length ? Math.min(...starts) : Date.parse("2027-01-03T00:00:00Z");
-    const maxMs = ends.length ? Math.max(...ends) : Date.parse("2027-05-17T00:00:00Z");
+    const fallbackStartMs = Date.parse(`${defaultStatusDate}T00:00:00Z`);
+    const minMs = starts.length ? Math.min(...starts) : fallbackStartMs;
+    const maxMs = ends.length ? Math.max(...ends) : minMs + 30 * 86_400_000;
     const totalDays = Math.max(1, Math.round((maxMs - minMs) / 86_400_000) + 1);
     return { minMs, maxMs, totalDays };
-  }, [filteredActivities, simById]);
+  }, [filteredActivities, simById, defaultStatusDate]);
+
+  const statusDatePct = useMemo(() => {
+    if (!statusDate || !/^\d{4}-\d{2}-\d{2}$/.test(statusDate)) return null;
+    const ms = Date.parse(`${statusDate}T00:00:00Z`);
+    if (!Number.isFinite(ms)) return null;
+    const pct = ((ms - ganttBounds.minMs) / 86_400_000 / ganttBounds.totalDays) * 100;
+    if (pct < 0 || pct > 100) return null;
+    return pct;
+  }, [statusDate, ganttBounds]);
+
+  const ganttTimelineMinWidth = useMemo(() => {
+    if (ganttZoom === "DAY") return Math.max(480, ganttBounds.totalDays * 18);
+    if (ganttZoom === "WEEK") return Math.max(360, ganttBounds.totalDays * 6);
+    return 340;
+  }, [ganttZoom, ganttBounds.totalDays]);
 
   if (loading && !planning) {
     return (
@@ -412,15 +581,25 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
       </div>
 
       {error && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-3 text-xs flex items-center gap-2">
-          <AlertTriangle size={15} className="shrink-0" />
-          <span>{error}</span>
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-3 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button type="button" onClick={() => setError(null)} className="text-rose-600 hover:text-rose-900 p-0.5 cursor-pointer" aria-label="Dismiss error">
+            <X size={14} />
+          </button>
         </div>
       )}
       {success && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-xs flex items-center gap-2">
-          <CheckCircle2 size={15} className="shrink-0" />
-          <span>{success}</span>
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={15} className="shrink-0" />
+            <span>{success}</span>
+          </div>
+          <button type="button" onClick={() => setSuccess(null)} className="text-emerald-700 hover:text-emerald-950 p-0.5 cursor-pointer" aria-label="Dismiss message">
+            <X size={14} />
+          </button>
         </div>
       )}
 
@@ -581,11 +760,143 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
         </div>
       )}
 
+      {/* Inline Activity Actuals & Remaining Duration Editor */}
+      {editingActivity && canEdit && (
+        <form onSubmit={handleSaveActivityActuals} className="bg-white rounded-xl border border-indigo-200 p-4 shadow-xs space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h4 className="font-bold text-slate-900 flex items-center gap-1.5">
+              <Edit2 size={14} className="text-brand-purple" />
+              <span>
+                {tr("Update Actual Dates & Remaining Duration:", "تحديث التواريخ الفعلية والمدة المتبقية:")}{" "}
+                <span className="font-mono text-brand-purple">{editingActivity.sourceActivityId}</span> — {editingActivity.name}
+              </span>
+            </h4>
+            <button type="button" onClick={() => setEditingActivity(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+              <X size={15} />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">{tr("Actual Start Date", "تاريخ البداية الفعلي")}</label>
+              <input
+                type="date"
+                value={activityForm.actualStartDate}
+                onChange={(e) => setActivityForm({ ...activityForm, actualStartDate: e.target.value })}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">{tr("Actual Finish Date", "تاريخ الانتهاء الفعلي")}</label>
+              <input
+                type="date"
+                value={activityForm.actualFinishDate}
+                onChange={(e) => setActivityForm({ ...activityForm, actualFinishDate: e.target.value })}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">{tr("Remaining Duration (Days)", "المدة المتبقية (أيام)")}</label>
+              <input
+                type="number"
+                min="0"
+                value={activityForm.remainingDurationDays}
+                onChange={(e) => setActivityForm({ ...activityForm, remainingDurationDays: e.target.value })}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">{tr("Field Notes", "ملاحظات التنفيذ")}</label>
+              <input
+                type="text"
+                value={activityForm.notes}
+                onChange={(e) => setActivityForm({ ...activityForm, notes: e.target.value })}
+                placeholder="Progress / site update notes"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <ActionButton type="button" variant="outline" onClick={() => setEditingActivity(null)}>
+              {tr("Cancel", "إلغاء")}
+            </ActionButton>
+            <ActionButton type="submit" variant="primary" loading={savingActivity}>
+              {tr("Save Actuals", "حفظ التحديث")}
+            </ActionButton>
+          </div>
+        </form>
+      )}
+
+      {/* Gantt Filter Toolbar, Zoom Controls & Legend */}
+      <div className="bg-white rounded-xl border border-brand-border p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative">
+            <Search size={13} className="text-slate-400 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={tr("Search ID, WBS, activity...", "بحث بالرمز أو النشاط...")}
+              className="ps-8 pe-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 w-52 focus:outline-none focus:border-brand-purple"
+            />
+          </div>
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer select-none font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={criticalOnly}
+              onChange={(e) => setCriticalOnly(e.target.checked)}
+              className="accent-rose-600"
+            />
+            <span>{tr("Critical Only", "الحرجة فقط")}</span>
+          </label>
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            <ZoomIn size={13} className="text-slate-400 mx-1.5" />
+            {(["DAY", "WEEK", "MONTH"] as const).map((z) => (
+              <button
+                key={z}
+                type="button"
+                onClick={() => setGanttZoom(z)}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  ganttZoom === z ? "bg-white text-brand-purple shadow-2xs border border-slate-200" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {z === "DAY" ? tr("Day", "يوم") : z === "WEEK" ? tr("Week", "أسبوع") : tr("Month", "شهر")}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-1.5 rounded-xs bg-slate-400/80 inline-block" />
+            {tr("Baseline", "خط الأساس")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-2 rounded-xs bg-indigo-600 inline-block" />
+            {tr("Forecast", "التوقع")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-2 rounded-xs bg-rose-500 inline-block" />
+            {tr("Critical", "حرج")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rotate-45 bg-amber-500 border border-amber-700 inline-block" />
+            {tr("Milestone", "معلم")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 border-s-2 border-dashed border-amber-600 inline-block" />
+            {tr("Status Date", "تاريخ الحالة")}
+          </span>
+        </div>
+      </div>
+
       {/* Main WBS Table + Gantt Visualization */}
       {filteredActivities.length === 0 ? (
         <EmptyState
-          title={tr("No Schedule Activities Imported Yet", "لا توجد أنشطة جدول زمني بعد")}
-          description={tr("Use Import CSV / Excel above to load your WBS groups, activities, milestones, and FS/SS links.", "استخدم زر استيراد CSV / Excel أعلاه لتحميل مجموعات العمل والأنشطة والمعالم.")}
+          title={activities.length === 0 ? tr("No Schedule Activities Imported Yet", "لا توجد أنشطة جدول زمني بعد") : tr("No Matching Activities", "لا توجد أنشطة مطابقة")}
+          description={
+            activities.length === 0
+              ? tr("Use Import CSV / Excel above to load your WBS groups, activities, milestones, and FS/SS links.", "استخدم زر استيراد CSV / Excel أعلاه لتحميل مجموعات العمل والأنشطة والمعالم.")
+              : tr("Adjust your search, location, or critical-only filter to view activities.", "عدّل البحث أو الفلتر لعرض الأنشطة.")
+          }
           icon={Calendar}
         />
       ) : (
@@ -597,11 +908,19 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                   <th className="py-2.5 px-3 text-start whitespace-nowrap">ID / WBS</th>
                   <th className="py-2.5 px-3 text-start min-w-[220px]">{tr("Activity / Milestone", "النشاط / المعلم")}</th>
                   <th className="py-2.5 px-2 text-start whitespace-nowrap">{tr("Loc / Sector", "الموقع / القطاع")}</th>
-                  <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Dur", "المدة")}</th>
+                  <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Dur / Rem", "المدة / المتبقي")}</th>
                   <th className="py-2.5 px-2 text-start whitespace-nowrap">{tr("Start → Finish", "البداية ← النهاية")}</th>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Float", "السماحية")}</th>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Critical", "حرج")}</th>
-                  <th className="py-2.5 px-3 text-start min-w-[340px]">{tr("Gantt Timeline (Baseline vs Forecast)", "مخطط جانت (الأساس مقابل التوقع)")}</th>
+                  {canEdit && <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Update", "تحديث")}</th>}
+                  <th className="py-2.5 px-3 text-start" style={{ minWidth: `${ganttTimelineMinWidth}px` }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{tr("Gantt Timeline (Baseline vs Forecast)", "مخطط جانت (الأساس مقابل التوقع)")}</span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {new Date(ganttBounds.minMs).toISOString().slice(0, 10)} → {new Date(ganttBounds.maxMs).toISOString().slice(0, 10)}
+                      </span>
+                    </div>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -647,12 +966,20 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                         {act.sourceQtyText && (
                           <span className="text-[11px] text-amber-700 block">Source Qty: {act.sourceQtyText} {act.sourceUnit || ""}</span>
                         )}
+                        {(act.actualStartDate || act.actualFinishDate) && (
+                          <span className="text-[10px] text-emerald-700 font-mono block">
+                            Actual: {act.actualStartDate || "—"} → {act.actualFinishDate || "In progress"}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2 px-2 text-slate-600 whitespace-nowrap">
                         {act.location?.code || tr("Shared", "مشترك")}{act.sector?.code ? ` / ${act.sector.code}` : ""}
                       </td>
-                      <td className="py-2 px-2 text-center font-mono text-slate-700">
+                      <td className="py-2 px-2 text-center font-mono text-slate-700 whitespace-nowrap">
                         {isMilestone ? "0d" : `${sim?.durationDays ?? act.durationDays}d`}
+                        {!isGroup && !isMilestone && act.remainingDurationDays !== undefined && act.remainingDurationDays !== null && (
+                          <span className="text-[10px] text-slate-400 block">rem {act.remainingDurationDays}d</span>
+                        )}
                       </td>
                       <td className="py-2 px-2 font-mono text-[11px] whitespace-nowrap">
                         <div className="text-slate-800">{dStart || "—"} → {dFinish || "—"}</div>
@@ -680,24 +1007,45 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                           </div>
                         )}
                       </td>
-                      <td className="py-2 px-3">
+                      {canEdit && (
+                        <td className="py-2 px-2 text-center">
+                          {!isGroup && (
+                            <button
+                              type="button"
+                              onClick={() => openActivityEditor(act)}
+                              title={tr("Update actual dates & remaining duration", "تحديث التواريخ الفعلية والمدة المتبقية")}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-brand-purple hover:bg-indigo-50 transition-colors cursor-pointer"
+                            >
+                              <Edit2 size={13} />
+                            </button>
+                          )}
+                        </td>
+                      )}
+                      <td className="py-2 px-3" style={{ minWidth: `${ganttTimelineMinWidth}px` }}>
                         <div className="relative h-6 bg-slate-100 rounded-md overflow-hidden border border-slate-200/70">
+                          {statusDatePct !== null && (
+                            <div
+                              style={{ insetInlineStart: `${statusDatePct}%` }}
+                              className="absolute top-0 bottom-0 border-s-2 border-dashed border-amber-600 z-10 pointer-events-none"
+                              title={`Status Date: ${statusDate}`}
+                            />
+                          )}
                           {act.baselineStartDate && !isMilestone && (
                             <div
-                              style={{ left: `${baseLeftPct}%`, width: `${baseWidthPct}%` }}
+                              style={{ insetInlineStart: `${baseLeftPct}%`, width: `${baseWidthPct}%` }}
                               className="absolute bottom-0.5 h-1.5 bg-slate-400/70 rounded-xs"
                               title={`Baseline: ${act.baselineStartDate} -> ${act.baselineFinishDate}`}
                             />
                           )}
                           {isMilestone ? (
                             <div
-                              style={{ left: `${leftPct}%` }}
+                              style={{ insetInlineStart: `${leftPct}%` }}
                               className="absolute top-1.5 w-3 h-3 bg-amber-500 rotate-45 border border-amber-700"
                               title={`Milestone: ${dStart}`}
                             />
                           ) : (
                             <div
-                              style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                              style={{ insetInlineStart: `${leftPct}%`, width: `${widthPct}%` }}
                               className={`absolute top-1 h-3 rounded-xs ${
                                 isGroup
                                   ? "bg-slate-700"
@@ -764,13 +1112,24 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
           ) : (
             <div className="space-y-2 max-h-48 overflow-y-auto">
               {planning.baselines.map((b: any) => (
-                <div key={b.id} className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
+                <div key={b.id} className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
                   <div>
                     <span className="font-bold text-slate-900">{b.label}</span>
                     <span className="text-slate-500 ms-2 font-mono">{b.plannedStartDate} → {b.plannedFinishDate}</span>
                     <p className="text-[11px] text-slate-500">{b.reason}</p>
                   </div>
-                  <StatusBadge status={b.status} variant={b.status === "APPROVED" ? "success" : "warning"} />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {b.status === "SUBMITTED" && canApprove && (
+                      <button
+                        type="button"
+                        onClick={() => handleApproveBaselineRevision(b)}
+                        className="px-2.5 py-1 rounded-md bg-brand-purple text-white text-[11px] font-semibold hover:bg-indigo-700 transition-colors cursor-pointer"
+                      >
+                        {tr("Approve Revision", "اعتماد النسخة")}
+                      </button>
+                    )}
+                    <StatusBadge status={b.status} variant={b.status === "APPROVED" ? "success" : "warning"} />
+                  </div>
                 </div>
               ))}
             </div>

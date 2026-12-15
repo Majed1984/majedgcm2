@@ -73,7 +73,7 @@ const maskIban = (iban?: string | null): string => {
 export default function PayrollModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
 
   const [batches, setBatches] = useState<any[]>([]);
   const [approvedTimesheets, setApprovedTimesheets] = useState<any[]>([]);
@@ -415,13 +415,13 @@ export default function PayrollModule() {
 
             {/* Type-Ahead Search Input */}
             <div className="relative w-full lg:w-80">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
+              <Search size={15} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
               <input 
                 type="text" 
                 placeholder="Search by batch code or batch name..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 text-xs font-medium bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                className="w-full ps-9 pe-4 py-2 text-xs font-medium bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
               />
             </div>
           </div>
@@ -436,7 +436,7 @@ export default function PayrollModule() {
                   <th className="p-3.5">Headcount & Payslips</th>
                   <th className="p-3.5">Total Net Liability</th>
                   <th className="p-3.5">Status</th>
-                  <th className="p-3.5 text-right">Actions</th>
+                  <th className="p-3.5 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -515,7 +515,7 @@ export default function PayrollModule() {
                           )}
                         </td>
 
-                        <td className="p-3.5 text-right">
+                        <td className="p-3.5 text-end">
                           <div className="flex items-center justify-end gap-1.5">
                             <Link
                               to={`/payroll/batches/${b.id}/payslips`}
@@ -584,7 +584,7 @@ export default function PayrollModule() {
                   <th className="p-3.5">Regular Hours</th>
                   <th className="p-3.5">Overtime Hours</th>
                   <th className="p-3.5">Total Hours</th>
-                  <th className="p-3.5 text-right">Verification</th>
+                  <th className="p-3.5 text-end">Verification</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -621,7 +621,7 @@ export default function PayrollModule() {
                         <td className="p-3.5 font-mono font-semibold text-brand-purple">
                           {totalHours} hrs
                         </td>
-                        <td className="p-3.5 text-right">
+                        <td className="p-3.5 text-end">
                           <StatusBadge status="APPROVED READY" variant="success" />
                         </td>
                       </tr>
@@ -907,7 +907,7 @@ function CompileBatchForm({
                   <th className="p-3">Worker Count</th>
                   <th className="p-3">Regular Hours</th>
                   <th className="p-3">Overtime Hours</th>
-                  <th className="p-3 text-right">Status</th>
+                  <th className="p-3 text-end">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -951,7 +951,7 @@ function CompileBatchForm({
                         <td className="p-3 font-mono font-bold text-amber-700">
                           {t.total_approved_overtime_hours || 0} hrs
                         </td>
-                        <td className="p-3 text-right">
+                        <td className="p-3 text-end">
                           <StatusBadge status="APPROVED" variant="success" />
                         </td>
                       </tr>
@@ -1368,13 +1368,13 @@ function BatchDetails({
           </div>
 
           <div className="relative w-full sm:w-72">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Search by worker name or Iqama..."
               value={searchWorker}
               onChange={e => setSearchWorker(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-lg focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full ps-8 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-lg focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
             />
           </div>
         </div>
@@ -1390,7 +1390,7 @@ function BatchDetails({
                 <th className="p-3.5">Overtime Pay</th>
                 <th className="p-3.5">Deductions</th>
                 <th className="p-3.5">Net Disbursed</th>
-                <th className="p-3.5 text-right">Official PDF</th>
+                <th className="p-3.5 text-end">Official PDF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -1448,7 +1448,7 @@ function BatchDetails({
                       {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(Number(ps.netSalary || 0))}
                     </td>
 
-                    <td className="p-3.5 text-right">
+                    <td className="p-3.5 text-end">
                       <button
                         onClick={async () => {
                           try {
@@ -1692,7 +1692,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
                 <th className="p-3.5">Bank Routing Code</th>
                 <th className="p-3.5">Saudi IBAN</th>
                 <th className="p-3.5">Net Salary</th>
-                <th className="p-3.5 text-right">Compliance Status</th>
+                <th className="p-3.5 text-end">Compliance Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -1719,7 +1719,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
                     <td className="p-3.5 font-mono font-bold tabular-nums text-emerald-700">
                       {formatSAR(Number(ps.netSalary || 0))}
                     </td>
-                    <td className="p-3.5 text-right">
+                    <td className="p-3.5 text-end">
                       {hasIban ? (
                         <StatusBadge status="WPS READY" variant="success" />
                       ) : (

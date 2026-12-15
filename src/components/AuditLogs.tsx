@@ -30,7 +30,7 @@ export default function AuditLogs() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 12;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
+  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
 
   const fetchLogs = async () => {
     setLoading(true);

@@ -6,13 +6,14 @@ import {
 } from "lucide-react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { ActionButton, EmptyState } from "../../SharedComponents";
-import { shouldMask } from "../../../lib/erp-engines";
+import { hasPermission, shouldMask } from "../../../lib/erp-engines";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
 export default function MilestonesTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
+  const canEdit = hasPermission(role, "projects", "edit");
 
   const [expandedMs, setExpandedMs] = useState<string | null>(null);
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
@@ -180,18 +181,20 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
               {weightBalanced ? "Baseline Ready" : "Must equal 100% for Gate 2 Baseline"}
             </span>
           </div>
-          <ActionButton
-            icon={showMilestoneForm ? X : Plus}
-            variant={showMilestoneForm ? "outline" : "primary"}
-            onClick={() => setShowMilestoneForm(!showMilestoneForm)}
-          >
-            {showMilestoneForm ? "Cancel" : "Add Milestone"}
-          </ActionButton>
+          {canEdit && (
+            <ActionButton
+              icon={showMilestoneForm ? X : Plus}
+              variant={showMilestoneForm ? "outline" : "primary"}
+              onClick={() => setShowMilestoneForm(!showMilestoneForm)}
+            >
+              {showMilestoneForm ? "Cancel" : "Add Milestone"}
+            </ActionButton>
+          )}
         </div>
       </div>
 
       {/* Full-width Inline Milestone Form */}
-      {showMilestoneForm && (
+      {canEdit && showMilestoneForm && (
         <div className="w-full bg-slate-50 border border-indigo-200 rounded-xl p-6 shadow-xs animate-fade-in">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
             <div className="flex items-center gap-2 text-brand-purple font-bold text-sm">
@@ -331,13 +334,15 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
             description="Establish progress stages and deliverables by creating your first milestone package."
             icon={Flag}
             action={
-              <ActionButton
-                icon={Plus}
-                variant="primary"
-                onClick={() => setShowMilestoneForm(true)}
-              >
-                Add Milestone
-              </ActionButton>
+              canEdit ? (
+                <ActionButton
+                  icon={Plus}
+                  variant="primary"
+                  onClick={() => setShowMilestoneForm(true)}
+                >
+                  Add Milestone
+                </ActionButton>
+              ) : undefined
             }
           />
         ) : (
@@ -416,18 +421,20 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                         <Layers size={14} className="text-brand-purple" />
                         Sub-Stages & Daily Execution Progress
                       </h5>
-                      <button
-                        type="button"
-                        onClick={() => setActiveStageFormMsId(isAddingStage ? null : ms.id)}
-                        className="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-100 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        {isAddingStage ? <X size={12} /> : <Plus size={12} />}
-                        {isAddingStage ? "Cancel" : "Add Stage"}
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveStageFormMsId(isAddingStage ? null : ms.id)}
+                          className="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-brand-purple border border-indigo-100 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          {isAddingStage ? <X size={12} /> : <Plus size={12} />}
+                          {isAddingStage ? "Cancel" : "Add Stage"}
+                        </button>
+                      )}
                     </div>
 
                     {/* Inline Stage Creation Form */}
-                    {isAddingStage && (
+                    {canEdit && isAddingStage && (
                       <div className="p-4 bg-slate-50 border border-indigo-200 rounded-xl space-y-3 animate-fade-in">
                         <div className="font-bold text-xs text-brand-purple flex items-center gap-1.5">
                           <Plus size={13} /> Add Sub-Stage to {ms.name}
@@ -512,51 +519,59 @@ export default function MilestonesTab({ project, onUpdate }: { project: any, onU
                               </div>
 
                               <div className="flex items-center gap-3">
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="range"
-                                    min="0"
-                                    max="100"
-                                    step="1"
-                                    value={currentEditVal}
-                                    onChange={(e) => {
-                                      const val = Number(e.target.value);
-                                      setEditingStageProgress({
-                                        ...editingStageProgress,
-                                        [stg.id]: val
-                                      });
-                                    }}
-                                    className="w-24 accent-brand-purple cursor-pointer"
-                                  />
-                                  <div className="relative">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="100"
-                                      value={currentEditVal}
-                                      onChange={(e) => {
-                                        const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
-                                        setEditingStageProgress({
-                                          ...editingStageProgress,
-                                          [stg.id]: val
-                                        });
-                                      }}
-                                      className="w-14 px-1.5 py-1 text-center font-mono font-bold text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-brand-purple"
-                                    />
-                                    <span className="text-[11px] text-slate-400 absolute right-1 top-1.5 pointer-events-none">%</span>
-                                  </div>
-                                </div>
+                                {canEdit ? (
+                                  <>
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        type="range"
+                                        min="0"
+                                        max="100"
+                                        step="1"
+                                        value={currentEditVal}
+                                        onChange={(e) => {
+                                          const val = Number(e.target.value);
+                                          setEditingStageProgress({
+                                            ...editingStageProgress,
+                                            [stg.id]: val
+                                          });
+                                        }}
+                                        className="w-24 accent-brand-purple cursor-pointer"
+                                      />
+                                      <div className="relative">
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          max="100"
+                                          value={currentEditVal}
+                                          onChange={(e) => {
+                                            const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                                            setEditingStageProgress({
+                                              ...editingStageProgress,
+                                              [stg.id]: val
+                                            });
+                                          }}
+                                          className="w-14 px-1.5 py-1 text-center font-mono font-bold text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-brand-purple"
+                                        />
+                                        <span className="text-[11px] text-slate-400 absolute right-1 top-1.5 pointer-events-none">%</span>
+                                      </div>
+                                    </div>
 
-                                {hasChanged && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUpdateStageProgress(stg.id)}
-                                    disabled={updatingStageId === stg.id}
-                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center gap-1 shadow-xs disabled:opacity-50"
-                                  >
-                                    <Save size={12} />
-                                    {updatingStageId === stg.id ? "..." : "Save"}
-                                  </button>
+                                    {hasChanged && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUpdateStageProgress(stg.id)}
+                                        disabled={updatingStageId === stg.id}
+                                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center gap-1 shadow-xs disabled:opacity-50"
+                                      >
+                                        <Save size={12} />
+                                        {updatingStageId === stg.id ? "..." : "Save"}
+                                      </button>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-xs text-slate-700">
+                                    {Number(stg.progress || 0).toFixed(0)}%
+                                  </span>
                                 )}
                               </div>
                             </div>

@@ -20,6 +20,7 @@ import {
   SummaryCard,
   StatusBadge,
   ActionButton,
+  ConfirmModal,
   FormError,
   Pagination,
 } from '../SharedComponents';
@@ -127,6 +128,7 @@ export default function EquipmentTab({
   });
 
   // Edit Modal
+  const [confirmDeleteEq, setConfirmDeleteEq] = useState<FleetEquipment | null>(null);
   const [editingEquipment, setEditingEquipment] = useState<{
     id: string;
     code: string;
@@ -335,14 +337,14 @@ export default function EquipmentTab({
     }
   };
 
-  const handleDeleteEquipment = async (eq: FleetEquipment) => {
-    if (
-      !window.confirm(
-        `Delete asset ${eq.code} (${eq.name})? Assets with active deployments or billed usage cannot be deleted—mark them Out of Service instead.`
-      )
-    ) {
-      return;
-    }
+  const handleDeleteEquipment = (eq: FleetEquipment) => {
+    setConfirmDeleteEq(eq);
+  };
+
+  const executeDeleteEquipment = async () => {
+    const eq = confirmDeleteEq;
+    if (!eq) return;
+    setConfirmDeleteEq(null);
     setPageError(null);
     try {
       await FleetAPI.deleteEquipment(eq.id);
@@ -1267,6 +1269,14 @@ export default function EquipmentTab({
               }
             : undefined
         }
+      />
+      <ConfirmModal
+        open={Boolean(confirmDeleteEq)}
+        onClose={() => setConfirmDeleteEq(null)}
+        onConfirm={executeDeleteEquipment}
+        title="Delete Equipment Asset"
+        message={confirmDeleteEq ? `Delete asset ${confirmDeleteEq.code} (${confirmDeleteEq.name})? Assets with active deployments or billed usage cannot be deleted—mark them Out of Service instead.` : ""}
+        confirmLabel="Delete Asset"
       />
     </div>
   );

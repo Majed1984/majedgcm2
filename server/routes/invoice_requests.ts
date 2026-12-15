@@ -125,7 +125,7 @@ const router = express.Router();
           data: safeUpdateData
         });
 
-        // If reverting an APPROVED request back to REJECTED or PENDING, cancel any uninvoiced paired InvoiceReadyRecord
+        // If reverting an APPROVED request back to REJECTED or PENDING, cancel any uninvoiced paired InvoiceReadyRecord & release quantity reservations
         if (
           current.status === "APPROVED" &&
           validation.data.status &&
@@ -134,6 +134,10 @@ const router = express.Router();
           await tx.invoiceReadyRecord.updateMany({
             where: { source_key: current.id, status: { in: ["PENDING", "READY"] } },
             data: { status: "CANCELLED" }
+          });
+          await tx.claimQuantityReservation.updateMany({
+            where: { invoiceRequestId: current.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
+            data: { status: "RELEASED", releasedAt: new Date(), releasedBy: user?.name || user?.role || "Reviewer" }
           });
         }
 
@@ -284,6 +288,10 @@ const router = express.Router();
         }
 
         const updatedIr = await tx.invoiceRequest.findUnique({ where: { id: req.params.id } });
+        await tx.claimQuantityReservation.updateMany({
+          where: { invoiceRequestId: current.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
+          data: { status: "CERTIFIED" },
+        });
 
         // Reuse or reactivate existing InvoiceReadyRecord if previously created (avoids unique source_key crash on re-approval)
         const existingReady = await tx.invoiceReadyRecord.findFirst({

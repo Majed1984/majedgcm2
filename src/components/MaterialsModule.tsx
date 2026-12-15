@@ -336,13 +336,13 @@ export default function MaterialsModule() {
 
           {/* Search Input */}
           <div className="relative w-full lg:w-80">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
+            <Search size={15} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-brand-text-secondary" />
             <input 
               type="text" 
               placeholder="Filter by SKU code, name, specification..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-xs font-medium bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full ps-9 pe-4 py-2 text-xs font-medium bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
             />
           </div>
         </div>
@@ -358,7 +358,7 @@ export default function MaterialsModule() {
                 <th className="p-3.5">Min Alert Threshold</th>
                 <th className="p-3.5">Est. Valuation</th>
                 <th className="p-3.5">Status</th>
-                <th className="p-3.5 text-right">Inventory Actions</th>
+                <th className="p-3.5 text-end">Inventory Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -477,7 +477,7 @@ export default function MaterialsModule() {
                       </td>
 
                       {/* Row Action Triggers */}
-                      <td className="p-3.5 text-right">
+                      <td className="p-3.5 text-end">
                         <div className="flex items-center justify-end gap-1.5">
                           <Link
                             to={`/materials/${m.id}/receive`}
@@ -534,7 +534,7 @@ export default function MaterialsModule() {
       {/* Edit Material SKU Modal */}
       {editingSku && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white rounded-xl border border-brand-border shadow-xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div>
                 <span className="text-[11px] font-mono font-semibold uppercase text-brand-purple">{editingSku.code}</span>
@@ -1223,7 +1223,7 @@ function StockIntakeForm({ id, onDone }: { id: string; onDone: () => void }) {
             <p className="text-xs text-slate-600 mt-0.5">{material.description || "General construction material"}</p>
           </div>
         </div>
-        <div className="flex items-center gap-6 border-t md:border-t-0 md:border-l border-emerald-200 pt-3 md:pt-0 md:pl-6 shrink-0">
+        <div className="flex items-center gap-6 border-t md:border-t-0 md:border-s border-emerald-200 pt-3 md:pt-0 md:ps-6 shrink-0">
           <div>
             <span className="text-[11px] uppercase font-bold text-slate-500 block">Current Stock</span>
             <span className="font-mono font-semibold text-slate-900 text-base">
@@ -2164,7 +2164,7 @@ function MaterialDetailsView({
                           {m.createdBy || "Authorized Storekeeper"}
                         </span>
                         <span className="text-[11px] text-slate-400 font-mono">
-                          ID: {m.id.slice(0, 8)}
+                          {m.reference || m.type}
                         </span>
                       </td>
 

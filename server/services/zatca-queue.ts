@@ -45,6 +45,14 @@ export async function handleZatcaQueueSync(req: Request, res: Response) {
             alreadyIssuedStatusCode: 200,
           });
           if (outcome.ok) {
+            await prisma.posSale.updateMany({
+              where: { OR: [{ invoiceId: inv.id }, { refundCreditNoteId: inv.id }] },
+              data: {
+                zatcaReportingState: "REPORTED",
+                zatcaReportedAt: new Date(),
+                zatcaLastError: null,
+              },
+            });
             clearedCount++;
           } else {
             failedCount++;
@@ -126,6 +134,14 @@ export async function handleZatcaQueueSync(req: Request, res: Response) {
               zatcaXmlUrl: result.xmlUrl,
             },
           });
+          await prisma.posSale.updateMany({
+            where: { OR: [{ invoiceId: inv.id }, { refundCreditNoteId: inv.id }] },
+            data: {
+              zatcaReportingState: "REPORTED",
+              zatcaReportedAt: new Date(),
+              zatcaLastError: null,
+            },
+          });
           clearedCount++;
         } else {
           await prisma.financeInvoice.update({
@@ -136,11 +152,26 @@ export async function handleZatcaQueueSync(req: Request, res: Response) {
               zatcaSubmittedAt: new Date(),
             },
           });
+          await prisma.posSale.updateMany({
+            where: { OR: [{ invoiceId: inv.id }, { refundCreditNoteId: inv.id }] },
+            data: {
+              zatcaReportingState: "REJECTED",
+              zatcaLastError: result.rejectionReason || "Rejected by ZATCA",
+            },
+          });
           failedCount++;
         }
         processedCodes.push(inv.code);
-      } catch (invoiceErr) {
+      } catch (invoiceErr: any) {
         failedCount++;
+        await prisma.posSale.updateMany({
+          where: { OR: [{ invoiceId: inv.id }, { refundCreditNoteId: inv.id }] },
+          data: {
+            zatcaReportingState: "QUEUED_RETRY",
+            zatcaRetryCount: { increment: 1 },
+            zatcaLastError: invoiceErr?.message || "ZATCA queue sync retry failed",
+          },
+        }).catch(() => {});
         console.warn(`[CRON ZATCA] Failed clearance for ${inv.code}:`, invoiceErr);
       }
     }

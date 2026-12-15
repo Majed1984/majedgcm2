@@ -667,6 +667,44 @@ export function ModalDialog({
   );
 }
 
+export function ConfirmModal({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  message,
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  variant = "danger",
+  busy = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void | Promise<void>;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  variant?: "danger" | "primary";
+  busy?: boolean;
+}) {
+  return (
+    <ModalDialog open={open} onClose={() => { if (!busy) onClose(); }} title={title} maxWidth="max-w-md">
+      <div className="space-y-4">
+        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{message}</p>
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+          <ActionButton variant="outline" size="sm" onClick={onClose} disabled={busy}>
+            {cancelLabel}
+          </ActionButton>
+          <ActionButton variant={variant === "danger" ? "danger" : "primary"} size="sm" onClick={onConfirm} disabled={busy}>
+            {busy ? "Processing..." : confirmLabel}
+          </ActionButton>
+        </div>
+      </div>
+    </ModalDialog>
+  );
+}
+
 // ==========================================
 // 11c. ApprovalAuthorityBanner
 // ==========================================

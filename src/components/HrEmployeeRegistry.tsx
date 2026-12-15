@@ -2,7 +2,7 @@ import HrEmployeeDocuments from "./HrEmployeeDocuments";
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { hasPermission } from '../lib/erp-engines';
-import { ActionButton, FormError, FormSuccess } from './SharedComponents';
+import { ActionButton, ConfirmModal, FormError, FormSuccess } from './SharedComponents';
 
 const blank = { first_name: '', last_name: '', job_title: '', trade: '', email: '', phone: '', hireDate: '',
   base_salary: '', housing_allowance: '', transportation_allowance: '', other_allowances: '', bank_name: '', iban: '', annualLeaveBalance: '' };
@@ -33,6 +33,7 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmArchiveRow, setConfirmArchiveRow] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -73,12 +74,16 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
     finally { setBusy(false); }
   };
   const archive = async (row: any) => {
-    if (!window.confirm(`Archive ${row.full_name || row.code}? Existing payroll and employment history will be retained.`)) return;
+    setConfirmArchiveRow(row);
+  };
+  const executeArchive = async () => {
+    const row = confirmArchiveRow;
+    if (!row) return;
     setBusy(true); setError(null); setSuccess(null);
     try {
       await axios.delete(`/api/hr/employees/${encodeURIComponent(row.id)}`);
       if (editing === row.id) { setEditing(null); setForm({ ...blank }); }
-      setSuccess('Employee archived; historical records retained.'); await load();
+      setSuccess('Employee archived; historical records retained.'); setConfirmArchiveRow(null); await load();
     } catch (e: any) { setError(e.response?.data?.error || 'Unable to archive this employee.'); }
     finally { setBusy(false); }
   };
@@ -302,6 +307,15 @@ export default function HrEmployeeRegistry({ mode, role }: { mode: 'employees' |
           </div>
         </form>
       )}
+      <ConfirmModal
+        open={Boolean(confirmArchiveRow)}
+        onClose={() => setConfirmArchiveRow(null)}
+        onConfirm={executeArchive}
+        title="Archive Employee Record"
+        message={confirmArchiveRow ? `Archive ${confirmArchiveRow.full_name || confirmArchiveRow.code}? Existing payroll and employment history will be retained.` : ""}
+        confirmLabel="Archive"
+        busy={busy}
+      />
     </div>
   );
 }

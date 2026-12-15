@@ -453,12 +453,13 @@ export async function createAndPayGosiRemittance(body: any, actor: any) {
 
     if (bankAccountId) {
       const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
-      if (ba) {
-        await tx.bankAccount.update({
-          where: { id: bankAccountId },
-          data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - totalAmount) },
-        });
+      if (!ba || !ba.isActive) {
+        throw mpFault("Selected bank account does not exist or is inactive.", 400, "INVALID_BANK_ACCOUNT");
       }
+      await tx.bankAccount.update({
+        where: { id: bankAccountId },
+        data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - totalAmount) },
+      });
     }
 
     const remittance = await tx.gosiRemittance.create({

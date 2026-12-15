@@ -19,17 +19,10 @@ import {
   FormError, 
   StatusBadge 
 } from "./SharedComponents";
-import { hasPermission } from "../lib/erp-engines";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
 import { formatSafe } from "../lib/dateUtils";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
-
-function shouldMask(role: string): boolean {
-  if (role === "Admin" || role === "System Admin" || role === "MD / Executive Director") {
-    return false;
-  }
-  return !["Finance Manager", "Sales Manager"].includes(role);
-}
+const getRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
@@ -207,7 +200,7 @@ export default function ClientDetail() {
 
   const isArchived = client.status === "ARCHIVED";
   const canEdit = hasPermission(role, "crm", "edit");
-  const maskFinance = shouldMask(role);
+  const maskFinance = shouldMask(role, "finance_totals");
 
   // Financial summation
   const totalContractsValue = client.contracts?.reduce((sum: number, c: any) => sum + (c.value || 0), 0) || 0;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { Building2, Briefcase, Calendar, MapPin, DollarSign, User, Users, Plus, Truck, Package, Activity, Gauge, ShieldCheck, Compass } from "lucide-react";
+import { Building2, Briefcase, Calendar, MapPin, DollarSign, User, Users, Plus, Truck, Package, Activity, Gauge, ShieldCheck, Compass, ArrowUpRight } from "lucide-react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { StatusBadge } from "../../SharedComponents";
 import { shouldMask } from "../../../lib/erp-engines";
@@ -32,7 +32,7 @@ export default function OverviewTab({ project }: { project: any }) {
       axios.get(`/api/projects/${project.id}/controls`, { params: { kind: "STAKEHOLDER", page: 1 } }).catch(() => null),
       axios.get(`/api/projects/${project.id}/planning`).catch(() => null),
       axios.get(`/api/projects/${project.id}/readiness`).catch(() => null),
-      axios.get(`/api/projects/${project.id}/execution-progress`).catch(() => null),
+      axios.get(`/api/projects/${project.id}/execution-progress`, { params: { statusDate: new Date().toISOString().slice(0, 10) } }).catch(() => null),
     ]).then(([anRes, chRes, stRes, plRes, rdRes, exRes]) => {
       if (!active) return;
       if (anRes?.data) setAnalytics(anRes.data);
@@ -535,56 +535,128 @@ export default function OverviewTab({ project }: { project: any }) {
       </div>
 
       {/* Planning Baseline, Substations & Readiness Snapshot */}
-      {(planningSummary || readinessSummary || execSummary) && (
-        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
-              <Compass size={16} className="text-brand-purple" />
-              <span>{tr("Schedule Baseline, Substations & Readiness", "خط الأساس والمواقع والجاهزية")}</span>
-            </h3>
-            {(planningSummary?.locations || []).length > 0 && (
-              <select
-                value={selectedLocFilter}
-                onChange={(e) => setSelectedLocFilter(e.target.value)}
-                className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white"
-              >
-                <option value="ALL">{tr("All Substations / Combined Scope", "جميع المحطات / النطاق الموحد")}</option>
-                {planningSummary.locations.map((l: any) => (
-                  <option key={l.id} value={l.id}>{l.code} — {l.name}</option>
+      {(planningSummary || readinessSummary || execSummary) && (() => {
+        const selectedLocObj = (planningSummary?.locations || []).find((l: any) => l.id === selectedLocFilter);
+        const filteredReadinessItems = (readinessSummary?.items || []).filter((it: any) =>
+          selectedLocFilter === "ALL" ? true : it.location === selectedLocObj?.code
+        );
+        const blockedCount = selectedLocFilter === "ALL"
+          ? (readinessSummary?.blockedCount ?? 0)
+          : filteredReadinessItems.filter((it: any) => !it.isReady).length;
+        const readyCount = selectedLocFilter === "ALL"
+          ? (readinessSummary?.readyCount ?? 0)
+          : filteredReadinessItems.filter((it: any) => it.isReady).length;
+
+        const filteredRollups = (execSummary?.locationRollups || []).filter((loc: any) =>
+          selectedLocFilter === "ALL" ? true : loc.locationId === selectedLocFilter
+        );
+        const selectedLocRollup = selectedLocFilter !== "ALL" ? filteredRollups[0] : null;
+        const approvedPctDisplay = selectedLocFilter !== "ALL"
+          ? (selectedLocRollup?.overallLocationPct !== null && selectedLocRollup?.overallLocationPct !== undefined
+              ? `${selectedLocRollup.overallLocationPct}%`
+              : tr("Deferred (split pending)", "مؤجل (بانتظار اعتماد التوزيع)"))
+          : (execSummary?.overallApprovedProgressPct !== null && execSummary?.overallApprovedProgressPct !== undefined
+              ? `${execSummary.overallApprovedProgressPct}%`
+              : tr("Unavailable (BOQ/weights pending approval)", "غير متاح (بانتظار اعتماد جدول الكميات والأوزان)"));
+
+        return (
+          <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                <Compass size={16} className="text-brand-purple" />
+                <span>{tr("Schedule Baseline, Substations & Readiness", "خط الأساس والمواقع والجاهزية")}</span>
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {(planningSummary?.locations || []).length > 0 && (
+                  <select
+                    value={selectedLocFilter}
+                    onChange={(e) => setSelectedLocFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="ALL">{tr("All Substations / Combined Scope", "جميع المحطات / النطاق الموحد")}</option>
+                    {planningSummary.locations.map((l: any) => (
+                      <option key={l.id} value={l.id}>{l.code} — {l.name}</option>
+                    ))}
+                  </select>
+                )}
+                <Link
+                  to={`/projects/${project.id}?tab=planning`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-xs font-semibold text-slate-700 hover:text-brand-purple transition-colors"
+                >
+                  <span>{tr("Planning & Gantt", "التخطيط وجانت")}</span>
+                  <ArrowUpRight size={12} />
+                </Link>
+                <Link
+                  to={`/projects/${project.id}?tab=execution`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-xs font-semibold text-slate-700 hover:text-brand-purple transition-colors"
+                >
+                  <span>{tr("Execution & Readiness", "التنفيذ والجاهزية")}</span>
+                  <ArrowUpRight size={12} />
+                </Link>
+                <Link
+                  to={`/projects/${project.id}?tab=claims_queue`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-xs font-semibold text-slate-700 hover:text-brand-purple transition-colors"
+                >
+                  <span>{tr("Claims Queue", "طابور المطالبات")}</span>
+                  <ArrowUpRight size={12} />
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+                <p className="text-slate-500 font-semibold">{tr("Baseline Finish", "نهاية خط الأساس")}</p>
+                <p className="font-mono font-bold text-slate-900 mt-0.5">
+                  {planningSummary?.activeBaseline?.plannedFinishDate || tr("Not baseline-approved yet", "لم يُعتمد خط أساس بعد")}
+                </p>
+              </div>
+              <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+                <p className="text-slate-500 font-semibold">{tr("Current Forecast Finish", "نهاية التوقع الحالي")}</p>
+                <p className="font-mono font-bold text-brand-purple mt-0.5">
+                  {planningSummary?.simulation?.projectFinishDate || project.targetEndDate || tr("Awaiting schedule dates", "بانتظار جدولة الأنشطة")}
+                </p>
+              </div>
+              <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+                <p className="text-slate-500 font-semibold">
+                  {selectedLocObj
+                    ? `${selectedLocObj.code} ${tr("Approved %", "النسبة المعتمدة")}`
+                    : tr("Approved Weighted %", "النسبة المعتمدة الموزونة")}
+                </p>
+                <p className="font-mono font-bold text-slate-900 mt-0.5">{approvedPctDisplay}</p>
+              </div>
+              <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+                <p className="text-slate-500 font-semibold">
+                  {selectedLocObj
+                    ? `${selectedLocObj.code} ${tr("Blocked Activities", "أنشطة موقوفة")}`
+                    : tr("Blocked Activities", "أنشطة موقوفة")}
+                </p>
+                <p className="font-mono font-bold text-rose-700 mt-0.5">
+                  {blockedCount} / {blockedCount + readyCount}
+                </p>
+              </div>
+            </div>
+
+            {filteredRollups.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredRollups.map((loc: any) => (
+                  <div key={loc.locationId} className="bg-slate-50 rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs flex items-center justify-between gap-3">
+                    <div>
+                      <span className="font-bold text-slate-900">{loc.code} — {loc.name}</span>
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        {tr("Approved Qty:", "الكمية المعتمدة:")} <strong className="font-mono">{loc.approvedQtySum}</strong> · {tr("Pending:", "معلق:")} <strong className="font-mono">{loc.pendingQtySum}</strong>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={loc.overallLocationPct !== null ? `${loc.overallLocationPct}%` : "DEFERRED %"}
+                      variant={loc.overallLocationPct !== null ? "info" : "warning"}
+                    />
+                  </div>
                 ))}
-              </select>
+              </div>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
-              <p className="text-slate-500 font-semibold">{tr("Baseline Finish", "نهاية خط الأساس")}</p>
-              <p className="font-mono font-bold text-slate-900 mt-0.5">
-                {planningSummary?.activeBaseline?.plannedFinishDate || tr("Not baseline-approved yet", "لم يُعتمد خط أساس بعد")}
-              </p>
-            </div>
-            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
-              <p className="text-slate-500 font-semibold">{tr("Current Forecast Finish", "نهاية التوقع الحالي")}</p>
-              <p className="font-mono font-bold text-brand-purple mt-0.5">
-                {planningSummary?.simulation?.projectFinishDate || project.targetEndDate || tr("Awaiting schedule dates", "بانتظار جدولة الأنشطة")}
-              </p>
-            </div>
-            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
-              <p className="text-slate-500 font-semibold">{tr("Approved Weighted %", "النسبة المعتمدة الموزونة")}</p>
-              <p className="font-mono font-bold text-slate-900 mt-0.5">
-                {execSummary?.overallApprovedProgressPct !== null && execSummary?.overallApprovedProgressPct !== undefined
-                  ? `${execSummary.overallApprovedProgressPct}%`
-                  : tr("Unavailable (BOQ/weights pending approval)", "غير متاح (بانتظار اعتماد جدول الكميات والأوزان)")}
-              </p>
-            </div>
-            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
-              <p className="text-slate-500 font-semibold">{tr("Blocked Activities", "أنشطة موقوفة")}</p>
-              <p className="font-mono font-bold text-rose-700 mt-0.5">
-                {readinessSummary?.blockedCount ?? 0} / {(readinessSummary?.blockedCount ?? 0) + (readinessSummary?.readyCount ?? 0)}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

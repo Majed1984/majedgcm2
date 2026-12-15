@@ -632,16 +632,40 @@ export async function validateProposalAwardForContract(
     const page = parseInt(req.query.page as string) || 1;
     const pageSize = parseInt(req.query.pageSize as string) || 25;
     const search = (req.query.search as string || "").trim();
-    
-    const where: any = search ? {
-      OR: [
-        { code: { contains: search } },
-        { client: { name: { contains: search } } },
-        { rfq: { title: { contains: search } } }
-      ]
-    } : {};
-    
-    const [props, total] = await Promise.all([
+    const statusParam = (req.query.status as string || "").trim();
+
+    const conditions: any[] = [];
+    if (search) {
+      conditions.push({
+        OR: [
+          { code: { contains: search } },
+          { title: { contains: search } },
+          { client: { name: { contains: search } } },
+          { rfq: { title: { contains: search } } }
+        ]
+      });
+    }
+
+    if (statusParam && statusParam !== "ALL") {
+      if (statusParam === "DRAFT_COSTING") {
+        conditions.push({ status: { in: ["DRAFT", "ESTIMATION", "COSTING"] } });
+      } else if (statusParam === "PENDING_APPROVAL") {
+        conditions.push({ status: { in: ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION"] } });
+      } else if (statusParam === "SUBMITTED") {
+        conditions.push({ status: { in: ["SUBMITTED", "UNDER_REVIEW"] } });
+      } else if (statusParam === "WON") {
+        conditions.push({ status: { in: ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"] } });
+      } else if (statusParam === "LOST") {
+        conditions.push({ status: { in: ["LOST", "REJECTED"] } });
+      } else {
+        conditions.push({ status: statusParam });
+      }
+    }
+
+    const where: any = conditions.length > 0 ? { AND: conditions } : {};
+    const maskFinance = shouldMask(role, "finance_totals");
+
+    const [props, total, summaryRows] = await Promise.all([
       prisma.proposal.findMany({
         where,
         include: { client: true, rfq: true },
@@ -649,10 +673,22 @@ export async function validateProposalAwardForContract(
         skip: (page - 1) * pageSize,
         take: pageSize
       }),
-      prisma.proposal.count({ where })
+      prisma.proposal.count({ where }),
+      prisma.proposal.findMany({
+        where,
+        select: { status: true, value: true }
+      })
     ]);
-    
-    res.json({ items: maskEntity(props, role), total, page, pageSize });
+
+    const rawTotalValue = summaryRows.reduce((acc, p) => acc + (Number(p.value) || 0), 0);
+    const summary = {
+      totalValue: maskFinance ? "Restricted" : rawTotalValue,
+      draftCount: summaryRows.filter((p) => ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status)).length,
+      pendingCount: summaryRows.filter((p) => ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED", "UNDER_REVIEW"].includes(p.status)).length,
+      wonCount: summaryRows.filter((p) => ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"].includes(p.status)).length,
+    };
+
+    res.json({ items: maskEntity(props, role), total, page, pageSize, summary });
   });
 
 

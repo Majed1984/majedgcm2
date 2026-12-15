@@ -78,8 +78,9 @@ router.use('/:id',async(req,res,next)=>{
  if(['GET','HEAD','OPTIONS'].includes(req.method))return next();
  if(req.path==='/'||req.path===''||req.path==='/ipc'||req.path.startsWith('/access')||req.path.startsWith('/controls')||/^\/requisitions\/[^/]+\/close$/.test(req.path))return next();
  try{const p=await prisma.project.findUnique({where:{id:req.params.id}});if(!p)return res.status(404).json({error:'Project not found'});
- if((p.status==='COMPLETED'||p.status==='ARCHIVED' && await hasRetentionSettlement(prisma,p.id)) && (req.path==='/billing' && req.method==='POST' && req.body.requestType==='RETENTION_RELEASE' || /^\/billing\/[^/]+\/(approve|reject)$/.test(req.path)))return next();
+ if((p.status==='COMPLETED'||(p.status==='ARCHIVED' && await hasRetentionSettlement(prisma,p.id))) && ((req.path==='/billing' && req.method==='POST' && req.body?.requestType==='RETENTION_RELEASE') || /^\/billing\/[^/]+\/(approve|reject)$/.test(req.path)))return next();
  if(p.status==='COMPLETED' && (req.path.startsWith('/dlp/') || req.path.startsWith('/snags/') || req.path==='/wip-runs' || req.path==='/closeout-checklist' || req.path.startsWith('/claims-queue')))return next();
+ if(['COMPLETED','CANCELLED','CLOSED','ARCHIVED'].includes(p.status) && req.path==='/planning/recalculate' && req.method==='POST' && req.body?.publishDraft!==true)return next();
  if(['COMPLETED','CANCELLED','CLOSED','ARCHIVED'].includes(p.status))return res.status(409).json({error:'Project is closed for operational changes.'});next();}catch(error){projectError(res,error);}
 });
 router.use(projectPlanningRouter);
@@ -432,7 +433,7 @@ router.get("/:id", async (req, res) => {
           orderBy: { createdAt: 'asc' }
         } : false,
         scopes: !workspace||['wbs','scope','milestones','controls'].includes(workspace) ? {orderBy:{createdAt:'asc'}} : false,
-        boqItems: !workspace||['wbs','scope','milestones','billing','costs'].includes(workspace) ? {include:{stage:{select:{id:true,code:true,name:true}}},orderBy:[{section:'asc'},{itemNo:'asc'},{createdAt:'asc'}]} : false,
+        boqItems: !workspace||['wbs','scope','milestones','billing','costs','personnel'].includes(workspace) ? {include:{stage:{select:{id:true,code:true,name:true}}},orderBy:[{section:'asc'},{itemNo:'asc'},{createdAt:'asc'}]} : false,
         costs: !workspace||['costs','requisitions'].includes(workspace) ? {orderBy:[{createdAt:'desc'},{id:'desc'}],...historyPage} : workspace==='timeline'?{select:{id:true}}:false,
         amendments: financialView ? {orderBy:[{createdAt:'desc'},{id:'desc'}],...historyPage,...(workspace==='approval'?{where:{status:'PENDING'}}:{})}:workspace==='timeline'?{select:{id:true}}:false,
         documents: !workspace||['documents','report'].includes(workspace)?{orderBy:[{createdAt:'desc'},{id:'desc'}],...historyPage}:false,

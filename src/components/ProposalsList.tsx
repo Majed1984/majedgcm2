@@ -26,6 +26,12 @@ export default function ProposalsList() {
   
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
+  const [summary, setSummary] = useState<{
+    totalValue: number | string;
+    draftCount: number;
+    pendingCount: number;
+    wonCount: number;
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const pageSize = 25;
@@ -33,54 +39,46 @@ export default function ProposalsList() {
   useEffect(() => {
     const timer = setTimeout(() => {
       setLoading(true);
-      axios.get(`/api/proposals?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchQuery)}`)
+      setError(null);
+      axios.get(`/api/proposals?page=${currentPage}&pageSize=${pageSize}&search=${encodeURIComponent(searchQuery)}&status=${encodeURIComponent(statusFilter)}`)
         .then((res) => {
           if (res.data && res.data.items) {
             setProposals(res.data.items);
-            setTotalItems(res.data.total || 0);
+            setTotalItems(res.data.total ?? 0);
+            setSummary(res.data.summary ?? null);
           } else {
-            setProposals(Array.isArray(res.data) ? res.data : []);
-            setTotalItems(Array.isArray(res.data) ? res.data.length : 0);
+            const list = Array.isArray(res.data) ? res.data : [];
+            setProposals(list);
+            setTotalItems(list.length);
+            setSummary(null);
           }
           setLoading(false);
         })
         .catch(() => {
           setError("Failed to load proposals.");
           setProposals([]);
+          setTotalItems(0);
+          setSummary(null);
           setLoading(false);
         });
     }, 350);
     return () => clearTimeout(timer);
-  }, [currentPage, searchQuery]);
-  
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, statusFilter]);
+  }, [currentPage, searchQuery, statusFilter]);
 
-  const filteredProposals = proposals.filter((p) => {
-    if (statusFilter === "ALL") return true;
-    if (statusFilter === "DRAFT_COSTING") {
-      return ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status);
-    }
-    if (statusFilter === "PENDING_APPROVAL") {
-      return ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION"].includes(p.status);
-    }
-    if (statusFilter === "SUBMITTED") {
-      return ["SUBMITTED", "UNDER_REVIEW"].includes(p.status);
-    }
-    if (statusFilter === "WON") {
-      return ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"].includes(p.status);
-    }
-    if (statusFilter === "LOST") {
-      return ["LOST", "REJECTED"].includes(p.status);
-    }
-    return p.status === statusFilter;
-  });
+  const filteredProposals = proposals;
 
-  const totalValue = proposals.reduce((acc, p) => acc + (parseFloat(p.value) || 0), 0);
-  const draftCount = proposals.filter((p) => ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status)).length;
-  const pendingCount = proposals.filter((p) => ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED", "UNDER_REVIEW"].includes(p.status)).length;
-  const wonCount = proposals.filter((p) => ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"].includes(p.status)).length;
+  const totalValue = summary
+    ? summary.totalValue
+    : proposals.reduce((acc, p) => acc + (parseFloat(p.value) || 0), 0);
+  const draftCount = summary
+    ? summary.draftCount
+    : proposals.filter((p) => ["DRAFT", "ESTIMATION", "COSTING"].includes(p.status)).length;
+  const pendingCount = summary
+    ? summary.pendingCount
+    : proposals.filter((p) => ["PENDING_APPROVAL", "INTERNAL_APPROVAL_PENDING", "READY_FOR_SUBMISSION", "SUBMITTED", "UNDER_REVIEW"].includes(p.status)).length;
+  const wonCount = summary
+    ? summary.wonCount
+    : proposals.filter((p) => ["WON", "CONVERTED", "CONVERTED_TO_CONTRACT"].includes(p.status)).length;
 
   const getStatusBadgeVariant = (status: string): "purple" | "info" | "success" | "warning" | "error" | "neutral" => {
     switch (status) {
@@ -148,10 +146,14 @@ export default function ProposalsList() {
       <SummaryCardGrid>
         <SummaryCard
           title={isRtl ? "إجمالي قيمة العروض" : "Total Pipeline Value"}
-          value={`SAR ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`}
+          value={
+            totalValue === "Restricted"
+              ? (isRtl ? "مقيد" : "Restricted")
+              : `SAR ${Number(totalValue || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+          }
           icon={DollarSign}
           color="purple"
-          trend={{ value: isRtl ? `${totalItems || proposals.length} إجمالي العروض` : `${totalItems || proposals.length} Total Proposals`, isPositive: true }}
+          trend={{ value: isRtl ? `${totalItems} إجمالي العروض` : `${totalItems} Total Proposals`, isPositive: true }}
         />
         <SummaryCard
           title={isRtl ? "مسودات وتسعير" : "Draft & Costing"}
@@ -185,16 +187,19 @@ export default function ProposalsList() {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder={isRtl ? "ابحث بالرمز أو العنوان أو اسم العميل..." : "Search by code, title, or client entity name..."}
                 className="w-full h-9 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-[13px] font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               />
             </div>
             <div className="text-xs font-medium text-slate-500">
               {isRtl ? (
-                <>عرض <span className="text-slate-900 font-semibold">{filteredProposals.length}</span> من {totalItems || proposals.length} سجل</>
+                <>عرض <span className="text-slate-900 font-semibold">{filteredProposals.length}</span> من {totalItems} سجل</>
               ) : (
-                <>Showing <span className="text-slate-900 font-semibold">{filteredProposals.length}</span> of {totalItems || proposals.length} records</>
+                <>Showing <span className="text-slate-900 font-semibold">{filteredProposals.length}</span> of {totalItems} records</>
               )}
             </div>
           </div>
@@ -211,7 +216,10 @@ export default function ProposalsList() {
             ].map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => setStatusFilter(tab.id)}
+                onClick={() => {
+                  setStatusFilter(tab.id);
+                  setCurrentPage(1);
+                }}
                 className={clsx(
                   "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer border",
                   statusFilter === tab.id
@@ -363,7 +371,7 @@ export default function ProposalsList() {
         <Pagination
           currentPage={currentPage}
           totalPages={Math.max(1, Math.ceil(totalItems / pageSize))}
-          totalItems={totalItems || proposals.length}
+          totalItems={totalItems}
           pageSize={pageSize}
           onPageChange={(page) => setCurrentPage(page)}
         />

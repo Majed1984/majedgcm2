@@ -335,12 +335,13 @@ export function simulateScheduleNetwork(input: {
         if (snetStr && /^\d{4}-\d{2}-\d{2}$/.test(snetStr)) {
           const snetIdx = alignDayIndex(isoToUtcDayIndex(snetStr), calendar, 1);
           earlyStart = Math.max(constrainedStart, snetIdx);
-        } else if (!preds.length && plannedStartStr) {
-          earlyStart = Math.max(constrainedStart, earlyStart);
         } else {
           earlyStart = constrainedStart;
         }
       }
+    } else if (!act.actualStartDate && (act.constraintType === "SNET" || act.constraintType === "MSO") && act.constraintDate && /^\d{4}-\d{2}-\d{2}$/.test(act.constraintDate)) {
+      const snetIdx = alignDayIndex(isoToUtcDayIndex(act.constraintDate), calendar, 1);
+      earlyStart = Math.max(earlyStart, snetIdx);
     }
 
     const effDuration = act.actualFinishDate
@@ -370,10 +371,13 @@ export function simulateScheduleNetwork(input: {
   for (let i = topo.length - 1; i >= 0; i--) {
     const id = topo[i];
     const act = actMap.get(id)!;
-    const dur = Math.max(0, Number(act.durationDays || 0));
+    const actEs = es.get(id) ?? anchorIdx;
+    const actEf = ef.get(id) ?? actEs;
+    const isZeroDur = Number(act.durationDays || 0) <= 0 || Boolean(act.actualFinishDate);
+    const dur = isZeroDur ? 0 : Math.max(1, workingOffsetBetween(actEs, actEf, calendar) + 1);
     const succs = succsByPred.get(id) || [];
-    let lateFinish = projectMaxFinish;
-    let lateStart = startFromFinishAndDuration(lateFinish, dur, calendar);
+    let lateFinish = act.actualFinishDate ? actEf : projectMaxFinish;
+    let lateStart = act.actualFinishDate ? actEs : startFromFinishAndDuration(lateFinish, dur, calendar);
 
     if (succs.length > 0) {
       let minRequiredFinish = Infinity;
@@ -426,15 +430,21 @@ export function simulateScheduleNetwork(input: {
       freeFloatDays = Math.min(
         ...succs.map((dep) => {
           const sEs = es.get(dep.successorId) ?? earlyFinishIdx;
+          const lagCal: CalendarSpec =
+            dep.lagCalendarBasis === "WORKING_DAYS"
+              ? { ...calendar, durationBasis: "WORKING_DAYS" }
+              : dep.lagCalendarBasis === "CALENDAR_DAYS"
+                ? { ...calendar, durationBasis: "CALENDAR_DAYS" }
+                : calendar;
           const lag = Number(dep.lagDays || 0);
           if (dep.dependencyType === "SS") {
-            return Math.max(0, workingOffsetBetween(addWorkingDaysIndex(earlyStartIdx, lag, calendar), sEs, calendar));
+            return Math.max(0, workingOffsetBetween(addWorkingDaysIndex(earlyStartIdx, lag, lagCal), sEs, calendar));
           }
           if (dep.dependencyType === "UNSPECIFIED") {
             return Math.max(0, workingOffsetBetween(earlyFinishIdx, sEs, calendar));
           }
           const offset = Number(act.durationDays || 0) <= 0 && lag === 0 ? 0 : 1 + lag;
-          return Math.max(0, workingOffsetBetween(addWorkingDaysIndex(earlyFinishIdx, offset, calendar), sEs, calendar));
+          return Math.max(0, workingOffsetBetween(addWorkingDaysIndex(earlyFinishIdx, offset, lagCal), sEs, calendar));
         })
       );
     }
@@ -579,16 +589,38 @@ export function splitDelimitedLine(line: string, delimiter: "," | "\t"): string[
   return out;
 }
 
+export function splitCsvRecords(rawText: string): string[] {
+  const clean = String(rawText || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const records: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '"') {
+      if (inQuotes && clean[i + 1] === '"') {
+        cur += '""';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        cur += ch;
+      }
+    } else if (ch === "\n" && !inQuotes) {
+      if (cur.trim().length > 0) records.push(cur.trimEnd());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim().length > 0) records.push(cur.trimEnd());
+  return records;
+}
+
 export function parseScheduleCsvText(rawText: string): {
   rows: any[];
   errors: Array<{ rowNumber: number; sourceId?: string; message: string }>;
   warnings: Array<{ rowNumber: number; sourceId?: string; message: string }>;
 } {
-  const lines = String(rawText || "")
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim().length > 0);
+  const lines = splitCsvRecords(rawText);
   if (lines.length < 2) {
     throw projectFault("Import file must contain a header row and at least one activity/group row.", 400);
   }
@@ -739,25 +771,26 @@ export async function previewScheduleImport(db: any, projectId: string, body: an
 
   let parsed: { rows: any[]; errors: any[]; warnings: any[] };
   if (Array.isArray(body.rows)) {
+    const q = (val: unknown) => `"${String(val ?? "").replace(/"/g, '""')}"`;
     const csvLines = [
       "sourceId,wbsCode,wbsGroup,activityType,name,durationDays,startDate,finishDate,predecessors,location,sector,sourceQtyText,sourceUnit,sourceCritical,notes",
       ...body.rows.map((r: any) =>
         [
-          r.sourceActivityId || r.sourceId || "",
-          r.wbsCode || "",
-          r.wbsGroup || "",
-          r.activityType || "ACTIVITY",
-          `"${String(r.name || "").replace(/"/g, '""')}"`,
+          q(r.sourceActivityId || r.sourceId || ""),
+          q(r.wbsCode || ""),
+          q(r.wbsGroup || ""),
+          q(r.activityType || "ACTIVITY"),
+          q(r.name || ""),
           r.durationDays ?? 0,
-          r.startDate || "",
-          r.finishDate || "",
-          `"${String(r.predecessors || "").replace(/"/g, '""')}"`,
-          r.locationCode || "",
-          r.sectorCode || "",
-          `"${String(r.sourceQtyText || "").replace(/"/g, '""')}"`,
-          r.sourceUnit || "",
+          q(r.startDate || ""),
+          q(r.finishDate || ""),
+          q(r.predecessors || ""),
+          q(r.locationCode || ""),
+          q(r.sectorCode || ""),
+          q(r.sourceQtyText || ""),
+          q(r.sourceUnit || ""),
           r.sourceCriticalFlag ? "true" : "false",
-          `"${String(r.notes || "").replace(/"/g, '""')}"`,
+          q(r.notes || ""),
         ].join(",")
       ),
     ].join("\n");
@@ -947,7 +980,7 @@ export async function applyScheduleImportBatch(projectId: string, batchId: strin
     // Recalculate CPM dates & float on imported schedule
     const allActivities = await tx.projectActivity.findMany({ where: { projectId }, orderBy: { sortOrder: "asc" } });
     const allDeps = await tx.activityDependency.findMany({ where: { projectId } });
-    const calSpec = parseCalendarSpec(calendar, basis);
+    const calSpec = parseCalendarSpec({ ...calendar, durationBasis: basis }, basis);
     const sim = simulateScheduleNetwork({ activities: allActivities, dependencies: allDeps, calendar: calSpec });
 
     for (const row of sim.activities) {
@@ -1027,7 +1060,7 @@ export async function getPlanningWorkspace(db: any, projectId: string) {
     locations,
     sectors,
     calendars,
-    activeCalendar: calSpec,
+    activeCalendar: { ...calSpec, holidays: Array.from(calSpec.holidays) },
     activities,
     dependencies,
     baselines,

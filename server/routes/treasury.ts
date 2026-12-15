@@ -349,6 +349,17 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
   } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message }); }
 });
 
+async function validateActiveBankAccount(tx: any, bankAccountId: string) {
+  const bank = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
+  if (!bank || !bank.isActive) {
+    const err: any = new Error("Selected bank account does not exist or is inactive.");
+    err.httpStatus = 400;
+    err.code = "INVALID_BANK_ACCOUNT";
+    throw err;
+  }
+  return bank;
+}
+
 // ============================================================================
 // 2. POST-DATED CHEQUES (PDC) REGISTER & CLEARING / BOUNCE GL
 // ============================================================================
@@ -381,13 +392,18 @@ router.post("/pdcs", async (req, res) => {
 
     const code = await generateCode("PDC", "treasury");
     const result = await withSerializableTransaction(async (tx) => {
+      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+      if (resolvedBankAccountId) {
+        await validateActiveBankAccount(tx, resolvedBankAccountId);
+      }
+
       const pdc = await tx.postDatedCheque.create({
         data: {
           code,
           direction: dir,
           chequeNumber: String(chequeNumber).trim(),
           bankName: String(bankName).trim(),
-          bankAccountId: bankAccountId ? String(bankAccountId) : null,
+          bankAccountId: resolvedBankAccountId,
           clientId: clientId ? String(clientId) : null,
           partyName: String(partyName).trim(),
           amount: amt,
@@ -481,6 +497,7 @@ router.put("/pdcs/:id/transition", async (req, res) => {
         });
 
         if (pdc.bankAccountId) {
+          await validateActiveBankAccount(tx, pdc.bankAccountId);
           await tx.bankAccount.update({
             where: { id: pdc.bankAccountId },
             data: {
@@ -683,9 +700,11 @@ router.put("/cod/:id/settle", async (req, res) => {
         actor: actor || role,
       });
 
-      if (bankAccountId) {
+      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+      if (resolvedBankAccountId) {
+        await validateActiveBankAccount(tx, resolvedBankAccountId);
         await tx.bankAccount.update({
-          where: { id: String(bankAccountId) },
+          where: { id: resolvedBankAccountId },
           data: { currentBalance: { increment: netBank } },
         });
       }
@@ -695,7 +714,7 @@ router.put("/cod/:id/settle", async (req, res) => {
         data: {
           courierFee: fee,
           netSettlementAmount: netBank,
-          bankAccountId: bankAccountId ? String(bankAccountId) : null,
+          bankAccountId: resolvedBankAccountId,
           settlementJvId: jv.id,
           status: "SETTLED_TO_BANK",
           settledAt: new Date(),
@@ -741,6 +760,11 @@ router.post("/adjustments", async (req, res) => {
 
     const code = await generateCode(type === "CUSTOMER_REFUND" ? "CREF" : "VADJ", "treasury");
     const result = await withSerializableTransaction(async (tx) => {
+      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+      if (resolvedBankAccountId) {
+        await validateActiveBankAccount(tx, resolvedBankAccountId);
+      }
+
       const adj = await tx.financialAdjustment.create({
         data: {
           code,
@@ -749,7 +773,7 @@ router.post("/adjustments", async (req, res) => {
           partyName: String(partyName).trim(),
           invoiceId: invoiceId ? String(invoiceId) : null,
           vendorBillId: vendorBillId ? String(vendorBillId) : null,
-          bankAccountId: bankAccountId ? String(bankAccountId) : null,
+          bankAccountId: resolvedBankAccountId,
           amount: amt,
           reason: String(reason).trim(),
           status: "POSTED",
@@ -778,9 +802,9 @@ router.post("/adjustments", async (req, res) => {
         actor: actor || role,
       });
 
-      if (type === "CUSTOMER_REFUND" && bankAccountId) {
+      if (type === "CUSTOMER_REFUND" && resolvedBankAccountId) {
         await tx.bankAccount.update({
-          where: { id: String(bankAccountId) },
+          where: { id: resolvedBankAccountId },
           data: { currentBalance: { decrement: amt } },
         });
       }

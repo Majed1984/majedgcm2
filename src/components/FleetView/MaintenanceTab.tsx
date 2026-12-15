@@ -93,6 +93,12 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
   // Wave F4: Configurable PM Plan Modal
   const [showPmPlanModal, setShowPmPlanModal] = useState(false);
   const [pmPlanError, setPmPlanError] = useState<string | null>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<
+    | { type: 'wo'; record: FleetMaintenanceRecord }
+    | { type: 'fuel'; record: any }
+    | null
+  >(null);
+  const [isDeletingConfirm, setIsDeletingConfirm] = useState(false);
   const [isSavingPmPlan, setIsSavingPmPlan] = useState(false);
   const [pmPlanForm, setPmPlanForm] = useState({
     name: '',
@@ -348,15 +354,34 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
     }
   };
 
-  const handleDeleteWO = async (rec: FleetMaintenanceRecord) => {
-    if (!window.confirm(`Delete maintenance work order ${rec.code} (${rec.title})?`)) return;
+  const handleDeleteWO = (rec: FleetMaintenanceRecord) => {
+    setConfirmDeleteTarget({ type: 'wo', record: rec });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteTarget || isDeletingConfirm) return;
+    setIsDeletingConfirm(true);
     setPageError(null);
     try {
-      await FleetAPI.deleteMaintenanceRecord(rec.id);
-      if (selectedRecord?.id === rec.id) setSelectedRecord(null);
+      if (confirmDeleteTarget.type === 'wo') {
+        await FleetAPI.deleteMaintenanceRecord(confirmDeleteTarget.record.id);
+        if (selectedRecord?.id === confirmDeleteTarget.record.id) setSelectedRecord(null);
+      } else {
+        await FleetAPI.deleteFuelLog(confirmDeleteTarget.record.id);
+      }
+      setConfirmDeleteTarget(null);
       await loadData();
     } catch (err) {
-      setPageError(extractApiError(err, 'Failed to delete maintenance work order.'));
+      setPageError(
+        extractApiError(
+          err,
+          confirmDeleteTarget.type === 'wo'
+            ? 'Failed to delete maintenance work order.'
+            : 'Failed to delete fuel log.'
+        )
+      );
+    } finally {
+      setIsDeletingConfirm(false);
     }
   };
 
@@ -1213,15 +1238,7 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                           <td className="p-3.5 text-right">
                             <button
                               type="button"
-                              onClick={async () => {
-                                if (!window.confirm(`Delete fuel log ${fl.code}?`)) return;
-                                try {
-                                  await FleetAPI.deleteFuelLog(fl.id);
-                                  await loadData();
-                                } catch (err) {
-                                  setPageError(extractApiError(err, 'Failed to delete fuel log.'));
-                                }
-                              }}
+                              onClick={() => setConfirmDeleteTarget({ type: 'fuel', record: fl })}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                               title="Delete Fuel Log"
                             >
@@ -1804,7 +1821,7 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
       {/* WAVE F4: ISSUE WORKSHOP SPARE PARTS FROM WAREHOUSE INVENTORY */}
       {partIssueTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md overflow-hidden">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -1893,7 +1910,7 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
       {/* WAVE F4: NEW CONFIGURABLE PM TEMPLATE MODAL */}
       {showPmPlanModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md overflow-hidden">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Create Configurable PM Plan</h3>
@@ -1965,6 +1982,59 @@ export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
                 </ActionButton>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {confirmDeleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {confirmDeleteTarget.type === 'wo'
+                      ? 'Confirm Work Order Deletion'
+                      : 'Confirm Fuel Log Deletion'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">This action cannot be undone.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteTarget(null)}
+                disabled={isDeletingConfirm}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-slate-700 leading-relaxed">
+              {confirmDeleteTarget.type === 'wo'
+                ? `Delete maintenance work order ${confirmDeleteTarget.record.code} (${confirmDeleteTarget.record.title})?`
+                : `Delete fuel log ${confirmDeleteTarget.record.code}?`}
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <ActionButton
+                type="button"
+                variant="outline"
+                onClick={() => setConfirmDeleteTarget(null)}
+                disabled={isDeletingConfirm}
+              >
+                Cancel
+              </ActionButton>
+              <ActionButton
+                type="button"
+                variant="danger"
+                icon={Trash2}
+                onClick={handleConfirmDelete}
+                disabled={isDeletingConfirm}
+              >
+                {isDeletingConfirm ? 'Deleting...' : 'Confirm Delete'}
+              </ActionButton>
+            </div>
           </div>
         </div>
       )}

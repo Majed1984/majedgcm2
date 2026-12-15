@@ -522,7 +522,7 @@ export default function WorkerDetail() {
 
               {showCertModal && (
                 <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-                  <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md overflow-hidden">
+                  <div className="bg-white rounded-xl shadow-xl border border-brand-border w-full max-w-md max-h-[90vh] overflow-y-auto">
                     <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
                       <h4 className="text-sm font-bold text-slate-900">Add KSA Compliance Certification</h4>
                       <button

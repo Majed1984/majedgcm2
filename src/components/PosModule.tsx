@@ -78,25 +78,51 @@ export default function PosModule() {
 
   const loadAll = async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [actRes, sessRes, whRes, catRes, saleRes, qRes, repRes] = await Promise.all([
-        axios.get("/api/pos/sessions/active").catch(() => ({ data: null })),
-        axios.get("/api/pos/sessions").catch(() => ({ data: [] })),
-        axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
-        axios.get("/api/sales/catalogue").catch(() => ({ data: [] })),
-        axios.get("/api/pos/sales").catch(() => ({ data: [] })),
-        axios.get("/api/pos/b2c-queue").catch(() => ({ data: { summary: {}, pending: [], rejected: [] } })),
-        axios.get("/api/pos/reports/daily").catch(() => ({ data: { summary: {}, daily: [], paymentSummary: [], cashierSummary: [] } })),
-      ]);
-      setActiveSession(actRes.data || null);
-      setSessions(Array.isArray(sessRes.data) ? sessRes.data : []);
-      setWarehouses(Array.isArray(whRes.data) ? whRes.data : []);
-      setCatalogue(Array.isArray(catRes.data) ? catRes.data : []);
-      setSales(Array.isArray(saleRes.data) ? saleRes.data : []);
-      setB2cQueue(qRes.data || { summary: {}, pending: [], rejected: [] });
-      setReports(repRes.data || { summary: {}, daily: [], paymentSummary: [], cashierSummary: [] });
-      if (actRes.data) {
-        setCountedCash(Number(actRes.data.expectedCash || 0));
+      const endpoints = [
+        { key: "activeSession", label: "active cashier session", url: "/api/pos/sessions/active" },
+        { key: "sessions", label: "cashier sessions", url: "/api/pos/sessions" },
+        { key: "warehouses", label: "warehouses", url: "/api/inventory/warehouses" },
+        { key: "catalogue", label: "POS catalogue", url: "/api/sales/catalogue" },
+        { key: "sales", label: "sales history", url: "/api/pos/sales" },
+        { key: "b2cQueue", label: "ZATCA B2C queue", url: "/api/pos/b2c-queue" },
+        { key: "reports", label: "POS daily reports", url: "/api/pos/reports/daily" },
+      ];
+      const results = await Promise.allSettled(endpoints.map((ep) => axios.get(ep.url)));
+      const failedLabels: string[] = [];
+
+      results.forEach((result, idx) => {
+        const ep = endpoints[idx];
+        if (result.status === "rejected") {
+          const status = result.reason?.response?.status;
+          // 404 on activeSession simply means no open shift yet
+          if (!(ep.key === "activeSession" && status === 404)) {
+            failedLabels.push(ep.label);
+          }
+          return;
+        }
+        const data = result.value.data;
+        if (ep.key === "activeSession") {
+          setActiveSession(data || null);
+          if (data) setCountedCash(Number(data.expectedCash || 0));
+        } else if (ep.key === "sessions") {
+          setSessions(Array.isArray(data) ? data : []);
+        } else if (ep.key === "warehouses") {
+          setWarehouses(Array.isArray(data) ? data : []);
+        } else if (ep.key === "catalogue") {
+          setCatalogue(Array.isArray(data) ? data : []);
+        } else if (ep.key === "sales") {
+          setSales(Array.isArray(data) ? data : []);
+        } else if (ep.key === "b2cQueue") {
+          setB2cQueue(data || { summary: {}, pending: [], rejected: [] });
+        } else if (ep.key === "reports") {
+          setReports(data || { summary: {}, daily: [], paymentSummary: [], cashierSummary: [] });
+        }
+      });
+
+      if (failedLabels.length > 0) {
+        setError(`Failed to load POS core endpoints (${failedLabels.join(", ")}). Retry to refresh.`);
       }
     } finally {
       setLoading(false);
@@ -360,7 +386,16 @@ export default function PosModule() {
         </div>
       </div>
 
-      <FormError message={error} />
+      {error && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex-1">
+            <FormError message={error} />
+          </div>
+          <ActionButton variant="outline" icon={RefreshCw} onClick={loadAll} disabled={loading}>
+            Retry
+          </ActionButton>
+        </div>
+      )}
       <FormSuccess message={success} />
 
       {/* Top KPI Cards */}
