@@ -3,10 +3,10 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { 
   ShieldCheck, Server, Database, Key, CheckCircle, RefreshCw, 
   AlertTriangle, FileText, Users, UserPlus, Settings2, ShieldAlert,
-  Save, Eye, ArrowLeft, Edit2, CheckCircle2, QrCode,
-  Copy, Check, Shield, Zap, Info, Lock,
-  Building2, Hash, FileCheck, ChevronRight, Plus,
-  AlertCircle
+  Save, Eye, ArrowLeft, Trash2, Edit2, Clock, CheckCircle2, QrCode,
+  Copy, Check, Sparkles, Shield, ExternalLink, Zap, Info, Lock,
+  Building2, Hash, FileCheck, Layers, ChevronRight, Plus, Cpu, Play,
+  DollarSign, Receipt, AlertCircle
 } from "lucide-react";
 import clsx from "clsx";
 import QRCode from "qrcode";
@@ -18,6 +18,8 @@ import { useLanguage } from "../lib/i18n";
 import { 
   PageBreadcrumb, 
   ActionButton, 
+  WorkflowStepper, 
+  WorkflowStep, 
   SummaryCardGrid, 
   SummaryCard, 
   StatusBadge, 
@@ -51,6 +53,7 @@ export default function AdminModule() {
   };
 
   const [loading, setLoading] = useState(true);
+  const [reseeding, setReseeding] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   
@@ -80,7 +83,7 @@ export default function AdminModule() {
     role: "Project Manager",
     status: "ACTIVE",
     department: "Operations",
-    password: ""
+    password: "Password123!"
   });
 
   // Numbering Sequence Editor State
@@ -108,11 +111,18 @@ export default function AdminModule() {
     days: number; hours: number; minutes: number; seconds: number; totalSeconds: number;
   }>({ days: 0, hours: 0, minutes: 0, seconds: 0, totalSeconds: 0 });
 
+  // Simulation & Pipeline Inspector State
+  const [runningSimulation, setRunningSimulation] = useState(false);
+  const [pruningSimulation, setPruningSimulation] = useState(false);
+  const [simulationResult, setSimulationResult] = useState<any | null>(null);
+  const [simulationQrUrl, setSimulationQrUrl] = useState<string | null>(null);
+
   const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Admin";
 
   // Route to active tab mapping
   const path = location.pathname;
   const currentTab = useMemo(() => {
+    if (path.includes("/simulator") || path.includes("/uat")) return "simulator";
     if (path.includes("/users")) return "users";
     if (path.includes("/numbering")) return "numbering";
     if (path.includes("/zatca") || path.includes("/compliance")) return "zatca";
@@ -245,8 +255,8 @@ export default function AdminModule() {
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUser.name.trim() || !newUser.email.trim() || !newUser.password.trim()) {
-      setFormError("Name, Email, and Initial Temporary Password are required to register a system user.");
+    if (!newUser.name.trim() || !newUser.email.trim()) {
+      setFormError("Name and Email are required to register a system user.");
       return;
     }
     const emailCheck = validateCanonicalEmail(newUser.email);
@@ -270,7 +280,7 @@ export default function AdminModule() {
           department: newUser.department,
           status: newUser.status,
           isActive: newUser.status === "ACTIVE",
-          password: newUser.password
+          password: newUser.password || "Password123!"
         })
       });
 
@@ -281,7 +291,7 @@ export default function AdminModule() {
       }
       
       setFormSuccess(`User ${newUser.name} (${newUser.email}) registered successfully with role ${newUser.role}.`);
-      setNewUser({ name: "", email: "", role: "Project Manager", status: "ACTIVE", department: "Operations", password: "" });
+      setNewUser({ name: "", email: "", role: "Project Manager", status: "ACTIVE", department: "Operations", password: "Password123!" });
       setShowNewUserForm(false);
       navigate("/admin/users");
       await loadData();
@@ -399,6 +409,108 @@ export default function AdminModule() {
     }
   };
 
+  const handleRunSimulation = async () => {
+    setRunningSimulation(true);
+    setFormError(null);
+    setFormSuccess(null);
+    try {
+      const res = await axios.post("/api/admin/simulate-pipeline", {}, {
+        headers: { "x-user-role": activeRole }
+      });
+      if (res.data?.success) {
+        setSimulationResult(res.data);
+        if (res.data?.zatca?.qrCode) {
+          try {
+            const url = await QRCode.toDataURL(res.data.zatca.qrCode, {
+              width: 180,
+              margin: 1,
+              color: { dark: "#0f172a", light: "#ffffff" }
+            });
+            setSimulationQrUrl(url);
+          } catch (qrErr) {
+            console.warn("QR generation error:", qrErr);
+          }
+        }
+        setFormSuccess(`Simulation Run ID ${res.data.runId} executed successfully in ${res.data.durationMs}ms across all 5 stages!`);
+      }
+    } catch (err: any) {
+      setFormError(err.response?.data?.message || err.response?.data?.error || "Failed to execute simulation pipeline.");
+    } finally {
+      setRunningSimulation(false);
+    }
+  };
+
+  const handlePruneSimulation = async () => {
+    if (!simulationResult?.runId) return;
+    if (!window.confirm(`Are you sure you want to prune and purge all test records generated for Run ID ${simulationResult.runId}? This action is irreversible.`)) {
+      return;
+    }
+    setPruningSimulation(true);
+    setFormError(null);
+    try {
+      const res = await axios.delete(`/api/admin/simulate-pipeline/${simulationResult.runId}`, {
+        headers: { "x-user-role": activeRole }
+      });
+      if (res.data?.success) {
+        setFormSuccess(`Successfully pruned simulation test records for Run ID ${simulationResult.runId}.`);
+        setSimulationResult(null);
+        setSimulationQrUrl(null);
+      }
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to prune simulation records.");
+    } finally {
+      setPruningSimulation(false);
+    }
+  };
+
+  const simulationWorkflowSteps: WorkflowStep[] = [
+    {
+      id: "stage-1",
+      stepNumber: 1,
+      label: "Commercial Intake",
+      subtitle: simulationResult 
+        ? `${simulationResult.entities.client.code} • ${simulationResult.entities.contract.code}`
+        : "Client, RFQ, Proposal, Contract",
+      state: simulationResult ? "completed" : runningSimulation ? "current" : "upcoming"
+    },
+    {
+      id: "stage-2",
+      stepNumber: 2,
+      label: "Scope Routing & Project WBS",
+      subtitle: simulationResult 
+        ? `${simulationResult.entities.project.code} • ${simulationResult.entities.milestone.code}`
+        : "Operations Scope, PRJ, Milestones, Stages",
+      state: simulationResult ? "completed" : runningSimulation ? "current" : "upcoming"
+    },
+    {
+      id: "stage-3",
+      stepNumber: 3,
+      label: "Resource Allocation & Fleet",
+      subtitle: simulationResult 
+        ? `${simulationResult.entities.equipment.code} • ${simulationResult.entities.invoiceRequest.code}`
+        : "100-Ton Crane, Usage, IRR, Claim",
+      state: simulationResult ? "completed" : runningSimulation ? "current" : "upcoming"
+    },
+    {
+      id: "stage-4",
+      stepNumber: 4,
+      label: "ZATCA Phase 2 Clearance",
+      subtitle: simulationResult 
+        ? `${simulationResult.entities.invoice.code} • TLV QR Verified`
+        : "Cryptographic UUID, SHA-256, TLV Base64",
+      state: simulationResult ? "completed" : runningSimulation ? "current" : "upcoming"
+    },
+    {
+      id: "stage-5",
+      stepNumber: 5,
+      label: "Payment Settlement & AR",
+      subtitle: simulationResult 
+        ? `${simulationResult.entities.payment.code} • AR Balance: SAR 0.00`
+        : "Riyad Bank Wire, Reconciliation, PAID",
+      state: simulationResult ? "completed" : runningSimulation ? "current" : "upcoming"
+    }
+  ];
+
   const filteredUsers = useMemo(() => {
     if (!searchTerm) return users;
     const q = searchTerm.toLowerCase();
@@ -414,44 +526,108 @@ export default function AdminModule() {
       {/* 1. Header & Navigation */}
       <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="min-w-0">
-          <PageBreadcrumb items={[
-            { label: "System & Governance" },
-            { label: "Master Admin Console" }
-          ]} />
+          {currentTab === "simulator" ? (
+            <PageBreadcrumb items={[
+              { label: "System & Governance" },
+              { label: "Master Admin Console", href: "/admin/users" },
+              { label: "Pipeline Simulator & UAT" }
+            ]} />
+          ) : (
+            <PageBreadcrumb items={[
+              { label: "System & Governance" },
+              { label: "Master Admin Console" }
+            ]} />
+          )}
           <div className="flex items-center gap-3 mt-1">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple shrink-0">
-              <ShieldCheck size={18} />
+              {currentTab === "simulator" ? <Cpu size={18} /> : <ShieldCheck size={18} />}
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                Master Admin Console
+                {currentTab === "simulator" ? "Pipeline Simulator & UAT Console" : "Master Admin Console"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Role-based security administration, autonomous document sequence engines, and ZATCA Phase 2 EGS telemetry.
+                {currentTab === "simulator" 
+                  ? "Automated end-to-end operational lifecycle verification in Yanbu: Commercial Intake → Project Execution → Resource Mobilization → ZATCA Phase 2 Clearance → AR Settlement."
+                  : "Role-based security administration, autonomous document sequence engines, and ZATCA Phase 2 EGS telemetry."}
               </p>
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <ActionButton
-            variant="outline"
-            icon={RefreshCw}
-            onClick={handleRefresh}
-            disabled={refreshing}
-          >
-            {refreshing ? "Refreshing..." : "Reload Telemetry"}
-          </ActionButton>
-          <ActionButton
-            variant="primary"
-            icon={UserPlus}
-            onClick={() => {
-              navigate("/admin/users");
-              setShowNewUserForm(true);
-            }}
-          >
-            + Register System User
-          </ActionButton>
+          {currentTab === "simulator" ? (
+            <>
+              {simulationResult && (
+                <ActionButton
+                  variant="danger"
+                  icon={Trash2}
+                  onClick={handlePruneSimulation}
+                  disabled={pruningSimulation || runningSimulation}
+                  loading={pruningSimulation}
+                >
+                  {pruningSimulation ? "Pruning..." : "Prune Simulation Test Records"}
+                </ActionButton>
+              )}
+              <ActionButton
+                variant="primary"
+                icon={Sparkles}
+                onClick={handleRunSimulation}
+                disabled={runningSimulation || pruningSimulation}
+                loading={runningSimulation}
+              >
+                {runningSimulation ? "Executing 5-Stage Simulation..." : "Run End-to-End Yanbu Simulation"}
+              </ActionButton>
+            </>
+          ) : (
+            <>
+              <ActionButton
+                variant="outline"
+                icon={Database}
+                loading={reseeding}
+                disabled={reseeding}
+                onClick={async () => {
+                  setFormError(null);
+                  setFormSuccess(null);
+                  setReseeding(true);
+                  try {
+                    const res = await axios.post("/api/admin/reseed", {}, { headers: { "x-user-role": activeRole } });
+                    const c = res.data?.counts;
+                    setFormSuccess(
+                      c
+                        ? `Database seeded successfully: ${c.clients} clients, ${c.contracts} contracts, ${c.projects} projects, ${c.workers} workers, ${c.equipment} fleet assets, ${c.invoices} invoices.`
+                        : "All ERP modules seeded successfully."
+                    );
+                    await handleRefresh();
+                  } catch (err: any) {
+                    setFormError(err.response?.data?.error || "Failed to seed demo database.");
+                  } finally {
+                    setReseeding(false);
+                  }
+                }}
+              >
+                {reseeding ? "Seeding Modules..." : "Seed All Demo Modules"}
+              </ActionButton>
+              <ActionButton
+                variant="outline"
+                icon={RefreshCw}
+                onClick={handleRefresh}
+                disabled={refreshing}
+              >
+                {refreshing ? "Refreshing..." : "Reload Telemetry"}
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                icon={UserPlus}
+                onClick={() => {
+                  navigate("/admin/users");
+                  setShowNewUserForm(true);
+                }}
+              >
+                + Register System User
+              </ActionButton>
+            </>
+          )}
         </div>
       </div>
 
@@ -493,13 +669,23 @@ export default function AdminModule() {
         >
           <Settings2 size={14} /> System Settings
         </button>
+        <button
+          onClick={() => navigate("/admin/simulator")}
+          className={clsx(
+            "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+            currentTab === "simulator" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70" : "text-slate-600 hover:text-slate-900"
+          )}
+        >
+          <Sparkles size={14} className="text-brand-purple" />
+          Pipeline Simulator & UAT
+        </button>
       </div>
 
       <FormError message={formError} />
       <FormSuccess message={formSuccess} />
 
       {/* 3. 4-Card KPI SummaryCardGrid for Standard Admin Tabs */}
-      {true && (
+      {currentTab !== "simulator" && (
         <SummaryCardGrid>
           <SummaryCard 
             title="Active User Accounts" 
@@ -601,12 +787,11 @@ export default function AdminModule() {
 
                     <div className="space-y-1.5">
                       <label className="block text-xs font-bold text-brand-text-secondary uppercase tracking-wider">
-                        Initial Temporary Password *
+                        Initial Temporary Password
                       </label>
                       <input
                         type="password"
-                        required
-                        placeholder="Enter initial temporary password"
+                        placeholder="Default: Password123!"
                         value={newUser.password}
                         onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
                         className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-semibold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
@@ -1367,6 +1552,527 @@ export default function AdminModule() {
               </ActionButton>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* 8. Tab 5: Pipeline Simulator & UAT Console */}
+      {currentTab === "simulator" && (
+        <div className="space-y-6">
+          {/* Simulation Header Banner */}
+          <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="space-y-2 max-w-3xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-[11px] font-semibold text-brand-purple">
+                  <Sparkles size={13} className="text-brand-purple" />
+                  <span>Yanbu Industrial Project Lifecycle Test Suite • Automated E2E Verification</span>
+                </div>
+                <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900">
+                  Autonomous Project Lifecycle Simulator & Pipeline Inspector
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Executes a complete 5-stage corporate lifecycle in under 500ms: Commercial Intake (Client, RFQ, Proposal, Contract) → Scope Routing & Project WBS → Resource Mobilization (100-Ton Crane, Usage, Invoice Request) → Cryptographic ZATCA Phase 2 Clearance (TLV QR, SHA-256) → Settlement & AR Reconciliation (0.00 SAR Balance).
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+                {simulationResult && (
+                  <ActionButton
+                    variant="danger"
+                    icon={Trash2}
+                    onClick={handlePruneSimulation}
+                    disabled={pruningSimulation || runningSimulation}
+                    loading={pruningSimulation}
+                  >
+                    {pruningSimulation ? "Pruning..." : "Prune Simulation Test Records"}
+                  </ActionButton>
+                )}
+                <ActionButton
+                  variant="primary"
+                  icon={Sparkles}
+                  onClick={handleRunSimulation}
+                  disabled={runningSimulation || pruningSimulation}
+                  loading={runningSimulation}
+                >
+                  {runningSimulation ? "Executing 5-Stage Simulation..." : "Run End-to-End Yanbu Simulation"}
+                </ActionButton>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive 5-Step Pipeline Progress Stepper */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-text-primary flex items-center gap-2">
+                <Cpu size={16} className="text-brand-purple" />
+                5-Stage Yanbu Industrial Pipeline Verification Status
+              </h3>
+              {simulationResult ? (
+                <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                  Run ID: {simulationResult.runId} • All 5 Stages Passed ({simulationResult.durationMs}ms)
+                </span>
+              ) : runningSimulation ? (
+                <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200 flex items-center gap-1.5 animate-pulse">
+                  <RefreshCw size={12} className="animate-spin" /> Executing Pipeline...
+                </span>
+              ) : (
+                <span className="text-xs font-semibold text-brand-text-secondary">
+                  Ready to simulate
+                </span>
+              )}
+            </div>
+
+            <WorkflowStepper
+              steps={simulationWorkflowSteps}
+              title="End-to-End Enterprise Value Chain Stages"
+            />
+          </div>
+
+          {/* Execution Progress Spinner Banner */}
+          {runningSimulation && (
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-8 text-center space-y-3 animate-pulse">
+              <div className="w-12 h-12 rounded-full bg-brand-purple text-white flex items-center justify-center mx-auto shadow-md">
+                <RefreshCw size={24} className="animate-spin" />
+              </div>
+              <h4 className="text-sm font-bold text-indigo-950">
+                Executing Automated Yanbu Industrial Project Pipeline...
+              </h4>
+              <p className="text-xs text-indigo-700 max-w-xl mx-auto">
+                Provisioning client, RFQ, proposal, and contract; routing scope package to Operations; registering heavy crane asset; creating billing claims; executing cryptographic ZATCA Phase 2 clearance; and reconciling client wire payment.
+              </p>
+            </div>
+          )}
+
+          {/* Simulation Results View */}
+          {simulationResult && (
+            <div className="space-y-6">
+              {/* 1. 4-Card SummaryCardGrid */}
+              <SummaryCardGrid>
+                <SummaryCard 
+                  title="Execution Duration" 
+                  value={`${simulationResult.durationMs} ms`} 
+                  icon={Clock} 
+                  color="purple" 
+                />
+                <SummaryCard 
+                  title="Contract Value" 
+                  value={`SAR ${simulationResult.financials.contractValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} 
+                  icon={FileCheck} 
+                  color="blue" 
+                />
+                <SummaryCard 
+                  title="Billed (15% VAT)" 
+                  value={`SAR ${simulationResult.financials.totalBilledWithVat.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} 
+                  icon={Receipt} 
+                  color="amber" 
+                />
+                <SummaryCard 
+                  title="Accounts Receivable" 
+                  value={`SAR ${simulationResult.financials.accountsReceivableOutstanding.toFixed(2)}`} 
+                  icon={CheckCircle2} 
+                  color="green" 
+                />
+              </SummaryCardGrid>
+
+              {/* 2. Decoded ZATCA Phase 2 TLV Tags & QR Code Inspector */}
+              <div className="bg-white border border-brand-border rounded-xl p-6 shadow-xs space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-brand-border pb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-2">
+                      <ShieldCheck size={18} className="text-emerald-600" />
+                      Decoded ZATCA Phase 2 TLV Tags & Cryptographic Clearance
+                    </h3>
+                    <p className="text-xs text-brand-text-secondary mt-0.5">
+                      Statutory electronic invoice clearance verified using TLV Tag-Length-Value Base64 parser.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      ZATCA CLEARED
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-100 text-brand-purple border border-indigo-200">
+                      TAGS 1-5 VERIFIED
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                  {/* Left: 5 Decoded TLV Tags */}
+                  <div className="lg:col-span-2 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {/* Tag 1 */}
+                      <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
+                        <span className="text-xs font-semibold text-slate-600 block">
+                          TLV Tag 1: Seller Name
+                        </span>
+                        <span className="text-xs font-bold text-brand-text-primary block">
+                          {simulationResult.zatca.decodedTags.tag1_seller}
+                        </span>
+                      </div>
+
+                      {/* Tag 2 */}
+                      <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
+                        <span className="text-xs font-semibold text-slate-600 block">
+                          TLV Tag 2: VAT Registration TIN
+                        </span>
+                        <span className="text-xs font-mono font-bold text-brand-purple block">
+                          {simulationResult.zatca.decodedTags.tag2_vatNumber}
+                        </span>
+                      </div>
+
+                      {/* Tag 3 */}
+                      <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
+                        <span className="text-xs font-semibold text-slate-600 block">
+                          TLV Tag 3: Clearance Timestamp
+                        </span>
+                        <span className="text-xs font-mono font-bold text-brand-text-primary block">
+                          {simulationResult.zatca.decodedTags.tag3_timestamp}
+                        </span>
+                      </div>
+
+                      {/* Tag 4 */}
+                      <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1">
+                        <span className="text-xs font-semibold text-slate-600 block">
+                          TLV Tag 4: Invoice Total (with VAT)
+                        </span>
+                        <span className="text-xs font-mono font-bold text-emerald-700 block">
+                          SAR {parseFloat(simulationResult.zatca.decodedTags.tag4_totalWithVat).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+
+                      {/* Tag 5 */}
+                      <div className="p-3.5 bg-slate-50 border border-brand-border rounded-lg space-y-1 sm:col-span-2">
+                        <span className="text-xs font-semibold text-slate-600 block">
+                          TLV Tag 5: Total 15% VAT Amount
+                        </span>
+                        <span className="text-xs font-mono font-bold text-amber-700 block">
+                          SAR {parseFloat(simulationResult.zatca.decodedTags.tag5_vatAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Cryptographic Security Tokens */}
+                    <div className="p-4 bg-slate-900 text-slate-200 rounded-xl space-y-2.5 font-mono text-xs">
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <span className="text-[11px] uppercase font-bold text-slate-400">ZATCA Cryptographic Clearance Tokens</span>
+                        <span className="text-[11px] text-emerald-400 font-bold">ECDSA secp256k1 Signed</span>
+                      </div>
+
+                      <div>
+                        <span className="text-slate-400 text-[11px] block">Cryptographic UUID:</span>
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <span className="text-indigo-300 font-bold truncate">{simulationResult.zatca.uuid}</span>
+                          <button
+                            onClick={() => handleCopy(simulationResult.zatca.uuid, "uuid")}
+                            className="text-slate-400 hover:text-white shrink-0 p-1"
+                            title="Copy UUID"
+                          >
+                            {copiedField === "uuid" ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="text-slate-400 text-[11px] block">Invoice SHA-256 Hash:</span>
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <span className="text-amber-300 truncate">{simulationResult.zatca.invoiceHash}</span>
+                          <button
+                            onClick={() => handleCopy(simulationResult.zatca.invoiceHash, "hash")}
+                            className="text-slate-400 hover:text-white shrink-0 p-1"
+                            title="Copy Hash"
+                          >
+                            {copiedField === "hash" ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right: QR Code Visual Preview */}
+                  <div className="flex flex-col items-center justify-center p-6 bg-slate-50 border border-brand-border rounded-xl text-center space-y-3">
+                    <span className="text-xs font-bold text-brand-text-primary">
+                      Phase 2 QR Code Preview
+                    </span>
+                    {simulationQrUrl ? (
+                      <div className="p-2.5 bg-white rounded-xl border border-brand-border shadow-xs">
+                        <img 
+                          src={simulationQrUrl} 
+                          alt="ZATCA Phase 2 QR Code" 
+                          className="w-40 h-40 object-contain mx-auto" 
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-40 h-40 bg-slate-200 rounded-xl flex items-center justify-center text-slate-400">
+                        <QrCode size={48} />
+                      </div>
+                    )}
+                    <div className="text-[11px] text-brand-text-secondary max-w-[200px]">
+                      Scannable via ZATCA official Fatoorah validator application.
+                    </div>
+                    {simulationResult.zatca.qrCode && (
+                      <button
+                        onClick={() => handleCopy(simulationResult.zatca.qrCode, "qr")}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-border bg-white text-xs font-bold text-brand-text-primary hover:bg-slate-50 cursor-pointer"
+                      >
+                        {copiedField === "qr" ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                        <span>{copiedField === "qr" ? "Copied Base64" : "Copy TLV Base64"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Created Simulation Records Matrix & Direct Jump Links */}
+              <div className="bg-white border border-brand-border rounded-xl p-6 shadow-xs space-y-5">
+                <div className="flex items-center justify-between border-b border-brand-border pb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-brand-text-primary flex items-center gap-2">
+                      <Layers size={18} className="text-brand-purple" />
+                      Created Simulation Records Matrix & Live Jump Links
+                    </h3>
+                    <p className="text-xs text-brand-text-secondary mt-0.5">
+                      Direct deep-links into the active ERP database records created during this simulation run.
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-brand-text-secondary">
+                    14 Entities Provisioned
+                  </span>
+                </div>
+
+                {/* 4 Jump Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div 
+                    onClick={() => navigate(`/clients/${simulationResult.entities.client.id}`)}
+                    className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-brand-purple uppercase">Stage 1 • Client</span>
+                      <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
+                    </div>
+                    <div className="font-bold text-xs text-brand-text-primary truncate">
+                      {simulationResult.entities.client.name}
+                    </div>
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
+                      {simulationResult.entities.client.code}
+                    </div>
+                  </div>
+
+                  <div 
+                    onClick={() => navigate(`/contracts/${simulationResult.entities.contract.id}`)}
+                    className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-blue-600 uppercase">Stage 1 • Contract</span>
+                      <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
+                    </div>
+                    <div className="font-bold text-xs text-brand-text-primary truncate">
+                      {simulationResult.entities.contract.title}
+                    </div>
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
+                      {simulationResult.entities.contract.code} (SAR {simulationResult.entities.contract.value.toLocaleString()})
+                    </div>
+                  </div>
+
+                  <div 
+                    onClick={() => navigate(`/projects/${simulationResult.entities.project.id}`)}
+                    className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-amber-600 uppercase">Stage 2 • Project</span>
+                      <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
+                    </div>
+                    <div className="font-bold text-xs text-brand-text-primary truncate">
+                      {simulationResult.entities.project.title}
+                    </div>
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
+                      {simulationResult.entities.project.code} ({simulationResult.entities.project.site})
+                    </div>
+                  </div>
+
+                  <div 
+                    onClick={() => navigate(`/finance/invoices/${simulationResult.entities.invoice.id}`)}
+                    className="p-4 bg-slate-50 hover:bg-indigo-50/60 border border-brand-border hover:border-brand-purple/40 rounded-xl transition-all cursor-pointer group space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-emerald-600 uppercase">Stage 4 • Tax Invoice</span>
+                      <ExternalLink size={14} className="text-brand-text-secondary group-hover:text-brand-purple" />
+                    </div>
+                    <div className="font-bold text-xs text-brand-text-primary truncate">
+                      Tax Invoice {simulationResult.entities.invoice.code}
+                    </div>
+                    <div className="text-[11px] font-mono text-brand-text-secondary">
+                      SAR {simulationResult.entities.invoice.amount.toLocaleString()} (Status: {simulationResult.entities.invoice.status})
+                    </div>
+                  </div>
+                </div>
+
+                {/* Complete Lifecycle Entity Table */}
+                <div className="overflow-x-auto border border-brand-border rounded-xl">
+                  <table className="w-full text-start border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50/90 border-b border-brand-border">
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Pipeline Stage</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Entity Class</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Record Code</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Operational Specification</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Financial Value</th>
+                        <th className="px-5 py-3 text-[11px] font-semibold text-brand-text-secondary uppercase">Verification Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-brand-purple">Stage 1</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Corporate Client</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.client.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.client.name} (CR: 2050012345)</td>
+                        <td className="px-5 py-3 font-mono">Credit: SAR 1,000,000</td>
+                        <td className="px-5 py-3"><StatusBadge status="ACTIVE" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-brand-purple">Stage 1</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Commercial RFQ</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.rfq.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.rfq.title}</td>
+                        <td className="px-5 py-3 font-mono text-slate-400">—</td>
+                        <td className="px-5 py-3"><StatusBadge status="ACCEPTED" variant="info" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-brand-purple">Stage 1</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Commercial Proposal</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.proposal.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.proposal.title}</td>
+                        <td className="px-5 py-3 font-mono font-bold">SAR {simulationResult.entities.proposal.value.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="APPROVED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-brand-purple">Stage 1</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Master Contract</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.contract.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">Binding EPC Service Contract (Yanbu)</td>
+                        <td className="px-5 py-3 font-mono font-bold">SAR {simulationResult.entities.contract.value.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="ACTIVE" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-blue-600">Stage 2</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Scope Route</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">ROUTED</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">Category: {simulationResult.entities.scopeRoute.category}</td>
+                        <td className="px-5 py-3 font-mono font-bold">SAR {simulationResult.entities.scopeRoute.value.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="ASSIGNED" variant="purple" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-blue-600">Stage 2</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Operational Project</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.project.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.project.title} • {simulationResult.entities.project.site}</td>
+                        <td className="px-5 py-3 font-mono font-bold">SAR 350,000</td>
+                        <td className="px-5 py-3"><StatusBadge status="ACTIVE" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-blue-600">Stage 2</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Project Milestone</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.milestone.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.milestone.name} (30% Weight)</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-purple">SAR {simulationResult.entities.milestone.value.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="COMPLETED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-blue-600">Stage 2</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Milestone Stage</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.stage.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.stage.name}</td>
+                        <td className="px-5 py-3 font-mono text-slate-500">Billing Eligible</td>
+                        <td className="px-5 py-3"><StatusBadge status="COMPLETED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-amber-600">Stage 3</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Heavy Equipment</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.equipment.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">{simulationResult.entities.equipment.name}</td>
+                        <td className="px-5 py-3 font-mono">SAR 3,500 / day</td>
+                        <td className="px-5 py-3"><StatusBadge status="ASSIGNED" variant="purple" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-amber-600">Stage 3</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Fleet Daily Usage</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.usageLog.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">10 Operating Hours • Rigging & Foundation Positioning</td>
+                        <td className="px-5 py-3 font-mono font-bold">SAR {simulationResult.entities.usageLog.cost.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="APPROVED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-amber-600">Stage 3</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">InvoiceReadyRecord</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.invoiceReadyRecord.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">Project Milestone Billing Source</td>
+                        <td className="px-5 py-3 font-mono font-bold">SAR 120,750</td>
+                        <td className="px-5 py-3"><StatusBadge status="PROCESSED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-amber-600">Stage 3</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Invoice Request</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.invoiceRequest.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">Milestone Progress Billing Request with 15% VAT</td>
+                        <td className="px-5 py-3 font-mono font-bold text-amber-700">SAR {simulationResult.entities.invoiceRequest.amount.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="APPROVED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-emerald-600">Stage 4</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Finance Invoice</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.invoice.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">ZATCA Tax Invoice • Base: SAR 105,000 + 15% VAT: SAR 15,750</td>
+                        <td className="px-5 py-3 font-mono font-bold text-emerald-700">SAR {simulationResult.entities.invoice.amount.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="CLEARED" variant="success" /></td>
+                      </tr>
+                      <tr className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-bold text-emerald-600">Stage 5</td>
+                        <td className="px-5 py-3 font-semibold text-brand-text-primary">Client Wire Settlement</td>
+                        <td className="px-5 py-3 font-mono font-bold text-brand-text-primary">{simulationResult.entities.payment.code}</td>
+                        <td className="px-5 py-3 text-brand-text-secondary">Riyad Bank (Operating Account) • Full AR Settlement</td>
+                        <td className="px-5 py-3 font-mono font-bold text-emerald-700">SAR {simulationResult.entities.payment.amount.toLocaleString()}</td>
+                        <td className="px-5 py-3"><StatusBadge status="PAID" variant="success" /></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Bottom Prune Action Button */}
+                <div className="flex items-center justify-between pt-3 border-t border-brand-border">
+                  <div className="text-xs text-brand-text-secondary">
+                    Run ID <span className="font-mono font-bold text-brand-text-primary">{simulationResult.runId}</span> can be pruned cleanly at any time to preserve database hygiene.
+                  </div>
+                  <ActionButton
+                    variant="danger"
+                    icon={Trash2}
+                    onClick={handlePruneSimulation}
+                    disabled={pruningSimulation}
+                    loading={pruningSimulation}
+                  >
+                    {pruningSimulation ? "Pruning Records..." : "Prune Simulation Test Records"}
+                  </ActionButton>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Empty State when no simulation run yet */}
+          {!simulationResult && !runningSimulation && (
+            <EmptyState
+              icon={Sparkles}
+              title="No Simulation Run in Current Session"
+              description="Execute the automated Yanbu end-to-end industrial lifecycle test to programmatically provision client, contract, project WBS, heavy crane usage, invoice request, cryptographically cleared ZATCA Phase 2 invoice with TLV QR, and Riyad Bank payment reconciliation."
+              action={
+                <ActionButton
+                  variant="primary"
+                  icon={Play}
+                  onClick={handleRunSimulation}
+                  disabled={runningSimulation}
+                  className="mt-2"
+                >
+                  Run End-to-End Yanbu Simulation
+                </ActionButton>
+              }
+            />
+          )}
         </div>
       )}
     </div>

@@ -23,6 +23,7 @@ import financeRouter from "./routes/finance";
 import materialsRouter from "./routes/materials";
 import adminRouter from "./routes/admin";
 import manpowerRouter from "./routes/manpower";
+import { ensureDefaultUsers } from "./routes/auth";
 import { AccountingAutomationService } from "./services/accounting-automation.service";
 import { ZatcaUblBuilderService } from "./modules/zatca/zatca-ubl-builder.service";
 import { decodeZatcaPhase2Tlv } from "./modules/zatca/zatca-qr-tlv.service";
@@ -339,14 +340,14 @@ describe("GCM Smart ERP3 — Production Release Blocker & Security Audit Remedia
     }
   });
 
-  it("3. Verifies demo user seeding (ensureDefaultUsers / DEFAULT_SEED_USERS / prisma/seed.ts) has been completely removed", async () => {
-    const authSource = fs.readFileSync(path.join(process.cwd(), "server/routes/auth.ts"), "utf8");
-    const serverSource = fs.readFileSync(path.join(process.cwd(), "server.ts"), "utf8");
-    expect(authSource).not.toContain("DEFAULT_SEED_USERS");
-    expect(authSource).not.toContain("ensureDefaultUsers");
-    expect(serverSource).not.toContain("ensureDefaultUsers");
-    expect(serverSource).not.toContain("triggerDemoSeedIfEmpty");
-    expect(fs.existsSync(path.join(process.cwd(), "prisma/seed.ts"))).toBe(false);
+  it("3. Blocks demo seeding (ensureDefaultUsers) in production", async () => {
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await expect(ensureDefaultUsers()).rejects.toThrow(/SECURITY_VIOLATION/);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
   });
 
   it("4. Ignores client-supplied x-user-role header impersonation and masks nested SMR costs for Viewer", async () => {

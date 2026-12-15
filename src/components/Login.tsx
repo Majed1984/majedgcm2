@@ -1,14 +1,23 @@
 import AuthenticatorFlow from "./AuthenticatorFlow";
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { ShieldCheck, Loader2, UserCheck, Globe, AlertTriangle, Lock, Terminal } from "lucide-react";
-import { useLanguage } from "../lib/i18n";
+import { ShieldCheck, Loader2, KeyRound, UserCheck, Globe, AlertTriangle, Lock, Terminal } from "lucide-react";
+import { useLanguage, translateTerm } from "../lib/i18n";
 import { validateCanonicalEmail } from "../lib/emailValidation";
+
+const DEMO_ACCOUNTS = [
+  { label: "Admin", email: "admin@gcm.com", password: "Password123!", role: "Admin" },
+  { label: "Executive Director", email: "director@gcm.com", password: "Password123!", role: "MD / Executive Director" },
+  { label: "Finance Manager", email: "finance@gcm.com", password: "Password123!", role: "Finance Manager" },
+  { label: "HR / Payroll", email: "hr@gcm.com", password: "Password123!", role: "HR / Payroll" },
+  { label: "Procurement", email: "procurement@gcm.com", password: "Password123!", role: "Procurement Manager" },
+  { label: "Manpower Lead", email: "manpower@gcm.com", password: "Password123!", role: "Manpower Manager" },
+];
 
 export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
   const [mfaStep,setMfaStep] = useState<any>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("admin@gcm.com");
+  const [password, setPassword] = useState("Password123!");
   const [setupToken, setSetupToken] = useState("");
   const [setupName, setSetupName] = useState("System Administrator");
   const [setupEmail, setSetupEmail] = useState("");
@@ -204,8 +213,15 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
     }
   };
 
+  const selectDemoAccount = (acc: typeof DEMO_ACCOUNTS[0]) => {
+    setEmail(acc.email);
+    setPassword(acc.password);
+    setError("");
+  };
+
   const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
+  const showDemoQuickPicker = !previewMode && !needsInitialAdmin;
 
   if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center"><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
 
@@ -422,6 +438,42 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                     ? "أو لتمكين الإعداد لمرة واحدة عبر المتصفح، اضبط INITIAL_ADMIN_BOOTSTRAP_ENABLED=true ورمزاً قوياً في INITIAL_ADMIN_SETUP_TOKEN ثم أعد التشغيل."
                     : "Or to enable one-time browser setup, set INITIAL_ADMIN_BOOTSTRAP_ENABLED=true with a strong INITIAL_ADMIN_SETUP_TOKEN and restart the server."}
                 </p>
+              </div>
+            )}
+
+            {/* Demo Credentials Quick Picker (local development only) */}
+            {showDemoQuickPicker && (
+              <div className="mb-5 p-3.5 bg-slate-50/90 rounded-xl border border-brand-border">
+                <div className="flex items-center justify-between mb-2.5 gap-2">
+                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5 whitespace-nowrap">
+                    <KeyRound size={13} className="text-brand-purple shrink-0" />
+                    {isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded-md border border-brand-border whitespace-nowrap shrink-0">
+                    {isRtl ? "كلمة المرور: Password123!" : "Password: Password123!"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {DEMO_ACCOUNTS.map((acc) => (
+                    <button
+                      key={acc.email}
+                      type="button"
+                      onClick={() => selectDemoAccount(acc)}
+                      className={`text-start px-3 py-2 rounded-lg text-xs border transition-all cursor-pointer ${
+                        email === acc.email
+                          ? "bg-brand-purple text-white border-brand-purple shadow-2xs"
+                          : "bg-white text-slate-700 border-brand-border hover:border-indigo-300 hover:bg-indigo-50/40"
+                      }`}
+                    >
+                      <div className="font-semibold leading-snug">
+                        {isRtl ? translateTerm(acc.label, language) : acc.label}
+                      </div>
+                      <div className={`text-[11px] mt-0.5 font-mono ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
+                        {acc.email}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 

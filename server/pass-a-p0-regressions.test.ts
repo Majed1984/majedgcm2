@@ -104,12 +104,14 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
     });
     expect(idorLeaveRes.status).toBe(403);
 
-    // P0-3: Synthetic pipeline simulator endpoint is removed cleanly (returns 404)
+    // P0-3: Unsafe substring runId like "2026" is rejected with 400 INVALID_SIMULATION_RUN_ID
     const unsafeDelRes = await fetch(`${baseUrl}/admin/simulate-pipeline/2026`, {
       method: "DELETE",
       headers: { Authorization: adminAuth },
     });
-    expect(unsafeDelRes.status).toBe(404);
+    expect(unsafeDelRes.status).toBe(400);
+    const unsafeDelBody = await unsafeDelRes.json();
+    expect(unsafeDelBody.code).toBe("INVALID_SIMULATION_RUN_ID");
   });
 
   it("P0-4 & P0-6: JV Reversal nets to exact 0.00 in P&L/Trial Balance (no double reversal) AND Fiscal Closing preserves historical P&L while crediting 3020 Retained Earnings", async () => {

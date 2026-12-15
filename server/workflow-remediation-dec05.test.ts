@@ -209,5 +209,5 @@ it('F03/F04 diagnostic dry runs cannot replace persisted invoice identities or u
  expect(await prisma.financeInvoice.findMany({select:{id:true,isIssued:true,zatcaUuid:true,zatcaInvoiceHash:true,issuanceStatus:true},orderBy:{id:'asc'}})).toEqual(before);
  expect(await prisma.journalEntry.count()).toBe(journals);expect(await prisma.fiscalDocument.count()).toBe(documents);
  vi.mocked(zatcaProvider.isSimulationMode).mockReturnValue(false);
- expect((await fetch(url+'/admin/simulate-pipeline',{method:'POST',headers:{Authorization:token}})).status).toBe(404);expect(await prisma.financeInvoice.count()).toBe(before.length);
+ expect((await request('/admin/simulate-pipeline',{})).status).toBe(403);expect(await prisma.financeInvoice.count()).toBe(before.length);
 });

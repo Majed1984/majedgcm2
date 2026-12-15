@@ -17,6 +17,7 @@ import {
   verifyBootstrapSetupCredential,
 } from "../lib/admin-provisioning";
 import {
+  findUsersByNormalizedEmail,
   normalizeEmail,
   resolveLoginUserIdentity,
   validateCanonicalEmail,
@@ -24,6 +25,58 @@ import {
 
 const router = express.Router();
 router.use("/mfa", mfaRouter);
+
+const DEFAULT_SEED_USERS = [
+  { email: "director@gcm.com", name: "Tariq Al-Mansoor", role: "MD / Executive Director", password: "Password123!" },
+  { email: "admin@gcm.com", name: "System Administrator", role: "Admin", password: "Password123!" },
+  { email: "sales.manager@gcm.com", name: "Faisal Al-Otaibi", role: "Sales Manager", password: "Password123!" },
+  { email: "salesperson@gcm.com", name: "Omar Farooq", role: "Salesperson", password: "Password123!" },
+  { email: "teamlead@gcm.com", name: "Zaid Al-Harbi", role: "Team Lead", password: "Password123!" },
+  { email: "pm@gcm.com", name: "Eng. Khalid Al-Ghamdi", role: "Project Manager", password: "Password123!" },
+  { email: "supervisor@gcm.com", name: "Hassan Al-Zahrani", role: "Supervisor", password: "Password123!" },
+  { email: "manpower@gcm.com", name: "Saad Al-Qarni", role: "Manpower Manager", password: "Password123!" },
+  { email: "hr@gcm.com", name: "Noura Al-Shehri", role: "HR / Payroll", password: "Password123!" },
+  { email: "fleet@gcm.com", name: "Majed Al-Dossary", role: "Fleet Manager", password: "Password123!" },
+  { email: "procurement@gcm.com", name: "Yousef Al-Mutairi", role: "Procurement Manager", password: "Password123!" },
+  { email: "finance@gcm.com", name: "Ibrahim Al-Najjar", role: "Finance Manager", password: "Password123!" },
+  { email: "collector@gcm.com", name: "Bandar Al-Sulaiman", role: "Collector", password: "Password123!" },
+  { email: "doccontroller@gcm.com", name: "Reem Al-Enazi", role: "Document Controller", password: "Password123!" },
+  { email: "reports@gcm.com", name: "Mona Al-Khatib", role: "Reports User", password: "Password123!" },
+  { email: "sysadmin@gcm.com", name: "Abdullah Al-Rasheed", role: "System Admin", password: "Password123!" },
+  { email: "viewer@gcm.com", name: "Auditor / Guest Viewer", role: "Viewer", password: "Password123!" },
+  { email: "pm.yanbu@gcm.com", name: "Eng. Tariq Mansoor", role: "Project Manager", password: "Password123!" },
+  { email: "fleet.yanbu@gcm.com", name: "Sultan Al-Ghamdi", role: "Fleet Manager", password: "Password123!" },
+  { email: "procurement.yanbu@gcm.com", name: "Fahad Al-Harbi", role: "Procurement Manager", password: "Password123!" },
+  { email: "warehouse.yanbu@gcm.com", name: "Walid Al-Johani", role: "Supervisor", password: "Password123!" },
+  { email: "manpower.yanbu@gcm.com", name: "Khalid Al-Zahrani", role: "Manpower Manager", password: "Password123!" },
+  { email: "finance.yanbu@gcm.com", name: "Adel Al-Qarni", role: "Finance Manager", password: "Password123!" },
+  { email: "hr.yanbu@gcm.com", name: "Nadia Al-Bishi", role: "HR / Payroll", password: "Password123!" },
+  { email: "viewer.yanbu@gcm.com", name: "Statutory Auditor", role: "Viewer", password: "Password123!" },
+];
+
+export async function ensureDefaultUsers() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "SECURITY_VIOLATION: Demo user seeding (ensureDefaultUsers) is strictly prohibited in production. Use scripts/init-production-admin.ts for one-time administrator provisioning."
+    );
+  }
+
+  const defaultPasswordHash = await bcrypt.hash("Password123!", 10);
+  for (const u of DEFAULT_SEED_USERS) {
+    const canonicalEmail = normalizeEmail(u.email);
+    const matches = await findUsersByNormalizedEmail(prisma, canonicalEmail);
+    if (matches.length === 0) {
+      await prisma.user.create({
+        data: { email: canonicalEmail, name: u.name, role: u.role, passwordHash: defaultPasswordHash, isActive: true }
+      });
+    } else if (matches.length === 1 && !matches[0].isActive) {
+      await prisma.user.update({
+        where: { id: matches[0].id },
+        data: { isActive: true, passwordHash: defaultPasswordHash }
+      });
+    }
+  }
+}
 
 
 export const loginLimiter = rateLimit({

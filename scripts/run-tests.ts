@@ -21,8 +21,8 @@ try {
   fs.writeFileSync(schemaPath, schema.replace(/url\s*=\s*("[^"]*"|env\([^)]*\))/, 'url = env("DATABASE_URL")'));
   prepare(bin('tsx'), ['scripts/generate-postgres-client.ts', '--if-needed', '--quiet']);
   prepare(bin('prisma'), ['db', 'push', '--skip-generate', '--schema', schemaPath]);
-  prepare(bin('tsx'), ['--input-type=module', '-e', "import { AccountingAutomationService } from './server/services/accounting-automation.service.ts'; await AccountingAutomationService.ensureChartOfAccounts(); process.exit(0);"]);
-  console.log('Regression tests use a clean disposable database (no demo seed data); configured application databases are excluded.');
+  prepare(bin('tsx'), ['prisma/seed.ts']);
+  console.log('Regression tests use a disposable seeded database; configured application databases are excluded.');
   const result = spawnSync(bin('vitest'), ['run', '--no-file-parallelism', ...process.argv.slice(2)], { cwd: root, env, stdio: 'inherit' });
   process.exitCode = result.status ?? 1;
   if (result.error) console.error(result.error.message);
