@@ -18,6 +18,10 @@ export default function OverviewTab({ project }: { project: any }) {
   const [analytics, setAnalytics] = useState<any>(null);
   const [charters, setCharters] = useState<any[]>([]);
   const [stakeholders, setStakeholders] = useState<any[]>([]);
+  const [planningSummary, setPlanningSummary] = useState<any>(null);
+  const [readinessSummary, setReadinessSummary] = useState<any>(null);
+  const [execSummary, setExecSummary] = useState<any>(null);
+  const [selectedLocFilter, setSelectedLocFilter] = useState<string>("ALL");
 
   useEffect(() => {
     if (!project?.id) return;
@@ -26,11 +30,17 @@ export default function OverviewTab({ project }: { project: any }) {
       axios.get(`/api/projects/${project.id}/analytics`).catch(() => null),
       axios.get(`/api/projects/${project.id}/controls`, { params: { kind: "CHARTER", page: 1 } }).catch(() => null),
       axios.get(`/api/projects/${project.id}/controls`, { params: { kind: "STAKEHOLDER", page: 1 } }).catch(() => null),
-    ]).then(([anRes, chRes, stRes]) => {
+      axios.get(`/api/projects/${project.id}/planning`).catch(() => null),
+      axios.get(`/api/projects/${project.id}/readiness`).catch(() => null),
+      axios.get(`/api/projects/${project.id}/execution-progress`).catch(() => null),
+    ]).then(([anRes, chRes, stRes, plRes, rdRes, exRes]) => {
       if (!active) return;
       if (anRes?.data) setAnalytics(anRes.data);
       setCharters(chRes?.data?.items || []);
       setStakeholders(stRes?.data?.items || []);
+      if (plRes?.data) setPlanningSummary(plRes.data);
+      if (rdRes?.data) setReadinessSummary(rdRes.data);
+      if (exRes?.data) setExecSummary(exRes.data);
     });
     return () => {
       active = false;
@@ -523,6 +533,58 @@ export default function OverviewTab({ project }: { project: any }) {
           {project.description || "No detailed scope description has been provided for this project."}
         </p>
       </div>
+
+      {/* Planning Baseline, Substations & Readiness Snapshot */}
+      {(planningSummary || readinessSummary || execSummary) && (
+        <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+              <Compass size={16} className="text-brand-purple" />
+              <span>{tr("Schedule Baseline, Substations & Readiness", "خط الأساس والمواقع والجاهزية")}</span>
+            </h3>
+            {(planningSummary?.locations || []).length > 0 && (
+              <select
+                value={selectedLocFilter}
+                onChange={(e) => setSelectedLocFilter(e.target.value)}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+              >
+                <option value="ALL">{tr("All Substations / Combined Scope", "جميع المحطات / النطاق الموحد")}</option>
+                {planningSummary.locations.map((l: any) => (
+                  <option key={l.id} value={l.id}>{l.code} — {l.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500 font-semibold">{tr("Baseline Finish", "نهاية خط الأساس")}</p>
+              <p className="font-mono font-bold text-slate-900 mt-0.5">
+                {planningSummary?.activeBaseline?.plannedFinishDate || tr("Not baseline-approved yet", "لم يُعتمد خط أساس بعد")}
+              </p>
+            </div>
+            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500 font-semibold">{tr("Current Forecast Finish", "نهاية التوقع الحالي")}</p>
+              <p className="font-mono font-bold text-brand-purple mt-0.5">
+                {planningSummary?.simulation?.projectFinishDate || project.targetEndDate || tr("Awaiting schedule dates", "بانتظار جدولة الأنشطة")}
+              </p>
+            </div>
+            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500 font-semibold">{tr("Approved Weighted %", "النسبة المعتمدة الموزونة")}</p>
+              <p className="font-mono font-bold text-slate-900 mt-0.5">
+                {execSummary?.overallApprovedProgressPct !== null && execSummary?.overallApprovedProgressPct !== undefined
+                  ? `${execSummary.overallApprovedProgressPct}%`
+                  : tr("Unavailable (BOQ/weights pending approval)", "غير متاح (بانتظار اعتماد جدول الكميات والأوزان)")}
+              </p>
+            </div>
+            <div className="bg-slate-50 rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500 font-semibold">{tr("Blocked Activities", "أنشطة موقوفة")}</p>
+              <p className="font-mono font-bold text-rose-700 mt-0.5">
+                {readinessSummary?.blockedCount ?? 0} / {(readinessSummary?.blockedCount ?? 0) + (readinessSummary?.readyCount ?? 0)}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

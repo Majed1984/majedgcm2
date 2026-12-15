@@ -2,6 +2,7 @@ import {projectIpcHandler} from './project-claim-handlers';
 import {hasRetentionSettlement} from '../services/project-financial-close';
 import {projectOperation} from '../services/project-operation';
 import { projectControlsRouter } from './project-controls';
+import { projectPlanningRouter } from './project-planning';
 import { sanitizeAuditLogsForRole } from './audit';
 import { assertProjectClaimApproval, createProjectClaim } from '../services/project-claims';
 import { mutateProjectScope, updateProjectDetails, createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber, validDate } from '../services/project-controls';
@@ -78,9 +79,10 @@ router.use('/:id',async(req,res,next)=>{
  if(req.path==='/'||req.path===''||req.path==='/ipc'||req.path.startsWith('/access')||req.path.startsWith('/controls')||/^\/requisitions\/[^/]+\/close$/.test(req.path))return next();
  try{const p=await prisma.project.findUnique({where:{id:req.params.id}});if(!p)return res.status(404).json({error:'Project not found'});
  if((p.status==='COMPLETED'||p.status==='ARCHIVED' && await hasRetentionSettlement(prisma,p.id)) && (req.path==='/billing' && req.method==='POST' && req.body.requestType==='RETENTION_RELEASE' || /^\/billing\/[^/]+\/(approve|reject)$/.test(req.path)))return next();
- if(p.status==='COMPLETED' && (req.path.startsWith('/dlp/') || req.path.startsWith('/snags/') || req.path==='/wip-runs'))return next();
+ if(p.status==='COMPLETED' && (req.path.startsWith('/dlp/') || req.path.startsWith('/snags/') || req.path==='/wip-runs' || req.path==='/closeout-checklist' || req.path.startsWith('/claims-queue')))return next();
  if(['COMPLETED','CANCELLED','CLOSED','ARCHIVED'].includes(p.status))return res.status(409).json({error:'Project is closed for operational changes.'});next();}catch(error){projectError(res,error);}
 });
+router.use(projectPlanningRouter);
 router.use(projectMembershipsRouter);
 router.use(projectRequisitionsRouter);
 router.use(projectPersonnelRouter);
@@ -886,6 +888,10 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
           data: { invoiceRequestStatus: "APPROVED" }
         });
       }
+      await tx.claimQuantityReservation.updateMany({
+        where: { invoiceRequestId: reqRecord.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
+        data: { status: "CERTIFIED" },
+      });
 
       await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} approved. Invoice Ready ${newIr.code} generated.`, user || role, tx);
       await logAudit("approve", "InvoiceRequest", reqRecord.id, `Billing request approved by ${role}`, user || role, tx);
@@ -940,6 +946,10 @@ router.post("/:id/billing/:reqId/reject", async (req, res) => {
       await tx.invoiceReadyRecord.updateMany({
         where: { source_key: reqRecord.id, status: { in: ["PENDING", "READY"] } },
         data: { status: "CANCELLED" }
+      });
+      await tx.claimQuantityReservation.updateMany({
+        where: { invoiceRequestId: reqRecord.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
+        data: { status: "RELEASED", releasedAt: new Date(), releasedBy: user?.name || user?.email || role },
       });
       await logAudit("reject", "InvoiceRequest", reqRecord.id, `Rejected billing request ${reqRecord.code}: ${reason}`, user || role, tx);
       await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} rejected: ${reason}`, user || role, tx);

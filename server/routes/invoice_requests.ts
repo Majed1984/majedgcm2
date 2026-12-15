@@ -138,6 +138,10 @@ const router = express.Router();
         }
 
         if (validation.data.status === "APPROVED") {
+          await tx.claimQuantityReservation.updateMany({
+            where: { invoiceRequestId: current.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
+            data: { status: "CERTIFIED" },
+          });
           const existingReady = await tx.invoiceReadyRecord.findFirst({
             where: {
               OR: [
@@ -405,6 +409,10 @@ const router = express.Router();
         await tx.boqMeasurement.updateMany({
           where: { invoiceRequestId: current.id },
           data: { status: "CERTIFIED", invoiceRequestId: null }
+        });
+        await tx.claimQuantityReservation.updateMany({
+          where: { invoiceRequestId: current.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
+          data: { status: "RELEASED", releasedAt: new Date(), releasedBy: user?.name || user?.email || role },
         });
         await logAudit("reject", "InvoiceRequest", current.id, `Rejected Invoice Request ${current.code}: ${reason}`, user || role, tx);
         return rec;

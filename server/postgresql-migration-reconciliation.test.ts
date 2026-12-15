@@ -69,10 +69,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar",
     "20261221000000_durable_fiscal_documents",
     "20261222000000_material_supply_trading_chain",
-    "20261223000000_contract_metadata_workflow_recorrection"
+    "20261223000000_contract_metadata_workflow_recorrection",
+    "20261224000000_project_planning_execution_claims"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 40 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 41 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -995,6 +996,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20261221000000_durable_fiscal_documents": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80",
       "20261222000000_material_supply_trading_chain": "2a3e0823f691d1dd5ffa29dcac25f5acb4a3e63604c3bdbe0668853edad3be31",
       "20261223000000_contract_metadata_workflow_recorrection": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b",
+      "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
 
       "20261210000000_project_workflow_controls": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e",
       "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",

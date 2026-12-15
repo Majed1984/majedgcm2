@@ -30,6 +30,11 @@ const paths: Record<string, string[]> = {
   BoqItem: ['project'], BoqMeasurement: ['project'],
   Subcontract: ['project'], SubcontractIpc: ['project'], SubcontractBackcharge: ['project'], ProjectWipRun: ['project'],
   DailySiteReport: ['project'], ProjectRfi: ['project'], ProjectSnagItem: ['project'], ProjectDlpRecord: ['project'],
+  ProjectLocation: ['project'], ProjectSector: ['project'], ProjectCalendar: ['project'], ScheduleBaseline: ['project'],
+  ScheduleImportBatch: ['project'], ProjectActivity: ['project'], ActivityDependency: ['project'],
+  ActivityBoqLink: ['project'], BoqLocationAllocation: ['project'], ProjectReadinessGate: ['project'],
+  ProgressMeasurementEntry: ['project'], ProjectDelayEvent: ['project'], ClaimQuantityReservation: ['project'],
+  ProjectCloseoutChecklist: ['project'],
   PayrollReadyRecord: ['manpower_requirement','project'], InvoiceReadyRecord: ['Project'], PurchaseOrder: ['requisition','project'], PoItem: ['po','requisition','project'], Grn: ['po','requisition','project'], VendorBill: ['po','requisition','project'], VendorBillItem: ['bill','po','requisition','project'], EquipmentFuelLog: ['project'], MaterialMovement: ['project'],
   SiteMaterialRequisition: ['project'], SiteMaterialRequisitionItem: ['requisition','project'],
 };

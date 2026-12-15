@@ -201,6 +201,11 @@
       "id": "M40",
       "name": "20261223000000_contract_metadata_workflow_recorrection",
       "sha256": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b"
+    },
+    {
+      "id": "M41",
+      "name": "20261224000000_project_planning_execution_claims",
+      "sha256": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46"
     }
   ],
   "historicalMigrationCompatibility": {

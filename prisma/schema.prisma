@@ -263,6 +263,20 @@ model Project {
   rfis                     ProjectRfi[]
   snagItems                ProjectSnagItem[]
   dlpRecord                ProjectDlpRecord?
+  locations                ProjectLocation[]
+  sectors                  ProjectSector[]
+  calendars                ProjectCalendar[]
+  scheduleBaselines        ScheduleBaseline[]
+  scheduleImports          ScheduleImportBatch[]
+  activities               ProjectActivity[]
+  activityDependencies     ActivityDependency[]
+  activityBoqLinks         ActivityBoqLink[]
+  boqAllocations           BoqLocationAllocation[]
+  readinessGates           ProjectReadinessGate[]
+  progressMeasurements     ProgressMeasurementEntry[]
+  delayEvents              ProjectDelayEvent[]
+  claimReservations        ClaimQuantityReservation[]
+  closeoutChecklist        ProjectCloseoutChecklist?
 
   @@index([projectManagerId])
 }
@@ -390,6 +404,7 @@ model InvoiceRequest {
   project  Project          @relation(fields: [projectId], references: [id])
   invoices FinanceInvoice[]
   boqMeasurements BoqMeasurement[]
+  claimReservations ClaimQuantityReservation[]
 }
 
 model FinanceInvoice {
@@ -2024,13 +2039,18 @@ model BoqItem {
   estimatedUnitCost Float    @default(0)
   measuredQty       Float    @default(0)
   certifiedQty      Float    @default(0)
+  approvedWeightPct Float    @default(0)
   notes             String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  stage        Stage?           @relation(fields: [stageId], references: [id], onDelete: SetNull)
-  measurements BoqMeasurement[]
+  project              Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage                Stage?                     @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  measurements         BoqMeasurement[]
+  allocations          BoqLocationAllocation[]
+  activityLinks        ActivityBoqLink[]
+  progressMeasurements ProgressMeasurementEntry[]
+  claimReservations    ClaimQuantityReservation[]
 
   @@index([projectId])
   @@index([stageId])
@@ -3386,4 +3406,413 @@ model FiscalDocument {
 
   @@unique([sequenceId, counter])
   @@index([invoiceId, createdAt])
+}
+
+// ============================================================================
+// AMOAGC Projects Module: Locations, Planning & CPM, Execution & Claim Reserve
+// ============================================================================
+
+model ProjectLocation {
+  id           String   @id @default(uuid())
+  projectId    String
+  code         String
+  name         String
+  locationType String   @default("SUBSTATION") // SUBSTATION, SITE, ZONE
+  isDefault    Boolean  @default(false)
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project              Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sectors              ProjectSector[]
+  activities           ProjectActivity[]
+  boqAllocations       BoqLocationAllocation[]
+  activityBoqLinks     ActivityBoqLink[]
+  readinessGates       ProjectReadinessGate[]
+  progressMeasurements ProgressMeasurementEntry[]
+  claimReservations    ClaimQuantityReservation[]
+
+  @@unique([projectId, code])
+  @@index([projectId])
+}
+
+model ProjectSector {
+  id            String   @id @default(uuid())
+  projectId     String
+  locationId    String?
+  code          String
+  name          String
+  isSharedScope Boolean  @default(false)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project              Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  location             ProjectLocation?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  activities           ProjectActivity[]
+  boqAllocations       BoqLocationAllocation[]
+  activityBoqLinks     ActivityBoqLink[]
+  readinessGates       ProjectReadinessGate[]
+  progressMeasurements ProgressMeasurementEntry[]
+  delayEvents          ProjectDelayEvent[]
+  claimReservations    ClaimQuantityReservation[]
+
+  @@unique([projectId, code])
+  @@index([projectId])
+  @@index([locationId])
+}
+
+model ProjectCalendar {
+  id            String   @id @default(uuid())
+  projectId     String
+  name          String
+  durationBasis String   @default("WORKING_DAYS") // CALENDAR_DAYS, WORKING_DAYS
+  workingDays   String   @default("[\"SUN\",\"MON\",\"TUE\",\"WED\",\"THU\"]")
+  holidays      String   @default("[]") // JSON array of YYYY-MM-DD dates
+  isDefault     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scheduleBaselines ScheduleBaseline[]
+  activities        ProjectActivity[]
+
+  @@index([projectId])
+}
+
+model ScheduleBaseline {
+  id                 String    @id @default(uuid())
+  projectId          String
+  versionNo          Int
+  label              String
+  status             String    @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, SUPERSEDED
+  statusDate         String?
+  calendarId         String?
+  durationBasis      String    @default("CALENDAR_DAYS")
+  plannedStartDate   String?
+  plannedFinishDate  String?
+  forecastFinishDate String?
+  reason             String?
+  snapshotJson       String?
+  createdBy          String?
+  approvedBy         String?
+  approvedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  calendar ProjectCalendar? @relation(fields: [calendarId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, versionNo])
+  @@index([projectId, status])
+}
+
+model ScheduleImportBatch {
+  id             String    @id @default(uuid())
+  projectId      String
+  sourceFileName String
+  format         String    @default("CSV") // CSV, JSON, PDF_REFERENCE
+  status         String    @default("PREVIEW") // PREVIEW, APPLIED, DISCARDED
+  durationBasis  String    @default("CALENDAR_DAYS")
+  summaryJson    String    @default("{}")
+  rawRowsJson    String    @default("[]")
+  warningsJson   String    @default("[]")
+  importedBy     String?
+  appliedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model ProjectActivity {
+  id                    String   @id @default(uuid())
+  projectId             String
+  sourceActivityId      String
+  code                  String
+  wbsCode               String   @default("1")
+  wbsGroup              String   @default("General")
+  sortOrder             Int      @default(0)
+  locationId            String?
+  sectorId              String?
+  stageId               String?
+  milestoneId           String?
+  calendarId            String?
+  name                  String
+  activityType          String   @default("ACTIVITY") // GROUP, ACTIVITY, MILESTONE
+  owner                 String?
+  durationDays          Int      @default(0)
+  remainingDurationDays Int      @default(0)
+  constraintType        String? // ASAP, SNET, FNLT, MSO
+  constraintDate        String?
+  baselineStartDate     String?
+  baselineFinishDate    String?
+  plannedStartDate      String?
+  plannedFinishDate     String?
+  forecastStartDate     String?
+  forecastFinishDate    String?
+  actualStartDate       String?
+  actualFinishDate      String?
+  earlyStartDay         Int?
+  earlyFinishDay        Int?
+  lateStartDay          Int?
+  lateFinishDay         Int?
+  totalFloatDays        Int?
+  freeFloatDays         Int?
+  sourceCriticalFlag    Boolean  @default(false)
+  calculatedCritical    Boolean  @default(false)
+  criticalityNote       String?
+  sourceQtyText         String?
+  sourceUnit            String?
+  status                String   @default("NOT_STARTED") // NOT_STARTED, IN_PROGRESS, COMPLETED, BLOCKED
+  progressPct           Float    @default(0)
+  approvedProgressPct   Float    @default(0)
+  notes                 String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project              Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  location             ProjectLocation?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  sector               ProjectSector?             @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+  calendar             ProjectCalendar?           @relation(fields: [calendarId], references: [id], onDelete: SetNull)
+  predecessorLinks     ActivityDependency[]       @relation("SuccessorActivity")
+  successorLinks       ActivityDependency[]       @relation("PredecessorActivity")
+  boqLinks             ActivityBoqLink[]
+  readinessGates       ProjectReadinessGate[]
+  progressMeasurements ProgressMeasurementEntry[]
+
+  @@unique([projectId, sourceActivityId])
+  @@index([projectId, sortOrder])
+}
+
+model ActivityDependency {
+  id               String   @id @default(uuid())
+  projectId        String
+  predecessorId    String
+  successorId      String
+  dependencyType   String   @default("FS") // FS, SS, UNSPECIFIED
+  lagDays          Int      @default(0)
+  lagCalendarBasis String   @default("CALENDAR_DAYS") // CALENDAR_DAYS, WORKING_DAYS
+  reviewFlag       Boolean  @default(false)
+  reviewReason     String?
+  reviewResolved   Boolean  @default(false)
+  sectorId         String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  predecessor ProjectActivity @relation("PredecessorActivity", fields: [predecessorId], references: [id], onDelete: Cascade)
+  successor   ProjectActivity @relation("SuccessorActivity", fields: [successorId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, predecessorId, successorId])
+  @@index([projectId])
+}
+
+model ActivityBoqLink {
+  id            String   @id @default(uuid())
+  projectId     String
+  activityId    String
+  boqItemId     String
+  locationId    String?
+  sectorId      String?
+  weightPct     Float    @default(0)
+  plannedQty    Float    @default(0)
+  stageSpanNote String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activity ProjectActivity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  boqItem  BoqItem          @relation(fields: [boqItemId], references: [id], onDelete: Cascade)
+  location ProjectLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  sector   ProjectSector?   @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([activityId])
+  @@index([boqItemId])
+}
+
+model BoqLocationAllocation {
+  id                String    @id @default(uuid())
+  projectId         String
+  boqItemId         String
+  locationId        String?
+  sectorId          String?
+  allocatedQty      Float     @default(0)
+  approvedWeightPct Float?
+  status            String    @default("DRAFT") // DRAFT, APPROVED
+  approvedBy        String?
+  approvedAt        DateTime?
+  notes             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  boqItem  BoqItem          @relation(fields: [boqItemId], references: [id], onDelete: Cascade)
+  location ProjectLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  sector   ProjectSector?   @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, boqItemId])
+}
+
+model ProjectReadinessGate {
+  id               String   @id @default(uuid())
+  projectId        String
+  activityId       String?
+  locationId       String?
+  sectorId         String?
+  gateType         String // PERMIT, SITE_HANDOVER, MATERIAL_APPROVAL, PROCUREMENT_SUPPLY, PROCUREMENT_RECEIPT, INSPECTION, DOCUMENT
+  title            String
+  workType         String?
+  materialCode     String?
+  requiredQty      Float?
+  requiredUnit     String?
+  receivedQty      Float    @default(0)
+  acceptedQty      Float    @default(0)
+  status           String   @default("PENDING") // PENDING, REQUESTED, SUBMITTED, UNDER_REVIEW, APPROVED, RECEIVED, ACCEPTED, RELEASED, BLOCKED, REJECTED
+  requestedDate    String?
+  requiredDate     String?
+  receivedDate     String?
+  responsibleParty String?
+  purchaseOrderId  String?
+  requisitionId    String?
+  documentId       String?
+  blockingReason   String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activity ProjectActivity? @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  location ProjectLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  sector   ProjectSector?   @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, activityId])
+  @@index([projectId, sectorId])
+}
+
+model ProgressMeasurementEntry {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  projectId        String
+  activityId       String
+  boqItemId        String?
+  locationId       String?
+  sectorId         String?
+  dailyReportId    String?
+  entryDate        String
+  reportedQty      Float     @default(0)
+  approvedQty      Float?
+  unit             String    @default("LS")
+  evidenceUrl      String?
+  documentId       String?
+  labourHours      Float     @default(0)
+  equipmentHours   Float     @default(0)
+  blockers         String?
+  status           String    @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, RETURNED
+  isAdjustment     Boolean   @default(false)
+  parentEntryId    String?
+  submittedById    String?
+  submittedByName  String?
+  approvedById     String?
+  approvedByName   String?
+  approvedAt       DateTime?
+  returnReason     String?
+  eligibleForClaim Boolean   @default(false)
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  project      Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activity     ProjectActivity            @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  boqItem      BoqItem?                   @relation(fields: [boqItemId], references: [id], onDelete: SetNull)
+  location     ProjectLocation?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  sector       ProjectSector?             @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+  reservations ClaimQuantityReservation[]
+
+  @@index([projectId, status])
+  @@index([activityId])
+  @@index([boqItemId])
+}
+
+model ProjectDelayEvent {
+  id                      String   @id @default(uuid())
+  code                    String   @unique
+  projectId               String
+  sectorId                String?
+  eventType               String   @default("PERMIT") // PERMIT, APPROVAL, HANDOVER, WEATHER, SUPPLY, CLIENT, OTHER
+  title                   String
+  eventDate               String
+  durationDays            Int      @default(0)
+  affectedActivityIds     String   @default("[]")
+  allegedResponsibleParty String?
+  evidenceUrl             String?
+  documentId              String?
+  forecastImpactDays      Int      @default(0)
+  reviewStatus            String   @default("RECORDED") // RECORDED, UNDER_REVIEW, REJECTED, EOT_APPROVED
+  approvedExtensionDays   Int      @default(0)
+  amendmentId             String?
+  recordedBy              String?
+  reviewedBy              String?
+  notes                   String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  project Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sector  ProjectSector? @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+}
+
+model ClaimQuantityReservation {
+  id                 String    @id @default(uuid())
+  projectId          String
+  invoiceRequestId   String
+  measurementEntryId String
+  boqItemId          String?
+  locationId         String?
+  sectorId           String?
+  reservedQty        Float
+  unitRate           Float     @default(0)
+  reservedAmount     Float     @default(0)
+  status             String    @default("DRAFT_RESERVED") // DRAFT_RESERVED, SUBMITTED, CERTIFIED, RELEASED
+  releasedBy         String?
+  releasedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  project          Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invoiceRequest   InvoiceRequest           @relation(fields: [invoiceRequestId], references: [id], onDelete: Cascade)
+  measurementEntry ProgressMeasurementEntry @relation(fields: [measurementEntryId], references: [id], onDelete: Cascade)
+  boqItem          BoqItem?                 @relation(fields: [boqItemId], references: [id], onDelete: SetNull)
+  location         ProjectLocation?         @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  sector           ProjectSector?           @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+  @@index([measurementEntryId, status])
+  @@index([invoiceRequestId])
+}
+
+model ProjectCloseoutChecklist {
+  id                     String   @id @default(uuid())
+  projectId              String   @unique
+  milestoneCode          String?
+  finalAcceptanceStatus  String   @default("PENDING") // PENDING, APPROVED
+  finalAcceptanceDate    String?
+  punchListClosed        Boolean  @default(false)
+  asBuiltDocsApproved    Boolean  @default(false)
+  retentionReleaseStatus String   @default("LOCKED") // LOCKED, ELIGIBLE, APPROVED, COLLECTED
+  retentionReleaseAmount Float    @default(0)
+  retentionReleaseDate   String?
+  retentionClaimId       String?
+  contractVerified       Boolean  @default(false)
+  advancePaymentPct      Float?
+  retentionPct           Float?
+  reviewNotes            String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }

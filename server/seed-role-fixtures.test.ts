@@ -30,7 +30,28 @@ describe('reseeded role fixtures', () => {
     const modelCounts: Record<string, number> = {};
     for (const model of Prisma.dmmf.datamodel.models) modelCounts[model.name] = await (db as any)[model.name.charAt(0).toLowerCase() + model.name.slice(1)].count();
     expect(Object.keys(modelCounts)).toHaveLength(Prisma.dmmf.datamodel.models.length);
-    expect(Object.keys(modelCounts).filter(name => modelCounts[name] === 0).sort()).toEqual(['ConsumedDownloadToken', 'FiscalDocument', 'FiscalSequence', 'MfaChallenge', 'MfaCredential', 'PaymentIdempotencyRecord']);
+    expect(Object.keys(modelCounts).filter(name => modelCounts[name] === 0).sort()).toEqual([
+      'ActivityBoqLink',
+      'ActivityDependency',
+      'BoqLocationAllocation',
+      'ClaimQuantityReservation',
+      'ConsumedDownloadToken',
+      'FiscalDocument',
+      'FiscalSequence',
+      'MfaChallenge',
+      'MfaCredential',
+      'PaymentIdempotencyRecord',
+      'ProgressMeasurementEntry',
+      'ProjectActivity',
+      'ProjectCalendar',
+      'ProjectCloseoutChecklist',
+      'ProjectDelayEvent',
+      'ProjectLocation',
+      'ProjectReadinessGate',
+      'ProjectSector',
+      'ScheduleBaseline',
+      'ScheduleImportBatch',
+    ]);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
     const plantTime=await db.equipmentTimesheet.findUniqueOrThrow({where:{code:'ETS-DEMO-ENTERPRISE'}});
     expect(plantTime.status).toBe('DRAFT');expect(plantTime.projectCostId).toBeNull();expect(plantTime.journalEntryId).toBeNull();
