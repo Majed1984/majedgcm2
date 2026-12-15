@@ -25,7 +25,7 @@ app.get("/api/protected-check", authenticateToken, (req: any, res) => {
 });
 
 if (process.env.SERVE_DIST === "true") {
-  const distPath = path.join(process.cwd(), "dist");
+  const distPath = path.join(process.cwd(), "dist", "public");
   if (fs.existsSync(distPath)) {
     app.use(express.static(distPath));
     app.get("*", (req, res, next) => {
