@@ -1153,6 +1153,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
     app.use("/api/procurement", procurementRouter);
     app.use("/api/inventory", inventoryRouter);
     app.use("/api/invoice-requests", invoiceRequestsRouter);
+    app.use("/api/treasury", (await import("./routes/treasury")).default);
     app.use("/api/finance", financeRouter);
     app.use("/api/dashboard", dashboardRouter);
     app.use("/api/transactions", transactionsRouter);

@@ -324,16 +324,7 @@ export default function InvoiceDetail() {
   };
 
   if (loading) {
-    const latestPayment = (invoice.payments || [])
-    .slice()
-    .sort((a: any, b: any) => {
-      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
-      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
-      return tb - ta;
-    })[0];
-  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
-
-  return (
+    return (
       <div className="w-full text-center py-16 text-xs text-brand-text-secondary">
         <RefreshCw className="animate-spin text-brand-purple mx-auto mb-2" size={24} />
         Loading invoice dossier...
@@ -342,16 +333,7 @@ export default function InvoiceDetail() {
   }
 
   if (!invoice) {
-    const latestPayment = (invoice.payments || [])
-    .slice()
-    .sort((a: any, b: any) => {
-      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
-      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
-      return tb - ta;
-    })[0];
-  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
-
-  return (
+    return (
       <div className="w-full p-8">
         <EmptyState
           icon={AlertTriangle}
@@ -940,16 +922,7 @@ export default function InvoiceDetail() {
                         : Number.isFinite(Number(ln.grossAmount))
                         ? Number(ln.grossAmount)
                         : (lineNet + lineVat);
-                      const latestPayment = (invoice.payments || [])
-    .slice()
-    .sort((a: any, b: any) => {
-      const ta = new Date(a.paymentDate || a.createdAt || 0).getTime();
-      const tb = new Date(b.paymentDate || b.createdAt || 0).getTime();
-      return tb - ta;
-    })[0];
-  const latestPaymentTimestamp = latestPayment?.paymentDate || latestPayment?.createdAt || invoice.updatedAt || invoice.createdAt;
-
-  return (
+                      return (
                         <tr key={ln.id || idx} className="hover:bg-slate-50/70 transition-colors">
                           <td className="p-3.5 font-bold text-slate-800">
                             {ln.name || ln.description || `Line ${idx + 1}`}
