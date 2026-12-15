@@ -57,3 +57,36 @@ it('retains a reviewer explicit zero holiday adjustment after return and resubmi
  expect((await request('/manpower/group-timesheets/'+id+'/approve',{},'PUT','Admin')).status).toBe(200);
  expect((await prisma.groupTimesheetWorker.findUniqueOrThrow({where:{id:line.id}})).approved_holiday_hours).toBe(0);expect((await prisma.payrollReadyRecord.findFirstOrThrow({where:{group_timesheet_id:id}})).payroll_amount).toBe(160);
 });
+
+it('rejects pre-assignment source records during compilation even if imported directly', async()=>{
+  const f=await setup();
+  await prisma.workerAssignment.update({where:{id:f.assignment.id},data:{start_date:new Date("2026-11-11")}});
+  const result=await generate(f);
+  expect(result.status).toBe(409);
+  expect(await prisma.groupTimesheet.count({where:{deployment_group_id:f.group.id}})).toBe(0);
+});
+
+it("rolls back crew activation if worker synchronization fails", async()=>{
+  const f=await setup();
+  await prisma.deploymentGroup.update({where:{id:f.group.id},data:{status:"PAUSED"}});
+  await prisma.$executeRawUnsafe("CREATE TRIGGER fail_worker_sync BEFORE UPDATE OF deploymentStatus ON Worker BEGIN SELECT RAISE(ABORT,'sync failure'); END");
+  try {
+    expect((await request('/manpower/deployment-groups/'+f.group.id+'/activate',{})).status).toBe(500);
+  } finally {await prisma.$executeRawUnsafe("DROP TRIGGER fail_worker_sync");}
+  expect((await prisma.deploymentGroup.findUniqueOrThrow({where:{id:f.group.id}})).status).toBe("PAUSED");
+});
+
+it("requires an audited correction for released workers and preserves closed crew state",async()=>{
+  const f=await setup();
+  expect((await request('/manpower/deployment-groups/'+f.group.id+'/release',{})).status).toBe(200);
+  const payload={deployment_group_id:f.group.id,records:[{worker_id:f.worker.id,work_date:'2026-11-10',regular_hours:7}]};
+  expect((await request('/manpower/attendance',payload)).status).toBe(409);
+  const fix={...payload,correctionReason:"Signed daily record"};
+  await prisma.projectMembership.create({data:{projectId:f.project.id,userId:users.Supervisor.id,assignedBy:"FIXTURE"}});
+  expect((await request('/manpower/attendance',fix,'POST','Supervisor')).status).toBe(403);
+  expect((await request('/manpower/attendance',fix,'POST','Admin')).status).toBe(201);
+  const row=await prisma.attendance.findFirstOrThrow({where:{deployment_group_id:f.group.id}});
+  expect(row.regular_hours).toBe(7);
+  expect(await prisma.auditLog.count({where:{entityId:row.id,action:'UPDATE'}})).toBe(1);
+  expect((await prisma.deploymentGroup.findUniqueOrThrow({where:{id:f.group.id}})).status).toBe('RELEASED');
+});

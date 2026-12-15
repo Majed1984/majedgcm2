@@ -1,3 +1,4 @@
+import { coversWorkDay, datedCrewMember } from "./crew-dates";
 import {manpowerWorkConflict} from './project-access';
 import crypto from 'node:crypto';
 import { prisma, withSerializableTransaction, formatAuditUser, logAudit, notifyApproverRoles } from '../utils';
@@ -88,10 +89,17 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
     const attendance = await db.attendance.findMany({ where: {
       ...(group ? { deployment_group_id: group.id } : { manpower_requirement_id: requirementId }),
       ...((requestedStart || endLimit) ? { work_date: { ...(requestedStart ? { gte: requestedStart } : {}), ...(endLimit ? { lte: endLimit } : {}) } } : {}),
-    }, orderBy: [{ work_date: 'asc' }, { id: 'asc' }] });
+    }, include:{worker_assignment:true}, orderBy: [{ work_date: 'asc' }, { id: 'asc' }] });
     if (!attendance.length && !supplied.length) throw manpowerTimeFault('No recorded attendance or explicit worker hours exist for this period.', 'NO_ATTENDANCE_RECORDS', 400);
     const start = requestedStart || new Date(day(attendance[0].work_date) + 'T00:00:00.000Z');
     const end = endLimit || new Date(day(attendance[attendance.length - 1].work_date) + 'T23:59:59.999Z');
+    for (const record of attendance) {
+      const assignment = record.worker_assignment;
+      if (assignment?.worker_id !== record.worker_id || assignment.manpower_requirement_id !== requirementId ||
+          !coversWorkDay(assignment,record.work_date) ||
+          (group && !datedCrewMember(group,assignment,record.worker_id,record.work_date)))
+        throw manpowerTimeFault("Attendance falls outside its crew assignment. Review the source before compiling.","ATTENDANCE_OUTSIDE_ASSIGNMENT");
+    }
     const assignments = group ? [] : await db.workerAssignment.findMany({ where: { manpower_requirement_id: requirementId, status: { in: ['ACTIVE', 'MOBILIZED', 'DEPLOYED'] } }, include: { worker: true } });
     const members = group ? group.workers : assignments.map((a: any) => ({ worker_id: a.worker_id, worker: a.worker, id: null }));
     const rows: any[] = [];
@@ -99,6 +107,11 @@ export async function createManpowerTimesheet(command: ManpowerTimesheetCommand,
     for (const member of members) {
       const records = attendance.filter((a: any) => a.worker_id === member.worker_id);
       const override = supplied.find((a: any) => a.worker_id === member.worker_id);
+      if (override) {
+        const assignment = group ? await db.workerAssignment.findUnique({where:{id:member.worker_assignment_id || ""}}) : member;
+        if (![start,end].every(date=>group ? datedCrewMember(group,assignment,member.worker_id,date) : coversWorkDay(assignment,date)))
+          throw manpowerTimeFault("Split explicit hours at assignment boundaries.","ATTENDANCE_OUTSIDE_ASSIGNMENT");
+      }
       // Preserve zero-hour roster members, but never duplicate the same worker's hours.
       if (seen.has(member.worker_id)) throw manpowerTimeFault('The crew contains repeated worker memberships. Reconcile the roster before compiling time.', 'AMBIGUOUS_CREW_MEMBERSHIP');
       seen.add(member.worker_id);

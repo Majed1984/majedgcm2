@@ -252,6 +252,9 @@ describe("Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertific
     });
     expect(addRes.status).toBe(200);
 
+    // Fixture records October work, independent of the system clock.
+    await prisma.workerAssignment.updateMany({where:{deployment_group_id:ids.dgId},data:{start_date:new Date("2026-10-01")}});
+    await prisma.deploymentGroupWorker.updateMany({where:{deployment_group_id:ids.dgId},data:{start_date:new Date("2026-10-01")}});
     const w1Allocated = await prisma.worker.findUnique({ where: { id: ids.worker1Id } });
     expect(w1Allocated?.status).toBe("ACTIVE");
     expect(w1Allocated?.deploymentStatus).toBe("ALLOCATED");

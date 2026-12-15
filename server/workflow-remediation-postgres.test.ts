@@ -63,3 +63,26 @@ it(`${process.env.NATIVE_TEST_POSTGRES_URL?'Native':'Embedded (not native)'} Pos
  expect(releases.find(r=>r.status===400)?.data.code).toBe('RETENTION_RELEASE_EXCEEDS_HELD');
  const total=await db.contractBillingLedger.aggregate({where:{contractId:contract.id,entryType:'RETENTION_RELEASE'},_sum:{amount:true}});expect(total._sum.amount).toBe(75);
 });
+
+it("binds concurrent receipt retries to one bank, date and ledger across processes",async()=>{
+  const client=await db.client.create({data:{code:"PG-REC-C",name:"Receipt fixture"}});
+  const inv=await db.financeInvoice.create({data:{code:"PG-REC-INV",clientId:client.id,amount:1000,grossAmount:1150,vatAmount:150,isIssued:true,status:"UNPAID"}});
+  const ledger=await db.account.create({data:{code:"PG-REC-GL",name:"Bank",nameAr:"بنك",type:"ASSET",category:"CURRENT_ASSETS"}});
+  const bank=await db.bankAccount.create({data:{code:"PG-REC-B",bankName:"Fixture",accountName:"Bank",accountNumber:"123",glAccountId:ledger.id}});
+  const payload={amount:100,paymentDate:"2026-06-01",bankAccountId:bank.id,idempotencyKey:"one-receipt"};
+  const path="/finance/invoices/"+inv.id+"/payments";
+  const results=await Promise.all([request(0,path,payload),request(1,path,payload)]);
+  expect(results.map(r=>r.status),JSON.stringify(results)).toEqual([200,200]);
+  expect(results.filter(r=>r.data.idempotentReplay)).toHaveLength(1);
+  expect((await request(1,path,{...payload,paymentDate:"2026-06-02"})).status).toBe(409);
+  expect(await db.payment.count({where:{invoiceId:inv.id}})).toBe(1);
+  expect((await db.account.findUniqueOrThrow({where:{id:ledger.id}})).balance).toBe(100);
+  expect((await db.bankAccount.findUniqueOrThrow({where:{id:bank.id}})).currentBalance).toBe(100);
+});
+
+it('runs the historical exception report on the migrated PostgreSQL schema',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const report=readFileSync('scripts/review-finance-attendance.sql','utf8');
+ const rows=await db.$queryRawUnsafe(report);
+ expect(Array.isArray(rows)).toBe(true);
+});

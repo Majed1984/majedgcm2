@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "description": "Authoritative SHA-256 checksum manifest for GCM Smart ERP3 PostgreSQL migrations M1-M27 and approved historical Revision 8 M7 reference.",
+  "description": "Authoritative SHA-256 checksum manifest for GCM Smart ERP3 PostgreSQL migrations M1-M42 and approved historical Revision 8 M7 reference.",
   "migrations": [
     {
       "id": "M1",
@@ -206,6 +206,11 @@
       "id": "M41",
       "name": "20261224000000_project_planning_execution_claims",
       "sha256": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46"
+    },
+    {
+      "id": "M42",
+      "name": "20261225000000_payroll_payment_bank",
+      "sha256": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f"
     }
   ],
   "historicalMigrationCompatibility": {

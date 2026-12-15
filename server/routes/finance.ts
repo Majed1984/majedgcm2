@@ -1,3 +1,4 @@
+import { postingBank } from "../services/posting-bank";
 import { submitFiscalDocument } from "../services/fiscal-documents";
 import { sanitizeAuditLogsForRole } from "./audit";
 import express from "express";
@@ -2098,17 +2099,31 @@ router.post("/invoices/:id/payments", async (req, res) => {
       undefined;
     const idempotencyKey = rawIdempotencyKey ? String(rawIdempotencyKey).trim() : undefined;
 
-    const paymentAmount = roundHalala(parseFloat(req.body.amount));
-    if (isNaN(paymentAmount) || paymentAmount <= 0) {
+    if (!idempotencyKey || idempotencyKey.length > 200) {
+      return res.status(400).json({code:"PAYMENT_KEY_REQUIRED",error:"Supply an Idempotency-Key of 1–200 characters for this collection."});
+    }
+    const amount = typeof req.body.amount === "number" || typeof req.body.amount === "string" ? Number(req.body.amount) : NaN;
+    const paymentAmount = roundHalala(amount);
+    if (!Number.isFinite(amount) || !Number.isSafeInteger(Math.round(amount * 100)) || paymentAmount <= 0) {
       return res.status(400).json({ error: "Payment amount must be greater than zero." });
     }
 
-    // Canonical request payload fingerprint (binds invoiceId + normalized paymentAmount + any reference metadata)
+    const method = String(req.body.paymentMethod ?? "").trim() || "BANK_TRANSFER";
+    const reference = String(req.body.reference ?? "").trim() || null;
+    const bankId = req.body.bankAccountId == null ? null : String(req.body.bankAccountId).trim();
+    if (req.body.bankAccountId != null && (!bankId || typeof req.body.bankAccountId !== "string"))
+      return res.status(400).json({code:"INVALID_BANK_ACCOUNT",error:"Invalid bank selection."});
+    const rawDate = req.body.paymentDate;
+    const givenDate = rawDate == null ? null : new Date(rawDate);
+    if (givenDate && (typeof rawDate !== "string" || !Number.isFinite(givenDate.getTime()) ||
+        (/^\d{4}-\d{2}-\d{2}$/.test(rawDate) && givenDate.toISOString().slice(0,10) !== rawDate)))
+      return res.status(400).json({error:"Invalid payment date."});
+    // Omitted dates stay stable on retries even after midnight.
     const canonicalPayload = JSON.stringify({
       invoiceId,
       amount: paymentAmount.toFixed(2),
-      paymentMethod: req.body?.paymentMethod || "BANK_TRANSFER",
-      reference: req.body?.reference || null,
+      paymentMethod: method, reference,
+      bankAccountId: bankId, paymentDate: givenDate?.toISOString() ?? null,
     });
     const requestFingerprint = crypto.createHash("sha256").update(canonicalPayload).digest("hex");
 
@@ -2250,8 +2265,8 @@ router.post("/invoices/:id/payments", async (req, res) => {
         throw err;
       }
 
-      // Strictly require SOCPA Cash (1010) and Accounts Receivable (1200) accounts
-      const cashAccount = await tx.account.findUnique({ where: { code: "1010" } });
+      const selectedBank = await postingBank(tx, bankId);
+      const cashAccount = selectedBank?.glAccount ?? await tx.account.findUnique({ where: { code: "1010" } });
       const arAccount = await tx.account.findUnique({ where: { code: "1200" } });
 
       if (!cashAccount || !arAccount || !cashAccount.isActive || !arAccount.isActive) {
@@ -2263,38 +2278,22 @@ router.post("/invoices/:id/payments", async (req, res) => {
         throw err;
       }
 
-      const paymentDate = req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date();
-      if (Number.isNaN(paymentDate.getTime())) {
-        const err: any = new Error("Invalid paymentDate provided.");
-        err.httpStatus = 400;
-        throw err;
-      }
+      const paymentDate = givenDate ?? new Date();
       await AccountingAutomationService.assertAccountingPeriodOpen(paymentDate, tx);
 
       const year = paymentDate.getFullYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `PAYM-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
-      let resolvedBankId: string | null = null;
-      if (req.body?.bankAccountId) {
-        const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
-        if (!bank || !bank.isActive) {
-          const err: any = new Error("Selected bank account was not found or is inactive.");
-          err.httpStatus = 400;
-          err.code = "INVALID_BANK_ACCOUNT";
-          throw err;
-        }
-        resolvedBankId = bank.id;
-      }
-
+      const resolvedBankId = selectedBank?.id ?? null;
       const payment = await tx.payment.create({
         data: {
           code,
           invoiceId: inv.id,
           bankAccountId: resolvedBankId,
           amount: paymentAmount,
-          paymentMethod: req.body?.paymentMethod ? String(req.body.paymentMethod).trim() : null,
-          reference: req.body?.reference ? String(req.body.reference).trim() : null,
+          paymentMethod: method,
+          reference,
           paymentDate,
         },
         include: {
@@ -2328,7 +2327,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
                 accountId: cashAccount.id,
                 debit: paymentAmount,
                 credit: 0,
-                description: `Debit Cash/Bank (1010) for ${payment.code}`,
+                description: `Debit Cash/Bank (${cashAccount.code}) for ${payment.code}`,
               },
               {
                 accountId: arAccount.id,

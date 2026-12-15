@@ -28,6 +28,41 @@ async function login(page:Page,email:string){
  const response=page.waitForResponse(r=>r.url().endsWith('/api/auth/login')&&r.request().method()==='POST');await click(page,'Sign In to ERP');expect((await response).status()).toBe(200);
  try{await page.waitForFunction(code=>document.body.innerText.includes(code),{},sheet.code);}catch(error){throw new Error('Timesheet navigation failed: '+JSON.stringify({url:page.url(),body:await page.evaluate(()=>document.body.innerText.slice(0,5000))}),{cause:error});}
 }
+it('saves only selected days in weekly and monthly muster and preserves premiums and notes',async()=>{
+ const original=await prisma.attendance.create({data:{
+   code:'MR-LATE', worker_id:data.worker.id, worker_assignment_id:data.assignment.id,
+   manpower_requirement_id:data.req.id,deployment_group_id:data.group.id,
+   work_date:new Date('2026-11-11'), attendance_status:'LATE',regular_hours:6,
+   holiday_hours:2, night_shift_hours:1, supervisor_notes:'Signed daily log',created_by:'Fixture'
+ }});
+ const browser=await puppeteer.launch({headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
+ try {
+   const page=await browser.newPage();
+   await login(page,'manager@review.invalid');
+   for(const [path,type,value,day,label] of [
+     ['muster-matrix','date','2026-11-08','12','Save Weekly Muster'],
+     ['monthly-muster','month','2026-11','13','Save Monthly Muster']
+   ]) {
+     await page.goto(base+'/manpower/'+path,{waitUntil:'networkidle0'});
+     await page.$eval('input[type="'+type+'"]',(el,v)=>{
+       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(el,v);
+       el.dispatchEvent(new Event('input',{bubbles:true}));
+       el.dispatchEvent(new Event('change',{bubbles:true}));
+     },value);
+     await page.waitForSelector('[data-muster-day="2026-11-11"][title*="Late"]');
+     await page.click('[data-muster-day="2026-11-'+day+'"]');
+     const pending=page.waitForResponse(r=>r.url().endsWith('/api/manpower/attendance')&&r.request().method()==='POST');
+     await click(page,label);
+     const saved=await pending;
+     expect(saved.status(),await saved.text()).toBe(201);
+     expect(JSON.parse(saved.request().postData()!).attendance_rows).toEqual([
+       expect.objectContaining({worker_id:data.worker.id,work_date:'2026-11-'+day,attendance_status:'PRESENT',regular_hours:8})
+     ]);
+     expect(await prisma.attendance.findUnique({where:{id:original.id}})).toEqual(original);
+   }
+   expect(await prisma.attendance.count({where:{deployment_group_id:data.group.id}})).toBe(4);
+ } finally {await browser.close();}
+},90000);
 it('shows a submitter review blocker in English and Arabic and allows an independent reviewer to compile once',async()=>{
  const browser=await puppeteer.launch({headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
  try{

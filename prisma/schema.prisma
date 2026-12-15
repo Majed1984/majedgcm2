@@ -998,6 +998,9 @@ model PayrollBatch {
   totalEosbAccrual      Float    @default(0)
   accrualJournalEntryId String?
   paymentJournalEntryId String?
+  paymentBankAccountId  String?
+  paymentBankAccount    BankAccount? @relation(fields: [paymentBankAccountId], references: [id], onDelete: Restrict)
+  @@index([paymentBankAccountId])
   createdBy             String    @default("SYSTEM")
   createdByUserId       String?
   approvedByUserId      String?
@@ -2835,6 +2838,7 @@ model BankAccount {
   updatedAt      DateTime @updatedAt
 
   glAccount       Account?             @relation(fields: [glAccountId], references: [id])
+  payrollPayments PayrollBatch[]
   reconciliations BankReconciliation[]
   pdcs            PostDatedCheque[]
   codShipments    CodShipment[]

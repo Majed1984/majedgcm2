@@ -373,6 +373,25 @@ function registerPayrollAtomicitySuite(adapter: BackendAdapter) {
       }
     }, 30000);
 
+    it("rejects missing and inactive banks, posts to the selected ledger exactly once", async () => {
+      const batch=await seedBatch("APPROVED",800,"Bank validation");
+      const ledger=await ctx.db.account.create({data:{code:"BANK-"+batch.id,name:"Payroll bank",nameAr:"بنك",type:"ASSET",category:"CURRENT_ASSETS"}});
+      const bank=await ctx.db.bankAccount.create({data:{code:"PAY-"+batch.id,bankName:"Bank",accountName:"Payroll",accountNumber:"123",glAccountId:ledger.id,currentBalance:1000,isActive:false}});
+      const pay=(bankAccountId:string)=>fetch(ctx.workerA.baseUrl+"/batches/"+batch.id,{method:"PUT",headers:{"Content-Type":"application/json",Authorization:signAuthHeader(financeUser)},body:JSON.stringify({status:"PAID",paymentMethod:"WPS",bankAccountId})});
+      const before=await snapshotBatchState(ctx.db,batch.id);
+      for(const id of ["missing-bank",bank.id]){
+        expect((await pay(id)).status).toBe(400);
+        expect(await snapshotBatchState(ctx.db,batch.id)).toEqual(before);
+      }
+      await ctx.db.bankAccount.update({where:{id:bank.id},data:{isActive:true}});
+      const paid=await pay(bank.id);
+      expect(paid.status).toBe(200);
+      expect((await paid.json()).paymentBankAccountId).toBe(bank.id);
+      expect((await pay(bank.id)).status).toBe(409);
+      expect((await ctx.db.bankAccount.findUniqueOrThrow({where:{id:bank.id}})).currentBalance).toBe(200);
+      expect((await ctx.db.account.findUniqueOrThrow({where:{id:ledger.id}})).balance).toBe(-800);
+    });
+
     it("A. Authorized successful payment atomically updates batch, payslips, balanced GL journal/lines, account balances, and actor-attributed audits", async () => {
       const batch = await seedBatch("APPROVED", 6750.5, "Scenario A Success");
       const before = await snapshotBatchState(ctx.db, batch.id);

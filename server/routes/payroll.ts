@@ -1,3 +1,4 @@
+import { postingBank } from "../services/posting-bank";
 import companyPayrollRouter from "./company-payroll";
 import { format } from "date-fns";
 import crypto from "crypto";
@@ -1277,7 +1278,9 @@ router.use(companyPayrollRouter);
           throw err;
         }
 
-        const updateData: { status?: string; name?: string; approvedByUserId?: string | null; approvedAt?: Date } = {};
+        const bank = isDisbursement ? await postingBank(tx, req.body.bankAccountId) : null;
+        const updateData: { paymentBankAccountId?: string; status?: string; name?: string; approvedByUserId?: string | null; approvedAt?: Date } = {};
+        if (bank && roundHalala(batch.totalAmount) > 0) updateData.paymentBankAccountId = bank.id;
         if (requestedStatus) updateData.status = requestedStatus;
         if (requestedStatus === "APPROVED" && batch.status !== "APPROVED") {
           updateData.approvedByUserId = actor?.id || null;
@@ -1456,6 +1459,7 @@ router.use(companyPayrollRouter);
         let journalEntry: any = null;
         if (isDisbursement && roundHalala(batch.totalAmount) > 0) {
           journalEntry = await AccountingAutomationService.postPayrollDisbursed({
+            bankLedgerId: bank?.glAccountId,
             batch: {
               id: batch.id,
               code: batch.code,
@@ -1472,16 +1476,9 @@ router.use(companyPayrollRouter);
               data: { paymentJournalEntryId: journalEntry.id },
             });
           }
-          // Wave M6: Deduct selected Treasury BankAccount balance atomically inside disbursement tx
-          const bankAccountId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : null;
-          if (bankAccountId) {
-            const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
-            if (ba) {
-              await tx.bankAccount.update({
-                where: { id: bankAccountId },
-                data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - roundHalala(batch.totalAmount)) },
-              });
-            }
+          if (bank) {
+            await tx.bankAccount.update({ where: { id: bank.id },
+              data: { currentBalance: { decrement: roundHalala(batch.totalAmount) } } });
           }
         }
 
@@ -1491,7 +1488,7 @@ router.use(companyPayrollRouter);
             : batch;
 
         const auditDetails = isDisbursement
-          ? `Disbursed payroll batch ${batch.code} (status: PAID, method: ${normalizedPaymentMethod}${journalEntry ? `, GL Journal: ${journalEntry.code}, amount: SAR ${roundHalala(batch.totalAmount).toFixed(2)}` : ""})`
+          ? `Disbursed payroll batch ${batch.code} (status: PAID, method: ${normalizedPaymentMethod}${bank ? ", bank: " + bank.code : ""}${journalEntry ? `, GL Journal: ${journalEntry.code}, amount: SAR ${roundHalala(batch.totalAmount).toFixed(2)}` : ""})`
           : requestedStatus
             ? `Updated payroll batch ${batch.code} status to ${requestedStatus}`
             : `Updated payroll batch ${batch.code}`;

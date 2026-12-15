@@ -22,56 +22,7 @@ import {
   EmptyState,
 } from "../SharedComponents";
 
-interface DayCell {
-  status: "PRESENT" | "ABSENT" | "ON_LEAVE" | "REST_DAY" | "SICK";
-  regular_hours: number;
-  overtime_hours: number;
-  dirty?: boolean;
-}
-
-const STATUS_META: Record<
-  DayCell["status"],
-  { short: string; label: string; badgeClass: string; zeroHours: boolean }
-> = {
-  PRESENT: {
-    short: "P",
-    label: "Present",
-    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    zeroHours: false,
-  },
-  ABSENT: {
-    short: "A",
-    label: "Absent",
-    badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
-    zeroHours: true,
-  },
-  ON_LEAVE: {
-    short: "L",
-    label: "On Leave",
-    badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
-    zeroHours: true,
-  },
-  REST_DAY: {
-    short: "R",
-    label: "Rest Day",
-    badgeClass: "bg-slate-100 text-slate-600 border-slate-200",
-    zeroHours: true,
-  },
-  SICK: {
-    short: "S",
-    label: "Sick",
-    badgeClass: "bg-purple-50 text-purple-700 border-purple-200",
-    zeroHours: true,
-  },
-};
-
-const STATUS_CYCLE: DayCell["status"][] = [
-  "PRESENT",
-  "REST_DAY",
-  "ABSENT",
-  "ON_LEAVE",
-  "SICK",
-];
+import { type DayCell, STATUS_META, STATUS_CYCLE, blankCell, loadGroups, loadMuster, changedAttendance } from "./muster";
 
 function getCurrentMonthYm(): string {
   const now = new Date();
@@ -144,12 +95,8 @@ export default function MonthlyMusterMatrix({
     const reqParam = requirementId
       ? `&manpower_requirement_id=${encodeURIComponent(requirementId)}`
       : "";
-    apiFetch(`/api/manpower/deployment-groups?pageSize=200${reqParam}`, {
-      headers: { "x-user-role": activeRole },
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        const list = Array.isArray(data) ? data : data?.items || [];
+    loadGroups(activeRole,reqParam)
+      .then((list) => {
         setGroups(list);
         if (list.length > 0) {
           const active = list.find((g: any) => g.status === "ACTIVE") || list[0];
@@ -170,74 +117,25 @@ export default function MonthlyMusterMatrix({
   }, [activeRole, requirementId]);
 
   // Load selected group roster + existing attendance for full month
+  const generation = React.useRef(0);
   const loadMatrixData = async () => {
+    const version=++generation.current;
+    setGrid({});
+    setSelectedGroup(null);
     if (!selectedGroupId || monthDates.length === 0) return;
     setLoadingMatrix(true);
     setFeedback(null);
-    const startIso = monthDates[0];
-    const endIso = monthDates[monthDates.length - 1];
-
     try {
-      const [groupRes, attRes] = await Promise.all([
-        apiFetch(`/api/manpower/deployment-groups/${selectedGroupId}`, {
-          headers: { "x-user-role": activeRole },
-        }),
-        apiFetch(
-          `/api/manpower/attendance?deployment_group_id=${encodeURIComponent(
-            selectedGroupId
-          )}&start_date=${encodeURIComponent(startIso)}&end_date=${encodeURIComponent(
-            endIso
-          )}&pageSize=2000`,
-          { headers: { "x-user-role": activeRole } }
-        ),
-      ]);
-
-      const groupData = await groupRes.json();
-      const attData = await attRes.json();
-      setSelectedGroup(groupData);
-
-      const attItems: any[] = Array.isArray(attData) ? attData : attData?.items || [];
-      const activeWorkers: any[] = (groupData?.workers || []).filter(
-        (dgw: any) => dgw.status === "ACTIVE" || attItems.some((a) => a.worker_id === dgw.worker_id)
-      );
-
-      const nextGrid: Record<string, Record<string, DayCell>> = {};
-      for (const dgw of activeWorkers) {
-        const wId = dgw.worker_id || dgw.worker?.id;
-        if (!wId) continue;
-        nextGrid[wId] = {};
-        for (const iso of monthDates) {
-          const isFri = new Date(`${iso}T00:00:00.000Z`).getUTCDay() === 5;
-          nextGrid[wId][iso] = {
-            status: isFri ? "REST_DAY" : "PRESENT",
-            regular_hours: isFri ? 0 : 8,
-            overtime_hours: 0,
-            dirty: false,
-          };
-        }
-      }
-
-      for (const rec of attItems) {
-        const wId = rec.worker_id;
-        const iso = String(rec.work_date || "").slice(0, 10);
-        if (!wId || !iso || !nextGrid[wId] || !nextGrid[wId][iso]) continue;
-        const rawStatus = String(rec.attendance_status || "PRESENT").toUpperCase();
-        const status: DayCell["status"] =
-          rawStatus in STATUS_META ? (rawStatus as DayCell["status"]) : "PRESENT";
-        nextGrid[wId][iso] = {
-          status,
-          regular_hours: Number(rec.regular_hours || 0),
-          overtime_hours: Number(rec.overtime_hours || 0),
-          dirty: false,
-        };
-      }
-
-      setGrid(nextGrid);
-    } catch (err: any) {
+      const result=await loadMuster(selectedGroupId, monthDates, activeRole);
+      if (generation.current!==version) return;
+      setSelectedGroup(result.group);
+      setGrid(result.grid);
+    } catch (err:any) {
+      if (generation.current!==version) return;
       console.error(err);
       setFeedback({ type: "error", text: err?.message || "Failed to load monthly muster matrix." });
     } finally {
-      setLoadingMatrix(false);
+      if (generation.current===version) setLoadingMatrix(false);
     }
   };
 
@@ -255,11 +153,7 @@ export default function MonthlyMusterMatrix({
 
   const updateCell = (workerId: string, iso: string, patch: Partial<DayCell>) => {
     setGrid((prev) => {
-      const current = prev[workerId]?.[iso] || {
-        status: "PRESENT" as const,
-        regular_hours: 8,
-        overtime_hours: 0,
-      };
+      const current = prev[workerId]?.[iso] || blankCell();
       const merged: DayCell = { ...current, ...patch, dirty: true };
       if (STATUS_META[merged.status].zeroHours) {
         merged.regular_hours = 0;
@@ -282,7 +176,7 @@ export default function MonthlyMusterMatrix({
     const zero = STATUS_META[nextStatus].zeroHours;
     updateCell(workerId, iso, {
       status: nextStatus,
-      regular_hours: zero ? 0 : 8,
+      regular_hours: zero ? 0 : nextStatus === "HALF_DAY" ? 4 : 8,
       overtime_hours: 0,
     });
   };
@@ -293,6 +187,14 @@ export default function MonthlyMusterMatrix({
       for (const wId of Object.keys(prev)) {
         next[wId] = {};
         for (const iso of monthDates) {
+          const prior = prev[wId][iso];
+          const member = rosterWorkers.find((m:any) => m.worker_id === wId);
+          if (prior.status !== "UNRECORDED" || member?.status !== "ACTIVE" ||
+              iso < String(member.start_date).slice(0,10) || iso < String(selectedGroup.start_date).slice(0,10) ||
+              iso > new Date().toISOString().slice(0,10)) {
+            next[wId][iso]=prior;
+            continue;
+          }
           const dow = new Date(`${iso}T00:00:00.000Z`).getUTCDay();
           const isWorkday = workdayIndices.includes(dow);
           next[wId][iso] = {
@@ -313,29 +215,10 @@ export default function MonthlyMusterMatrix({
     setSaving(true);
     setFeedback(null);
 
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const attendance_rows: any[] = [];
-    for (const dgw of rosterWorkers) {
-      const wId = dgw.worker_id || dgw.worker?.id;
-      const rowDays = grid[wId];
-      if (!rowDays) continue;
-      for (const iso of monthDates) {
-        const cell = rowDays[iso];
-        if (!cell) continue;
-        // Wave M5: Never silently fabricate attendance on future dates unless explicitly edited by supervisor
-        if (iso > todayIso && !cell.dirty) continue;
-        attendance_rows.push({
-          worker_id: wId,
-          work_date: iso,
-          attendance_status: cell.status,
-          regular_hours: cell.regular_hours,
-          overtime_hours: cell.overtime_hours,
-        });
-      }
-    }
+    const attendance_rows = changedAttendance(grid);
     if (attendance_rows.length === 0) {
       setSaving(false);
-      setFeedback({ type: "error", text: "No past/current or edited cells to save." });
+      setFeedback({ type: "error", text: "No edited days to save." });
       return;
     }
 
@@ -426,7 +309,7 @@ export default function MonthlyMusterMatrix({
         if (!cell) continue;
         regular += Number(cell.regular_hours || 0);
         overtime += Number(cell.overtime_hours || 0);
-        if (cell.status === "PRESENT") presentDays += 1;
+        if (!STATUS_META[cell.status].zeroHours) presentDays += 1;
         if (cell.status === "ABSENT") absentDays += 1;
       }
     }
@@ -494,7 +377,7 @@ export default function MonthlyMusterMatrix({
               Monthly Muster Matrix — {formatMonthLabel(monthYm)}
             </h3>
             <p className="text-xs text-slate-500">
-              Click any day badge to cycle status (P / R / A / L / S), or click the hours line to edit Reg &amp; OT hours
+              Click any day badge to cycle status (P / R / A / L / S / LT / ½), or click the hours line to edit Reg &amp; OT hours
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -656,6 +539,7 @@ export default function MonthlyMusterMatrix({
                 }
                 className="px-2 py-1 rounded-lg border border-indigo-200 bg-white text-xs font-bold"
               >
+                <option disabled value="UNRECORDED">Choose status</option>
                 {STATUS_CYCLE.map((st) => (
                   <option key={st} value={st}>
                     {STATUS_META[st].label}
@@ -781,11 +665,7 @@ export default function MonthlyMusterMatrix({
                       </td>
 
                       {monthDates.map((iso) => {
-                        const cell = row[iso] || {
-                          status: "PRESENT" as const,
-                          regular_hours: 8,
-                          overtime_hours: 0,
-                        };
+                        const cell = row[iso] || blankCell();
                         const meta = STATUS_META[cell.status];
                         const isSelected =
                           editingCell?.workerId === wId && editingCell?.iso === iso;
@@ -803,6 +683,9 @@ export default function MonthlyMusterMatrix({
                           >
                             <button
                               type="button"
+                              data-muster-day={iso}
+                              data-muster-worker={wId}
+                              disabled={saving || dgw.status !== "ACTIVE" || iso < String(dgw.start_date).slice(0,10) || iso < String(selectedGroup.start_date).slice(0,10)}
                               onClick={() => cycleStatus(wId, iso)}
                               title={`${meta.label} — click to cycle status`}
                               className={`w-7 h-5 rounded text-[11px] font-semibold border cursor-pointer transition-all ${meta.badgeClass}`}
@@ -811,6 +694,7 @@ export default function MonthlyMusterMatrix({
                             </button>
                             <button
                               type="button"
+                              disabled={saving || dgw.status !== "ACTIVE" || iso < String(dgw.start_date).slice(0,10) || iso < String(selectedGroup.start_date).slice(0,10)}
                               onClick={() => setEditingCell({ workerId: wId, iso })}
                               title="Click to edit Reg & OT hours"
                               className="block w-full mt-0.5 text-[11px] font-mono text-slate-600 hover:text-indigo-700 cursor-pointer leading-tight"

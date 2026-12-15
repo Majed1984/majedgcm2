@@ -24,6 +24,7 @@ export interface InvoicePostingParams {
 }
 
 export interface PayrollDisbursementPostingParams {
+  bankLedgerId?: string;
   batch: {
     id: string;
     code: string;
@@ -973,7 +974,7 @@ export class AccountingAutomationService {
       }
     }
 
-    let creditAccount = await db.account.findUnique({ where: { code: "1010" } });
+    let creditAccount = await db.account.findUnique({ where: params.bankLedgerId ? { id: params.bankLedgerId } : { code: "1010" } });
     if (creditAccount) {
       if (!creditAccount.isActive) {
         const err: any = new Error(
@@ -983,7 +984,7 @@ export class AccountingAutomationService {
         err.code = "GL_ACCOUNT_MISSING";
         throw err;
       }
-    } else {
+    } else if (!params.bankLedgerId) {
       creditAccount = await db.account.findFirst({
         where: { type: "ASSET", isActive: true },
         orderBy: { code: "asc" },

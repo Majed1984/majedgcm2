@@ -1,3 +1,4 @@
+import { datedCrewMember } from "../services/crew-dates";
 import {createManpowerTimesheet, assertUnclaimedManpowerWork, lockManpowerWork} from '../services/manpower-timesheets';
 import {recalculateCosts, lockProject} from '../services/project-controls';
 import {projectOperation} from '../services/project-operation';
@@ -1617,7 +1618,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           standard_days_per_week: data.standard_days_per_week ? parseInt(data.standard_days_per_week) : requirement.standard_days_per_week,
           start_date: data.start_date ? new Date(data.start_date) : new Date(),
           planned_end_date: data.planned_end_date ? new Date(data.planned_end_date) : null,
-          status: data.status || "DRAFT",
+          status: "DRAFT",
           created_by: (req as any).user?.name || (req as any).user?.email || role,
           notes: data.notes
         }
@@ -1638,6 +1639,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     }
     try {
       const data = req.body;
+      if (data.status !== undefined) return res.status(400).json({error:"Use a crew transition action to change status."});
       const updated = await prisma.deploymentGroup.update({
         where: { id: req.params.id },
         data: {
@@ -1646,7 +1648,6 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           supervisor_id: data.supervisor_id,
           coordinator_id: data.coordinator_id,
           shift_type: data.shift_type,
-          status: data.status,
           notes: data.notes
         }
       });
@@ -2096,7 +2097,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const [records, total] = await Promise.all([
         prisma.attendance.findMany({
           where,
-          orderBy: { work_date: 'desc' },
+          orderBy: [{ work_date: 'desc' }, {id:'desc'}],
           include: { worker: true, deployment_group: true },
           skip: (page - 1) * pageSize,
           take: pageSize
@@ -2131,45 +2132,16 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (!dg) return res.status(404).json({ error: "Deployment group not found" });
 
       const count = await withSerializableTransaction(async tx => {
-        await tx.deploymentGroup.update({ where: { id: dg.id }, data: { id: dg.id } });
+        const crew = await tx.deploymentGroup.update({ where: { id: dg.id }, data: { id: dg.id },
+          include: { workers: {include:{worker_assignment:true}} } });
+        const correction = String(req.body.correctionReason || "").trim();
+        if (correction && !hasPermission(role,"manpower","approve"))
+          throw makeHttpError(403,"An approver is required for a historical correction.","CORRECTION_FORBIDDEN");
         const savedAttendance = [];
         const workerDays = new Set<string>();
         for (const row of attendance_rows) {
           if (!row || typeof row.worker_id !== "string" || !row.worker_id.trim())
             throw makeHttpError(400, "Select a worker for every attendance row.", "INVALID_WORKERS");
-          const assignment = await tx.workerAssignment.findFirst({ where: {
-            worker_id: row.worker_id, deployment_group_id: dg.id,
-            status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] }
-          } });
-          if (!assignment) throw makeHttpError(409, "Assign the worker to this crew before recording attendance.", "CREW_ASSIGNMENT_REQUIRED");
-          const manpower_requirement_id = dg.manpower_requirement_id;
-          const worker_assignment_id = assignment.id;
-
-          const attStatus = String(row.attendance_status || row.status || "PRESENT").trim().toUpperCase();
-          if (!["PRESENT", "LATE", "HALF_DAY", "ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus))
-            throw makeHttpError(400, "Select a valid attendance status.", "INVALID_ATTENDANCE_STATUS");
-          const hours = (value: unknown, fallback = 0) => {
-            if (!["PRESENT", "LATE", "HALF_DAY"].includes(attStatus)) return 0;
-            if (value === undefined) return fallback;
-            if (typeof value === "number") return value;
-            return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
-          };
-          const regHours = hours(row.regular_hours, attStatus === "HALF_DAY" ? NaN : 8);
-          const otHours = hours(row.overtime_hours);
-          const holidayHours = hours(row.holiday_hours);
-          const nightShiftHours = hours(row.night_shift_hours);
-
-          // Wave M4 (P0-6): Enforce finite non-negative hours and KSA 24-hour daily cap
-          if (
-            !Number.isFinite(regHours) || regHours < 0 ||
-            !Number.isFinite(otHours) || otHours < 0 ||
-            !Number.isFinite(holidayHours) || holidayHours < 0 ||
-            !Number.isFinite(nightShiftHours) || nightShiftHours < 0 || nightShiftHours > 24 ||
-            regHours + otHours + holidayHours > 24
-          ) {
-            throw makeHttpError(400, "Enter valid daily hours between 0 and 24.", "INVALID_ATTENDANCE_HOURS");
-          }
-
           const rowDateStr = String(row.work_date ?? row.date ?? work_date);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(rowDateStr))
             throw makeHttpError(400, "Use YYYY-MM-DD for attendance.", "INVALID_DATE");
@@ -2207,6 +2179,44 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             }
           });
 
+          const candidates = crew.workers.filter((m:any) => m.worker_id === row.worker_id &&
+            (existing ? existing.worker_assignment_id === m.worker_assignment_id :
+              m.status === "ACTIVE" && ["ACTIVE","MOBILIZED","DEPLOYED"].includes(m.worker_assignment?.status)));
+          if (!candidates.length) throw makeHttpError(409, "Assign the worker to this crew before recording attendance.", "CREW_ASSIGNMENT_REQUIRED");
+          const valid = candidates.filter((m:any) => datedCrewMember(crew,m.worker_assignment,row.worker_id,dayStart) === m);
+          if (valid.length !== 1) throw makeHttpError(409,"Work date must be within one matching crew assignment.","ATTENDANCE_OUTSIDE_ASSIGNMENT");
+          const member = valid[0];
+          const historical = member.status !== "ACTIVE" || !["ACTIVE","MOBILIZED","DEPLOYED"].includes(member.worker_assignment.status)
+            || ["COMPLETED","RELEASED","CANCELLED","DEMOBILIZED","CLOSED"].includes(crew.status);
+          if (historical && (!existing || !correction))
+            throw makeHttpError(409,"A released assignment requires an authorized correction to an existing record.","CREW_ASSIGNMENT_REQUIRED");
+          const manpower_requirement_id = crew.manpower_requirement_id;
+          const worker_assignment_id = member.worker_assignment_id;
+          const attStatus = String(row.attendance_status || row.status || existing?.attendance_status || "PRESENT").trim().toUpperCase();
+          if (!["PRESENT", "LATE", "HALF_DAY", "ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus))
+            throw makeHttpError(400, "Select a valid attendance status.", "INVALID_ATTENDANCE_STATUS");
+          const hours = (value: unknown, fallback = 0) => {
+            if (!["PRESENT", "LATE", "HALF_DAY"].includes(attStatus)) return 0;
+            if (value === undefined) return fallback;
+            if (typeof value === "number") return value;
+            return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
+          };
+          const regHours = hours(row.regular_hours, existing?.regular_hours ?? (attStatus === "HALF_DAY" ? NaN : 8));
+          const otHours = hours(row.overtime_hours, existing?.overtime_hours ?? 0);
+          const holidayHours = hours(row.holiday_hours, existing?.holiday_hours ?? 0);
+          const nightShiftHours = hours(row.night_shift_hours, existing?.night_shift_hours ?? 0);
+
+          // Wave M4 (P0-6): Enforce finite non-negative hours and KSA 24-hour daily cap
+          if (
+            !Number.isFinite(regHours) || regHours < 0 ||
+            !Number.isFinite(otHours) || otHours < 0 ||
+            !Number.isFinite(holidayHours) || holidayHours < 0 ||
+            !Number.isFinite(nightShiftHours) || nightShiftHours < 0 || nightShiftHours > 24 ||
+            regHours + otHours + holidayHours > 24
+          ) {
+            throw makeHttpError(400, "Enter valid daily hours between 0 and 24.", "INVALID_ATTENDANCE_HOURS");
+          }
+
           if (existing) {
             const record = await tx.attendance.update({
               where: { id: existing.id },
@@ -2216,10 +2226,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 overtime_hours: otHours,
                 holiday_hours: holidayHours,
                 night_shift_hours: nightShiftHours,
-                supervisor_notes: row.supervisor_notes ?? row.remarks ?? "",
-                created_by: actorName
+                supervisor_notes: row.supervisor_notes ?? row.remarks ?? existing.supervisor_notes
               }
             });
+            if (correction) await logAudit("UPDATE","Attendance",existing.id,JSON.stringify({
+              reason:correction, before:existing, after:record
+            }),(req as any).user,tx);
             savedAttendance.push(record);
           } else {
             const code = `ATT-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
@@ -4478,95 +4490,56 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
   });
 
 
-  router.post("/deployment-groups/:id/mobilize", async (req, res) => {
-
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "manpower", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
-    try {
-      const dgId = req.params.id;
-      const role = (req as any).user?.role as string;
-      const updated = await prisma.deploymentGroup.update({
-        where: { id: dgId },
-        data: { status: "PENDING_MOBILIZATION" }
-      });
-      res.json(maskEntity(updated, role));
-    } catch (e: any) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to update status to mobilization" });
-    }
-  });
-
-
-  router.post(["/deployment-groups/:id/activate", "/deployment-groups/:id/dispatch"], async (req, res) => {
-
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "manpower", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
-    try {
-      const dgId = req.params.id;
-      const actor = (req as any).user?.name || (req as any).user?.email || role;
-      const crewMembers = await prisma.deploymentGroupWorker.findMany({
-        where: { deployment_group_id: dgId, status: "ACTIVE" },
-        select: { worker_id: true }
-      });
-
-      const allowComplianceOverride = req.body?.complianceOverride === true && hasPermission(role, "manpower", "approve");
-      if (!allowComplianceOverride && crewMembers.length > 0) {
-        const failedWorkers: Array<{ workerId: string; blockers: string[] }> = [];
-        for (const m of crewMembers) {
-          const gate = await evaluateWorkerComplianceGate(prisma, m.worker_id);
-          if (gate.status === "BLOCKED") {
-            failedWorkers.push({ workerId: m.worker_id, blockers: gate.blockingReasons });
-          }
-        }
-        if (failedWorkers.length > 0) {
-          return res.status(409).json({
-            error: `Crew activation blocked by KSA Mobilization Compliance Gate: ${failedWorkers.length} worker(s) have expired Iqama/medical/safety compliance.`,
-            code: "COMPLIANCE_GATE_BLOCKED",
-            failedWorkers,
+  const crewTransitions = {
+    mobilize: { from: ["DRAFT","PLANNED","FORMED"], to: "PENDING_MOBILIZATION" },
+    activate: { from: ["DRAFT","PLANNED","FORMED","PENDING_MOBILIZATION","PAUSED","SUSPENDED","READY"], to: "ACTIVE" },
+    pause: { from: ["ACTIVE","MOBILIZED","ON_SITE","DISPATCHED"], to: "PAUSED" },
+  };
+  for (const [action, rule] of Object.entries(crewTransitions)) {
+    const paths = ["/deployment-groups/:id/" + action];
+    if (action === "activate") paths.push("/deployment-groups/:id/dispatch");
+    router.post(paths, async (req, res) => {
+      const user = (req as any).user;
+      const role = user.role;
+      if (!hasPermission(role,"manpower","edit")) return res.status(403).json({error:"Access denied"});
+      try {
+        const updated = await withSerializableTransaction(async tx => {
+          const id = req.params.id;
+          const claim = await tx.deploymentGroup.updateMany({
+            where:{id,status:{in:rule.from},actual_end_date:null}, data:{status:rule.to}
           });
-        }
+          if (!claim.count) throw makeHttpError(409,"Crew cannot make that transition. Refresh its current status.","INVALID_CREW_TRANSITION");
+          const crew = await tx.deploymentGroup.findUniqueOrThrow({where:{id},include:{
+            workers:{where:{status:"ACTIVE"},include:{worker_assignment:true}}
+          }});
+          const ids = crew.workers.map((m:any)=>m.worker_id);
+          const override = req.body?.complianceOverride === true && hasPermission(role,"manpower","approve");
+          if (action === "activate") {
+            if (!ids.length || crew.workers.some((m:any)=>!m.worker_assignment ||
+                m.worker_assignment.deployment_group_id !== id || m.worker_assignment.worker_id !== m.worker_id ||
+                !["ACTIVE","DEPLOYED","MOBILIZED"].includes(m.worker_assignment.status)))
+              throw makeHttpError(409,"Dispatch requires assigned active crew members.","CREW_ASSIGNMENT_REQUIRED");
+            await lockCrewWorkers(tx,ids);
+            const failedWorkers = [];
+            if (!override) for (const workerId of ids) {
+              const gate = await evaluateWorkerComplianceGate(tx,workerId);
+              if (gate.status === "BLOCKED") failedWorkers.push({workerId,blockers:gate.blockingReasons});
+            }
+            if (failedWorkers.length) throw makeHttpError(409,"Crew activation blocked by compliance checks.","COMPLIANCE_GATE_BLOCKED",{failedWorkers});
+          }
+          const next = await tx.deploymentGroup.update({where:{id},data:action === "activate" ?
+            {activated_at:new Date(),activated_by:formatAuditUser(user)} : {status:rule.to}});
+          await syncWorkerDeploymentStatus(ids,tx);
+          await logAudit("UPDATE","DeploymentGroup",id,JSON.stringify({action,status:rule.to,override}),user,tx);
+          return next;
+        });
+        res.json(maskEntity(updated,role));
+      } catch (e:any) {
+        if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code,...e.extra});
+        res.status(500).json({error:"Failed to change crew status."});
       }
-
-      const updated = await prisma.deploymentGroup.update({
-        where: { id: dgId },
-        data: {
-          status: "ACTIVE",
-          activated_at: new Date(),
-          activated_by: actor
-        }
-      });
-      await syncWorkerDeploymentStatus(crewMembers.map(m => m.worker_id));
-      res.json(maskEntity(updated, role));
-    } catch (e: any) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to activate deployment group" });
-    }
-  });
-
-
-  router.post("/deployment-groups/:id/pause", async (req, res) => {
-
-    const role = (req as any).user?.role as string;
-    if (!hasPermission(role, "manpower", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
-    }
-    try {
-      const dgId = req.params.id;
-      const updated = await prisma.deploymentGroup.update({
-        where: { id: dgId },
-        data: { status: "PAUSED" }
-      });
-      res.json(maskEntity(updated, role));
-    } catch (e: any) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to pause deployment group" });
-    }
-  });
-
+    });
+  }
 
   router.post("/deployment-groups/:id/release", async (req, res) => {
 
@@ -4578,12 +4551,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const dgId = req.params.id;
       const actorUser = (req as any).user;
       const updated = await withSerializableTransaction(async (tx) => {
-        const existingDg = await tx.deploymentGroup.findUnique({ where: { id: dgId } });
-        if (!existingDg) {
-          const err: any = new Error("Deployment group not found");
-          err.httpStatus = 404;
-          throw err;
-        }
+        const claim = await tx.deploymentGroup.updateMany({where:{id:dgId,actual_end_date:null,
+          status:{in:["DRAFT","PLANNED","FORMED","READY","PENDING_MOBILIZATION","ACTIVE","MOBILIZED","ON_SITE","DISPATCHED","PAUSED","SUSPENDED"]}},
+          data:{actual_end_date:new Date()}});
+        if (!claim.count) throw makeHttpError(409,"Crew is closed or already released.","INVALID_CREW_TRANSITION");
         const activeDgws = await tx.deploymentGroupWorker.findMany({
           where: { deployment_group_id: dgId, status: "ACTIVE" }
         });
@@ -4592,7 +4563,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           data: { status: "RELEASED", released_at: new Date(), release_reason: "Crew released" }
         });
         await projectOperation(tx, 'workerAssignment', 'updateMany', {
-          where: { deployment_group_id: dgId, status: { in: ["ACTIVE", "MOBILIZED", "RESERVED"] } },
+          where: { deployment_group_id: dgId, status: { in: ["ACTIVE", "MOBILIZED", "RESERVED","DEPLOYED"] } },
           data: { status: "RELEASED", end_date: new Date() }
         });
         const dg = await tx.deploymentGroup.update({
@@ -4616,6 +4587,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code});
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(e.httpStatus || 500).json({ error: e.message || "Failed to release deployment group" });
     }
@@ -4633,12 +4605,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const actorUser = (req as any).user;
       const actor = actorUser?.name || actorUser?.email || role;
       const updated = await withSerializableTransaction(async (tx) => {
-        const existingDg = await tx.deploymentGroup.findUnique({ where: { id: dgId } });
-        if (!existingDg) {
-          const err: any = new Error("Deployment group not found");
-          err.httpStatus = 404;
-          throw err;
-        }
+        const claim = await tx.deploymentGroup.updateMany({where:{id:dgId,actual_end_date:null,
+          status:{in:["DRAFT","PLANNED","FORMED","READY","PENDING_MOBILIZATION","ACTIVE","MOBILIZED","ON_SITE","DISPATCHED","PAUSED","SUSPENDED"]}},
+          data:{actual_end_date:new Date()}});
+        if (!claim.count) throw makeHttpError(409,"Crew is closed or already released.","INVALID_CREW_TRANSITION");
         const activeDgws = await tx.deploymentGroupWorker.findMany({
           where: { deployment_group_id: dgId, status: "ACTIVE" }
         });
@@ -4647,7 +4617,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           data: { status: "RELEASED", released_at: new Date(), release_reason: "Crew demobilized / completed" }
         });
         await projectOperation(tx, 'workerAssignment', 'updateMany', {
-          where: { deployment_group_id: dgId, status: { in: ["ACTIVE", "MOBILIZED", "RESERVED"] } },
+          where: { deployment_group_id: dgId, status: { in: ["ACTIVE", "MOBILIZED", "RESERVED","DEPLOYED"] } },
           data: { status: "COMPLETED", end_date: new Date() }
         });
         const dg = await tx.deploymentGroup.update({
@@ -4676,6 +4646,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code});
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(e.httpStatus || 500).json({ error: e.message || "Failed to complete deployment group" });
     }

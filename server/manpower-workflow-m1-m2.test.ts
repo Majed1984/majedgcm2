@@ -241,6 +241,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
         body: JSON.stringify({
           manpower_requirement_id: createdIds.reqId,
           name,
+          start_date: "2026-11-01",
           site_location: "Jubail Plant A",
           shift_type: "DAY",
         }),
@@ -316,6 +317,10 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
     expect(transferData.success).toBe(true);
     expect(transferData.newDeploymentGroupWorker?.deployment_group_id).toBe(createdIds.groupBId);
 
+    // This historical fixture transfers before its November attendance period.
+    const effective = {start_date:new Date("2026-11-05")};
+    await prisma.workerAssignment.updateMany({where:{deployment_group_id:gB.id},data:effective});
+    await prisma.deploymentGroupWorker.updateMany({where:{deployment_group_id:gB.id},data:effective});
     // Verify requirement line assigned_quantity remains accurate (1 active assignment, not 2!)
     const lineAfter = await prisma.manpowerRequirementLine.findUnique({ where: { id: createdIds.reqLineId } });
     expect(lineAfter?.assigned_quantity).toBe(1);
@@ -359,6 +364,37 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
       expect((await response.json()).code).toBe(code);
       expect(await prisma.attendance.count({where:{worker_id:first.worker_id,work_date:new Date(first.work_date)}})).toBe(0);
     }
+  });
+
+  it("validates both ends of a dated placement and preserves unedited premium hours and notes",async()=>{
+    const group=createdIds.groupBId,worker=createdIds.workerMobId;
+    const post=(date:string,fields={})=>fetch(baseUrl+"/manpower/attendance",{method:"POST",
+      headers:{Authorization:adminAuth,"Content-Type":"application/json"},
+      body:JSON.stringify({deployment_group_id:group,records:[{worker_id:worker,work_date:date,regular_hours:6,...fields}]})});
+    const assignment=await prisma.workerAssignment.findFirstOrThrow({where:{deployment_group_id:group,worker_id:worker}});
+    expect((await post("2001-01-01")).status).toBe(409);
+    await prisma.workerAssignment.update({where:{id:assignment.id},data:{end_date:new Date("2026-11-15")}});
+    try {
+      expect((await post("2026-11-16")).status).toBe(409);
+      expect((await post("2026-11-15")).status).toBe(201);
+      expect((await post("2026-11-05",{attendance_status:"LATE",holiday_hours:2,night_shift_hours:1,supervisor_notes:"Verified"})).status).toBe(201);
+      expect((await post("2026-11-05",{overtime_hours:1})).status).toBe(201);
+      expect(await prisma.attendance.findFirstOrThrow({where:{deployment_group_id:group,work_date:new Date("2026-11-05")}}))
+        .toMatchObject({attendance_status:"LATE",holiday_hours:2,night_shift_hours:1,supervisor_notes:"Verified",overtime_hours:1});
+    } finally {
+      await prisma.workerAssignment.update({where:{id:assignment.id},data:{end_date:null}});
+      await prisma.attendance.deleteMany({where:{deployment_group_id:group,work_date:{in:[new Date("2026-11-05"),new Date("2026-11-15")]}}});
+    }
+  });
+
+  it("rejects empty dispatch and prevents release from being undone by a competing activation",async()=>{
+    const group=createdIds.groupAId;
+    const call=(intent:string)=>fetch(baseUrl+"/manpower/deployment-groups/"+group+"/"+intent,{method:"POST",headers:{Authorization:adminAuth,"Content-Type":"application/json"},body:"{}"});
+    expect((await call("activate")).status).toBe(409);
+    const responses=await Promise.all([call("release"),call("dispatch")]);
+    expect(responses.map(r=>r.status)).toEqual([200,409]);
+    for (const action of ["activate","mobilize","pause","complete"]) expect((await call(action)).status).toBe(409);
+    expect((await prisma.deploymentGroup.findUniqueOrThrow({where:{id:group}})).status).toBe("RELEASED");
   });
 
   it("M1-1 & M1-5: Weekly multi-day attendance, real requirement timesheet compilation, reject without approval, approve, margin analytics & PDF", async () => {

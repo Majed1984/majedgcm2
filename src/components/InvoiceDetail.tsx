@@ -290,17 +290,25 @@ export default function InvoiceDetail() {
     }
   };
 
+  const collecting = React.useRef(false);
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentAmount || Number(paymentAmount) <= 0) {
       setError("Please specify a valid payment amount greater than zero.");
       return;
     }
+    if (collecting.current) return;
+    collecting.current = true;
     setActionLoading(true);
     setError(null);
     setSuccess(null);
     try {
       const role = getActiveRole();
+      // Keep the intent through a lost response or tab reload. Never persist payment details.
+      const userId = JSON.parse(localStorage.getItem("gcm_user") || "{}")?.id;
+      const slot = "erp.receipt." + userId + "." + id;
+      const key = sessionStorage.getItem(slot) || crypto.randomUUID();
+      sessionStorage.setItem(slot, key);
       const res = await axios.post(`/api/finance/invoices/${id}/payments`, {
         amount: parseFloat(String(paymentAmount)),
         paymentMethod,
@@ -308,17 +316,27 @@ export default function InvoiceDetail() {
         paymentDate: collectionDate,
         bankAccountId: selectedBankId || undefined,
       }, {
-        headers: { "x-user-role": role }
+        headers: { "x-user-role": role, "Idempotency-Key": key }
       });
+      sessionStorage.removeItem(slot);
       setShowPaymentForm(false);
       setPaymentAmount("");
       setPaymentRef("");
       setSelectedBankId("");
-      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully${selectedBankId ? " & Treasury Bank synced" : ""}.${formatJournalSummary(res.data?.journalEntry)}`);
+      setSuccess(`Payment of ${formatSAR(Number(paymentAmount))} recorded successfully${res.data?.bankAccountId ? " & Treasury Bank synced" : ""}.${formatJournalSummary(res.data?.journalEntry)}`);
       await Promise.all([fetchInvoice(), fetchBankAccounts()]);
     } catch (err: any) {
-      setError(err.response?.data?.error || "Failed to record payment collection.");
+      if (err.response?.data?.code === "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH") {
+        const userId = JSON.parse(localStorage.getItem("gcm_user") || "{}")?.id;
+        sessionStorage.removeItem("erp.receipt." + userId + "." + id);
+        setShowPaymentForm(false);
+        await fetchInvoice();
+        setError("A previous collection was already posted. Review payment history before starting another collection.");
+      } else {
+        setError(err.response?.data?.error || "Payment status is uncertain. Retry the same details or review payment history.");
+      }
     } finally {
+      collecting.current = false;
       setActionLoading(false);
     }
   };

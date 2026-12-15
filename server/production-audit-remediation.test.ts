@@ -663,7 +663,7 @@ describe("GCM Smart ERP3 — Production Release Blocker & Security Audit Remedia
             "Content-Type": "application/json",
             Authorization: \`Bearer \${token}\`,
           },
-          body: JSON.stringify({ amount }),
+          body: JSON.stringify({ amount, idempotencyKey: "payment-worker-"+process.pid }),
         });
         const body = await res.json();
         console.log(JSON.stringify({ status: res.status, body }));

@@ -145,8 +145,10 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
     cleanup.warehouseId = wh.id;
 
     // Seed BankAccount for Wave C3 Treasury sync test
+    const ledger = await prisma.account.create({data:{code:"BANK-"+suffix,name:"Dedicated bank",nameAr:"بنك",type:"ASSET",category:"CURRENT_ASSETS"}});
     const bank = await prisma.bankAccount.create({
       data: {
+        glAccountId:ledger.id,
         code: `BNK-${suffix}`,
         bankName: "Al Rajhi Bank",
         accountName: `GCM Operating SAR ${suffix}`,
@@ -585,7 +587,7 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
     const bankBefore = await prisma.bankAccount.findUnique({ where: { id: cleanup.bankAccountId } });
     const arPayRes = await fetch(`${baseUrl}/finance/invoices/${inv.id}/payments`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: financeAuth },
+      headers: { "Idempotency-Key": "receipt-"+suffix, "Content-Type": "application/json", Authorization: financeAuth },
       body: JSON.stringify({
         amount: 11500,
         paymentMethod: "BANK_TRANSFER",
@@ -609,6 +611,8 @@ describe("Core ERP 4-Pillar Hardening (Waves C1–C4): Procurement, Materials/In
     });
     expect(apPayRes.status).toBe(200);
     const bankAfterAp = await prisma.bankAccount.findUnique({ where: { id: cleanup.bankAccountId } });
+    const ledger = await prisma.account.findUniqueOrThrow({where:{id:bankAfterAp!.glAccountId!}});
+    expect(ledger.balance).toBe(11500 - 2875);
     expect(Number(bankAfterAp?.currentBalance)).toBeCloseTo(Number(bankAfterAr?.currentBalance) - 2875, 2);
   });
 

@@ -1114,7 +1114,7 @@ function BatchDetails({
       });
       const jvCode = res.data?.journalEntryCode || res.data?.journalEntry?.code;
       setSuccessMsg(
-        `Fund release recorded successfully via ${method}${selectedBankId ? " & Treasury Bank synced" : ""}.${jvCode ? ` Posted General Ledger Voucher ${jvCode}.` : ""}`
+        `Fund release recorded successfully via ${method}${res.data?.paymentBankAccountId ? " & Treasury Bank synced" : ""}.${jvCode ? ` Posted General Ledger Voucher ${jvCode}.` : ""}`
       );
       setSelectedBankId("");
       fetchBatch();

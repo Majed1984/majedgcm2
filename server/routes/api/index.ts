@@ -1,3 +1,4 @@
+import { postingBank } from "../../services/posting-bank";
 import express from "express";
 import crypto from "crypto";
 import QRCode from "qrcode";
@@ -396,8 +397,9 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
 
       await AccountingAutomationService.ensureChartOfAccounts(tx);
       const apAccount = await tx.account.findUnique({ where: { code: "2010" } });
-      const cashAccount = await tx.account.findUnique({ where: { code: "1010" } });
-      if (!apAccount || !cashAccount) {
+      const bank = await postingBank(tx, req.body.bankAccountId);
+      const cashAccount = bank?.glAccount ?? await tx.account.findUnique({ where: { code: "1010" } });
+      if (!apAccount?.isActive || !cashAccount?.isActive) {
         const err: any = new Error("Required GL accounts (2010 AP / 1010 Cash & Bank) are missing.");
         err.httpStatus = 500;
         throw err;
@@ -436,7 +438,7 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
                 accountId: cashAccount.id,
                 debit: 0,
                 credit: amount,
-                description: `Credit Cash & Bank (1010) for ${bill.code} (${paymentRef})`,
+                description: `Credit Cash & Bank (${cashAccount.code}) for ${bill.code} (${paymentRef})`,
               },
             ],
           },
@@ -454,17 +456,8 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
       });
 
       // Wave C3/C5: Optional Treasury BankAccount balance sync & structural FK persistence on AP payment
-      let resolvedBankId: string | null = null;
-      const requestedBankId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : "";
-      if (requestedBankId) {
-        const bank = await tx.bankAccount.findUnique({ where: { id: requestedBankId } });
-        if (!bank || !bank.isActive) {
-          const err: any = new Error("Selected bank account does not exist or is inactive.");
-          err.httpStatus = 400;
-          err.code = "INVALID_BANK_ACCOUNT";
-          throw err;
-        }
-        resolvedBankId = bank.id;
+      const resolvedBankId = bank?.id ?? null;
+      if (bank) {
         await tx.bankAccount.update({
           where: { id: bank.id },
           data: { currentBalance: { decrement: amount } },
@@ -487,7 +480,7 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
         "UPDATE",
         "VendorBill",
         bill.id,
-        `Settled Vendor Bill ${bill.code} (${bill.supplierName}) for SAR ${amount.toFixed(2)}. Posted ${journalEntry.code} (Dr 2010 / Cr 1010).`,
+        `Settled Vendor Bill ${bill.code} (${bill.supplierName}) for SAR ${amount.toFixed(2)}. Posted ${journalEntry.code} (Dr 2010 / Cr ${cashAccount.code}).`,
         user || role,
         tx
       );

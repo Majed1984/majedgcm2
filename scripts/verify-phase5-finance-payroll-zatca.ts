@@ -360,7 +360,7 @@ async function run() {
     };
 
     const payRes = await axios.post(`${BASE_URL}/finance/invoices/${invoiceId}/payments`, paymentPayload, {
-      headers: { Authorization: `Bearer ${finToken}` }
+      headers: { "Idempotency-Key": "verify-"+invoiceId, Authorization: `Bearer ${finToken}` }
     });
 
     recordStep("Module 10", "Record Client Wire Transfer Settlement (Gross SAR 291,093.75)", `/finance/invoices/${invoiceId}/payments`, "POST", payRes, 200, {

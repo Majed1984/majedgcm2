@@ -1,3 +1,4 @@
+import { loadMuster, loadGroups } from "./muster";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { 
@@ -34,12 +35,8 @@ export default function AttendanceForm() {
   const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
 
   useEffect(() => {
-    apiFetch("/api/manpower/deployment-groups?pageSize=500", {
-      headers: { "x-user-role": activeRole }
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        const groupsData = Array.isArray(data) ? data : (data?.items || []);
+    loadGroups(activeRole)
+      .then((groupsData) => {
         setDeploymentGroups(groupsData);
         if (groupsData.length > 0 && !selectedGroupId) {
           setSelectedGroupId(groupsData[0].id);
@@ -53,40 +50,24 @@ export default function AttendanceForm() {
   }, []);
 
   useEffect(() => {
-    if (selectedGroupId) {
-      setLoading(true);
-      apiFetch(`/api/manpower/deployment-groups/${selectedGroupId}`, {
-        headers: { "x-user-role": activeRole }
-      })
-        .then((res) => res.json())
-        .then((groupData) => {
-          if (groupData.workers && Array.isArray(groupData.workers)) {
-            setRows(
-              groupData.workers
-                .filter((m: any) => String(m.status || "ACTIVE").toUpperCase() !== "RELEASED")
-                .map((m: any) => ({
-                  worker_id: m.worker_id || m.id,
-                  full_name: m.worker?.full_name || m.name || "Tradesperson",
-                  code: m.worker?.code || m.worker?.worker_code || `WRK-${m.worker_id?.substring?.(0, 6)}`,
-                  trade: m.trade || m.worker?.trade || "General",
-                  status: "PRESENT",
-                  regular_hours: 8,
-                  overtime_hours: 0,
-                  remarks: ""
-                }))
-            );
-          } else {
-            setRows([]);
-          }
-          setLoading(false);
-        })
-        .catch((err) => {
-          console.error(err);
-          setRows([]);
-          setLoading(false);
-        });
-    }
-  }, [selectedGroupId, activeRole]);
+    let current = true;
+    setRows([]);
+    if (!selectedGroupId || !workDate) return;
+    setLoading(true);
+    setErrorMessage(null);
+    loadMuster(selectedGroupId, [workDate], activeRole).then(({group,grid}) => {
+      if (!current) return;
+      setRows(group.workers.filter((m:any) => m.status === "ACTIVE" &&
+        [m,group].every(r=>workDate >= r.start_date.slice(0,10) && (!r.end_date || workDate <= r.end_date.slice(0,10))))
+        .map((m:any) => {
+          const day = grid[m.worker_id][workDate];
+          return { ...day, worker_id:m.worker_id, full_name:m.worker?.full_name,
+            code:m.worker?.code, trade:m.trade, remarks:day.note ?? "" };
+        }));
+    }).catch(err=>{if(current) setErrorMessage(err.message);})
+      .finally(()=>{if(current) setLoading(false);});
+    return () => { current=false; };
+  }, [selectedGroupId, workDate, activeRole]);
 
   const handleRowChange = (index: number, field: string, value: any) => {
     const updated = [...rows];
@@ -95,11 +76,15 @@ export default function AttendanceForm() {
     } else {
       updated[index] = { ...updated[index], [field]: value };
     }
+    if (field === "status" && rows[index].status === "UNRECORDED" && value === "PRESENT") updated[index].regular_hours=8;
+    updated[index].dirty=true;
+    if (field === "remarks") updated[index].noteEdited=true;
     setRows(updated);
   };
 
   const handleMarkAllPresent = (hours = 8) => {
-    setRows(rows.map(r => ({
+    setRows(rows.map(r => r.status !== "UNRECORDED" || r.dirty ? r : ({
+      dirty: true,
       ...r,
       status: "PRESENT",
       regular_hours: hours,
@@ -118,6 +103,11 @@ export default function AttendanceForm() {
       return;
     }
 
+    const changes=rows.filter(r=>r.dirty);
+    if (!changes.length || changes.some(r=>r.status==="UNRECORDED")) {
+      setErrorMessage("Choose a status for each edited worker before saving.");
+      return;
+    }
     setSaving(true);
     setErrorMessage(null);
     try {
@@ -130,13 +120,13 @@ export default function AttendanceForm() {
         body: JSON.stringify({
           deployment_group_id: selectedGroupId,
           work_date: workDate,
-          attendance_records: rows.map((r) => ({
+          attendance_records: changes.map((r) => ({
             worker_id: r.worker_id,
             status: r.status,
             hours_worked: Number(r.regular_hours) || 0,
             regular_hours: Number(r.regular_hours) || 0,
             overtime_hours: Number(r.overtime_hours) || 0,
-            remarks: r.remarks
+            remarks: r.noteEdited ? r.remarks : undefined
           }))
         })
       });
@@ -191,7 +181,7 @@ export default function AttendanceForm() {
             icon={Save}
             variant="primary"
             onClick={handleSubmit}
-            disabled={saving || rows.length === 0}
+            disabled={saving || loading || rows.length === 0}
           />
         </div>
       </div>
@@ -264,14 +254,14 @@ export default function AttendanceForm() {
                 onClick={() => handleMarkAllPresent(8)}
                 className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors"
               >
-                Mark All 8h Present
+                Fill Blank Rows 8h Present
               </button>
               <button
                 type="button"
                 onClick={() => handleMarkAllPresent(10)}
                 className="px-3 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg border border-purple-200 transition-colors"
               >
-                Mark All 10h Present
+                Fill Blank Rows 10h Present
               </button>
             </div>
           </div>
@@ -320,6 +310,10 @@ export default function AttendanceForm() {
                           onChange={(e) => handleRowChange(idx, "status", e.target.value)}
                           className="text-xs p-1.5 rounded border border-slate-200 bg-white font-medium"
                         >
+                          <option value="UNRECORDED" disabled>Unrecorded</option>
+                          <option value="SICK">SICK</option>
+                          <option value="ON_LEAVE">ON LEAVE</option>
+                          <option value="HALF_DAY">HALF DAY</option>
                           <option value="PRESENT">PRESENT</option>
                           <option value="LATE">LATE</option>
                           <option value="ABSENT">ABSENT</option>
@@ -373,7 +367,7 @@ export default function AttendanceForm() {
             </Link>
             <button
               type="submit"
-              disabled={saving || rows.length === 0}
+              disabled={saving || loading || rows.length === 0}
               className="px-6 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg disabled:opacity-50 transition-colors shadow-sm"
             >
               {saving ? "Saving..." : `Submit Muster Log (${rows.length} Craftsmen)`}

@@ -41,7 +41,7 @@ export default function DeploymentGroupForm() {
     start_date: new Date().toISOString().split("T")[0],
     standard_hours_per_day: "8.0",
     standard_days_per_week: "6",
-    status: "ACTIVE",
+    status: "DRAFT",
     notes: "",
   });
 
@@ -92,7 +92,7 @@ export default function DeploymentGroupForm() {
             start_date: formatDate(data.start_date),
             standard_hours_per_day: String(data.standard_hours_per_day || "8.0"),
             standard_days_per_week: String(data.standard_days_per_week || "6"),
-            status: data.status || "ACTIVE",
+            status: data.status || "DRAFT",
             notes: data.notes || "",
           });
           setLoading(false);
@@ -144,7 +144,7 @@ export default function DeploymentGroupForm() {
           "Content-Type": "application/json",
           "x-user-role": activeRole
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({...formData,status:undefined}),
       });
 
       if (!res.ok) {
@@ -401,16 +401,7 @@ export default function DeploymentGroupForm() {
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Deployment Status
               </label>
-              <select
-                name="status"
-                value={formData.status}
-                onChange={handleChange}
-                className={inputClass}
-              >
-                <option value="ACTIVE">Active Deployed</option>
-                <option value="COMPLETED">Completed / Demobilized</option>
-                <option value="SUSPENDED">Suspended / On Hold</option>
-              </select>
+              <p className="text-sm text-slate-600">{formData.status} · Manage dispatch and release from crew details.</p>
             </div>
 
             <div className="md:col-span-3">

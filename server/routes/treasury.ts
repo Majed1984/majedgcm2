@@ -244,9 +244,17 @@ async function validateReconciliationMatch(tx: any, recon: any, line: any, journ
   if (journal.referenceType === "BANK_RECON_LINE") {
     const source = await tx.bankReconciliationLine.findUnique({where:{id:journal.referenceId},include:{reconciliation:true}});
     if (!source || source.reconciliation.bankAccountId !== recon.bankAccountId) throw reconciliationError("Adjustment belongs to another bank account.",400);
-  } else if (await tx.bankAccount.count({where:{glAccountId:recon.bankAccount.glAccountId,isActive:true}})>1) {
-    const payment = journal.referenceType === "PAYMENT" ? await tx.payment.findUnique({where:{id:journal.referenceId}}) : null;
-    if (payment?.bankAccountId !== recon.bankAccountId) throw reconciliationError("A shared GL requires journal evidence linked to this specific bank account. Use a dedicated bank GL for general journal matches.",400);
+  } else {
+    const shared = await tx.bankAccount.count({ where: {glAccountId:recon.bankAccount.glAccountId} }) > 1;
+    let linkedBank: string | null | undefined;
+    if (journal.referenceType === "PAYMENT")
+      linkedBank = (await tx.payment.findUnique({where:{id:journal.referenceId}}))?.bankAccountId;
+    if (journal.referenceType === "VENDOR_BILL_PAYMENT")
+      linkedBank = (await tx.vendorBill.findUnique({where:{id:journal.referenceId}}))?.bankAccountId;
+    if (journal.referenceType === "PAYROLL_BATCH")
+      linkedBank = (await tx.payrollBatch.findUnique({where:{id:journal.referenceId}}))?.paymentBankAccountId;
+    if ((shared || linkedBank) && linkedBank !== recon.bankAccountId)
+      throw reconciliationError("A shared GL requires journal evidence linked to this specific bank account. Use a dedicated bank GL for general journal matches.",400);
   }
   const amount = roundHalala(journal.lines.filter((l: any) => l.accountId === recon.bankAccount.glAccountId)
     .reduce((sum: number, l: any) => sum + l.debit - l.credit, 0));

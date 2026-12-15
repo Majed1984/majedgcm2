@@ -186,7 +186,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
     const payRes = await fetch(`${baseUrl}/finance/invoices/${inv.id}/payments`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ amount: 500, paymentDate: lockedDate }),
+      body: JSON.stringify({ idempotencyKey:"locked-date", amount: 500, paymentDate: lockedDate }),
     });
     expect(payRes.status).toBe(423);
 

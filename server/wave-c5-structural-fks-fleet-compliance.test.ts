@@ -104,8 +104,10 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
   for(const u of await prisma.user.findMany({where:{role:{in:["Project Manager","Supervisor"]}}}))await prisma.projectMembership.create({data:{projectId:project.id,userId:u.id,assignedBy:"TEST-EXPLICIT-ASSIGNMENT"}});
 
 
+    const ledger = await prisma.account.create({data:{code:"BANK-"+suffix,name:"Dedicated bank",nameAr:"بنك",type:"ASSET",category:"CURRENT_ASSETS"}});
     const bank = await prisma.bankAccount.create({
       data: {
+        glAccountId:ledger.id,
         code: `BNK-${suffix}`,
         bankName: "SNB AlAhli",
         accountName: `GCM C5 Treasury SAR ${suffix}`,
@@ -278,7 +280,7 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
 
     const arPayRes = await fetch(`${baseUrl}/finance/invoices/${inv.id}/payments`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: financeAuth },
+      headers: { "Idempotency-Key": "receipt-"+suffix, "Content-Type": "application/json", Authorization: financeAuth },
       body: JSON.stringify({
         amount: 5750,
         bankAccountId: cleanup.bankAccountId,

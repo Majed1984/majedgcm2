@@ -232,7 +232,7 @@ export default function DeploymentGroupDetail() {
     const hasWorkers = (group?.workers?.length || 0) > 0;
     const hasVehicle = Boolean(group?.vehiclePlate || group?.transportMode);
     const isDispatched = ['ACTIVE', 'DISPATCHED', 'ON_SITE', 'MOBILIZED'].includes(st);
-    const isDemobilized = ['COMPLETED', 'DEMOBILIZED', 'RELEASED'].includes(st);
+    const isDemobilized = ['COMPLETED', 'DEMOBILIZED', 'RELEASED', 'CANCELLED', 'CLOSED'].includes(st);
 
     return [
       {
@@ -316,7 +316,7 @@ export default function DeploymentGroupDetail() {
   };
   const groupStatus = String(group.status || 'DRAFT').toUpperCase();
   const isDispatched = ['ACTIVE', 'DISPATCHED', 'ON_SITE', 'MOBILIZED'].includes(groupStatus);
-  const isDemobilized = ['COMPLETED', 'DEMOBILIZED', 'RELEASED'].includes(groupStatus);
+  const isDemobilized = ['COMPLETED', 'DEMOBILIZED', 'RELEASED', 'CANCELLED', 'CLOSED'].includes(groupStatus);
   const supervisorDisplay = group.supervisorName || group.supervisor_id || group.supervisor || "Unassigned";
   const clientDisplay = group.manpower_requirement?.client?.name || group.clientName || group.client || group.projectName || "Contract Site";
   const siteDisplay = group.site_location || group.siteName || group.worksite || group.location || "Central Worksite";
@@ -390,7 +390,7 @@ export default function DeploymentGroupDetail() {
                 icon={PlayCircle}
                 variant="primary"
                 onClick={() => handleStatusTransition("dispatch")}
-                disabled={actionLoading || workerList.length === 0}
+                disabled={actionLoading || !workerList.some((m:any) => m.status === "ACTIVE")}
               />
             )}
 
