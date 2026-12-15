@@ -19,6 +19,8 @@
  */
 
 import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../server/db';
 import {validateProductionSecret} from '../server/lib/production-secrets';
@@ -328,6 +330,42 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
     title: "Production User Accounts & Seed Data Hygiene",
     passed: userCheckPassed,
     details: userDetails
+  });
+
+  // --------------------------------------------------------------------------
+  // Check 8: ZATCA Phase 2 CSID & Scheduled Cron Security Readiness
+  // --------------------------------------------------------------------------
+  const zatcaEnv = (process.env.ZATCA_ENVIRONMENT || 'sandbox').toLowerCase();
+  const csidPath = path.resolve(process.cwd(), 'certs/zatca/csid.pem');
+  const hasCsidCert = Boolean(process.env.ZATCA_CSID || process.env.ZATCA_PRODUCTION_CSID || fs.existsSync(csidPath));
+  const cronSecret = process.env.CRON_SECRET || '';
+  const hasValidCronSecret = Boolean(cronSecret && cronSecret.length >= 32 && cronSecret !== 'gcm-cron-production-token-2026-auth');
+
+  const regulatoryDetails: string[] = [];
+  let regulatoryPassed = true;
+
+  if (zatcaEnv === 'production' && !hasCsidCert) {
+    regulatoryDetails.push('ZATCA_ENVIRONMENT=production requires a live Fatoora CSID certificate (run npm run zatca-onboard).');
+    if (!allowDev) regulatoryPassed = false;
+  } else if (hasCsidCert) {
+    regulatoryDetails.push(`✅ ZATCA CSID certificate detected (${zatcaEnv} mode).`);
+  } else {
+    regulatoryDetails.push(`⚠️ DEV/SANDBOX MODE: ZATCA Phase 2 running in '${zatcaEnv}' simulation without a mounted certs/zatca/csid.pem certificate.`);
+  }
+
+  if (hasValidCronSecret) {
+    regulatoryDetails.push('✅ CRON_SECRET configured cleanly (>= 32 characters) for daily backup, ZATCA queue, fleet scan & nightly reconciliation dry-run.');
+  } else if (allowDev) {
+    regulatoryDetails.push('⚠️ DEV MODE: CRON_SECRET not set (required before enabling Cloud Scheduler jobs).');
+  } else {
+    regulatoryDetails.push('CRON_SECRET is missing or weaker than 32 characters for scheduled cron endpoints.');
+    regulatoryPassed = false;
+  }
+
+  results.push({
+    title: "ZATCA Phase 2 CSID & Cron Scheduler Readiness",
+    passed: regulatoryPassed,
+    details: regulatoryDetails
   });
 
   // --------------------------------------------------------------------------

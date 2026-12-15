@@ -344,4 +344,62 @@ describe("Unified Approvals Center API (Responsible-Person Isolation)", () => {
     const dnBuf = Buffer.from(await dnPdfRes.arrayBuffer());
     expect(dnBuf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
   }, 60000);
+
+  it("enforces high-value PO (>50k SAR) Maker-Checker SOD and surfaces Variation Orders, Subcontract IPCs, Project Control Gates & Final Settlements", async () => {
+    const hvPo = await prisma.purchaseOrder.create({
+      data: {
+        code: "PO-HV-55000",
+        supplierName: "Heavy Crane Corp",
+        totalAmount: 55000,
+        status: "PENDING_APPROVAL",
+      },
+    });
+    await logAudit(
+      "CREATE",
+      "PurchaseOrder",
+      hvPo.id,
+      `Issued Purchase Order ${hvPo.code} for Heavy Crane Corp`,
+      { name: "Procurement Lead", email: "proc@ac.test", role: "Procurement Manager" }
+    );
+
+    const procHvCenter = await getJson("/api/dashboard/approvals-center", "procurement");
+    expect(procHvCenter.status).toBe(200);
+    expect(procHvCenter.data.actionRequired.some((x: any) => x.id === hvPo.id)).toBe(false);
+
+    const finHvCenter = await getJson("/api/dashboard/approvals-center", "finance");
+    expect(finHvCenter.data.actionRequired.some((x: any) => x.id === hvPo.id)).toBe(true);
+
+    const project = await prisma.project.create({
+      data: { code: "PRJ-AC-EXP", title: "Substation Expansion", status: "ACTIVE" },
+    });
+    const vendor = await prisma.client.create({
+      data: { code: "VND-AC-EXP", name: "Subcontract MEP LLC", type: "SUBCONTRACTOR" },
+    });
+    const subcontract = await prisma.subcontract.create({
+      data: { code: "SUB-AC-EXP", projectId: project.id, vendorId: vendor.id, title: "MEP Package", contractValue: 200000, status: "ACTIVE" },
+    });
+    const amd = await prisma.projectAmendment.create({
+      data: { code: "AMD-AC-01", projectId: project.id, type: "VARIATION_ORDER", description: "Extra civil foundation", valueChange: 35000, status: "PENDING" },
+    });
+    const ipc = await prisma.subcontractIpc.create({
+      data: { code: "SIPC-AC-01", subcontractId: subcontract.id, projectId: project.id, periodLabel: "2026-12", cumulativeWorkVal: 50000, previousWorkVal: 0, currentWorkVal: 50000, retentionDeducted: 5000, advanceDeducted: 0, backchargesDeducted: 0, netPayable: 45000, vatAmount: 6750, grossPayable: 51750, status: "PENDING" },
+    });
+    const ctrl = await prisma.projectControlRecord.create({
+      data: { projectId: project.id, kind: "BASELINE", title: "Baseline Rev 1", reference: "BL-AC-01", amount: 150000, createdById: "other-pm-id", ownerId: "other-pm-id", status: "SUBMITTED", payload: "{}" },
+    });
+    const worker = await prisma.worker.create({
+      data: { code: "WRK-AC-EOSB", first_name: "Tariq", last_name: "Nasser", full_name: "Tariq Nasser", trade: "Rigger", iqama_number: "2499999991", nationality: "SA", hireDate: new Date("2024-01-01"), base_salary: 5000, housing_allowance: 1000, transportation_allowance: 500, other_allowances: 0, overtime_rate: 30 },
+    });
+    const eosb = await prisma.finalSettlement.create({
+      data: { code: "EOSB-AC-01", workerId: worker.id, terminationType: "RESIGNATION", lastWorkingDate: new Date("2026-12-15"), yearsOfService: 2, monthlyWageBase: 6500, eosbAward: 4333, netSettlement: 4333, status: "DRAFT", preparedByUserId: "hr-creator-id" },
+    });
+
+    const finExpanded = await getJson("/api/dashboard/approvals-center", "finance");
+    const finIds = finExpanded.data.actionRequired.map((x: any) => x.id);
+    expect(finIds).toEqual(expect.arrayContaining([amd.id, ipc.id, eosb.id]));
+
+    const adminExpanded = await getJson("/api/dashboard/approvals-center", "admin");
+    const adminIds = adminExpanded.data.actionRequired.map((x: any) => x.id);
+    expect(adminIds).toEqual(expect.arrayContaining([amd.id, ipc.id, ctrl.id, eosb.id]));
+  }, 60000);
 });

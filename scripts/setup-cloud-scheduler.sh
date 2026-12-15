@@ -104,5 +104,12 @@ create_or_update_job \
   "/api/cron/fleet-maintenance-check" \
   "Scans equipment operating hours and dispatches routine maintenance alerts"
 
+# 4. Nightly Read-Only Accounting Reconciliation Dry-Run (03:00 AM AST)
+create_or_update_job \
+  "gcm-nightly-reconcile-dry-run" \
+  "0 3 * * *" \
+  "/api/cron/reconcile-dry-run" \
+  "Executes read-only ledger reconciliation dry-run and logs discrepancies"
+
 echo ""
 echo "✅ Cloud Scheduler configuration verified for Gulf Contracting & Manpower Co."

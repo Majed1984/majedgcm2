@@ -1,6 +1,8 @@
 import { hasPermission, normalizeRole, type Role } from "./erp-engines";
 import { translateTerm, type Language } from "./i18n";
 
+export const HIGH_VALUE_PO_SOD_THRESHOLD = 50000;
+
 export type ApprovalWorkflowKey =
   | "proposal"
   | "proposal_admin_slot"
@@ -14,6 +16,9 @@ export type ApprovalWorkflowKey =
   | "payroll_batch"
   | "quotation"
   | "project_control"
+  | "project_amendment"
+  | "subcontract_ipc"
+  | "final_settlement"
   | "resource_review_manpower"
   | "resource_review_fleet"
   | "resource_review_procurement"
@@ -143,6 +148,33 @@ export const APPROVAL_ROUTING_MATRIX: Record<ApprovalWorkflowKey, ApprovalWorkfl
     labelAr: "اعتماد خط الأساس / أمر التغيير للمشروع",
     requiredRoles: ["MD / Executive Director", "Admin", "System Admin"],
     primaryRoles: ["MD / Executive Director", "Admin"],
+    requiresMakerChecker: true,
+  },
+  project_amendment: {
+    key: "project_amendment",
+    module: "projects",
+    labelEn: "Project Variation Order (Amendment)",
+    labelAr: "اعتماد أمر التغيير للمشروع",
+    requiredRoles: ["Project Manager", "Finance Manager", "MD / Executive Director", "Admin", "System Admin"],
+    primaryRoles: ["Project Manager", "Finance Manager", "MD / Executive Director"],
+    requiresMakerChecker: true,
+  },
+  subcontract_ipc: {
+    key: "subcontract_ipc",
+    module: "projects",
+    labelEn: "Subcontractor Progress Certificate (IPC)",
+    labelAr: "اعتماد مستخلص مقاول الباطن",
+    requiredRoles: ["Finance Manager", "Project Manager", "MD / Executive Director", "Admin", "System Admin"],
+    primaryRoles: ["Finance Manager", "Project Manager", "MD / Executive Director"],
+    requiresMakerChecker: true,
+  },
+  final_settlement: {
+    key: "final_settlement",
+    module: "payroll",
+    labelEn: "End-of-Service Final Settlement (EOSB)",
+    labelAr: "اعتماد تصفية نهاية الخدمة",
+    requiredRoles: ["Finance Manager", "HR / Payroll", "MD / Executive Director", "Admin", "System Admin"],
+    primaryRoles: ["Finance Manager", "MD / Executive Director"],
     requiresMakerChecker: true,
   },
   resource_review_manpower: {
@@ -288,6 +320,8 @@ export function resolveNotificationTargetRoute(notif: {
   if (text.includes("timesheet")) return "/manpower/group-timesheets";
   if (text.includes("manpower")) return "/manpower/requirements";
   if (text.includes("billing") || text.includes("invoice request") || text.includes("milestone claim")) return "/invoice-requests";
+  if (text.includes("variation") || text.includes("amendment") || text.includes("subcontract") || text.includes("ipc")) return "/projects";
+  if (text.includes("final settlement") || text.includes("eosb")) return "/manpower/final-settlements";
   if (text.includes("quotation") || text.includes("quote")) return "/transactions";
   if (text.includes("payroll")) return "/payroll";
   if (text.includes("resource review") || text.includes("site issue")) return "/resource-reviews";

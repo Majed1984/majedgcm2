@@ -11,6 +11,7 @@ import { promisify } from "util";
 const execFileAsync = promisify(execFile);
 import { prisma, getActiveSqliteFilePath } from "../db";
 import { getSystemSettings, roundHalala, cleanupExpiredConsumedTokens } from "../utils";
+import { runAutoHealAndReconcile } from "../../scripts/auto-heal-and-reconcile";
 import { zatcaProvider } from "../lib/zatcaProvider";
 import { executeDurableInvoiceIssuance } from "./finance";
 import { pruneOldBackups, gzipFile, uploadToCloudStorage } from "../../scripts/backup-db";
@@ -305,6 +306,47 @@ router.post("/fleet-maintenance-check", async (req: Request, res: Response) => {
       timestamp: new Date().toISOString(),
       task: "fleet-maintenance-check",
       error: err.message || "Failed to execute fleet maintenance check",
+    });
+  }
+});
+
+/**
+ * POST /api/cron/reconcile-dry-run
+ * Executes the ledger reconciliation engine in strictly read-only --dry-run mode and logs telemetry.
+ */
+router.post("/reconcile-dry-run", async (_req: Request, res: Response) => {
+  const startTime = Date.now();
+  try {
+    const report = await runAutoHealAndReconcile({ dryRun: true, prisma });
+    const auditCode = `AUD-CRON-REC-${Date.now()}-${randomUUID().slice(0, 6)}`;
+    await prisma.auditLog.create({
+      data: {
+        code: auditCode,
+        action: "CRON_RECONCILE_DRY_RUN",
+        entity: "Account",
+        entityId: "LEDGER_RECONCILIATION",
+        details: `Scheduled read-only reconciliation dry-run completed: ${report.proposedPlan.length} proposed actions, ${report.counts.reconciledAccountsCount} accounts flagged, ${report.counts.flaggedDiscrepantJournalsCount} discrepant journals.`,
+      },
+    });
+    return res.status(200).json({
+      success: true,
+      timestamp: new Date().toISOString(),
+      task: "reconcile-dry-run",
+      durationMs: Date.now() - startTime,
+      details: {
+        isDryRun: report.isDryRun,
+        proposedActionsCount: report.proposedPlan.length,
+        counts: report.counts,
+        auditCode,
+      },
+    });
+  } catch (err: any) {
+    console.error("[CRON ERROR] Reconciliation dry-run failed:", err);
+    return res.status(500).json({
+      success: false,
+      timestamp: new Date().toISOString(),
+      task: "reconcile-dry-run",
+      error: err.message || "Failed to execute read-only ledger reconciliation check",
     });
   }
 });

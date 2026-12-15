@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard, isSameActor } from "../utils";
 import { sanitizeAuditLogsForRole } from "./audit";
-import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval, type ResponsibleApprover } from "../../src/lib/approvalRouting";
+import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD, resolveProposalPendingApproval, type ResponsibleApprover } from "../../src/lib/approvalRouting";
 
 const router = express.Router();
 
@@ -31,6 +31,10 @@ const APPROVAL_SLA_HOURS: Record<string, number> = {
   Proposal: 48,
   Contract: 48,
   SiteRequisition: 48,
+  ProjectAmendment: 48,
+  SubcontractIpc: 24,
+  ProjectControlRecord: 24,
+  FinalSettlement: 24,
 };
 
 function computeApprovalSla(type: string, createdAt: Date | string | null | undefined) {
@@ -61,6 +65,10 @@ const AUDIT_ENTITY_TO_MODULE: Record<string, { module: string; labelEn: string; 
   InvoiceRequest: { module: "finance", labelEn: "Billing Claim", labelAr: "مطالبة فوترة" },
   TransactionHeader: { module: "transactions", labelEn: "Quotation", labelAr: "عرض سعر" },
   PayrollBatch: { module: "payroll", labelEn: "Payroll Batch", labelAr: "مسير رواتب" },
+  ProjectAmendment: { module: "projects", labelEn: "Variation Order", labelAr: "أمر تغيير" },
+  SubcontractIpc: { module: "projects", labelEn: "Subcontract IPC", labelAr: "مستخلص مقاول باطن" },
+  ProjectControlRecord: { module: "projects", labelEn: "Project Control Gate", labelAr: "بوابة تحكم المشروع" },
+  FinalSettlement: { module: "payroll", labelEn: "Final Settlement", labelAr: "تصفية نهاية الخدمة" },
 };
 
 function classifyAuditDecision(action: string, details: string): "APPROVED" | "REJECTED" | "REVISION" | "ESCALATED" | null {
@@ -287,7 +295,7 @@ async function buildApprovalQueue(options: {
     }
   }
 
-  // 3. Purchase Orders (Procurement & Finance Approval)
+  // 3. Purchase Orders (Procurement & Finance Approval; >50k SAR enforces Maker-Checker SOD)
   if (allowModule("procurement")) {
     const rule = APPROVAL_ROUTING_MATRIX.purchase_order;
     const pendingPos = await prisma.purchaseOrder.findMany({
@@ -295,8 +303,12 @@ async function buildApprovalQueue(options: {
       orderBy: { createdAt: "desc" },
       take: takePerType,
     });
+    const poCreatorMap = await fetchCreatorTags("PurchaseOrder", pendingPos.map((po) => po.id));
     for (const po of pendingPos) {
-      const canApprove = hasPermission(role, "procurement", "approve");
+      const creatorTag = poCreatorMap.get(po.id) || null;
+      const requiresHighValueSod = Number(po.totalAmount || 0) > HIGH_VALUE_PO_SOD_THRESHOLD;
+      const isCreator = requiresHighValueSod && Boolean(creatorTag && isSameActor(creatorTag, actor, role));
+      const canApprove = hasPermission(role, "procurement", "approve") && !isCreator;
       if (mode === "personal" && !canApprove) continue;
 
       items.push({
@@ -306,7 +318,7 @@ async function buildApprovalQueue(options: {
         code: po.code,
         sourceRecordCode: po.code,
         title: `Supplier PO: ${po.supplierName}`,
-        subtitle: "Pending Procurement Approval",
+        subtitle: requiresHighValueSod ? "Pending Procurement Approval (>50k Maker-Checker)" : "Pending Procurement Approval",
         amount: maskProcurement ? "Restricted" : po.totalAmount,
         date: po.createdAt,
         dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
@@ -316,9 +328,15 @@ async function buildApprovalQueue(options: {
         actionRequired: "Verify supplier pricing and approve PO",
         requiredRoles: rule.primaryRoles,
         requiredRoleLabel: rule.primaryRoles.join(" • "),
-        responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles),
+        responsibleApprovers: resolveResponsibleUsers(
+          directory,
+          rule.requiredRoles,
+          requiresHighValueSod ? creatorTag : null
+        ),
         canApprove,
-        approvalBlocker: !canApprove ? `Requires ${rule.primaryRoles.join(" / ")}` : null,
+        approvalBlocker: isCreator
+          ? `Maker-Checker (>SAR ${HIGH_VALUE_PO_SOD_THRESHOLD.toLocaleString()}): Creator cannot self-approve`
+          : (!canApprove ? `Requires ${rule.primaryRoles.join(" / ")}` : null),
       });
     }
   }
@@ -569,6 +587,201 @@ async function buildApprovalQueue(options: {
           ? "Maker-Checker: Creator cannot self-approve"
           : !hasPermission(role, "payroll", "approve")
             ? `Requires ${rule.primaryRoles.join(" / ")}`
+            : null,
+      });
+    }
+  }
+
+  // 9. Project Variations / Amendments & Subcontractor IPCs (Projects / Finance Approval)
+  const allowProjectApprove = hasPermission(role, "projects", "approve");
+  const allowFinanceApprove = hasPermission(role, "finance", "approve");
+  const projectOrFinanceAllowed =
+    mode === "personal" || mode === "center"
+      ? (allowProjectApprove || allowFinanceApprove)
+      : (hasPermission(role, "projects", "view") || hasPermission(role, "finance", "view"));
+  const effectiveProjectModule = allowProjectApprove ? "projects" : (allowFinanceApprove ? "finance" : "projects");
+
+  if (projectOrFinanceAllowed) {
+    const amdRule = APPROVAL_ROUTING_MATRIX.project_amendment;
+    const ipcRule = APPROVAL_ROUTING_MATRIX.subcontract_ipc;
+    const ctrlRule = APPROVAL_ROUTING_MATRIX.project_control;
+
+    const [pendingAmendments, pendingIpcs, pendingControls] = await Promise.all([
+      prisma.projectAmendment.findMany({
+        where: { status: "PENDING" },
+        include: { project: { select: { id: true, code: true, title: true } } },
+        orderBy: { createdAt: "desc" },
+        take: takePerType,
+      }),
+      prisma.subcontractIpc.findMany({
+        where: { status: "PENDING" },
+        include: {
+          project: { select: { id: true, code: true, title: true } },
+          subcontract: { select: { code: true, title: true, vendor: { select: { name: true } } } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: takePerType,
+      }),
+      prisma.projectControlRecord.findMany({
+        where: {
+          status: "SUBMITTED",
+          kind: { in: ["BASELINE", "PROGRESS_REPORT", "HANDOVER", "FINANCIAL_CLOSE"] },
+        },
+        include: { project: { select: { id: true, code: true, title: true } } },
+        orderBy: { createdAt: "desc" },
+        take: takePerType,
+      }),
+    ]);
+
+    const amdCreatorMap = await fetchCreatorTags("ProjectAmendment", pendingAmendments.map((a) => a.id));
+    for (const amd of pendingAmendments) {
+      const creatorTag = amdCreatorMap.get(amd.id) || null;
+      const isCreator = Boolean(creatorTag && isSameActor(creatorTag, actor, role));
+      const canApprove = (allowProjectApprove || allowFinanceApprove) && !isCreator;
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: amd.id,
+        projectId: amd.projectId,
+        type: "ProjectAmendment",
+        sourceModule: effectiveProjectModule,
+        code: amd.code,
+        sourceRecordCode: amd.code,
+        title: `Variation Order: ${amd.project?.title || amd.code}`,
+        subtitle: `${amd.type} • ${amd.project?.code || ""}`,
+        amount: maskFinance ? "Restricted" : amd.valueChange,
+        date: amd.createdAt,
+        dueDate: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+        priority: "MEDIUM",
+        status: amd.status,
+        route: `/projects/${amd.projectId}?tab=amendments`,
+        actionRequired: "Review scope/budget variation impact and approve amendment",
+        requiredRoles: amdRule.primaryRoles,
+        requiredRoleLabel: amdRule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, amdRule.requiredRoles, creatorTag),
+        canApprove,
+        approvalBlocker: isCreator
+          ? "Maker-Checker: Creator cannot self-approve"
+          : !(allowProjectApprove || allowFinanceApprove)
+            ? `Requires ${amdRule.primaryRoles.join(" / ")}`
+            : null,
+      });
+    }
+
+    for (const ipc of pendingIpcs) {
+      const isSubmitter = Boolean(ipc.submittedById && actor?.id && ipc.submittedById === actor.id);
+      const canApprove = (allowProjectApprove || allowFinanceApprove) && !isSubmitter;
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: ipc.id,
+        projectId: ipc.projectId,
+        type: "SubcontractIpc",
+        sourceModule: effectiveProjectModule,
+        code: ipc.code,
+        sourceRecordCode: ipc.code,
+        title: `Subcontract IPC: ${ipc.subcontract?.vendor?.name || ipc.subcontract?.title || ipc.subcontract?.code || ipc.code}`,
+        subtitle: `Period ${ipc.periodLabel} • ${ipc.project?.code || ""}`,
+        amount: maskFinance ? "Restricted" : ipc.netPayable,
+        date: ipc.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: ipc.status,
+        route: `/projects/${ipc.projectId}?tab=subcontracts`,
+        actionRequired: "Certify subcontractor IPC deductions & post GL payable",
+        requiredRoles: ipcRule.primaryRoles,
+        requiredRoleLabel: ipcRule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, ipcRule.requiredRoles, null, ipc.submittedById),
+        canApprove,
+        approvalBlocker: isSubmitter
+          ? "Maker-Checker: Submitter cannot self-approve"
+          : !(allowProjectApprove || allowFinanceApprove)
+            ? `Requires ${ipcRule.primaryRoles.join(" / ")}`
+            : null,
+      });
+    }
+
+    for (const ctrl of pendingControls) {
+      const isFinanceCtrl = ctrl.kind === "FINANCIAL_CLOSE";
+      const ctrlModule = isFinanceCtrl ? "finance" : "projects";
+      const hasCtrlApprove = hasPermission(role, ctrlModule, "approve");
+      const isCreator = Boolean(ctrl.createdById && actor?.id && ctrl.createdById === actor.id);
+      const canApprove = hasCtrlApprove && !isCreator;
+      if (mode === "personal" && !canApprove) continue;
+      if ((mode === "center") && !canApprove) continue;
+
+      items.push({
+        id: ctrl.id,
+        projectId: ctrl.projectId,
+        version: ctrl.version,
+        type: "ProjectControlRecord",
+        sourceModule: ctrlModule,
+        code: ctrl.reference || ctrl.kind,
+        sourceRecordCode: ctrl.reference || ctrl.kind,
+        title: `${ctrl.kind.replace(/_/g, " ")}: ${ctrl.title}`,
+        subtitle: ctrl.project?.code ? `Project: ${ctrl.project.code}` : "Project Lifecycle Gate",
+        amount: maskFinance ? "Restricted" : (ctrl.amount || null),
+        date: ctrl.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: ctrl.status,
+        route: `/projects/${ctrl.projectId}?tab=controls`,
+        actionRequired: "Review lifecycle gate evidence and approve",
+        requiredRoles: isFinanceCtrl ? APPROVAL_ROUTING_MATRIX.billing_claim.primaryRoles : ctrlRule.primaryRoles,
+        requiredRoleLabel: (isFinanceCtrl ? APPROVAL_ROUTING_MATRIX.billing_claim.primaryRoles : ctrlRule.primaryRoles).join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(
+          directory,
+          isFinanceCtrl ? APPROVAL_ROUTING_MATRIX.billing_claim.requiredRoles : ctrlRule.requiredRoles,
+          null,
+          ctrl.createdById
+        ),
+        canApprove,
+        approvalBlocker: isCreator
+          ? "Maker-Checker: Submitter cannot self-approve"
+          : !hasCtrlApprove
+            ? `Requires ${(isFinanceCtrl ? APPROVAL_ROUTING_MATRIX.billing_claim.primaryRoles : ctrlRule.primaryRoles).join(" / ")}`
+            : null,
+      });
+    }
+  }
+
+  // 10. End-of-Service / Final Settlements (Payroll / Finance Approval)
+  if (allowModule("payroll")) {
+    const eosbRule = APPROVAL_ROUTING_MATRIX.final_settlement;
+    const pendingSettlements = await prisma.finalSettlement.findMany({
+      where: { status: "DRAFT" },
+      include: { worker: { select: { code: true, full_name: true } } },
+      orderBy: { createdAt: "desc" },
+      take: takePerType,
+    });
+    for (const s of pendingSettlements) {
+      const isPreparer = Boolean(s.preparedByUserId && actor?.id && s.preparedByUserId === actor.id);
+      const canApprove = hasPermission(role, "payroll", "approve") && !maskPayroll && !isPreparer;
+      if (mode === "personal" && !canApprove) continue;
+
+      items.push({
+        id: s.id,
+        type: "FinalSettlement",
+        sourceModule: "payroll",
+        code: s.code,
+        sourceRecordCode: s.code,
+        title: `Final Settlement: ${s.worker?.full_name || s.code}`,
+        subtitle: `${s.terminationType} • ${s.worker?.code || ""}`,
+        amount: maskPayroll ? "Restricted" : s.netSettlement,
+        date: s.createdAt,
+        dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        priority: "HIGH",
+        status: s.status,
+        route: `/manpower/final-settlements`,
+        actionRequired: "Verify EOSB computation & loan offset, then approve",
+        requiredRoles: eosbRule.primaryRoles,
+        requiredRoleLabel: eosbRule.primaryRoles.join(" • "),
+        responsibleApprovers: resolveResponsibleUsers(directory, eosbRule.requiredRoles, null, s.preparedByUserId),
+        canApprove,
+        approvalBlocker: isPreparer
+          ? "Maker-Checker: Preparer cannot self-approve"
+          : !hasPermission(role, "payroll", "approve")
+            ? `Requires ${eosbRule.primaryRoles.join(" / ")}`
             : null,
       });
     }

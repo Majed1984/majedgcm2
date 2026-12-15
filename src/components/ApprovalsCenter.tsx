@@ -81,6 +81,26 @@ const TYPE_META: Record<string, { labelEn: string; labelAr: string; badgeClass: 
     labelAr: "مسير رواتب",
     badgeClass: "bg-violet-50 text-violet-700 border-violet-200/80",
   },
+  ProjectAmendment: {
+    labelEn: "Variation Order",
+    labelAr: "أمر تغيير",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200/80",
+  },
+  SubcontractIpc: {
+    labelEn: "Subcontract IPC",
+    labelAr: "مستخلص مقاول باطن",
+    badgeClass: "bg-amber-50 text-amber-700 border-amber-200/80",
+  },
+  ProjectControlRecord: {
+    labelEn: "Project Gate",
+    labelAr: "بوابة تحكم",
+    badgeClass: "bg-cyan-50 text-cyan-700 border-cyan-200/80",
+  },
+  FinalSettlement: {
+    labelEn: "Final Settlement",
+    labelAr: "تصفية نهاية خدمة",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+  },
 };
 
 function formatHours(hours: number | null | undefined, isRtl: boolean): string {
@@ -271,6 +291,30 @@ export default function ApprovalsCenter({
           await axios.put(`/api/payroll/batches/${item.id}`, {
             status: decision === "APPROVE" ? "APPROVED" : "REJECTED",
           });
+          break;
+        case "ProjectAmendment":
+          await axios.post(`/api/projects/${item.projectId}/amendments/${item.id}/${decision === "APPROVE" ? "approve" : "reject"}`, {
+            reason: trimmedReason || `Approved via Approvals Center (${role})`,
+          });
+          break;
+        case "SubcontractIpc":
+          if (decision !== "APPROVE") {
+            throw new Error(isRtl ? "رفض مستخلص المقاول يتطلب المراجعة من صفحة المشروع." : "Subcontract IPC rejection must be handled inside the Project workspace.");
+          }
+          await axios.post(`/api/projects/${item.projectId}/subcontract-ipcs/${item.id}/approve`, {});
+          break;
+        case "ProjectControlRecord":
+          await axios.post(`/api/projects/${item.projectId}/controls/${item.id}/review`, {
+            decision: decision === "APPROVE" ? "APPROVED" : "REJECTED",
+            note: decision === "APPROVE" ? `Approved via Approvals Center (${role})` : trimmedReason,
+            version: item.version ?? 1,
+          });
+          break;
+        case "FinalSettlement":
+          if (decision !== "APPROVE") {
+            throw new Error(isRtl ? "رفض التصفية يتم من شاشة تسوية نهاية الخدمة." : "Final settlement changes must be handled inside the Final Settlements screen.");
+          }
+          await axios.post(`/api/manpower/final-settlements/${item.id}/approve`, {});
           break;
         default:
           throw new Error(`Unsupported approval workflow type: ${item.type}`);

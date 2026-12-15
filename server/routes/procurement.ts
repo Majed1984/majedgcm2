@@ -3,8 +3,8 @@ import {projectOperation} from '../services/project-operation';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, roundHalala, withSerializableTransaction } from "../utils";
-import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, roundHalala, withSerializableTransaction, isSameActor } from "../utils";
+import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
@@ -316,6 +316,21 @@ const router = express.Router();
           return res.status(403).json({
             error: `Access denied: Procurement approval permission required to transition PO to ${validation.data.status}.`
           });
+        }
+        if (
+          ["APPROVED", "ORDERED", "ISSUED"].includes(validation.data.status) &&
+          Number(current.totalAmount || 0) > HIGH_VALUE_PO_SOD_THRESHOLD
+        ) {
+          const creatorAudit = await prisma.auditLog.findFirst({
+            where: { entity: "PurchaseOrder", entityId: current.id, action: { in: ["CREATE", "create"] } },
+            orderBy: { createdAt: "asc" },
+            select: { details: true },
+          });
+          if (creatorAudit?.details && isSameActor(creatorAudit.details, user, role)) {
+            return res.status(403).json({
+              error: `Separation of Duties violation: High-value Purchase Orders exceeding SAR ${HIGH_VALUE_PO_SOD_THRESHOLD.toLocaleString()} require an independent approver.`,
+            });
+          }
         }
       }
 

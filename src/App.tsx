@@ -18,8 +18,8 @@ import { formatSafe } from "./lib/dateUtils";
 import NotificationsPanel from "./components/NotificationsPanel";
 import { LanguageProvider, useLanguage, formatCurrency, translateTerm } from "./lib/i18n";
 import { hasPermission, canAccessExecutiveDashboard, normalizeRole, shouldMask } from "./lib/erp-engines";
-import UserDashboardPage from "./components/UserDashboardPage";
-import ExecutiveDashboard from "./components/ExecutiveDashboard";
+const UserDashboardPage = React.lazy(() => import("./components/UserDashboardPage"));
+const ExecutiveDashboard = React.lazy(() => import("./components/ExecutiveDashboard"));
 
 const ClientsList = React.lazy(() => import("./components/ClientsList"));
 const ClientDetail = React.lazy(() => import("./components/ClientDetail"));
