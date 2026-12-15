@@ -335,7 +335,7 @@ export function UserTaskQueue({ tasks }: { tasks: any[] }) {
 
           <div className="flex items-center gap-3 self-end sm:self-auto">
             {task.dueDate && (
-              <div className="text-right hidden sm:block">
+              <div className="text-end hidden sm:block">
                 <p className="text-[10px] text-slate-400 font-bold uppercase">Due Date</p>
                 <p className="text-xs font-bold text-slate-700">
                   {new Date(task.dueDate).toLocaleDateString()}
@@ -347,7 +347,7 @@ export function UserTaskQueue({ tasks }: { tasks: any[] }) {
               className="px-3.5 py-2 bg-slate-100 text-slate-800 hover:bg-slate-200 font-bold text-xs rounded-lg flex items-center gap-1.5 transition"
             >
               Execute
-              <ChevronRight size={14} />
+              <ChevronRight size={14} className="rtl:rotate-180" />
             </Link>
           </div>
         </div>

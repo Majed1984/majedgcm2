@@ -11,6 +11,7 @@ import {
   sendNotification,
   notifyApproverRoles,
   validateApprover,
+  isSameActor,
   withSerializableTransaction
 } from "../utils";
 
@@ -1036,7 +1037,7 @@ router.post("/:id/workflow", async (req, res) => {
 
       const isExecutiveOverride =
         role === "Admin" || role === "System Admin" || role === "MD / Executive Director";
-      if (!isExecutiveOverride && !validateApprover(txHeader.createdBy, user?.email || role)) {
+      if (!isExecutiveOverride && (!validateApprover(txHeader.createdBy, user?.email || role) || isSameActor(txHeader.createdBy, user, role))) {
         throw Object.assign(new Error("Separation of Duties violation: Creator cannot approve their own quotation."),{httpStatus:403});
       }
 

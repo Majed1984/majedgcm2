@@ -1004,6 +1004,7 @@ export default function App() {
             
             {/* Administration & AI Copilot */}
             <Route path="admin" element={<ProtectedRoute module="admin" role={role}><AdminModule /></ProtectedRoute>} />
+            <Route path="admin/zatca" element={<ProtectedRoute module="admin" role={role} allow={hasPermission(role, "admin", "view") || role === "Finance Manager" || role === "MD / Executive Director"}><AdminModule /></ProtectedRoute>} />
             <Route path="admin/*" element={<ProtectedRoute module="admin" role={role}><AdminModule /></ProtectedRoute>} />
             <Route path="simulator" element={<ProtectedRoute module="admin" role={role}><AdminModule /></ProtectedRoute>} />
             <Route path="ai-copilot" element={<ProtectedRoute module="ai" role={role}><AiCopilotModule /></ProtectedRoute>} />

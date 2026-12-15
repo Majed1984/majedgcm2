@@ -402,6 +402,10 @@ const router = express.Router();
           where: { source_key: current.id, status: { in: ["PENDING", "READY"] } },
           data: { status: "CANCELLED" }
         });
+        await tx.boqMeasurement.updateMany({
+          where: { invoiceRequestId: current.id },
+          data: { status: "CERTIFIED", invoiceRequestId: null }
+        });
         await logAudit("reject", "InvoiceRequest", current.id, `Rejected Invoice Request ${current.code}: ${reason}`, user || role, tx);
         return rec;
       });

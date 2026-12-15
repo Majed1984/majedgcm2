@@ -135,4 +135,79 @@ describe("Authentication Security & Rate Limiting Audit", () => {
       expect(reporting.invoiceHash).toBeDefined();
     });
   });
+
+  describe("Mixed-Case API Auth, Demo Exposure & Scoped Export Hardening", () => {
+    it("fails closed on unauthenticated rbacRouter and notificationsRouter requests and enforces case-insensitive /api checks", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const { default: rbacRouter } = await import("./routes/rbac");
+      const { notificationsRouter } = await import("./utils");
+
+      const serverSrc = fs.readFileSync(path.join(process.cwd(), "server.ts"), "utf8");
+      const runtimeSrc = fs.readFileSync(path.join(process.cwd(), "server/lib/http-runtime.ts"), "utf8");
+      expect(serverSrc).toContain("const normalizedPath = req.path.toLowerCase();");
+      expect(runtimeSrc).toContain("req.path.toLowerCase().startsWith('/api/')");
+
+      const app = express();
+      app.use(express.json());
+      app.use("/api/rbac", rbacRouter);
+      app.use("/api/notifications", notificationsRouter);
+
+      const server = app.listen(0);
+      try {
+        const port = (server.address() as any).port;
+        const rbacRes = await fetch(`http://127.0.0.1:${port}/API/rbac/roles`);
+        expect(rbacRes.status).toBe(401);
+
+        const notifRes = await fetch(`http://127.0.0.1:${port}/API/notifications`);
+        expect(notifRes.status).toBe(401);
+      } finally {
+        server.close();
+      }
+    });
+
+    it("hides demoAccountsEnabled in production /setup-status and allows /api/finance/export in /download-token", async () => {
+      const { default: authRouter } = await import("./routes/auth");
+      const { prisma, JWT_SECRET } = await import("./utils");
+      const jwt = (await import("jsonwebtoken")).default;
+
+      const admin = await prisma.user.findFirst({ where: { isActive: true } });
+      expect(admin).toBeTruthy();
+
+      const app = express();
+      app.use(express.json());
+      app.use("/api/auth", authRouter);
+
+      const server = app.listen(0);
+      const prevEnv = process.env.NODE_ENV;
+      try {
+        const port = (server.address() as any).port;
+        process.env.NODE_ENV = "production";
+        const statusRes = await fetch(`http://127.0.0.1:${port}/api/auth/setup-status`);
+        expect(statusRes.status).toBe(200);
+        const statusBody = await statusRes.json();
+        expect(statusBody.demoAccountsEnabled).toBe(false);
+
+        const token = jwt.sign(
+          { id: admin!.id, email: admin!.email, name: admin!.name, role: admin!.role },
+          JWT_SECRET,
+          { expiresIn: "5m" }
+        );
+        const dlRes = await fetch(`http://127.0.0.1:${port}/api/auth/download-token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ resourcePath: "/api/finance/export" }),
+        });
+        expect(dlRes.status).toBe(200);
+        const dlBody = await dlRes.json();
+        expect(dlBody.downloadToken).toBeTruthy();
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+        server.close();
+      }
+    });
+  });
 });

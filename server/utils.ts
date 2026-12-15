@@ -571,11 +571,12 @@ export const ai = new GoogleGenAI({
 
   notificationsRouter.get("/", async (req: any, res: any) => {
     try {
-      const role = (req as any).user?.role as string;
+      const role = (req as any).user?.role as string | undefined;
       const userId = (req as any).user?.id as string | undefined;
-      const where: any = userId
-        ? { OR: [{ userId }, { userId: null, role }] }
-        : { userId: null, role };
+      if (!userId || !role) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const where: any = { OR: [{ userId }, { userId: null, role }] };
       const notifs = await prisma.notification.findMany({
         where,
         orderBy: { createdAt: "desc" },
@@ -589,11 +590,12 @@ export const ai = new GoogleGenAI({
 
   notificationsRouter.post("/read-all", async (req: any, res: any) => {
     try {
-      const role = (req as any).user?.role as string;
+      const role = (req as any).user?.role as string | undefined;
       const userId = (req as any).user?.id as string | undefined;
-      const where: any = userId
-        ? { isRead: false, OR: [{ userId }, { userId: null, role }] }
-        : { isRead: false, userId: null, role };
+      if (!userId || !role) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const where: any = { isRead: false, OR: [{ userId }, { userId: null, role }] };
       const result = await prisma.notification.updateMany({
         where,
         data: { isRead: true }
@@ -606,8 +608,11 @@ export const ai = new GoogleGenAI({
 
   notificationsRouter.post("/:id/read", async (req: any, res: any) => {
     try {
-      const role = (req as any).user?.role as string;
+      const role = (req as any).user?.role as string | undefined;
       const userId = (req as any).user?.id as string | undefined;
+      if (!userId || !role) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
       const existing = await prisma.notification.findUnique({
         where: { id: req.params.id }
       });

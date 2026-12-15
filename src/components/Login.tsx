@@ -15,9 +15,10 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
+  const isProdBundle = Boolean((import.meta as any)?.env?.PROD);
   const [mfaStep,setMfaStep] = useState<any>(null);
-  const [email, setEmail] = useState("admin@gcm.com");
-  const [password, setPassword] = useState("Password123!");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [setupToken, setSetupToken] = useState("");
   const [setupName, setSetupName] = useState("System Administrator");
   const [setupEmail, setSetupEmail] = useState("");
@@ -26,6 +27,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
   const [needsInitialAdmin, setNeedsInitialAdmin] = useState(false);
   const [browserBootstrapEnabled, setBrowserBootstrapEnabled] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
+  const [demoAccountsEnabled, setDemoAccountsEnabled] = useState(!isProdBundle);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { language, toggleLanguage, isRtl } = useLanguage();
@@ -40,10 +42,12 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
         setNeedsInitialAdmin(data.needsInitialAdmin === true);
         setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
         setPreviewMode(data.previewMode === true);
-        if (data.previewMode === true || data.needsInitialAdmin === true) {
-          setEmail("");
-          setPassword("");
-        }
+        setDemoAccountsEnabled(
+          !isProdBundle &&
+            data.demoAccountsEnabled === true &&
+            data.previewMode !== true &&
+            data.needsInitialAdmin !== true
+        );
       })
       .catch(() => {
         // Default to standard login form if setup check is unavailable
@@ -221,9 +225,9 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
 
   const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
-  const showDemoQuickPicker = !previewMode && !needsInitialAdmin;
+  const showDemoQuickPicker = demoAccountsEnabled && !previewMode && !needsInitialAdmin;
 
-  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center"><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
+  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center" dir={isRtl ? "rtl" : "ltr"}><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
 
   return (
     <div

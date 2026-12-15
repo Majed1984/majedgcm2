@@ -9,7 +9,10 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   Client: "crm",
   Contact: "crm",
   Rfq: "rfqs",
+  RfqMessage: "rfqs",
   Proposal: "proposals",
+  ProposalApproval: "proposals",
+  VendorQuoteBid: "proposals",
   Contract: "contracts",
   Project: "projects",
   ProjectRequisition: "projects",
@@ -18,6 +21,16 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   Stage: "projects",
   Amendment: "projects",
   ProjectAmendment: "projects",
+  ProjectControlRecord: "projects",
+  BoqItem: "projects",
+  BoqMeasurement: "projects",
+  Subcontract: "projects",
+  SubcontractIpc: "projects",
+  SubcontractBackcharge: "projects",
+  ProjectWipRun: "projects",
+  DailySiteReport: "projects",
+  ProjectRfi: "projects",
+  ProjectSnagItem: "projects",
   InvoiceRequest: "projects",
   ProjectCost: "projects",
   ProjectDocument: "projects",
@@ -26,15 +39,28 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   GroupTimesheet: "manpower",
   ManpowerRequirement: "manpower",
   WorkerAssignment: "manpower",
+  MobilizationRecord: "manpower",
+  AccommodationCamp: "manpower",
+  CampRoom: "manpower",
+  CampBedAssignment: "manpower",
+  WorkerCertification: "manpower",
+  ManpowerVendorAccrual: "manpower",
   Payslip: "payroll",
   PayrollBatch: "payroll",
   PayrollReadyRecord: "payroll",
   WorkerAdvance: "payroll",
   WorkerDeduction: "payroll",
+  FinalSettlement: "payroll",
+  GosiRemittance: "payroll",
   Equipment: "fleet",
   EquipmentUsage: "fleet",
   EquipmentAssignment: "fleet",
   EquipmentMaintenance: "fleet",
+  EquipmentFuelLog: "fleet",
+  EquipmentInspection: "fleet",
+  EquipmentTimesheet: "fleet",
+  EquipmentPmPlan: "fleet",
+  MaintenancePartIssue: "fleet",
   PurchaseOrder: "procurement",
   PoItem: "procurement",
   Grn: "procurement",
@@ -51,6 +77,7 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   SalesOrder: "rfqs",
   DeliveryNote: "rfqs",
   PriceList: "rfqs",
+  TransactionHeader: "proposals",
   PosSession: "finance",
   PosSale: "finance",
   LeaveRequest: "payroll",
@@ -78,6 +105,9 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   Report: "reports",
   User: "admin",
   SystemSettings: "admin",
+  SystemSetting: "admin",
+  SystemConfig: "admin",
+  NumberingSequence: "admin",
 };
 
 export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
@@ -91,10 +121,13 @@ export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
     if (!text) return "";
     return text
       .replace(/(?:SAR|SR|\$)\s*-?[\d,]+(?:\.\d+)?/gi, "Restricted")
-      .replace(/(?:Value|Amount|Cost|Salary|Net|Gross|VAT|Price|Total|Balance|Debit|Credit):\s*-?[\d,]+(?:\.\d+)?/gi, (m) => {
-        const label = m.split(":")[0];
-        return `${label}: Restricted`;
-      });
+      .replace(/-?[\d,]+(?:\.\d+)?\s*(?:SAR|SR)/gi, "Restricted")
+      .replace(/(?:Value|Amount|Cost|Salary|Net|Gross|VAT|Price|Total|Balance|Debit|Credit)\s*[:=]\s*-?[\d,]+(?:\.\d+)?/gi, (m) => {
+        const sep = m.includes("=") ? "=" : ":";
+        const label = m.split(sep)[0].trim();
+        return `${label}${sep} Restricted`;
+      })
+      .replace(/"(value|amount|cost|salary|net|gross|vat|price|total|balance|debit|credit)"\s*:\s*-?[\d.]+/gi, '"$1":"Restricted"');
   };
 
   return logs
@@ -107,7 +140,7 @@ export function sanitizeAuditLogsForRole(logs: any[], role: string): any[] {
     .map((log) => {
       const mod = ENTITY_MODULE_MAP[log.entity] || "";
       const needsRedaction =
-        (maskFinance && ["finance", "proposals", "contracts", "projects", "crm"].includes(mod)) ||
+        (maskFinance && ["finance", "proposals", "contracts", "projects", "crm", "rfqs"].includes(mod)) ||
         (maskPayroll && ["payroll", "manpower"].includes(mod)) ||
         (maskProcurement && ["procurement", "materials", "projects"].includes(mod)) ||
         (maskFleet && mod === "fleet");
@@ -142,8 +175,23 @@ router.get("/", async (req, res) => {
     return res.status(403).json({ error: "Access denied" });
   }
   const { entity, entityId, search } = req.query;
+  const isAdmin = hasPermission(role, "admin", "view");
+  const allowedEntities = isAdmin
+    ? null
+    : Object.entries(ENTITY_MODULE_MAP)
+        .filter(([, mod]) => hasPermission(role, mod, "view"))
+        .map(([ent]) => ent);
+
+  if (allowedEntities && allowedEntities.length === 0) {
+    return res.json([]);
+  }
+  if (entity && allowedEntities && !allowedEntities.includes(String(entity))) {
+    return res.json([]);
+  }
+
   const where: any = {};
   if (entity) where.entity = String(entity);
+  else if (allowedEntities) where.entity = { in: allowedEntities };
   if (entityId) where.entityId = String(entityId);
   const logs = await prisma.auditLog.findMany({
     where,

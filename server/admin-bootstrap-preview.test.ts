@@ -215,6 +215,7 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
         browserBootstrapEnabled: false,
         requiresSetupCredential: true,
         previewMode: false,
+        demoAccountsEnabled: true,
         previewNotice: null,
       });
 

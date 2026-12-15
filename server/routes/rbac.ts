@@ -5,6 +5,13 @@ import { prisma, generateCode, hasPermission, validateApprover, shouldMask, mask
 
 const router = express.Router();
 
+  router.use((req, res, next) => {
+    if (!(req as any).user?.id || !(req as any).user?.role) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    next();
+  });
+
   router.get("/roles", (req, res) => {
     res.json({ roles: ROLES });
   });

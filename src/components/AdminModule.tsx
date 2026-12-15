@@ -331,13 +331,19 @@ export default function AdminModule() {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
+    const numericVat = Number(settings.vatRate ?? 0.15);
+    const normalizedVatRate = Number.isFinite(numericVat)
+      ? numericVat > 1 ? Number((numericVat / 100).toFixed(4)) : numericVat
+      : 0.15;
     try {
       await axios.put("/api/admin/settings", {
         ...settings,
+        vatRate: normalizedVatRate,
         defaultCurrency: "SAR"
       }, {
         headers: { "x-user-role": activeRole }
       });
+      setSettings((prev: any) => ({ ...prev, vatRate: normalizedVatRate }));
       setFormSuccess("System configuration & corporate parameters saved successfully. SOCPA compliance rules updated.");
     } catch (err) {
       console.warn(err);
@@ -1472,8 +1478,23 @@ export default function AdminModule() {
                   </label>
                   <input
                     type="number"
-                    value={settings.vatRate || 15}
-                    onChange={(e) => setSettings({ ...settings, vatRate: parseFloat(e.target.value) || 15 })}
+                    min={0}
+                    max={100}
+                    step="0.5"
+                    value={
+                      settings.vatRate !== undefined && settings.vatRate !== null
+                        ? Number(settings.vatRate) <= 1
+                          ? Number((Number(settings.vatRate) * 100).toFixed(2))
+                          : Number(settings.vatRate)
+                        : 15
+                    }
+                    onChange={(e) => {
+                      const raw = parseFloat(e.target.value);
+                      setSettings({
+                        ...settings,
+                        vatRate: Number.isFinite(raw) ? Number((raw / 100).toFixed(4)) : 0,
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 bg-white border border-brand-border rounded-lg text-xs font-mono font-bold text-brand-text-primary focus:ring-1 focus:ring-brand-purple"
                   />
                 </div>

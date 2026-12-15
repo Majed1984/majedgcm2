@@ -6,6 +6,7 @@ import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateContractHtml } from "../lib/templates/contractPdfTemplate";
 import { validateProposalAwardForContract } from "./proposals";
+import { sanitizeAuditLogsForRole } from "./audit";
 
 const router = express.Router();
 
@@ -323,7 +324,7 @@ const router = express.Router();
         },
         orderBy: { createdAt: "desc" }
       });
-      res.json(logs);
+      res.json(sanitizeAuditLogsForRole(logs, role));
     } catch(e) {
       res.status(500).json({ error: "Failed to fetch contract approval history" });
     }
@@ -625,7 +626,7 @@ const router = express.Router();
         "Contract",
         req.params.id,
         `Revoked scope route ${req.params.routeId}`,
-        role
+        (req as any).user || role
       );
       res.json({ success: true });
     } catch (e) {

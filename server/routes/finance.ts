@@ -1,4 +1,5 @@
 import { submitFiscalDocument } from "../services/fiscal-documents";
+import { sanitizeAuditLogsForRole } from "./audit";
 import express from "express";
 import crypto from "crypto";
 import {
@@ -1657,10 +1658,20 @@ router.post("/invoices/:id/cancel", async (req, res) => {
         },
       });
 
-      if (inv.invoiceReadyRecordId) {
-        await tx.invoiceReadyRecord.update({
-          where: { id: inv.invoiceReadyRecordId },
-          data: { status: "PENDING" },
+      await tx.invoiceReadyRecord.updateMany({
+        where: {
+          OR: [
+            { financeInvoiceId: inv.id },
+            ...(inv.invoiceReadyRecordId ? [{ id: inv.invoiceReadyRecordId }] : []),
+          ],
+        },
+        data: { status: "PENDING", financeInvoiceId: null },
+      });
+
+      if (inv.groupTimesheetId) {
+        await tx.groupTimesheet.update({
+          where: { id: inv.groupTimesheetId },
+          data: { billingStatus: "PENDING" },
         });
       }
 
@@ -1955,13 +1966,14 @@ router.get("/invoices/:id", async (req, res) => {
       });
     }
 
-    const timeline = await prisma.auditLog.findMany({
+    const rawTimeline = await prisma.auditLog.findMany({
       where: {
         entity: "FinanceInvoice",
         entityId: item.id,
       },
       orderBy: { createdAt: "desc" },
     });
+    const timeline = sanitizeAuditLogsForRole(rawTimeline, role);
 
     const paymentIds = (item.payments || []).map((p) => p.id);
     const journalEntries = await prisma.journalEntry.findMany({

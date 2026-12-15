@@ -340,6 +340,7 @@ export default function ManpowerModule() {
 
           <Route path="/analytics" element={<ManpowerAnalyticsHub initialTab="margin" />} />
           <Route path="/payroll-ready" element={<ManpowerAnalyticsHub initialTab="processing" />} />
+          <Route path="/invoice-ready" element={<ManpowerAnalyticsHub initialTab="processing" />} />
           <Route path="/processing-hub" element={<ManpowerAnalyticsHub initialTab="processing" />} />
             <Route path="/reports" element={<ManpowerAnalyticsHub initialTab="reports" />} />
             <Route path="/statutory" element={<OutsourcedAndStatutoryPanel />} />

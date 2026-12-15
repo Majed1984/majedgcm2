@@ -430,11 +430,11 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       const tokenRes = await axios.post("/api/auth/download-token", {
         resourcePath: "/api/finance/export"
       });
-      url += `token=${encodeURIComponent(tokenRes.data.downloadToken)}`;
-    } catch (e) {
-      // fallback
+      url += `downloadToken=${encodeURIComponent(tokenRes.data.downloadToken)}`;
+      window.open(url, "_blank");
+    } catch (e: any) {
+      setError(e?.response?.data?.error || "Failed to generate secure SOCPA export link.");
     }
-    window.open(url, "_blank");
   };
 
   const handlePayVendorBill = async (bill: any) => {

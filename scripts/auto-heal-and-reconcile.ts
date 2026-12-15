@@ -857,8 +857,13 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
       });
 
       if (!isDryRun) {
+        const baseBalance = acc.balance || 0;
         await prismaClient.$transaction(async tx => {
-          const updated = await tx.account.updateMany({ where: { id: acc.id, balance: acc.balance }, data: { balance: expectedBalance } });
+          // Tolerance of 1e-6 preserves atomic optimistic locking across SQLite/Postgres without IEEE-754 float `=` mismatches.
+          const updated = await tx.account.updateMany({
+            where: { id: acc.id, balance: { gte: baseBalance - 1e-6, lte: baseBalance + 1e-6 } },
+            data: { balance: expectedBalance },
+          });
           if (updated.count !== 1) throw new Error(`Account ${acc.code} changed during reconciliation; retry from a fresh dry run.`);
           await tx.auditLog.create({ data: { code: `AUD-BALANCE-${randomUUID()}`, action: "ACCOUNT_BALANCE_RECONCILED", entity: "Account", entityId: acc.id, details: JSON.stringify({ policy: "POSTED_ONLY", before: acc.balance, after: expectedBalance, discrepancyReview: accountsWithDiscrepancies.has(acc.id), journalEvidenceRetained: true, actor: "SYSTEM_RECONCILIATION" }) } });
         });

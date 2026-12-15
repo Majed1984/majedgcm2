@@ -2,6 +2,7 @@ import {projectIpcHandler} from './project-claim-handlers';
 import {hasRetentionSettlement} from '../services/project-financial-close';
 import {projectOperation} from '../services/project-operation';
 import { projectControlsRouter } from './project-controls';
+import { sanitizeAuditLogsForRole } from './audit';
 import { assertProjectClaimApproval, createProjectClaim } from '../services/project-claims';
 import { mutateProjectScope, updateProjectDetails, createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber, validDate } from '../services/project-controls';
 import { projectMembershipsRouter } from "./project-memberships";
@@ -212,14 +213,28 @@ router.post("/", async (req, res) => {
       if (!resolvedPmName) resolvedPmName = pmUser.name;
     }
 
+    const parsedStart=startDate?validDate(startDate,'startDate'):null,parsedEnd=targetEndDate?validDate(targetEndDate,'targetEndDate'):null;
+    if(parsedStart&&parsedEnd&&parsedStart>parsedEnd)throw Object.assign(new Error('Project end must not precede start.'),{httpStatus:400});
+    const parsedValue=finiteNumber(contractValue??0,'contractValue'),parsedBudget=finiteNumber(estimatedCost??0,'estimatedCost');
+    if (parsedValue < 0 || parsedBudget < 0) {
+      return res.status(400).json({ error: "Project contractValue and estimatedCost must be non-negative." });
+    }
+
     let resolvedClientId = clientId || null;
     if (contractId) {
       const linkedContract = await prisma.contract.findUnique({ where: { id: contractId } });
       if (!linkedContract) {
         return res.status(404).json({ error: "Referenced contract not found" });
       }
+      const normContractStatus = String(linkedContract.status || "").trim().toUpperCase();
+      if (!["ACTIVE", "APPROVED", "COMPLETED"].includes(normContractStatus)) {
+        return res.status(400).json({ error: `Cannot create project against contract in '${linkedContract.status}' status. Contract must be APPROVED or ACTIVE.` });
+      }
       if (resolvedClientId && linkedContract.clientId && linkedContract.clientId !== resolvedClientId) {
         return res.status(400).json({ error: "Project clientId does not match the linked contract's client." });
+      }
+      if (Number(linkedContract.value || 0) > 0 && parsedValue > Number(linkedContract.value)) {
+        return res.status(400).json({ error: `Project contract value (${parsedValue}) exceeds linked contract value (${linkedContract.value}).` });
       }
       resolvedClientId = resolvedClientId || linkedContract.clientId || null;
     }
@@ -230,11 +245,23 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ error: `Invalid initial project status '${req.body.status}'.` });
     }
 
-    const parsedStart=startDate?validDate(startDate,'startDate'):null,parsedEnd=targetEndDate?validDate(targetEndDate,'targetEndDate'):null;
-    if(parsedStart&&parsedEnd&&parsedStart>parsedEnd)throw Object.assign(new Error('Project end must not precede start.'),{httpStatus:400});
-    const parsedValue=finiteNumber(contractValue??0,'contractValue'),parsedBudget=finiteNumber(estimatedCost??0,'estimatedCost');
     const code = req.body.code || await generateCode("PRJ", "Project");
-    const project = await withSerializableTransaction(async tx=>{const created = await tx.project.create({
+    const project = await withSerializableTransaction(async tx=>{
+      if (contractId) {
+        const linkedInTx = await tx.contract.findUnique({ where: { id: contractId }, select: { value: true } });
+        const maxContractVal = Number(linkedInTx?.value || 0);
+        if (maxContractVal > 0 && parsedValue > 0) {
+          const siblingSumAgg = await tx.project.aggregate({
+            where: { contractId, status: { not: "CANCELLED" } },
+            _sum: { contractValue: true },
+          });
+          const allocated = Number(siblingSumAgg._sum?.contractValue || 0);
+          if (allocated + parsedValue > maxContractVal + 0.01) {
+            throw Object.assign(new Error(`Cumulative project contract values (${allocated + parsedValue}) exceed linked contract value (${maxContractVal}).`), { httpStatus: 400 });
+          }
+        }
+      }
+      const created = await tx.project.create({
       data: {
         code,
         title,
@@ -493,7 +520,7 @@ router.get("/:id", async (req, res) => {
 
     const mergedAudits = [
       ...(project.audits || []),
-      ...systemAuditLogs.map((log) => {
+      ...sanitizeAuditLogsForRole(systemAuditLogs, role).map((log) => {
         const actorMatch = String(log.details || "").match(/^\[(?:User:\s*)?([^\]]+)\]/);
         return {
           id: log.id,

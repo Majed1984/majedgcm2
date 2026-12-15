@@ -432,10 +432,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                 <option value="DRAFT">Draft</option>
                 <option value="PLANNED">Planned / Initiation</option>
                 <option value="NOT_STARTED">Not Started</option>
-                <option value="ACTIVE">Active Execution</option>
-                <option value="ON_HOLD">On Hold</option>
-                <option value="CLOSING">Closing / PAC</option>
-                <option value="COMPLETED">Completed</option>
+                {isEdit && (
+                  <>
+                    <option value="ACTIVE">Active Execution</option>
+                    <option value="ON_HOLD">On Hold</option>
+                    <option value="CLOSING">Closing / PAC</option>
+                    <option value="COMPLETED">Completed</option>
+                  </>
+                )}
               </select>
             </div>
           </div>

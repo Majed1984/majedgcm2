@@ -79,7 +79,7 @@ export default function InvoiceForm() {
       id: "line-1",
       description: initialDescription || "Professional Contracting & Operational Works",
       quantity: 1,
-      unitRate: initialAmount ? parseFloat(initialAmount) : 50000
+      unitRate: initialAmount && Number.isFinite(Number(initialAmount)) ? Number(initialAmount) : 50000
     }
   ]);
   

@@ -29,6 +29,7 @@ describe('Material commitments and incurred expenses', () => {
     const bill = await prisma.vendorBill.create({ data: { code: 'MAT-BILL', vendorBillNo: 'SUP-100', supplierName: 'Approved supplier', poId: po.id, projectId: project.id, subtotal: 120, totalAmount: 138, vatAmount: 18, status: 'APPROVED', matchingStatus: 'MATCHED', billItems: { create: { poItemId: po.items[0].id, quantityBilled: 5, unitPrice: 24, totalExVat: 120 } } } });
     await prisma.projectCost.create({ data: { code: 'MAT-ACTUAL', projectId: project.id, stageId: stage.id, category: 'Materials', description: 'Matched vendor bill', actualCost: 120, sourceModule: 'PROCUREMENT', sourceKey: `PROC-VB-${bill.id}` } });
     await prisma.vendorBill.create({ data: { code: 'MAT-PENDING', vendorBillNo: 'SUP-101', supplierName: 'Approved supplier', poId: po.id, status: 'PENDING_MATCH', billItems: { create: { poItemId: po.items[0].id, quantityBilled: 5, unitPrice: 24, totalExVat: 120 } } } });
+    await prisma.projectCost.create({ data: { code: 'MAT-MANUAL-EST', projectId: project.id, stageId: stage.id, category: 'Materials', description: 'Manual planning estimate', estimatedCost: 900, actualCost: 0, sourceModule: 'MANUAL' } });
     expect(await materialBudget(prisma, stage.id)).toEqual({ materialActualCost: 120, materialCommitment: 100, materialBudgetExposure: 220 });
     const report: any = { milestones: [{ stages: [{ id: stage.id, actMaterials: 0 }] }] };
     await enrichMaterialBudgets(prisma, [report]); expect(report.milestones[0].stages[0].actMaterials).toBe(120);

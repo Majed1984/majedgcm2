@@ -77,7 +77,7 @@ router.post("/users", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { email, name, role: newUserRole, password } = req.body || {};
+    const { email, name, role: newUserRole, password, isActive } = req.body || {};
     const emailCheck = validateCanonicalEmail(email);
     const trimmedName = typeof name === "string" ? name.trim() : "";
     const rawPassword = typeof password === "string" ? password : "";
@@ -89,6 +89,9 @@ router.post("/users", async (req, res) => {
     }
     if (!ROLES.includes(newUserRole as any)) {
       return res.status(400).json({ error: `Invalid role: ${newUserRole}` });
+    }
+    if (newUserRole === "System Admin" && role !== "System Admin") {
+      return res.status(403).json({ error: "Only System Admin may provision a System Admin account." });
     }
 
     const canonicalEmail = emailCheck.normalizedEmail;
@@ -102,7 +105,7 @@ router.post("/users", async (req, res) => {
           name: trimmedName,
           role: newUserRole,
           passwordHash,
-          isActive: true,
+          isActive: typeof isActive === "boolean" ? isActive : true,
         },
         select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
       });
@@ -171,6 +174,30 @@ router.put("/users/:id", async (req, res) => {
       });
       if (!existing) {
         throw new EmailIdentityError(404, "USER_NOT_FOUND", "User not found");
+      }
+
+      if ((existing.role === "System Admin" || updatePayload.role === "System Admin") && role !== "System Admin") {
+        throw new EmailIdentityError(403, "FORBIDDEN_SYSTEM_ADMIN", "Only System Admin may modify or assign System Admin authority.");
+      }
+      if (actor?.id && existing.id === actor.id && updatePayload.isActive === false) {
+        throw new EmailIdentityError(400, "SELF_DEACTIVATION_FORBIDDEN", "You cannot deactivate your own active administrator account.");
+      }
+      if (
+        (updatePayload.isActive === false ||
+          (updatePayload.role !== undefined && !["Admin", "System Admin"].includes(updatePayload.role))) &&
+        existing.isActive &&
+        ["Admin", "System Admin"].includes(existing.role)
+      ) {
+        const remainingAdmins = await tx.user.count({
+          where: {
+            id: { not: targetId },
+            isActive: true,
+            role: { in: ["Admin", "System Admin"] },
+          },
+        });
+        if (remainingAdmins === 0) {
+          throw new EmailIdentityError(400, "LAST_ADMIN_LOCKOUT", "Cannot deactivate or demote the last active administrator account.");
+        }
       }
 
       if (updatePayload.email !== undefined) {
@@ -263,11 +290,16 @@ router.put("/numbering/:id", async (req, res) => {
     if (!hasPermission(role, "admin", "edit")) {
       return res.status(403).json({ error: "Access denied" });
     }
+    const prefix = typeof req.body?.prefix === "string" ? req.body.prefix.trim() : "";
+    const parsedSequence = Number(req.body?.sequence);
+    if (!prefix || !Number.isInteger(parsedSequence) || parsedSequence < 0) {
+      return res.status(400).json({ error: "Valid non-empty prefix and non-negative integer sequence are required." });
+    }
     const seq = await prisma.numberingSequence.update({
       where: { id: req.params.id },
       data: {
-        prefix: req.body.prefix,
-        sequence: parseInt(req.body.sequence)
+        prefix,
+        sequence: parsedSequence
       }
     });
     await logAudit(

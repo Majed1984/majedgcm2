@@ -1013,7 +1013,7 @@ export default function ApprovalsCenter({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full text-start border-collapse">
                   <thead>
                     <tr className="bg-slate-50/80 border-b border-brand-border text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <th className="px-3 py-2.5 whitespace-nowrap">{isRtl ? "التاريخ" : "Date"}</th>

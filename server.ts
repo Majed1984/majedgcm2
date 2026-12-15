@@ -627,14 +627,17 @@ async function startServer() {
   });
 
   app.use((req, res, next) => {
+    const normalizedPath = req.path.toLowerCase();
     if (
-      !req.path.startsWith("/api") ||
-      req.path.startsWith("/api/auth") ||
-      req.path === "/api/operations/metrics" ||
-      req.path.startsWith("/api/cron") ||
-      req.path === "/health" ||
-      req.path === "/ready" ||
-      req.path === "/api/health/ready"
+      !(normalizedPath === "/api" || normalizedPath.startsWith("/api/")) ||
+      normalizedPath === "/api/auth" ||
+      normalizedPath.startsWith("/api/auth/") ||
+      normalizedPath === "/api/operations/metrics" ||
+      normalizedPath === "/api/cron" ||
+      normalizedPath.startsWith("/api/cron/") ||
+      normalizedPath === "/health" ||
+      normalizedPath === "/ready" ||
+      normalizedPath === "/api/health/ready"
     ) {
       return next();
     }

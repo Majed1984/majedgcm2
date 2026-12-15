@@ -224,13 +224,15 @@ export default function InvoiceRequests() {
           >
             Refresh
           </ActionButton>
-          <ActionButton
-            variant="primary"
-            icon={Plus}
-            onClick={() => setShowSubmitModal(!showSubmitModal)}
-          >
-            Submit Milestone Claim
-          </ActionButton>
+          {(hasPermission(activeRole, "projects", "edit") || hasPermission(activeRole, "finance", "create")) && (
+            <ActionButton
+              variant="primary"
+              icon={Plus}
+              onClick={() => setShowSubmitModal(!showSubmitModal)}
+            >
+              Submit Milestone Claim
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -422,13 +424,13 @@ export default function InvoiceRequests() {
           </div>
 
           <div className="relative w-full lg:w-72">
-            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Search claims..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+              className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
             />
           </div>
         </div>
@@ -443,7 +445,7 @@ export default function InvoiceRequests() {
                 <th className="p-3.5">Milestone Description</th>
                 <th className="p-3.5">Claim Amount</th>
                 <th className="p-3.5">Status</th>
-                <th className="p-3.5 text-right">Verification & Release</th>
+                <th className="p-3.5 text-end">Verification & Release</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">

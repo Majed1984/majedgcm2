@@ -1567,26 +1567,29 @@ async function main() {
 
     const currentHash = isIssued ? `hash-zatca-sha256-inv-${1000 + i}` : null;
 
+    const lineNet = Number((invAmount / 1.15).toFixed(2));
+    const lineTax = Number((invAmount - lineNet).toFixed(2));
+
     const finInv = await prisma.financeInvoice.create({
       data: {
         code: `INV-2026-${String(1000 + i).padStart(6, '0')}`,
         clientId: cl.id,
         requestId: invReq.id,
-        amount: invAmount,
+        amount: lineNet,
+        vatAmount: lineTax,
+        grossAmount: invAmount,
         status: invStatus,
         isIssued,
         zatcaUuid: isIssued ? faker.string.uuid() : null,
         zatcaInvoiceHash: currentHash,
         zatcaPreviousInvoiceHash: isIssued ? previousHash : null,
         zatcaQrCode: isIssued ? "AQZHYW1jbwIKMTEwMDk5ODg3NwITMjAyNi0wOC0yMFQxODozMDowMAUFOTUwMDAFCjE0MjUwMA==" : null,
-        zatcaClearanceStatus: isIssued ? "REJECTED" : null,
+        zatcaClearanceStatus: isIssued ? (i % 5 === 0 ? "REPORTED" : "CLEARED") : null,
         zatcaSubmittedAt: isIssued ? new Date() : null,
         zatcaXmlUrl: null
       }
     });
 
-    const lineNet = Number((invAmount / 1.15).toFixed(2));
-    const lineTax = Number((invAmount - lineNet).toFixed(2));
     await prisma.financeInvoiceLine.create({
       data: {
         invoiceId: finInv.id,

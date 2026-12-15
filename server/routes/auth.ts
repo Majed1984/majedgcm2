@@ -146,6 +146,7 @@ router.get("/setup-status", async (_req, res) => {
     const status = await isInitialAdminProvisioned(prisma);
     const policy = getBrowserBootstrapPolicy();
     const previewMode = isEphemeralPreviewMode();
+    const demoAccountsEnabled = process.env.NODE_ENV !== "production";
     const needsInitialAdmin = !status.provisioned;
     const browserBootstrapEnabled = needsInitialAdmin && policy.enabled;
 
@@ -154,6 +155,7 @@ router.get("/setup-status", async (_req, res) => {
       browserBootstrapEnabled,
       requiresSetupCredential: true,
       previewMode,
+      demoAccountsEnabled,
       previewNotice: previewMode
         ? {
             storage: "ephemeral-sqlite",
@@ -396,6 +398,7 @@ router.get("/me", async (req, res) => {
 
 const ALLOWED_DOWNLOAD_PATH_PATTERNS: RegExp[] = [
   /^\/api\/documents\/[^/]+\/download$/i,
+  /^\/api\/finance\/export$/i,
   /^\/api\/finance\/invoices\/[^/]+\/(?:pdf|ubl-xml)$/i,
   /^\/api\/proposals\/[^/]+\/pdf$/i,
   /^\/api\/contracts\/[^/]+\/pdf$/i,
