@@ -390,14 +390,9 @@ async function triggerDemoSeedIfEmpty(): Promise<void> {
       });
     });
 
-    // In local/AI Studio dev mode, wait up to 20s so first page load immediately displays seeded records.
-    // In Cloud Run hosted-preview, keep non-blocking so /health responds immediately.
-    if (isDev) {
-      await Promise.race([
-        completion,
-        new Promise<void>((resolve) => setTimeout(resolve, 20000).unref()),
-      ]);
-    }
+    // Keep demo seeding non-blocking in both local dev and hosted preview so
+    // app.listen(PORT) and /health bind immediately without hitting startup timeouts.
+    void completion;
   } catch (err: any) {
     console.warn("[AUTO-SEED] Auto-seed check skipped:", err?.message || err);
   }
@@ -411,7 +406,7 @@ async function initializeServerServices(): Promise<void> {
   startConsumedTokenCleanupScheduler();
   isServerInitialized = true;
   startupInitError = null;
-  await triggerDemoSeedIfEmpty();
+  void triggerDemoSeedIfEmpty();
 }
 
 export async function checkReadiness(): Promise<{
