@@ -240,8 +240,21 @@ function signInvoiceDigest(hashBuffer: Buffer, isSimulation: boolean): {
       const normalizedKey = privKeyPem.includes("BEGIN")
         ? privKeyPem.replace(/\\n/g, "\n")
         : `-----BEGIN EC PRIVATE KEY-----\n${privKeyPem}\n-----END EC PRIVATE KEY-----`;
-      const sigBuf = signer.sign(normalizedKey);
+      const privateKey = crypto.createPrivateKey(normalizedKey);
       const certDetails = extractCertCryptoDetails(certInput);
+      const certificate = new crypto.X509Certificate(certDetails.certDer);
+      if (privateKey.asymmetricKeyType !== "ec" || !certificate.checkPrivateKey(privateKey))
+        throw new Error("Live signing requires an EC key matching the issued certificate.");
+      if (!isSimulation && (Date.now() < Date.parse(certificate.validFrom) || Date.now() > Date.parse(certificate.validTo)))
+        throw new Error("The configured signing certificate is outside its validity period.");
+      if (!certDetails.isValidDer) {
+        throw new Error("Configured ZATCA certificate is not a valid DER X.509 certificate.");
+      }
+      const privateKeyPublicDer = crypto.createPublicKey(privateKey).export({ type: "spki", format: "der" });
+      if (!certDetails.publicKeyDer.equals(privateKeyPublicDer)) {
+        throw new Error("Configured ZATCA private key does not match the public key in the configured certificate.");
+      }
+      const sigBuf = signer.sign(privateKey);
       return {
         signatureBase64: sigBuf.toString("base64"),
         publicKeyDer: certDetails.publicKeyDer || crypto.createHash("sha256").update(hashBuffer).digest(),

@@ -60,13 +60,45 @@ router.use((_req, res, next) => {
 async function requireManpowerWorkers(ids: string[], db: any = prisma): Promise<void> {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return;
-  const workers = await db.worker.findMany({ where: { id: { in: uniqueIds } }, select: { id: true, personnelDomain: true } });
+  const workers = await db.worker.findMany({ where: { id: { in: uniqueIds } }, select: { id: true, personnelDomain: true, status: true } });
   if (workers.length !== uniqueIds.length) {
     throw makeHttpError(404, "Worker not found", "WORKER_NOT_FOUND");
   }
   if (workers.some((worker: any) => worker.personnelDomain !== MANPOWER_DOMAIN)) {
     throw makeHttpError(409, "Only classified manpower workers may be selected. Company employees belong to HR; unclassified records require HR review.", "PERSONNEL_DOMAIN_MISMATCH");
   }
+}
+
+// Only new commitments require active status. Historical edits and releases must remain possible.
+async function lockCrewWorkers(tx: any, incoming: string[], outgoing: string[] = []) {
+  const ids = [...new Set([...incoming, ...outgoing])].sort();
+  if (!ids.length || ids.length > 100 || ids.some(id => typeof id !== "string" || !id.trim()) ||
+      ids.length !== incoming.length + outgoing.length) {
+    throw makeHttpError(400, "Select distinct workers.", "INVALID_WORKERS");
+  }
+  for (const id of ids) await tx.worker.updateMany({ where: { id }, data: { id } });
+  await requireManpowerWorkers(ids, tx);
+  const unavailable = await tx.worker.findFirst({
+    where: { id: { in: incoming }, status: { notIn: ["ACTIVE", "Active", "MOBILIZED", "STANDBY", "AVAILABLE"] } }, select: { code: true }
+  });
+  if (unavailable) throw makeHttpError(409, "Only active manpower workers can be assigned.", "WORKER_NOT_ASSIGNABLE");
+}
+
+async function checkCrewPlacement(tx: any, workerId: string, group: any, previous?: any) {
+  if (!group || ["CLOSED", "CANCELLED", "COMPLETED", "RELEASED", "DEMOBILIZED"].includes(group.status))
+    throw makeHttpError(409, "Select an open deployment group.", "GROUP_CLOSED");
+  const startDate = new Date();
+  const availability = await checkWorkerCrossModuleAvailability(tx, workerId, {
+    excludeDeploymentGroupId: previous?.deployment_group_id, startDate,
+    endDate: group.planned_end_date > startDate ? group.planned_end_date : startDate
+  });
+  if (!availability.available) throw makeHttpError(409, availability.details || "Worker is unavailable.", "WORKER_ALREADY_COMMITTED",
+    { conflictSource: availability.source, conflictCode: availability.code, workerId });
+  const other = await tx.workerAssignment.findFirst({ where: {
+    worker_id: workerId, status: { in: ["ACTIVE", "RESERVED", "MOBILIZED", "DEPLOYED"] },
+    ...(previous?.worker_assignment_id ? { id: { not: previous.worker_assignment_id } } : {})
+  } });
+  if (other) throw makeHttpError(409, "Release the existing assignment first.", "WORKER_ALREADY_DEPLOYED");
 }
 
 // Enforce domain ownership before any route-specific mutation. Financial history
@@ -1740,8 +1772,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (workerIds.length !== worker_ids.length || workerIds.length > 100) throw makeHttpError(400, "Select 1–100 unique workers.", "INVALID_WORKERS");
       const start = start_date ? new Date(start_date) : new Date();
       if (!Number.isFinite(start.getTime())) throw makeHttpError(400, "Invalid start date.", "INVALID_DATE");
-      for (const workerId of workerIds) await tx.worker.updateMany({ where: { id: workerId }, data: { id: workerId } });
-      await requireManpowerWorkers(workerIds, tx);
+      await lockCrewWorkers(tx, workerIds);
       let dg = null;
       if (deployment_group_id) {
         dg = await prisma.deploymentGroup.findUnique({
@@ -2096,167 +2127,129 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       if (!dg) return res.status(404).json({ error: "Deployment group not found" });
 
-      const savedAttendance = [];
-      for (const row of attendance_rows) {
-        // Query to find worker assignment
-        let assignment = await prisma.workerAssignment.findFirst({
-          where: {
-            worker_id: row.worker_id,
-            deployment_group_id: deployment_group_id,
-            status: "ACTIVE"
+      const count = await withSerializableTransaction(async tx => {
+        await tx.deploymentGroup.update({ where: { id: dg.id }, data: { id: dg.id } });
+        const savedAttendance = [];
+        for (const row of attendance_rows) {
+          if (!row || typeof row.worker_id !== "string" || !row.worker_id.trim())
+            throw makeHttpError(400, "Select a worker for every attendance row.", "INVALID_WORKERS");
+          const assignment = await tx.workerAssignment.findFirst({ where: {
+            worker_id: row.worker_id, deployment_group_id: dg.id,
+            status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] }
+          } });
+          if (!assignment) throw makeHttpError(409, "Assign the worker to this crew before recording attendance.", "CREW_ASSIGNMENT_REQUIRED");
+          const manpower_requirement_id = dg.manpower_requirement_id;
+          const worker_assignment_id = assignment.id;
+
+          const attStatus = String(row.attendance_status || row.status || "PRESENT").trim().toUpperCase();
+          const isZeroHoursStatus = ["ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus);
+          const regHours = isZeroHoursStatus
+            ? 0
+            : row.regular_hours !== undefined
+              ? Number(row.regular_hours)
+              : 8.0;
+          const otHours = isZeroHoursStatus
+            ? 0
+            : row.overtime_hours !== undefined
+              ? Number(row.overtime_hours)
+              : 0.0;
+          const holidayHours = isZeroHoursStatus
+            ? 0
+            : row.holiday_hours !== undefined
+              ? Number(row.holiday_hours)
+              : 0;
+          const nightShiftHours = isZeroHoursStatus
+            ? 0
+            : row.night_shift_hours !== undefined
+              ? Number(row.night_shift_hours)
+              : 0;
+
+          // Wave M4 (P0-6): Enforce finite non-negative hours and KSA 24-hour daily cap
+          if (
+            !Number.isFinite(regHours) || regHours < 0 ||
+            !Number.isFinite(otHours) || otHours < 0 ||
+            !Number.isFinite(holidayHours) || holidayHours < 0 ||
+            !Number.isFinite(nightShiftHours) || nightShiftHours < 0 || nightShiftHours > 24 ||
+            regHours + otHours + holidayHours > 24
+          ) {
+            throw makeHttpError(400, "Enter valid daily hours between 0 and 24.", "INVALID_ATTENDANCE_HOURS");
           }
-        });
-        if (!assignment) {
-          assignment = await prisma.workerAssignment.findFirst({
+
+          const rowDateStr = String(row.work_date || row.date || work_date).slice(0, 10);
+          const dayStart = new Date(`${rowDateStr}T00:00:00.000Z`);
+          if (!Number.isFinite(dayStart.getTime()) || dayStart.toISOString().slice(0, 10) !== rowDateStr)
+            throw makeHttpError(400, "Invalid attendance date.", "INVALID_DATE");
+          const dayEnd = new Date(`${rowDateStr}T23:59:59.999Z`);
+          const actorName = (req as any).user?.name || (req as any).user?.email || role;
+
+          // Wave M4 (P0-6): Block retroactive attendance tampering after GroupTimesheet approval/payroll processing
+          const lockedTimesheet = await tx.groupTimesheet.findFirst({
             where: {
-              worker_id: row.worker_id,
-              deployment_group_id: deployment_group_id
-            }
-          });
-        }
-        if (!assignment) {
-          assignment = await prisma.workerAssignment.findFirst({
-            where: { worker_id: row.worker_id }
-          });
-        }
-
-        let manpower_requirement_id = dg.manpower_requirement_id;
-        let worker_assignment_id = assignment?.id;
-
-        if (!worker_assignment_id) {
-          // Fallback create an assignment if absolutely none exists
-          const asgCount = await prisma.workerAssignment.count();
-          const asgCode = `ASG-${String(asgCount + 1).padStart(4, '0')}`;
-          const newAsg = await projectOperation(prisma,'workerAssignment','create',{
-            data: {
-              code: asgCode,
-              manpower_requirement_id: dg.manpower_requirement_id,
-              deployment_group_id: dg.id,
-              client_id: dg.client_id || null,
-              clientId: dg.client_id || null,
-              contract_id: dg.contract_id || null,
-              contractId: dg.contract_id || null,
-              project_id: dg.project_id || null,
-              projectId: dg.project_id || null,
-              worker_id: row.worker_id,
-              status: "ACTIVE",
-              start_date: new Date(),
-              notes: "Auto-created for attendance mapping"
-            }
-          });
-          worker_assignment_id = newAsg.id;
-        }
-
-        const attStatus = String(row.attendance_status || row.status || "PRESENT").trim().toUpperCase();
-        const isZeroHoursStatus = ["ABSENT", "ON_LEAVE", "REST_DAY", "SICK"].includes(attStatus);
-        const regHours = isZeroHoursStatus
-          ? 0
-          : row.regular_hours !== undefined
-            ? (parseFloat(row.regular_hours) || 0)
-            : 8.0;
-        const otHours = isZeroHoursStatus
-          ? 0
-          : row.overtime_hours !== undefined
-            ? (parseFloat(row.overtime_hours) || 0)
-            : 0.0;
-        const holidayHours = isZeroHoursStatus
-          ? 0
-          : row.holiday_hours !== undefined
-            ? (parseFloat(row.holiday_hours) || 0)
-            : 0;
-        const nightShiftHours = isZeroHoursStatus
-          ? 0
-          : row.night_shift_hours !== undefined
-            ? (parseFloat(row.night_shift_hours) || 0)
-            : 0;
-
-        // Wave M4 (P0-6): Enforce finite non-negative hours and KSA 24-hour daily cap
-        if (
-          !Number.isFinite(regHours) || regHours < 0 ||
-          !Number.isFinite(otHours) || otHours < 0 ||
-          !Number.isFinite(holidayHours) || holidayHours < 0 ||
-          regHours + otHours + holidayHours > 24
-        ) {
-          return res.status(400).json({
-            error: `Invalid daily hours for worker ${row.worker_id}: regular (${regHours}) + OT (${otHours}) + holiday (${holidayHours}) must be between 0 and 24 hours.`,
-            code: "INVALID_ATTENDANCE_HOURS",
-          });
-        }
-
-        const rowDateStr = String(row.work_date || row.date || work_date).slice(0, 10);
-        const dayStart = new Date(`${rowDateStr}T00:00:00.000Z`);
-        const dayEnd = new Date(`${rowDateStr}T23:59:59.999Z`);
-        const actorName = (req as any).user?.name || (req as any).user?.email || role;
-
-        // Wave M4 (P0-6): Block retroactive attendance tampering after GroupTimesheet approval/payroll processing
-        const lockedTimesheet = await prisma.groupTimesheet.findFirst({
-          where: {
-            deployment_group_id,
-            status: { in: ["APPROVED", "PROCESSED"] },
-            period_start: { lte: dayEnd },
-            period_end: { gte: dayStart },
-          },
-          select: { id: true, code: true, status: true },
-        });
-        if (lockedTimesheet) {
-          return res.status(409).json({
-            error: `Attendance date ${rowDateStr} is locked by ${lockedTimesheet.status} timesheet ${lockedTimesheet.code} and cannot be modified retroactively.`,
-            code: "ATTENDANCE_PERIOD_LOCKED",
-            timesheetId: lockedTimesheet.id,
-            timesheetCode: lockedTimesheet.code,
-          });
-        }
-
-        // Upsert by matching same calendar day for this worker in this group
-        const existing = await prisma.attendance.findFirst({
-          where: {
-            deployment_group_id,
-            worker_id: row.worker_id,
-            work_date: { gte: dayStart, lte: dayEnd }
-          }
-        });
-
-        if (existing) {
-          const record = await prisma.attendance.update({
-            where: { id: existing.id },
-            data: {
-              attendance_status: attStatus,
-              regular_hours: regHours,
-              overtime_hours: otHours,
-              holiday_hours: holidayHours,
-              night_shift_hours: nightShiftHours,
-              supervisor_notes: row.supervisor_notes ?? row.remarks ?? "",
-              created_by: actorName
-            }
-          });
-          savedAttendance.push(record);
-        } else {
-          const code = `ATT-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-
-          const record = await prisma.attendance.create({
-            data: {
-              code,
-              manpower_requirement_id,
               deployment_group_id,
-              worker_assignment_id: worker_assignment_id!,
+              status: { in: ["APPROVED", "PROCESSED"] },
+              period_start: { lte: dayEnd },
+              period_end: { gte: dayStart },
+            },
+            select: { id: true, code: true, status: true },
+          });
+          if (lockedTimesheet) {
+            throw makeHttpError(409, `Attendance date ${rowDateStr} is locked by ${lockedTimesheet.status} timesheet ${lockedTimesheet.code}.`,
+              "ATTENDANCE_PERIOD_LOCKED", { timesheetId: lockedTimesheet.id, timesheetCode: lockedTimesheet.code });
+          }
+
+          // Upsert by matching same calendar day for this worker in this group
+          const existing = await tx.attendance.findFirst({
+            where: {
+              deployment_group_id,
               worker_id: row.worker_id,
-              work_date: dayStart,
-              attendance_status: attStatus,
-              regular_hours: regHours,
-              overtime_hours: otHours,
-              holiday_hours: holidayHours,
-              night_shift_hours: nightShiftHours,
-              supervisor_notes: row.supervisor_notes ?? row.remarks ?? "",
-              created_by: actorName,
-              site_location: dg.site_location || ""
+              work_date: { gte: dayStart, lte: dayEnd }
             }
           });
-          savedAttendance.push(record);
-        }
-      }
 
-      res.status(201).json({ message: "Attendance saved successfully", count: savedAttendance.length });
+          if (existing) {
+            const record = await tx.attendance.update({
+              where: { id: existing.id },
+              data: {
+                attendance_status: attStatus,
+                regular_hours: regHours,
+                overtime_hours: otHours,
+                holiday_hours: holidayHours,
+                night_shift_hours: nightShiftHours,
+                supervisor_notes: row.supervisor_notes ?? row.remarks ?? "",
+                created_by: actorName
+              }
+            });
+            savedAttendance.push(record);
+          } else {
+            const code = `ATT-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+            const record = await tx.attendance.create({
+              data: {
+                code,
+                manpower_requirement_id,
+                deployment_group_id,
+                worker_assignment_id: worker_assignment_id!,
+                worker_id: row.worker_id,
+                work_date: dayStart,
+                attendance_status: attStatus,
+                regular_hours: regHours,
+                overtime_hours: otHours,
+                holiday_hours: holidayHours,
+                night_shift_hours: nightShiftHours,
+                supervisor_notes: row.supervisor_notes ?? row.remarks ?? "",
+                created_by: actorName,
+                site_location: dg.site_location || ""
+              }
+            });
+            savedAttendance.push(record);
+          }
+        }
+        return savedAttendance.length;
+      });
+
+      res.status(201).json({ message: "Attendance saved successfully", count });
     } catch (e: any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to save attendance records" });
     }
@@ -3683,11 +3676,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 results.errors.push({ worker: workerData.full_name || "Unknown", reason: "Existing identity belongs to HR or requires HR domain review." });
                 return;
               }
+              await lockCrewWorkers(tx, [worker.id]);
+              const availability = await checkWorkerCrossModuleAvailability(tx, worker.id);
+              if (!availability.available) throw makeHttpError(409, availability.details || "Worker unavailable", "WORKER_ALREADY_COMMITTED");
               // Check if worker is already active on another requirement
               const activeAssignments = await tx.workerAssignment.findMany({
                 where: {
                   worker_id: worker.id,
-                  status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED"] }
+                  status: { in: ["ACTIVE", "MOBILIZED", "DEPLOYED", "RESERVED"] }
                 }
               });
 
@@ -3963,125 +3959,94 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const worker_ids = req.body.worker_ids || req.body.workerIds;
       if (!Array.isArray(worker_ids)) return res.status(400).json({ error: "Invalid worker list" });
 
-      const dg = await prisma.deploymentGroup.findUnique({
-        where: { id: dgId },
-        include: { manpower_requirement: { include: { lines: true } } }
-      });
-      if (!dg) return res.status(404).json({ error: "Deployment group not found" });
-      if (!dg.manpower_requirement.lines || dg.manpower_requirement.lines.length === 0) {
-        return res.status(400).json({ error: "Manpower requirement has no trade lines configured." });
-      }
-
-      // Double-booking prevention
-      const conflicting = await prisma.deploymentGroupWorker.findMany({
-        where: { worker_id: { in: worker_ids }, status: "ACTIVE" },
-        include: { worker: { select: { full_name: true } }, deployment_group: { select: { code: true } } }
-      });
-      if (conflicting.length > 0) {
-        const names = conflicting.map(c => `${c.worker?.full_name || c.worker_id} (${c.deployment_group?.code})`).join(", ");
-        return res.status(409).json({
-          error: `Double-booking blocked: ${names} already actively deployed. Release or transfer first.`,
-          code: "WORKER_ALREADY_DEPLOYED"
+      const outcome = await withSerializableTransaction(async tx => {
+        await lockCrewWorkers(tx, worker_ids);
+        const dg = await tx.deploymentGroup.findUnique({
+          where: { id: dgId },
+          include: { manpower_requirement: { include: { lines: true } } }
         });
-      }
+        if (!dg) throw makeHttpError(404, "Deployment group not found", "GROUP_NOT_FOUND");
+        if (!dg.manpower_requirement.lines.length) throw makeHttpError(400, "Configure trade lines first.", "MISSING_TRADE");
+        const actorName = (req as any).user?.name || (req as any).user?.email || role;
+        for (const id of worker_ids) await checkCrewPlacement(tx, id, dg);
+        const created = [];
+        for (const workerId of worker_ids) {
+          const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+          const code = `ASG-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+          const worker = await tx.worker.findUnique({ where: { id: workerId } });
+          const matchedLine = dg.manpower_requirement.lines.find(l => l.trade === worker?.trade) || dg.manpower_requirement.lines[0];
+          const ksaRates = computeKsaWorkerRates(worker);
 
-      const actorName = (req as any).user?.name || (req as any).user?.email || role;
-
-      // Wave M5: Unified 4-Source Cross-Module Availability Guard (Crews + Fleet Operators + Direct Project + Approved Leaves)
-      for (const workerId of worker_ids) {
-        const availability = await checkWorkerCrossModuleAvailability(prisma, workerId, {
-          excludeDeploymentGroupId: dg.id,
-          targetProjectId: dg.project_id,
-          startDate: dg.start_date,
-          endDate: dg.planned_end_date || dg.start_date,
-        });
-        if (!availability.available) {
-          return res.status(409).json({
-            error: availability.details,
-            code: "WORKER_ALREADY_COMMITTED",
-            conflictSource: availability.source,
-            conflictCode: availability.code,
-            workerId,
+          const asg = await projectOperation(tx,'workerAssignment','create',{
+            data: {
+              code,
+              manpower_requirement_id: dg.manpower_requirement_id,
+              manpower_requirement_line_id: matchedLine.id,
+              deployment_group_id: dg.id,
+              client_id: dg.client_id || null,
+              clientId: dg.client_id || null,
+              contract_id: dg.contract_id || null,
+              contractId: dg.contract_id || null,
+              project_id: dg.project_id || null,
+              projectId: dg.project_id || null,
+              worker_id: workerId,
+              status: "ACTIVE",
+              start_date: new Date()
+            }
           });
+
+          const dgwCode = `DGW-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+          await tx.deploymentGroupWorker.create({
+            data: {
+              code: dgwCode,
+              deployment_group_id: dg.id,
+              worker_id: workerId,
+              manpower_requirement_id: dg.manpower_requirement_id,
+              manpower_requirement_line_id: matchedLine.id,
+              worker_assignment_id: asg.id,
+              trade: worker?.trade || "Labourer",
+              job_title: worker?.job_title || worker?.trade || "Labourer",
+              client_regular_rate: matchedLine.client_regular_rate || 0,
+              client_overtime_rate: matchedLine.client_overtime_rate || 0,
+              worker_regular_cost_rate: ksaRates.regularRate,
+              worker_overtime_cost_rate: ksaRates.overtimeRate,
+              burdenMultiplier: ksaRates.burdenMultiplier,
+              burdenedHourlyCost: ksaRates.burdenedHourlyCost,
+              start_date: new Date(),
+              status: "ACTIVE",
+              added_by: actorName
+            }
+          });
+
+          const mobCode = `MOB-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+          await tx.mobilizationRecord.create({
+            data: {
+              code: mobCode,
+              manpower_requirement_id: dg.manpower_requirement_id,
+              deployment_group_id: dg.id,
+              worker_assignment_id: asg.id,
+              worker_id: workerId,
+              transport_status: "PENDING",
+              accommodation_status: "PENDING",
+              site_access_status: "PENDING",
+              gate_pass_status: "PENDING",
+              safety_induction_status: "PENDING",
+              medical_clearance_status: "PENDING",
+              ppe_issue_status: "PENDING",
+              planned_mobilization_date: new Date(),
+              status: "PENDING"
+            }
+          });
+
+          await recomputeRequirementLineCounters(tx, matchedLine.id);
+          await syncWorkerDeploymentStatus(workerId, tx);
+          created.push(asg);
         }
-      }
-
-      const created = [];
-      for (const workerId of worker_ids) {
-        const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-        const code = `ASG-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-        const worker = await prisma.worker.findUnique({ where: { id: workerId } });
-        const matchedLine = dg.manpower_requirement.lines.find(l => l.trade === worker?.trade) || dg.manpower_requirement.lines[0];
-        const ksaRates = computeKsaWorkerRates(worker);
-
-        const asg = await projectOperation(prisma,'workerAssignment','create',{
-          data: {
-            code,
-            manpower_requirement_id: dg.manpower_requirement_id,
-            manpower_requirement_line_id: matchedLine.id,
-            deployment_group_id: dg.id,
-            client_id: dg.client_id || null,
-            clientId: dg.client_id || null,
-            contract_id: dg.contract_id || null,
-            contractId: dg.contract_id || null,
-            project_id: dg.project_id || null,
-            projectId: dg.project_id || null,
-            worker_id: workerId,
-            status: "ACTIVE",
-            start_date: new Date()
-          }
-        });
-
-        const dgwCode = `DGW-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-        await prisma.deploymentGroupWorker.create({
-          data: {
-            code: dgwCode,
-            deployment_group_id: dg.id,
-            worker_id: workerId,
-            manpower_requirement_id: dg.manpower_requirement_id,
-            manpower_requirement_line_id: matchedLine.id,
-            worker_assignment_id: asg.id,
-            trade: worker?.trade || "Labourer",
-            job_title: worker?.job_title || worker?.trade || "Labourer",
-            client_regular_rate: matchedLine.client_regular_rate || 0,
-            client_overtime_rate: matchedLine.client_overtime_rate || 0,
-            worker_regular_cost_rate: ksaRates.regularRate,
-            worker_overtime_cost_rate: ksaRates.overtimeRate,
-            burdenMultiplier: ksaRates.burdenMultiplier,
-            burdenedHourlyCost: ksaRates.burdenedHourlyCost,
-            start_date: new Date(),
-            status: "ACTIVE",
-            added_by: actorName
-          }
-        });
-
-        const mobCode = `MOB-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-        await prisma.mobilizationRecord.create({
-          data: {
-            code: mobCode,
-            manpower_requirement_id: dg.manpower_requirement_id,
-            deployment_group_id: dg.id,
-            worker_assignment_id: asg.id,
-            worker_id: workerId,
-            transport_status: "PENDING",
-            accommodation_status: "PENDING",
-            site_access_status: "PENDING",
-            gate_pass_status: "PENDING",
-            safety_induction_status: "PENDING",
-            medical_clearance_status: "PENDING",
-            ppe_issue_status: "PENDING",
-            planned_mobilization_date: new Date(),
-            status: "PENDING"
-          }
-        });
-
-        await recomputeRequirementLineCounters(prisma, matchedLine.id);
-        await syncWorkerDeploymentStatus(workerId);
-        created.push(asg);
-      }
-
-      res.json(maskEntity({ success: true, count: created.length }, role));
+        return created.length;
+      });
+      res.json(maskEntity({ success: true, count: outcome }, role));
     } catch (e: any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to bulk add workers" });
     }
@@ -4099,43 +4064,47 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const { worker_ids } = req.body;
       if (!Array.isArray(worker_ids)) return res.status(400).json({ error: "Invalid worker list" });
 
-      const affected = await prisma.deploymentGroupWorker.findMany({
-        where: { deployment_group_id: dgId, worker_id: { in: worker_ids }, status: "ACTIVE" }
-      });
+      const outcome = await withSerializableTransaction(async tx => {
+        await lockCrewWorkers(tx, [], worker_ids);
+        const affected = await tx.deploymentGroupWorker.findMany({
+          where: { deployment_group_id: dgId, worker_id: { in: worker_ids }, status: "ACTIVE" }
+        });
 
-      await prisma.deploymentGroupWorker.updateMany({
-        where: {
-          deployment_group_id: dgId,
-          worker_id: { in: worker_ids },
-          status: "ACTIVE"
-        },
-        data: {
-          status: "RELEASED",
-          released_at: new Date(),
-          release_reason: req.body?.reason || "Released from crew roster"
+        await tx.deploymentGroupWorker.updateMany({
+          where: {
+            deployment_group_id: dgId,
+            worker_id: { in: worker_ids },
+            status: "ACTIVE"
+          },
+          data: {
+            status: "RELEASED",
+            released_at: new Date(),
+            release_reason: req.body?.reason || "Released from crew roster"
+          }
+        });
+
+        await projectOperation(tx,'workerAssignment','updateMany',{
+          where: {
+            deployment_group_id: dgId,
+            worker_id: { in: worker_ids },
+            status: { in: ["ACTIVE", "MOBILIZED", "RESERVED", "DEPLOYED"] }
+          },
+          data: {
+            status: "RELEASED",
+            end_date: new Date()
+          }
+        });
+
+        const lineIds = Array.from(new Set<string>(affected.map(a => a.manpower_requirement_line_id).filter(Boolean)));
+        for (const lid of lineIds) {
+          await recomputeRequirementLineCounters(tx, lid);
         }
+        await syncWorkerDeploymentStatus(affected.map(a => a.worker_id), tx);
+        return affected.length;
       });
-
-      await projectOperation(prisma,'workerAssignment','updateMany',{
-        where: {
-          deployment_group_id: dgId,
-          worker_id: { in: worker_ids },
-          status: { in: ["ACTIVE", "MOBILIZED", "RESERVED"] }
-        },
-        data: {
-          status: "RELEASED",
-          end_date: new Date()
-        }
-      });
-
-      const lineIds = Array.from(new Set(affected.map(a => a.manpower_requirement_line_id).filter(Boolean)));
-      for (const lid of lineIds) {
-        await recomputeRequirementLineCounters(prisma, lid);
-      }
-      await syncWorkerDeploymentStatus(affected.map(a => a.worker_id));
-
-      res.json({ success: true, count: affected.length });
+      res.json({ success: true, count: outcome });
     } catch (e: any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to bulk remove workers" });
     }
@@ -4156,110 +4125,108 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         return res.status(400).json({ error: "Replacement worker ID is required" });
       }
 
-      const originalDgw = await prisma.deploymentGroupWorker.findFirst({
-        where: {
-          deployment_group_id: dgId,
-          worker_id: originalWorkerId,
-          status: "ACTIVE"
+      await withSerializableTransaction(async tx => {
+        await lockCrewWorkers(tx, [replacement_worker_id], [originalWorkerId]);
+        const originalDgw = await tx.deploymentGroupWorker.findFirst({
+          where: {
+            deployment_group_id: dgId,
+            worker_id: originalWorkerId,
+            status: "ACTIVE"
+          }
+        });
+        if (!originalDgw) throw makeHttpError(404, "Active crew member not found.", "MEMBER_NOT_FOUND");
+        const dg = await tx.deploymentGroup.findUnique({ where: { id: dgId } });
+        await checkCrewPlacement(tx, replacement_worker_id, dg);
+        const replacementWorker = await tx.worker.findUniqueOrThrow({ where: { id: replacement_worker_id } });
+        const rates = computeKsaWorkerRates(replacementWorker);
+        await tx.deploymentGroupWorker.update({
+          where: { id: originalDgw.id },
+          data: {
+            status: "REPLACED",
+            released_at: new Date(),
+            release_reason: reason || "Replaced by other worker",
+            replaced_by_worker_id: replacement_worker_id
+          }
+        });
+
+        if (originalDgw.worker_assignment_id) {
+          await projectOperation(tx,'workerAssignment','update',{
+            where: { id: originalDgw.worker_assignment_id },
+            data: { status: "RELEASED", end_date: new Date() }
+          });
         }
-      });
-      if (!originalDgw) {
-        return res.status(404).json({ error: "Original active worker not found in deployment group" });
-      }
 
-      const replacementWorker = await prisma.worker.findUnique({ where: { id: replacement_worker_id } });
-      if (!replacementWorker) {
-        return res.status(404).json({ error: "Replacement worker not found" });
-      }
-      const existingActiveDgw = await prisma.deploymentGroupWorker.findFirst({
-        where: { worker_id: replacement_worker_id, status: "ACTIVE" }
-      });
-      if (existingActiveDgw) {
-        return res.status(400).json({ error: "Replacement worker is already actively deployed in a deployment group." });
-      }
 
-      await prisma.deploymentGroupWorker.update({
-        where: { id: originalDgw.id },
-        data: {
-          status: "REPLACED",
-          released_at: new Date(),
-          release_reason: reason || "Replaced by other worker",
-          replaced_by_worker_id: replacement_worker_id
-        }
-      });
+        const newAssignment = await projectOperation(tx,'workerAssignment','create',{
+          data: {
+            code: `ASN-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
+            worker_id: replacement_worker_id,
+            manpower_requirement_id: originalDgw.manpower_requirement_id,
+            manpower_requirement_line_id: originalDgw.manpower_requirement_line_id,
+            deployment_group_id: dgId,
+            client_id: dg?.client_id || null,
+            clientId: dg?.client_id || null,
+            contract_id: dg?.contract_id || null,
+            contractId: dg?.contract_id || null,
+            project_id: dg?.project_id || null,
+            projectId: dg?.project_id || null,
+            start_date: new Date(),
+            status: "ACTIVE"
+          }
+        });
 
-      if (originalDgw.worker_assignment_id) {
-        await projectOperation(prisma,'workerAssignment','update',{
-          where: { id: originalDgw.worker_assignment_id },
-          data: { status: "RELEASED", end_date: new Date() }
-        }).catch(() => {});
-      }
-
-      const dg = await prisma.deploymentGroup.findUnique({ where: { id: dgId } });
-      const newAssignment = await projectOperation(prisma,'workerAssignment','create',{
-        data: {
-          code: `ASN-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
-          worker_id: replacement_worker_id,
-          manpower_requirement_id: originalDgw.manpower_requirement_id,
-          manpower_requirement_line_id: originalDgw.manpower_requirement_line_id,
-          deployment_group_id: dgId,
-          client_id: dg?.client_id || null,
-          clientId: dg?.client_id || null,
-          contract_id: dg?.contract_id || null,
-          contractId: dg?.contract_id || null,
-          project_id: dg?.project_id || null,
-          projectId: dg?.project_id || null,
-          start_date: new Date(),
-          status: "ACTIVE"
-        }
-      });
-
-      const dgwCode = `DGW-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+        const dgwCode = `DGW-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
       
-      await prisma.deploymentGroupWorker.create({
-        data: {
-          code: dgwCode,
-          deployment_group_id: dgId,
-          worker_id: replacement_worker_id,
-          manpower_requirement_id: originalDgw.manpower_requirement_id,
-          manpower_requirement_line_id: originalDgw.manpower_requirement_line_id,
-          worker_assignment_id: newAssignment.id,
-          trade: replacementWorker.trade || originalDgw.trade,
-          job_title: replacementWorker.job_title || originalDgw.job_title,
-          client_regular_rate: originalDgw.client_regular_rate,
-          client_overtime_rate: originalDgw.client_overtime_rate,
-          start_date: new Date(),
-          status: "ACTIVE",
-          replacement_for_worker_id: originalWorkerId,
-          added_by: (req as any).user?.email || role
-        }
+        await tx.deploymentGroupWorker.create({
+          data: {
+            code: dgwCode,
+            deployment_group_id: dgId,
+            worker_id: replacement_worker_id,
+            manpower_requirement_id: originalDgw.manpower_requirement_id,
+            manpower_requirement_line_id: originalDgw.manpower_requirement_line_id,
+            worker_assignment_id: newAssignment.id,
+            trade: replacementWorker.trade || originalDgw.trade,
+            job_title: replacementWorker.job_title || originalDgw.job_title,
+            client_regular_rate: originalDgw.client_regular_rate,
+            client_overtime_rate: originalDgw.client_overtime_rate,
+            start_date: new Date(),
+            status: "ACTIVE",
+            worker_regular_cost_rate: rates.regularRate, worker_overtime_cost_rate: rates.overtimeRate,
+            burdenMultiplier: rates.burdenMultiplier, burdenedHourlyCost: rates.burdenedHourlyCost,
+            replacement_for_worker_id: originalWorkerId,
+            added_by: (req as any).user?.email || role
+          }
+        });
+
+        // Auto-create mobilization record for the incoming replacement worker
+        await tx.mobilizationRecord.create({
+          data: {
+            code: `MOB-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
+            manpower_requirement_id: originalDgw.manpower_requirement_id,
+            deployment_group_id: dgId,
+            worker_assignment_id: newAssignment.id,
+            worker_id: replacement_worker_id,
+            transport_status: "PENDING",
+            accommodation_status: "PENDING",
+            site_access_status: "PENDING",
+            gate_pass_status: "PENDING",
+            safety_induction_status: "PENDING",
+            medical_clearance_status: "PENDING",
+            ppe_issue_status: "PENDING",
+            planned_mobilization_date: new Date(),
+            status: "PENDING",
+            notes: `Replacement mobilization for worker ${originalWorkerId}`
+          }
+        });
+
+        await recomputeRequirementLineCounters(tx, originalDgw.manpower_requirement_line_id);
+        await syncWorkerDeploymentStatus([originalWorkerId, replacement_worker_id], tx);
+        await logAudit("REPLACE", "DeploymentGroup", dgId, "Replaced " + originalWorkerId + " with " + replacement_worker_id, (req as any).user, tx);
+        return newAssignment.id;
       });
-
-      // Auto-create mobilization record for the incoming replacement worker
-      await prisma.mobilizationRecord.create({
-        data: {
-          code: `MOB-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
-          manpower_requirement_id: originalDgw.manpower_requirement_id,
-          deployment_group_id: dgId,
-          worker_assignment_id: newAssignment.id,
-          worker_id: replacement_worker_id,
-          transport_status: "PENDING",
-          accommodation_status: "PENDING",
-          site_access_status: "PENDING",
-          gate_pass_status: "PENDING",
-          safety_induction_status: "PENDING",
-          medical_clearance_status: "PENDING",
-          ppe_issue_status: "PENDING",
-          planned_mobilization_date: new Date(),
-          status: "PENDING",
-          notes: `Replacement mobilization for worker ${originalWorkerId}`
-        }
-      });
-
-      await syncWorkerDeploymentStatus([originalWorkerId, replacement_worker_id]);
-
       res.json({ success: true, message: "Worker replaced successfully in deployment group" });
     } catch (e: any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to replace worker" });
     }
@@ -4281,6 +4248,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       const actorName = (req as any).user?.name || (req as any).user?.email || role;
       const result = await withSerializableTransaction(async (tx) => {
+        await lockCrewWorkers(tx, [workerId]);
         const currentDgw = await tx.deploymentGroupWorker.findFirst({
           where: { deployment_group_id: fromDgId, worker_id: workerId, status: "ACTIVE" },
           include: { worker: true }
@@ -4299,6 +4267,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           err.httpStatus = 404;
           throw err;
         }
+        await checkCrewPlacement(tx, workerId, targetDg, currentDgw);
+        const rates = computeKsaWorkerRates(currentDgw.worker);
         const matchedLine = targetDg.manpower_requirement.lines.find((l: any) => l.trade === currentDgw.worker?.trade) || targetDg.manpower_requirement.lines[0];
         if (!matchedLine) {
           const err: any = new Error("Target crew's requirement has no trade lines.");
@@ -4314,7 +4284,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           await projectOperation(tx,'workerAssignment','update',{
             where: { id: currentDgw.worker_assignment_id },
             data: { status: "TRANSFERRED", end_date: new Date() }
-          }).catch(() => {});
+          });
         }
 
         const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -4345,6 +4315,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             manpower_requirement_line_id: matchedLine.id,
             worker_assignment_id: newAsg.id,
             trade: currentDgw.worker?.trade || currentDgw.trade,
+            worker_regular_cost_rate: rates.regularRate, worker_overtime_cost_rate: rates.overtimeRate,
+            burdenMultiplier: rates.burdenMultiplier, burdenedHourlyCost: rates.burdenedHourlyCost,
             job_title: currentDgw.worker?.job_title || currentDgw.job_title,
             client_regular_rate: matchedLine.client_regular_rate || 0,
             client_overtime_rate: matchedLine.client_overtime_rate || 0,

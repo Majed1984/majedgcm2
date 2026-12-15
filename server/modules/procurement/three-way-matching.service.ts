@@ -24,6 +24,7 @@ export interface PoItemMatchInput {
 }
 
 export interface GrnItemMatchInput {
+  id?: string; // Receipt line identity, when available.
   poItemId: string;
   receivedQuantity: number;
 }
@@ -105,14 +106,39 @@ export class ThreeWayMatchingService {
       return Math.round((Number(val) + Number.EPSILON) * factor) / factor;
     };
 
-    // Aggregate accepted quantities from GRN items if provided, or default to poItem.receivedQuantity
+    // Explicit GRN rows are the authoritative receipt source when supplied.
+    // POItem.receivedQuantity is already a roll-up of those GRNs, so adding both
+    // sources double-counts the same accepted goods. Keep the legacy PO roll-up
+    // only for callers that do not provide GRN details.
     const acceptedQtyMap = new Map<string, number>();
-    for (const poItem of poItems) {
-      acceptedQtyMap.set(poItem.id, roundQty(Number(poItem.receivedQuantity || 0)));
-    }
-    for (const grn of grnItems) {
-      const current = acceptedQtyMap.get(grn.poItemId) || 0;
-      acceptedQtyMap.set(grn.poItemId, roundQty(current + Number(grn.receivedQuantity || 0)));
+    if (params.grnItems !== undefined) {
+      const seen = new Set<string>();
+      for (const item of poItems) acceptedQtyMap.set(item.id, 0);
+      for (const grn of grnItems) {
+        if ((grn.id && seen.has(grn.id)) || !poMap.has(grn.poItemId) || !Number.isFinite(grn.receivedQuantity) || grn.receivedQuantity < 0) {
+          discrepancies.push({
+            poItemId: grn.poItemId,
+            itemId: grn.poItemId,
+            description: `PO Item ${grn.poItemId}`,
+            discrepancyType: "UNACCEPTED_GOODS",
+            type: "UNACCEPTED_GOODS",
+            expectedQty: 0,
+            expected: 0,
+            actualQty: grn.receivedQuantity,
+            actual: grn.receivedQuantity,
+            priceVariancePercent: 0,
+            qtyVariancePercent: 100,
+            message: `Invalid GRN receipt row for PO item ${grn.poItemId}.`,
+          });
+          continue;
+        }
+        if (grn.id) seen.add(grn.id);
+        acceptedQtyMap.set(grn.poItemId, roundQty((acceptedQtyMap.get(grn.poItemId) || 0) + grn.receivedQuantity));
+      }
+    } else {
+      for (const poItem of poItems) {
+        acceptedQtyMap.set(poItem.id, roundQty(Number(poItem.receivedQuantity || 0)));
+      }
     }
 
     // Aggregate historical approved billed quantities by poItemId
@@ -470,7 +496,7 @@ export class ThreeWayMatchingService {
       for (const it of normalizedInput) {
         const q = Number(it.quantityBilled);
         const p = Number(it.unitPrice);
-        if (isNaN(q) || isNaN(p) || q <= 0 || p < 0) {
+        if (!Number.isFinite(q) || !Number.isFinite(p) || q <= 0 || p < 0) {
           const invalidErr: any = new Error(
             "Invalid bill item: quantityBilled must be positive (>0) and unitPrice non-negative (>=0)"
           );
@@ -570,21 +596,46 @@ export class ThreeWayMatchingService {
         const vatInputAcc = await tx.account.findUnique({ where: { code: "1050" } });
         const apAcc = await tx.account.findUnique({ where: { code: "2010" } });
 
-        // Check if this PO has a posted GRN accrual journal crediting 2020; if so, clear 2020 instead of double-expensing to 5010!
-        const poGrns = await tx.grn.findMany({ where: { poId: po.id }, select: { id: true } });
-        const grnIds = poGrns.map((g: any) => g.id);
-        const existingGrnAccrualJv =
-          grnIds.length > 0 && grnAccrualAcc && grnAccrualAcc.isActive
-            ? await tx.journalEntry.findFirst({
-                where: {
-                  referenceType: "GRN",
-                  referenceId: { in: grnIds },
-                  status: "POSTED",
-                  lines: { some: { accountId: grnAccrualAcc.id, credit: { gt: 0 } } },
-                },
-                select: { id: true },
-              })
-            : null;
+        // The PO lock above serializes bills and receipts. Reconcile the actual posted
+        // accrual against cumulative quantities, including partial and paid bills.
+        const grnIds = po.grns.map((g: any) => g.id);
+        const receipts = await tx.journalEntryLine.aggregate({
+          where: { account: { code: "2020" }, journalEntry: {
+            referenceType: "GRN", referenceId: { in: grnIds }, status: "POSTED"
+          } }, _sum: { credit: true, debit: true }
+        });
+        const accrued = roundHalala((receipts._sum.credit || 0) - (receipts._sum.debit || 0));
+        const existingGrnAccrualJv = accrued > 0;
+        let clearing = subtotal;
+        if (existingGrnAccrualJv) {
+          const prior = await tx.journalEntryLine.aggregate({
+            where: { account: { code: "2020" }, journalEntry: {
+              referenceType: "VENDOR_BILL", referenceId: { in: priorApprovedBills.map((bill: any) => bill.id) }, status: "POSTED"
+            } }, _sum: { debit: true, credit: true }
+          });
+          const open = roundHalala(accrued - (prior._sum.debit || 0) + (prior._sum.credit || 0));
+          const remaining = (includeNew: boolean) => {
+            const billed = new Map<string, number>();
+            for (const row of includeNew ? [...historicalBilledItems, ...normalizedInput] : historicalBilledItems) {
+              billed.set(row.poItemId, (billed.get(row.poItemId) || 0) + row.quantityBilled);
+            }
+            return roundHalala(po.items.reduce((sum: number, line: PoItemMatchInput) =>
+              sum + Math.max(0, Number(line.receivedQuantity || 0) - (billed.get(line.id) || 0)) * line.unitPrice, 0));
+          };
+          const after = remaining(true);
+          if (Math.abs(open - remaining(false)) > 0.010001 || open < 0 || after > open + 0.010001) {
+            throw Object.assign(new Error("Reconcile posted receipts and previous vendor bills before billing this PO."), {
+              code: "GRNI_RECONCILIATION_REQUIRED", statusCode: 409, httpStatus: 409
+            });
+          }
+          clearing = roundHalala(Math.max(0, open - after));
+        }
+        const variance = roundHalala(clearing - subtotal);
+        if ((variance !== 0 && !expenseAcc?.isActive) || (vatAmount > 0 && !vatInputAcc?.isActive)) {
+          throw Object.assign(new Error("Activate the required purchase variance and input VAT accounts before billing."), {
+            code: "GL_ACCOUNT_MISSING", statusCode: 409, httpStatus: 409
+          });
+        }
 
         const debitTargetAcc = existingGrnAccrualJv && grnAccrualAcc ? grnAccrualAcc : expenseAcc;
 
@@ -598,7 +649,7 @@ export class ThreeWayMatchingService {
         }
 
         const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
-        const debitBaseAmt = useVatInput ? subtotal : totalAmount;
+        const debitBaseAmt = clearing;
         const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
 
         const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
@@ -612,6 +663,11 @@ export class ThreeWayMatchingService {
           },
         ];
 
+        if (variance !== 0) {
+          jvLines.push({ accountId: expenseAcc.id, debit: Math.max(0, -variance), credit: Math.max(0, variance),
+            description: "Purchase price variance for " + createdBill.code });
+          await tx.account.update({ where: { id: expenseAcc.id }, data: { balance: { decrement: variance } } });
+        }
         if (useVatInput && vatInputAcc) {
           jvLines.push({
             accountId: vatInputAcc.id,
@@ -636,8 +692,8 @@ export class ThreeWayMatchingService {
             referenceType: "VENDOR_BILL",
             referenceId: createdBill.id,
             status: "POSTED",
-            totalDebit: totalAmount,
-            totalCredit: totalAmount,
+            totalDebit: roundHalala(totalAmount + Math.max(0, variance)),
+            totalCredit: roundHalala(totalAmount + Math.max(0, variance)),
             lines: {
               create: jvLines,
             },

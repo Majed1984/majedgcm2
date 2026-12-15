@@ -22,7 +22,8 @@ export interface GosiCalculationResult {
 }
 
 export function isSaudiWorker(isSaudiNational?: boolean | null, nationality?: string | null): boolean {
-  if (isSaudiNational === true) return true;
+  // A reviewed boolean is authoritative; nationality is only a legacy fallback.
+  if (isSaudiNational !== null && isSaudiNational !== undefined) return isSaudiNational;
   if (!nationality) return false;
   const norm = nationality.trim().toLowerCase();
   return norm === "saudi" || norm === "saudi arabia" || norm === "saudi arabian" || norm === "ksa" || norm === "sa";
@@ -105,6 +106,9 @@ export function calculateSaudiEosb(params: {
 
   const start = params.hireDate ? new Date(params.hireDate) : new Date();
   const end = params.asOfDate || new Date();
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) {
+    throw new Error("Invalid hire or calculation date for end-of-service benefit calculation.");
+  }
   const diffMs = Math.max(0, end.getTime() - start.getTime());
   const yearsOfService = Number((diffMs / (365.25 * 24 * 60 * 60 * 1000)).toFixed(2));
 
