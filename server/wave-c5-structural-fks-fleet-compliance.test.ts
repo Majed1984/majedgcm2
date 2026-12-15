@@ -189,7 +189,7 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
     const vendor = await supRes.json();
     cleanup.vendorId = vendor.id;
 
-    await prisma.material.create({data:{code:`C5-PIPE-${suffix}`,name:"HDPE Pipe 200mm",unit:"M",quantity:0,unitCost:400}});
+    await prisma.material.create({data:{code:`C5-PIPE-${suffix}`,name:`HDPE Pipe 200mm ${suffix}`,unit:"M",quantity:0,unitCost:400}});
     // 2. Create PO passing vendorId FK
     const poRes = await fetch(`${baseUrl}/procurement/pos`, {
       method: "POST",
@@ -198,7 +198,7 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
         vendorId: vendor.id,
         supplierName: vendor.name,
         projectId: cleanup.projectId,
-        items: [{ description: "HDPE Pipe 200mm", quantity: 10, unitPrice: 400 }],
+        items: [{ description: `HDPE Pipe 200mm ${suffix}`, quantity: 10, unitPrice: 400 }],
       }),
     });
     expect(poRes.status).toBe(201);
@@ -302,6 +302,26 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
     const myBank = banks.find((b: any) => b.id === cleanup.bankAccountId);
     expect(myBank._count.payments).toBe(1);
     expect(myBank._count.vendorBills).toBe(1);
+    const headers = { "Content-Type":"application/json", Authorization:financeAuth };
+    const statement = await fetch(baseUrl+"/treasury/reconciliations", {
+      method:"POST", headers, body:JSON.stringify({bankAccountId:myBank.id,
+        statementDate:new Date().toISOString(),statementBalance:myBank.currentBalance,
+        lines:[{amount:-vb.totalAmount},{amount:5750}]})
+    });
+    const recon=await statement.json();
+    expect(statement.status,JSON.stringify(recon)).toBe(201);
+    for (const [referenceType,referenceId,amount] of [
+      ["VENDOR_BILL_PAYMENT",vb.id,-vb.totalAmount],["PAYMENT",arPaymentRow.id,5750]
+    ] as const) {
+      const journal=await prisma.journalEntry.findFirstOrThrow({where:{referenceType,referenceId,status:"POSTED"}});
+      const line=recon.lines.find((l:any)=>l.amount===amount);
+      const match=await fetch(baseUrl+"/treasury/reconciliations/"+recon.id+"/match-line", {
+        method:"PUT", headers,body:JSON.stringify({lineId:line.id,journalEntryId:journal.id})
+      });
+      expect(match.status,await match.text()).toBe(200);
+    }
+    await prisma.bankReconciliationLine.deleteMany({where:{reconciliationId:recon.id}});
+    await prisma.bankReconciliation.delete({where:{id:recon.id}});
   });
 
   it("2. Tracks Fleet KSA Compliance (Istimara/Fahas/TUV/Insurance expiry alerts) and logs Fuel consumption with meterHours advancement, ProjectCost auto-post & RBAC masking", async () => {
