@@ -2,6 +2,30 @@ import { describe, it, expect } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import fs from "fs";
 import path from "path";
+import { execFileSync } from "child_process";
+
+function bundleServerForReconciliationTest(): void {
+  const localEsbuild = path.join(
+    process.cwd(),
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "esbuild.cmd" : "esbuild"
+  );
+  execFileSync(
+    fs.existsSync(localEsbuild) ? localEsbuild : "npx",
+    [
+      ...(fs.existsSync(localEsbuild) ? [] : ["esbuild"]),
+      "server.ts",
+      "--bundle",
+      "--platform=node",
+      "--format=cjs",
+      "--packages=external",
+      "--sourcemap",
+      "--outfile=dist/server.cjs",
+    ],
+    { cwd: process.cwd(), stdio: "pipe" }
+  );
+}
 
 describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transactional Integrity", () => {
   const migrationsDir = path.join(process.cwd(), "prisma", "migrations");
@@ -43,10 +67,12 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux",
     "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad",
     "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar",
-    "20261221000000_durable_fiscal_documents"
+    "20261221000000_durable_fiscal_documents",
+    "20261222000000_material_supply_trading_chain",
+    "20261223000000_contract_metadata_workflow_recorrection"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 38 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 40 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -967,6 +993,8 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad": "7d8416c52b0a499397936539e0a8838cf6eaeaae4ddfc9589e33548510c2ff36",
       "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar": "7617eba24bad8fdb87502fb8193df328da9f9127ae7b95b2a93b7df0ebfe2ba4",
       "20261221000000_durable_fiscal_documents": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80",
+      "20261222000000_material_supply_trading_chain": "2a3e0823f691d1dd5ffa29dcac25f5acb4a3e63604c3bdbe0668853edad3be31",
+      "20261223000000_contract_metadata_workflow_recorrection": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b",
 
       "20261210000000_project_workflow_controls": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e",
       "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",
@@ -1397,16 +1425,13 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
   it("11. Smoke-tests the CommonJS production bundle (`node dist/server.cjs`) against migrated PostgreSQL 18.6 (PGlite TCP) from both extracted archive layout and Docker runner layout, including readiness when migrations are pending or DB is unavailable", async () => {
     const { createDisposablePostgresServer, seedPrismaMigrationsHistory } = await import("./lib/pglite-tcp-server");
-    const { spawn, execSync } = await import("child_process");
+    const { spawn } = await import("child_process");
     const os = await import("os");
     const net = await import("net");
     const jwt = (await import("jsonwebtoken")).default;
 
     // Ensure dist/server.cjs is freshly bundled with the fixed server/db.ts and server.ts
-    execSync(
-      "npx esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-      { cwd: process.cwd(), stdio: "pipe" }
-    );
+    bundleServerForReconciliationTest();
     const distServerPath = path.join(process.cwd(), "dist", "server.cjs");
     expect(fs.existsSync(distServerPath)).toBe(true);
     expect(fs.existsSync(path.join(process.cwd(), "server", "generated", "prisma-postgres"))).toBe(true);
@@ -1650,7 +1675,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
   it("12. Enforces fail-closed production readiness (/ready -> 503 and prevents accounting service initialization) at Migration 8 when prisma/migrations is missing, empty, missing/empty/checksum-mismatched SQL, pending (M9 & M10), incomplete, or DB is unavailable, and recovers to 200 after M9 & M10 are applied", async () => {
     const { createDisposablePostgresServer, seedPrismaMigrationsHistory } = await import("./lib/pglite-tcp-server");
-    const { spawn, execSync } = await import("child_process");
+    const { spawn } = await import("child_process");
     const os = await import("os");
     const net = await import("net");
     const crypto = await import("crypto");
@@ -1701,10 +1726,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
     const pgServer = await createDisposablePostgresServer();
 
-    execSync(
-      "npx esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-      { cwd: process.cwd(), stdio: "pipe" }
-    );
+    bundleServerForReconciliationTest();
 
     const runnerDir = fs.mkdtempSync(path.join(os.tmpdir(), "gcm-fail-closed-runner-"));
 

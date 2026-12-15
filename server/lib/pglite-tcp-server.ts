@@ -3,11 +3,24 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
 import { PGlite } from "@electric-sql/pglite";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+function resolveLocalPrismaBinary(): { command: string; prefixArgs: string[] } {
+  const localBin = path.join(
+    process.cwd(),
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "prisma.cmd" : "prisma"
+  );
+  if (fs.existsSync(localBin)) {
+    return { command: localBin, prefixArgs: [] };
+  }
+  return { command: "npx", prefixArgs: ["prisma"] };
+}
 
 /**
  * Rewrites non-empty statement names in PostgreSQL v3 Extended Query Protocol packets
@@ -418,9 +431,14 @@ export async function runPrismaMigrateDeploy(
     );
     fs.writeFileSync(tempSchemaPath, baseSchema);
     try {
-      return await execAsync(`npx prisma migrate deploy --schema="${tempSchemaPath}"`, {
-        env: { ...process.env, DATABASE_URL: targetUrl },
-      });
+      const prismaBin = resolveLocalPrismaBinary();
+      return await execFileAsync(
+        prismaBin.command,
+        [...prismaBin.prefixArgs, "migrate", "deploy", "--schema", tempSchemaPath],
+        {
+          env: { ...process.env, DATABASE_URL: targetUrl },
+        }
+      );
     } finally {
       if (fs.existsSync(tempSchemaPath)) fs.unlinkSync(tempSchemaPath);
     }
@@ -443,9 +461,14 @@ export async function runPrismaMigrateDeploy(
   }
 
   try {
-    return await execAsync(`npx prisma migrate deploy --schema="${tempSchemaPath}"`, {
-      env: { ...process.env, DATABASE_URL: targetUrl },
-    });
+    const prismaBin = resolveLocalPrismaBinary();
+    return await execFileAsync(
+      prismaBin.command,
+      [...prismaBin.prefixArgs, "migrate", "deploy", "--schema", tempSchemaPath],
+      {
+        env: { ...process.env, DATABASE_URL: targetUrl },
+      }
+    );
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

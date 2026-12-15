@@ -103,11 +103,21 @@ function spawnBootstrapWorker(
     }
     cleanEnv.WORKER_INSTANCE_ID = instanceName;
 
-    const proc = spawn("npx", ["tsx", workerScript], {
-      cwd: process.cwd(),
-      env: cleanEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const localTsxBin = path.join(
+      process.cwd(),
+      "node_modules",
+      ".bin",
+      process.platform === "win32" ? "tsx.cmd" : "tsx"
+    );
+    const proc = spawn(
+      fs.existsSync(localTsxBin) ? localTsxBin : "npx",
+      fs.existsSync(localTsxBin) ? [workerScript] : ["tsx", workerScript],
+      {
+        cwd: process.cwd(),
+        env: cleanEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
 
     let stdoutBuf = "";
     let stderrBuf = "";
@@ -510,18 +520,24 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
     }, 30000);
 
     it("Scenario 5b: CLI init-production-admin.ts provisions atomically and durably closes browser bootstrap", async () => {
+      const localTsxBin = path.join(
+        process.cwd(),
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "tsx.cmd" : "tsx"
+      );
+      const scriptArgs = [
+        path.join(process.cwd(), "scripts", "init-production-admin.ts"),
+        "--email",
+        "cli.director@gcm.com.sa",
+        "--name",
+        "CLI Executive Director",
+        "--role",
+        "System Admin",
+      ];
       const cliOut = childProcess.execFileSync(
-        "npx",
-        [
-          "tsx",
-          path.join(process.cwd(), "scripts", "init-production-admin.ts"),
-          "--email",
-          "cli.director@gcm.com.sa",
-          "--name",
-          "CLI Executive Director",
-          "--role",
-          "System Admin",
-        ],
+        fs.existsSync(localTsxBin) ? localTsxBin : "npx",
+        fs.existsSync(localTsxBin) ? scriptArgs : ["tsx", ...scriptArgs],
         {
           cwd: process.cwd(),
           env: {
@@ -1365,11 +1381,21 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
       cleanEnv.PORT = String(port);
       cleanEnv.HOST = "127.0.0.1";
 
-      const proc = spawn("npx", ["tsx", serverEntry], {
-        cwd: process.cwd(),
-        env: cleanEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const localTsxBin = path.join(
+        process.cwd(),
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "tsx.cmd" : "tsx"
+      );
+      const proc = spawn(
+        fs.existsSync(localTsxBin) ? localTsxBin : "npx",
+        fs.existsSync(localTsxBin) ? [serverEntry] : ["tsx", serverEntry],
+        {
+          cwd: process.cwd(),
+          env: cleanEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        }
+      );
 
       let stdoutBuf = "";
       let stderrBuf = "";
