@@ -15,6 +15,25 @@ import {
   type ResponsibleApprover,
 } from "../lib/approvalRouting";
 
+export function exportCsvSafe(filename: string, headers: string[], rows: unknown[][]): void {
+  const sanitizeCell = (cell: unknown): string => {
+    const raw = cell === null || cell === undefined ? "" : String(cell);
+    const neutralized = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
+  const lines = [headers, ...rows].map((row) => row.map(sanitizeCell).join(","));
+  const csvContent = `\uFEFF${lines.join("\n")}`;
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 // ==========================================
 // 1. PageBreadcrumb
 // ==========================================
@@ -562,31 +581,66 @@ export function SegmentedTabs({
   activeTab,
   onChange,
   className,
+  ariaLabel,
+  idPrefix,
 }: {
   tabs: SegmentedTabItem[];
   activeTab: string;
   onChange: (id: string) => void;
   className?: string;
+  ariaLabel?: string;
+  idPrefix?: string;
 }) {
   const { language, isRtl } = useLanguage();
+  const autoId = React.useId();
+  const prefix = idPrefix || autoId;
+  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (!tabs.length) return;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIdx = isRtl ? (idx - 1 + tabs.length) % tabs.length : (idx + 1) % tabs.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIdx = isRtl ? (idx + 1) % tabs.length : (idx - 1 + tabs.length) % tabs.length;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = tabs.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      onChange(tabs[nextIdx].id);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
   return (
     <div
       role="tablist"
+      aria-label={ariaLabel || (isRtl ? "التبويبات" : "Tabs")}
       className={clsx(
         "inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl max-w-full overflow-x-auto",
         className
       )}
     >
-      {tabs.map((tab) => {
+      {tabs.map((tab, idx) => {
         const active = tab.id === activeTab;
         const Icon = tab.icon;
         return (
           <button
             key={tab.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
+            id={`${prefix}-tab-${tab.id}`}
             type="button"
             role="tab"
             aria-selected={active}
+            aria-controls={`${prefix}-panel-${tab.id}`}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(tab.id)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
             className={clsx(
               "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer",
               active
@@ -629,11 +683,23 @@ export function ModalDialog({
   maxWidth?: string;
 }) {
   const { language, isRtl } = useLanguage();
+  const titleId = React.useId();
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={titleId}
       className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-fade-in"
       onClick={onClose}
     >
@@ -643,7 +709,7 @@ export function ModalDialog({
       >
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 truncate">
+            <h3 id={titleId} className="text-sm font-semibold text-slate-900 truncate">
               {isRtl ? translateTerm(title, language) : title}
             </h3>
             {subtitle && (
@@ -688,16 +754,23 @@ export function ConfirmModal({
   variant?: "danger" | "primary";
   busy?: boolean;
 }) {
+  const { language, isRtl } = useLanguage();
+  const displayMessage = isRtl ? translateTerm(message, language) : message;
+  const displayCancel = isRtl ? translateTerm(cancelLabel, language) : cancelLabel;
+  const displayConfirm = busy
+    ? (isRtl ? translateTerm("Processing...", language) : "Processing...")
+    : (isRtl ? translateTerm(confirmLabel, language) : confirmLabel);
+
   return (
     <ModalDialog open={open} onClose={() => { if (!busy) onClose(); }} title={title} maxWidth="max-w-md">
       <div className="space-y-4">
-        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{message}</p>
+        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{displayMessage}</p>
         <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
           <ActionButton variant="outline" size="sm" onClick={onClose} disabled={busy}>
-            {cancelLabel}
+            {displayCancel}
           </ActionButton>
-          <ActionButton variant={variant === "danger" ? "danger" : "primary"} size="sm" onClick={onConfirm} disabled={busy}>
-            {busy ? "Processing..." : confirmLabel}
+          <ActionButton variant={variant === "danger" ? "danger" : "primary"} size="sm" onClick={onConfirm} loading={busy}>
+            {displayConfirm}
           </ActionButton>
         </div>
       </div>
@@ -940,9 +1013,14 @@ export function LinkedRecordsPanel({ title, records, icon: Icon, onRecordClick }
             }
 
             return (
-              <div key={rec.id} onClick={() => onRecordClick && onRecordClick(rec)}>
+              <button
+                key={rec.id}
+                type="button"
+                onClick={() => onRecordClick && onRecordClick(rec)}
+                className="w-full text-start block cursor-pointer"
+              >
                 {content}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -970,6 +1048,7 @@ interface DocumentPanelProps {
 }
 
 export function DocumentPanel({ documents, onUpload, onDelete, onDownload }: DocumentPanelProps) {
+  const { language, isRtl } = useLanguage();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -981,7 +1060,9 @@ export function DocumentPanel({ documents, onUpload, onDelete, onDownload }: Doc
   return (
     <div className="bg-brand-card rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary">Scope Documents & Blueprints</h3>
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary">
+          {isRtl ? translateTerm("Scope Documents & Blueprints", language) : "Scope Documents & Blueprints"}
+        </h3>
         {onUpload && (
           <div>
             <input
@@ -1003,7 +1084,7 @@ export function DocumentPanel({ documents, onUpload, onDelete, onDownload }: Doc
 
       {documents.length === 0 ? (
         <div className="border border-dashed border-brand-border rounded-xl p-8 text-center text-xs text-brand-text-secondary">
-          No documents attached. Upload a file to get started.
+          {isRtl ? "لا توجد مستندات مرفقة. ارفع ملفاً للبدء." : "No documents attached. Upload a file to get started."}
         </div>
       ) : (
         <div className="space-y-2">
@@ -1023,18 +1104,22 @@ export function DocumentPanel({ documents, onUpload, onDelete, onDownload }: Doc
               <div className="flex items-center gap-1.5 shrink-0">
                 {onDownload && (
                   <button
+                    type="button"
                     onClick={() => onDownload(doc)}
-                    className="p-1.5 hover:text-brand-blue text-brand-text-secondary transition-colors"
-                    title="Download"
+                    className="p-1.5 hover:text-brand-blue text-brand-text-secondary transition-colors cursor-pointer"
+                    title={isRtl ? "تحميل" : "Download"}
+                    aria-label={isRtl ? "تحميل" : "Download"}
                   >
                     <Download size={14} />
                   </button>
                 )}
                 {onDelete && (
                   <button
+                    type="button"
                     onClick={() => onDelete(doc.id)}
-                    className="p-1.5 hover:text-red-600 text-brand-text-secondary transition-colors"
-                    title="Delete"
+                    className="p-1.5 hover:text-rose-600 text-brand-text-secondary transition-colors cursor-pointer"
+                    title={isRtl ? "حذف" : "Delete"}
+                    aria-label={isRtl ? "حذف" : "Delete"}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -1128,22 +1213,30 @@ interface AuditTrailPanelProps {
 }
 
 export function AuditTrailPanel({ logs }: AuditTrailPanelProps) {
+  const { language, isRtl } = useLanguage();
   return (
     <div className="bg-brand-card rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
-      <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary">Security & Compliance Audit Trail</h3>
+      <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-text-secondary">
+        {isRtl ? translateTerm("Security & Compliance Audit Trail", language) : "Security & Compliance Audit Trail"}
+      </h3>
       {logs.length === 0 ? (
-        <p className="text-xs text-brand-text-secondary italic">No audit records.</p>
+        <p className="text-xs text-brand-text-secondary italic">
+          {isRtl ? "لا توجد سجلات تدقيق." : "No audit records."}
+        </p>
       ) : (
         <div className="space-y-3">
           {logs.map((log) => (
-            <div key={log.id} className="text-xs border-l-2 border-brand-blue pl-3 py-1 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-brand-text-primary">{log.action}</span>
-                <span className="text-[10px] text-brand-text-secondary font-mono">{log.timestamp}</span>
+            <div key={log.id} className="text-xs border-s-2 border-brand-blue ps-3 py-1 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-brand-text-primary">
+                  {isRtl ? translateTerm(log.action, language) : log.action}
+                </span>
+                <span className="text-[10px] text-brand-text-secondary font-mono tabular-nums">{log.timestamp}</span>
               </div>
               <p className="text-[11px] text-brand-text-secondary">
-                By <span className="font-semibold text-brand-text-primary">{log.user}</span>
-                {log.details && <span className="ml-1">• {log.details}</span>}
+                {isRtl ? "بواسطة " : "By "}
+                <span className="font-semibold text-brand-text-primary">{log.user}</span>
+                {log.details && <span className="ms-1">• {log.details}</span>}
               </p>
             </div>
           ))}
@@ -1220,15 +1313,16 @@ interface ErrorPanelProps {
 export function ErrorPanel({ message, onRetry }: ErrorPanelProps) {
   const { isRtl } = useLanguage();
   return (
-    <div className="bg-red-50 border border-red-100 rounded-xl p-5 flex items-start gap-3.5 max-w-2xl mx-auto">
-      <ShieldAlert className="text-red-600 shrink-0 mt-0.5" size={20} />
+    <div role="alert" className="bg-rose-50 border border-rose-200 rounded-xl p-5 flex items-start gap-3.5 max-w-2xl mx-auto">
+      <ShieldAlert className="text-rose-600 shrink-0 mt-0.5" size={20} />
       <div className="flex-1 space-y-1">
-        <h4 className="text-xs font-bold text-red-950">
+        <h4 className="text-xs font-bold text-rose-950">
           {isRtl ? "حدث خطأ في النظام" : "System Error Occurred"}
         </h4>
-        <p className="text-xs text-red-700">{message}</p>
+        <p className="text-xs text-rose-700">{message}</p>
         {onRetry && (
           <button
+            type="button"
             onClick={onRetry}
             className="text-xs font-extrabold text-brand-purple hover:underline pt-1.5 block cursor-pointer"
           >
@@ -1350,7 +1444,7 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
         </div>
       )}
       <div className="w-full overflow-x-auto pb-0.5">
-        <ol className="flex items-center min-w-max gap-2 w-full">
+        <ol className="flex items-center min-w-max lg:min-w-0 gap-2 w-full">
           {steps.map((step, idx) => {
             const stepNum = step.stepNumber ?? (idx + 1);
             const rawStepText = step.label || step.title || (isRtl ? `خطوة ${stepNum}` : `Step ${stepNum}`);
@@ -1392,7 +1486,7 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
                 >
                   {isCompleted ? "✓" : isRejected ? "✕" : stepNum}
                 </div>
-                <div className="min-w-0 pr-1">
+                <div className="min-w-0 pe-1">
                   <div className="flex items-center gap-1.5">
                     <span
                       className={clsx(
@@ -1427,7 +1521,7 @@ export function WorkflowStepper({ steps, currentStepId, className, title }: Work
             );
 
             return (
-              <li key={step.id || idx} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2 flex-1">
+              <li key={step.id || idx} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2 flex-1 lg:min-w-0">
                 {step.href ? (
                   <Link to={step.href} className="block w-full focus:outline-none focus:ring-2 focus:ring-brand-purple/30 rounded-lg">
                     {content}

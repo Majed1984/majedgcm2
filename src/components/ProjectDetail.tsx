@@ -107,9 +107,9 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const rawParam = queryParams.get("tab") || "overview";
   const safeTab = VALID_WORKSPACES.has(rawParam) ? rawParam : "overview";
 
-  // Preserve legacy tabs while exposing project-originated resource requests.
+  // Preserve legacy tabs while organizing execution alongside WBS/schedule.
   const activeWorkspace =
-    safeTab === "scope" || safeTab === "milestones" || safeTab === "wbs" || safeTab === "planning"
+    safeTab === "scope" || safeTab === "milestones" || safeTab === "wbs" || safeTab === "planning" || safeTab === "execution"
       ? "wbs"
       : safeTab === "billing" || safeTab === "approval" || safeTab === "claims_queue"
       ? "billing"
@@ -117,7 +117,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       ? "documents"
       : safeTab === "costs" || safeTab === "subcontracts"
       ? "costs"
-      : safeTab === "personnel" || safeTab === "field" || safeTab === "execution"
+      : safeTab === "personnel" || safeTab === "field"
       ? "personnel"
       : ["overview", "timeline", "requisitions", "controls"].includes(safeTab)
       ? safeTab
@@ -134,9 +134,16 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       ? "billing"
       : safeTab;
 
-  const wbsSubTab = safeTab === "planning" ? "planning" : safeTab === "scope" ? "scope" : "milestones";
+  const wbsSubTab =
+    safeTab === "planning"
+      ? "planning"
+      : safeTab === "execution"
+      ? "execution"
+      : safeTab === "scope"
+      ? "scope"
+      : "milestones";
   const costsSubTab = safeTab === "subcontracts" ? "subcontracts" : "costs";
-  const personnelSubTab = safeTab === "execution" ? "execution" : safeTab === "field" ? "field" : "personnel";
+  const personnelSubTab = safeTab === "field" ? "field" : "personnel";
   const billingSubTab = safeTab === "claims_queue" ? "claims_queue" : safeTab === "approval" ? "approval" : "billing";
   const docsSubTab = safeTab === "report" ? "report" : "documents";
 
@@ -223,9 +230,9 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   const workspaces = [
     { id: "overview", label: tr("Overview & Resources", "نظرة عامة والموارد"), icon: <HardHat size={15} /> },
-    { id: "wbs", label: tr("Plan & WBS", "الخطة وهيكل العمل"), icon: <List size={15} /> },
+    { id: "wbs", label: tr("Plan, WBS & Execution", "الخطة والجدول والتنفيذ"), icon: <List size={15} /> },
     { id: "requisitions", label: tr("Resource Requisitions", "طلبات الموارد"), icon: <Truck size={15} /> },
-    { id: "personnel", label: tr("Personnel & Timesheets", "الكوادر وساعات العمل"), icon: <Clock size={15} /> },
+    { id: "personnel", label: tr("Site Roster & Field Ops", "الكوادر وعمليات الموقع"), icon: <Clock size={15} /> },
     { id: "costs", label: tr("Cost & Forecast", "التكاليف والتوقعات"), icon: <DollarSign size={15} /> },
     { id: "billing", label: tr("Claims & Changes", "المطالبات والتغييرات"), icon: <FileText size={15} />, badge: totalPendingApprovals },
     { id: "controls", label: tr("Actions & Governance", "الإجراءات والحوكمة"), icon: <Clock size={15} /> },
@@ -330,6 +337,15 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               }`}
             >
               {tr("Schedule & critical path", "الجدول الزمني والشبكة وجانت")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("execution")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                wbsSubTab === "execution" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {tr("Daily Progress, Readiness & Delays", "التقدم اليومي والجاهزية والتأخيرات")}
             </button>
             <button
               type="button"
@@ -442,15 +458,6 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("execution")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                personnelSubTab === "execution" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              {tr("Daily Progress, Readiness & Delays", "التقدم اليومي والجاهزية والتأخيرات")}
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab("field")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 personnelSubTab === "field" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
@@ -472,11 +479,11 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
           {loadedWorkspace !== workspaceKey ? <TabFallback /> : <Suspense fallback={<TabFallback />}>
             {activeWorkspace === "controls" && <ProjectControlsWorkspace key={project.id} project={project} role={role} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "personnel" && personnelSubTab === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
-            {activeWorkspace === "personnel" && personnelSubTab === "execution" && <ExecutionReadinessTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "personnel" && personnelSubTab === "field" && <FieldOpsTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "requisitions" && <ProjectResourceRequests key={project.id} project={project} role={role} />}
             {activeWorkspace === "overview" && <><OverviewTab project={project} />{["Admin","System Admin","MD / Executive Director"].includes(role) && <ProjectAccess projectId={project.id} />}</>}
             {activeWorkspace === "wbs" && wbsSubTab === "planning" && <PlanningGanttTab project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "wbs" && wbsSubTab === "execution" && <ExecutionReadinessTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "wbs" && wbsSubTab === "milestones" && <MilestonesTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "wbs" && wbsSubTab === "scope" && <ScopeTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "costs" && costsSubTab === "costs" && <CostsTab project={project} onUpdate={() => fetchProject()} />}

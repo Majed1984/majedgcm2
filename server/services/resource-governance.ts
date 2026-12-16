@@ -1,7 +1,7 @@
 import {projectOperation} from './project-operation';
 import {purchaseOrderNeedsReconciliation} from './project-financial-close';
 import crypto from 'node:crypto';
-import { hasPermission, formatAuditUser, logAudit, roundHalala } from '../utils';
+import { hasPermission, formatAuditUser, logAudit, roundHalala, isSameActor } from '../utils';
 import { projectRequestProgress } from './project-request-progress';
 const error=(message:string,status=409)=>Object.assign(new Error(message),{httpStatus:status});
 export const governanceInclude:any={project:true,manpower:{include:{lines:true,assignments:true,group_timesheets:true,payroll_records:{include:{payroll_batch:true}}}},material:{include:{items:true,purchaseOrders:{include:{items:true,vendorBills:{include:{billItems:true}}}}}},dispatches:{include:{assignment:{include:{usages:true}},commitment:true}}};
@@ -65,6 +65,7 @@ export async function reviewResourceChange(tx:any,actor:any,projectId:string,id:
  const r=await locked(tx,projectId,id),d=JSON.parse(r.details),change=d.pendingChange,note=text(body.note);
  if(!canReviewResourceChange(actor.role,r))throw error('Responsible owner approval required.',403);
  if(!change||change.id!==body.changeId||!note||!['APPROVED','REJECTED'].includes(body.decision))throw error('The current change reference, decision and review note are required.',400);
+ if(change.requestedBy && isSameActor(change.requestedBy, actor, String(actor?.role || '')))throw error('Separation of Duties violation: Change requester cannot review their own resource change.',403);
  if(terminal(r))throw error('This request is already closed.');
  const data:any={};
  if(body.decision==='APPROVED'){

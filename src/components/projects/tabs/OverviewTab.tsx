@@ -161,11 +161,11 @@ export default function OverviewTab({ project }: { project: any }) {
         {evm && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-2 border-t border-slate-100">
             <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-100">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">{tr("Planned Progress", "التقدم المخطط")}</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">{tr("Calendar Elapsed %", "المدة الزمنية المنقضية %")}</span>
               <span className="text-sm font-mono font-semibold text-slate-800 mt-0.5 block">{Number(prog?.plannedProgress ?? 0)}%</span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-100">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">{tr("Certified Progress", "التقدم المعتمد")}</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">{tr("Milestones Certified %", "إنجاز المراحل المعتمد %")}</span>
               <span className="text-sm font-mono font-semibold text-brand-purple mt-0.5 block">{Number(prog?.approvedProgress ?? 0)}%</span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-100">
@@ -419,16 +419,6 @@ export default function OverviewTab({ project }: { project: any }) {
             </p>
           )}
         </div>
-      </div>
-
-      {/* Scope Narrative & Description */}
-      <div className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-2">
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-800">
-          Scope Narrative & Statement of Work
-        </h3>
-        <p className="text-xs text-slate-600 leading-relaxed">
-          {project.description || "No detailed scope description has been provided for this project."}
-        </p>
       </div>
 
       {/* Planning Baseline, Substations & Readiness Snapshot */}

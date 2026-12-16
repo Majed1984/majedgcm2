@@ -417,6 +417,8 @@ export function simulateScheduleNetwork(input: {
     lf.set(id, lateFinish);
   }
 
+  const hasExplicitSourceCritical = activities.some((a) => Boolean(a.sourceCriticalFlag));
+
   const simulatedLeafs: SimulatedActivityResult[] = leafActivities.map((act) => {
     const earlyStartIdx = es.get(act.id) ?? anchorIdx;
     const earlyFinishIdx = ef.get(act.id) ?? earlyStartIdx;
@@ -459,7 +461,7 @@ export function simulateScheduleNetwork(input: {
         : 0;
 
     let criticalityNote: string | null = null;
-    if (Boolean(act.sourceCriticalFlag) !== calculatedCritical) {
+    if (hasExplicitSourceCritical && Boolean(act.sourceCriticalFlag) !== calculatedCritical) {
       criticalityNote = act.sourceCriticalFlag && !calculatedCritical
         ? `Source schedule marked RED/critical, but network CPM calculates +${totalFloatDays} working days of total float.`
         : `CPM network calculates zero float (critical), though source PDF did not mark it critical.`;
@@ -1049,8 +1051,16 @@ export async function getPlanningWorkspace(db: any, projectId: string) {
 
   const defaultCal = calendars.find((c: any) => c.isDefault) || calendars[0] || null;
   const calSpec = parseCalendarSpec(defaultCal, "CALENDAR_DAYS");
+  const hasInProgress = activities.some((a: any) => a.actualStartDate && !a.actualFinishDate);
+  const ksaStatusDate = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
   const simulation = activities.length > 0
-    ? simulateScheduleNetwork({ activities, dependencies, calendar: calSpec, projectStartDate: project.startDate })
+    ? simulateScheduleNetwork({
+        activities,
+        dependencies,
+        calendar: calSpec,
+        projectStartDate: project.startDate,
+        ...(hasInProgress ? { statusDate: ksaStatusDate } : {}),
+      })
     : null;
 
   const activeBaseline = baselines.find((b: any) => b.status === "APPROVED") || null;
@@ -1278,5 +1288,29 @@ export async function updateActivityForecast(projectId: string, activityId: stri
     });
     await logAudit("UPDATE", "ProjectActivity", updated.id, `Updated forecast/actuals on ${updated.sourceActivityId}: Start=${actualStartDate || "-"}, Finish=${actualFinishDate || "-"}, Rem=${remainingDurationDays}d`, actor, tx);
     return updated;
+  });
+}
+
+export async function deleteDependency(projectId: string, depId: string, actor: any) {
+  return withSerializableTransaction(async (tx) => {
+    await lockProject(tx, projectId, false);
+    const existing = await tx.activityDependency.findFirst({
+      where: { id: depId, projectId },
+      include: {
+        predecessor: { select: { sourceActivityId: true } },
+        successor: { select: { sourceActivityId: true } },
+      },
+    });
+    if (!existing) throw projectFault("Dependency link not found on this project.", 404);
+    await tx.activityDependency.delete({ where: { id: existing.id } });
+    await logAudit(
+      "DELETE",
+      "ActivityDependency",
+      existing.id,
+      `Removed dependency ${existing.predecessor?.sourceActivityId || existing.predecessorId} -> ${existing.successor?.sourceActivityId || existing.successorId}`,
+      actor,
+      tx
+    );
+    return { deletedId: existing.id };
   });
 }

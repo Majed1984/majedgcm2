@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
   Briefcase, 
@@ -22,7 +22,9 @@ import {
   Users,
   Truck,
   Package,
-  Sparkles
+  Sparkles,
+  MoreHorizontal,
+  ChevronDown
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -35,8 +37,9 @@ import {
   getContractWorkflowSteps
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
+import { getAuthenticatedRole } from "../lib/authUtils";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || getAuthenticatedRole() || "Viewer";
 
 function getOperationalDispatchAction(scope: any, contractId: string) {
   const cat = (scope.category || "").toLowerCase();
@@ -82,10 +85,10 @@ function formatSafeDate(val?: string) {
   }
 }
 
-export default function ContractDetail() {
+export default function ContractDetail({ role: propRole }: { role?: string } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const role = getRole();
+  const role = propRole || getRole();
   const isMasked = shouldMask(role, "finance_totals");
 
   const [contract, setContract] = useState<any>(null);
@@ -94,6 +97,18 @@ export default function ContractDetail() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "scopes" | "projects" | "compliance" | "docs">("overview");
   const [actionLoading, setActionLoading] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   const fetchContract = async () => {
     setLoading(true);
@@ -245,7 +260,7 @@ export default function ContractDetail() {
           </div>
         </div>
 
-        {/* Action Toolbar */}
+        {/* Action Toolbar: Status-Relevant Primary CTA + Compact Secondary Menu */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {contract.status === "DRAFT" && (
             <button
@@ -257,60 +272,102 @@ export default function ContractDetail() {
             </button>
           )}
 
+          {contract.status === "PENDING_APPROVAL" && (
+            <Link
+              to={`/contracts/${contract.id}/approval`}
+              className="px-3.5 py-2 bg-brand-purple text-white rounded-lg hover:bg-indigo-700 font-semibold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5"
+            >
+              <ShieldCheck size={14} /> Review &amp; Approve
+            </Link>
+          )}
+
+          {contract.status === "APPROVED" && (
+            <Link
+              to={`/contracts/${contract.id}/activate`}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5"
+            >
+              <Play size={14} /> Activate Contract
+            </Link>
+          )}
+
+          {contract.status === "ACTIVE" && (
+            <Link
+              to={`/projects/new?contractId=${contract.id}`}
+              className="px-3.5 py-2 bg-brand-purple hover:bg-indigo-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs shadow-xs"
+            >
+              <HardHat size={14} /> Launch Project
+            </Link>
+          )}
+
           {["Admin", "System Admin", "MD / Executive Director"].includes(role) && contract.status !== "ACTIVE" && (
             <button
-              onClick={() => updateStatus("ACTIVE")}
+              type="button"
               disabled={actionLoading}
+              onClick={() => updateStatus("ACTIVE")}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Play size={14} /> Direct Activate (Admin)
             </button>
           )}
 
-          <Link
-            to={`/contracts/${contract.id}/approval`}
-            className="px-3 py-2 bg-white border border-brand-border text-amber-800 hover:bg-amber-50 font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs"
-          >
-            <ShieldCheck size={14} /> Approval Gate
-          </Link>
-
-          <Link
-            to={`/contracts/${contract.id}/activate`}
-            className="px-3 py-2 bg-white border border-brand-border text-emerald-700 hover:bg-emerald-50 font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs"
-          >
-            <CheckCircle size={14} /> Activation
-          </Link>
-
-          <Link
-            to={`/contracts/${contract.id}/scope-routing`}
-            className="px-3 py-2 bg-white border border-brand-border text-blue-700 hover:bg-blue-50 font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs"
-          >
-            <GitFork size={14} /> Scope Routing
-          </Link>
-
-          <Link
-            to={`/projects/new?contractId=${contract.id}`}
-            className="px-3.5 py-2 bg-brand-purple hover:bg-indigo-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors text-xs shadow-xs"
-          >
-            <HardHat size={14} /> Launch Project
-          </Link>
-
           <button
             type="button"
             onClick={handleDownloadPdf}
-            className="p-2 text-slate-500 hover:text-brand-purple hover:bg-slate-50 rounded-lg border border-brand-border transition-colors cursor-pointer"
+            className="px-3 py-2 text-slate-700 hover:text-brand-purple bg-white hover:bg-slate-50 rounded-lg border border-brand-border transition-colors cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
             title="Download Official PDF"
           >
-            <Download size={16} />
+            <Download size={14} /> PDF
           </button>
 
-          <Link
-            to={`/contracts/${contract.id}/edit`}
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg border border-brand-border transition-colors"
-            title="Edit Contract Terms"
-          >
-            <Edit size={16} />
-          </Link>
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              className="px-3 py-2 bg-white border border-brand-border text-slate-700 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+            >
+              <MoreHorizontal size={14} /> Tools <ChevronDown size={13} />
+            </button>
+
+            {moreMenuOpen && (
+              <div className="absolute end-0 mt-1.5 w-52 bg-white border border-brand-border rounded-xl shadow-lg py-1.5 z-30 text-xs">
+                <Link
+                  to={`/contracts/${contract.id}/edit`}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="flex items-center gap-2 px-3.5 py-2 text-slate-700 hover:bg-slate-50 hover:text-slate-900 font-medium"
+                >
+                  <Edit size={13} /> Edit Contract Terms
+                </Link>
+                <Link
+                  to={`/contracts/${contract.id}/approval`}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="flex items-center gap-2 px-3.5 py-2 text-amber-800 hover:bg-amber-50 font-medium"
+                >
+                  <ShieldCheck size={13} /> Approval Gate
+                </Link>
+                <Link
+                  to={`/contracts/${contract.id}/activate`}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="flex items-center gap-2 px-3.5 py-2 text-emerald-700 hover:bg-emerald-50 font-medium"
+                >
+                  <CheckCircle size={13} /> Activation Gate
+                </Link>
+                <Link
+                  to={`/contracts/${contract.id}/scope-routing`}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="flex items-center gap-2 px-3.5 py-2 text-blue-700 hover:bg-blue-50 font-medium"
+                >
+                  <GitFork size={13} /> Scope Routing
+                </Link>
+                <Link
+                  to={`/projects/new?contractId=${contract.id}`}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="flex items-center gap-2 px-3.5 py-2 text-brand-purple hover:bg-indigo-50 font-medium"
+                >
+                  <HardHat size={13} /> Launch Project
+                </Link>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

@@ -17,6 +17,7 @@ import {
 } from "../utils";
 import { normalizeRole } from "../../src/lib/erp-engines";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postingBank } from "../services/posting-bank";
 import {
   calculateSaudiGosi,
   calculateSaudiEosb,
@@ -791,6 +792,22 @@ router.post("/loans", async (req, res) => {
         throw err;
       }
 
+      const resolvedBankAccountId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : null;
+      let bank: any = null;
+      if (resolvedBankAccountId) {
+        const rawBank = await tx.bankAccount.findUnique({
+          where: { id: resolvedBankAccountId },
+          include: { glAccount: true },
+        });
+        if (!rawBank || !rawBank.isActive) {
+          const err: any = new Error("Selected bank account does not exist or is inactive.");
+          err.httpStatus = 400;
+          err.code = "INVALID_BANK_ACCOUNT";
+          throw err;
+        }
+        bank = rawBank.glAccountId ? await postingBank(tx, resolvedBankAccountId) : rawBank;
+      }
+
       const loan = await tx.workerLoan.create({
         data: {
           code,
@@ -806,10 +823,16 @@ router.post("/loans", async (req, res) => {
         include: { worker: { select: { code: true, full_name: true } } },
       });
 
-      // Post Loan/Advance Disbursement GL: Dr 1250 Employee Loans & Advances / Cr 1010 Cash & Bank
+      // Post Loan/Advance Disbursement GL: Dr 1250 Employee Loans & Advances / Cr Bank GL (or 1010)
       await AccountingAutomationService.ensureChartOfAccounts(tx);
       const loanAcc = await tx.account.findUnique({ where: { code: "1250" } });
-      const cashAcc = await tx.account.findUnique({ where: { code: "1010" } });
+      const cashAcc = bank?.glAccount ?? (await tx.account.findUnique({ where: { code: "1010" } }));
+      if ((loanAcc && !loanAcc.isActive) || (cashAcc && !cashAcc.isActive)) {
+        const err: any = new Error("INACTIVE_GL_ACCOUNT: Required loan disbursement GL account is inactive.");
+        err.httpStatus = 409;
+        err.code = "INACTIVE_GL_ACCOUNT";
+        throw err;
+      }
       let journalEntry = null;
       if (loanAcc && cashAcc) {
         journalEntry = await tx.journalEntry.create({
@@ -825,7 +848,7 @@ router.post("/loans", async (req, res) => {
             lines: {
               create: [
                 { accountId: loanAcc.id, debit: principal, credit: 0, description: `Debit Employee Loans Receivable (1250) for ${loan.code}` },
-                { accountId: cashAcc.id, debit: 0, credit: principal, description: `Credit Cash & Bank (1010) for ${loan.code}` },
+                { accountId: cashAcc.id, debit: 0, credit: principal, description: `Credit Cash & Bank (${cashAcc.code}) for ${loan.code}` },
               ],
             },
           },
@@ -835,13 +858,20 @@ router.post("/loans", async (req, res) => {
         await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { decrement: principal } } });
       }
 
+      if (bank) {
+        await tx.bankAccount.update({
+          where: { id: bank.id },
+          data: { currentBalance: { decrement: principal } },
+        });
+      }
+
       await logAudit("CREATE", "WorkerLoan", loan.id, `Issued ${loan.loanType} ${loan.code} to ${worker.full_name} for SAR ${principal.toFixed(2)} (installment SAR ${loan.monthlyInstallment.toFixed(2)}/mo)`, user || role, tx);
       return { ...loan, journalEntry };
     });
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to issue worker loan/advance" });
+    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to issue worker loan/advance", ...(e.code ? { code: e.code } : {}) });
   }
 });
 
@@ -882,15 +912,43 @@ router.put("/loans/:id", async (req, res) => {
         return resLoan;
       }
 
-      // Early Settlement: Dr 1010 Cash / Cr 1250 Employee Loans for remaining balance
+      // Early Settlement: Dr Bank GL (or 1010) Cash / Cr 1250 Employee Loans for remaining balance
+      const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+      if (Number.isNaN(entryDate.getTime())) {
+        const err: any = new Error("Invalid entryDate provided.");
+        err.httpStatus = 400;
+        throw err;
+      }
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
+      const resolvedBankAccountId = req.body?.bankAccountId ? String(req.body.bankAccountId).trim() : null;
+      let bank: any = null;
+      if (resolvedBankAccountId) {
+        const rawBank = await tx.bankAccount.findUnique({
+          where: { id: resolvedBankAccountId },
+          include: { glAccount: true },
+        });
+        if (!rawBank || !rawBank.isActive) {
+          const err: any = new Error("Selected bank account does not exist or is inactive.");
+          err.httpStatus = 400;
+          err.code = "INVALID_BANK_ACCOUNT";
+          throw err;
+        }
+        bank = rawBank.glAccountId ? await postingBank(tx, resolvedBankAccountId) : rawBank;
+      }
+
       const settleAmt = roundHalala(Number(loan.remainingBalance || 0));
       let journalEntry = null;
       if (settleAmt > 0) {
-        const entryDate = new Date();
-        await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
         await AccountingAutomationService.ensureChartOfAccounts(tx);
         const loanAcc = await tx.account.findUnique({ where: { code: "1250" } });
-        const cashAcc = await tx.account.findUnique({ where: { code: "1010" } });
+        const cashAcc = bank?.glAccount ?? (await tx.account.findUnique({ where: { code: "1010" } }));
+        if ((loanAcc && !loanAcc.isActive) || (cashAcc && !cashAcc.isActive)) {
+          const err: any = new Error("INACTIVE_GL_ACCOUNT: Required loan settlement GL account is inactive.");
+          err.httpStatus = 409;
+          err.code = "INACTIVE_GL_ACCOUNT";
+          throw err;
+        }
         if (loanAcc && cashAcc) {
           const jvCode = await AccountingAutomationService.generateJvCode("JV-LOAN-SET", tx);
           journalEntry = await tx.journalEntry.create({
@@ -905,7 +963,7 @@ router.put("/loans/:id", async (req, res) => {
               totalCredit: settleAmt,
               lines: {
                 create: [
-                  { accountId: cashAcc.id, debit: settleAmt, credit: 0, description: `Cash receipt for loan settlement ${loan.code}` },
+                  { accountId: cashAcc.id, debit: settleAmt, credit: 0, description: `Cash receipt (${cashAcc.code}) for loan settlement ${loan.code}` },
                   { accountId: loanAcc.id, debit: 0, credit: settleAmt, description: `Clear Employee Loans Receivable (1250) ${loan.code}` },
                 ],
               },
@@ -914,11 +972,8 @@ router.put("/loans/:id", async (req, res) => {
           await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { increment: settleAmt } } });
           await tx.account.update({ where: { id: loanAcc.id }, data: { balance: { decrement: settleAmt } } });
         }
-        if (req.body?.bankAccountId) {
-          const bank = await tx.bankAccount.findUnique({ where: { id: String(req.body.bankAccountId) } });
-          if (bank) {
-            await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: settleAmt } } });
-          }
+        if (bank) {
+          await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: settleAmt } } });
         }
       }
 
@@ -936,7 +991,7 @@ router.put("/loans/:id", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to update worker loan" });
+    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to update worker loan", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

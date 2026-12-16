@@ -9,6 +9,7 @@ import {
   withSerializableTransaction,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postingBank } from "../services/posting-bank";
 
 const router = express.Router();
 
@@ -126,33 +127,67 @@ router.post("/banks", async (req, res) => {
       return res.status(400).json({ error: "Invalid Saudi IBAN format (must match SA + 22 digits)." });
     }
 
-    const code = await generateCode("BankAccount", "treasury");
-    if (!Number.isFinite(Number(openingBalance || 0))) return res.status(400).json({error:"Opening balance must be finite."});
-    const openBal = roundHalala(Number(openingBalance || 0));
-    const defaultGl = glAccountId
-      ? await prisma.account.findUnique({ where: { id: String(glAccountId) } })
-      : await prisma.account.findUnique({ where: { code: "1010" } });
+    const result = await withSerializableTransaction(async (tx) => {
+      const code = await generateCode("BankAccount", "treasury", undefined, tx);
+      if (!Number.isFinite(Number(openingBalance || 0))) {
+        const err: any = new Error("Opening balance must be finite.");
+        err.httpStatus = 400;
+        throw err;
+      }
+      const openBal = roundHalala(Number(openingBalance || 0));
+      const defaultGl = glAccountId
+        ? await tx.account.findUnique({ where: { id: String(glAccountId) } })
+        : await tx.account.findUnique({ where: { code: "1010" } });
 
-    const bank = await prisma.bankAccount.create({
-      data: {
-        code,
-        bankName: String(bankName).trim(),
-        accountName: String(accountName).trim(),
-        accountNumber: String(accountNumber).trim(),
-        iban: iban ? String(iban).replace(/\s+/g, "").toUpperCase() : null,
-        currency: String(currency || "SAR").trim().toUpperCase(),
-        glAccountId: defaultGl?.id || null,
-        openingBalance: openBal,
-        currentBalance: openBal,
-        isActive: true,
-      },
-      include: { glAccount: { select: { id: true, code: true, name: true, balance: true } } },
+      if (glAccountId && (!defaultGl || !defaultGl.isActive || defaultGl.type !== "ASSET")) {
+        const err: any = new Error("Selected GL account is missing, inactive, or not an ASSET account.");
+        err.httpStatus = defaultGl && !defaultGl.isActive ? 409 : 400;
+        err.code = "INVALID_BANK_LEDGER";
+        throw err;
+      }
+
+      const bank = await tx.bankAccount.create({
+        data: {
+          code,
+          bankName: String(bankName).trim(),
+          accountName: String(accountName).trim(),
+          accountNumber: String(accountNumber).trim(),
+          iban: iban ? String(iban).replace(/\s+/g, "").toUpperCase() : null,
+          currency: String(currency || "SAR").trim().toUpperCase(),
+          glAccountId: defaultGl?.id || null,
+          openingBalance: openBal,
+          currentBalance: openBal,
+          isActive: true,
+        },
+        include: { glAccount: { select: { id: true, code: true, name: true, balance: true } } },
+      });
+
+      if (openBal > 0) {
+        const cashGl = defaultGl && defaultGl.isActive ? defaultGl : await tx.account.findUnique({ where: { code: "1010" } });
+        const equityGl = await tx.account.findUnique({ where: { code: "3010" } });
+        if (cashGl && cashGl.isActive && equityGl && equityGl.isActive) {
+          await postBalancedGlInTx({
+            tx,
+            jvPrefix: "JV-BNK",
+            description: `Opening Balance for Bank Account ${bank.code} (${bank.bankName} - ${bank.accountName})`,
+            referenceType: "BANK_OPENING",
+            referenceId: bank.id,
+            lines: [
+              { accountCode: cashGl.code, debit: openBal, credit: 0, description: `Opening bank balance ${bank.code}` },
+              { accountCode: equityGl.code, debit: 0, credit: openBal, description: `Opening equity offset for ${bank.code}` },
+            ],
+            actor: actor || role,
+          });
+        }
+      }
+
+      await logAudit("CREATE", "BankAccount", bank.id, `Created Bank Account ${bank.code} (${bank.bankName} - ${bank.accountName})`, actor || role, tx);
+      return bank;
     });
 
-    await logAudit("CREATE", "BankAccount", bank.id, `Created Bank Account ${bank.code} (${bank.bankName} - ${bank.accountName})`, actor || role);
-    res.status(201).json(maskEntity(bank, role));
+    res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create bank account", message: e.message });
+    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to create bank account", ...(e.code ? { code: e.code } : {}) });
   }
 });
 
@@ -358,14 +393,24 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
 });
 
 async function validateActiveBankAccount(tx: any, bankAccountId: string) {
-  const bank = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
+  const bank = await tx.bankAccount.findUnique({
+    where: { id: bankAccountId },
+    include: { glAccount: true },
+  });
   if (!bank || !bank.isActive) {
     const err: any = new Error("Selected bank account does not exist or is inactive.");
     err.httpStatus = 400;
     err.code = "INVALID_BANK_ACCOUNT";
     throw err;
   }
+  if (bank.glAccountId) {
+    return await postingBank(tx, bankAccountId);
+  }
   return bank;
+}
+
+function resolveBankGlCode(bank: any): string {
+  return bank?.glAccount?.code || "1010";
 }
 
 // ============================================================================
@@ -485,6 +530,8 @@ router.put("/pdcs/:id/transition", async (req, res) => {
 
       let jv: any = null;
       if (nextStatus === "CLEARED") {
+        const clearedBank = pdc.bankAccountId ? await validateActiveBankAccount(tx, pdc.bankAccountId) : null;
+        const bankGlCode = resolveBankGlCode(clearedBank);
         jv = await postBalancedGlInTx({
           tx,
           jvPrefix: "JV-PDCC",
@@ -494,18 +541,17 @@ router.put("/pdcs/:id/transition", async (req, res) => {
           lines:
             pdc.direction === "RECEIVABLE"
               ? [
-                  { accountCode: "1010", debit: pdc.amount, credit: 0, description: `Bank Deposit from Cleared PDC ${pdc.chequeNumber}` },
+                  { accountCode: bankGlCode, debit: pdc.amount, credit: 0, description: `Bank Deposit from Cleared PDC ${pdc.chequeNumber}` },
                   { accountCode: "1120", debit: 0, credit: pdc.amount, description: `Clear PDC Receivable ${pdc.chequeNumber}` },
                 ]
               : [
                   { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Clear PDC Payable ${pdc.chequeNumber}` },
-                  { accountCode: "1010", debit: 0, credit: pdc.amount, description: `Bank Disbursement for Cleared PDC ${pdc.chequeNumber}` },
+                  { accountCode: bankGlCode, debit: 0, credit: pdc.amount, description: `Bank Disbursement for Cleared PDC ${pdc.chequeNumber}` },
                 ],
           actor: actor || role,
         });
 
-        if (pdc.bankAccountId) {
-          await validateActiveBankAccount(tx, pdc.bankAccountId);
+        if (clearedBank && pdc.bankAccountId) {
           await tx.bankAccount.update({
             where: { id: pdc.bankAccountId },
             data: {
@@ -690,8 +736,12 @@ router.put("/cod/:id/settle", async (req, res) => {
         throw err;
       }
 
+      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+      const settledBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
+      const bankGlCode = resolveBankGlCode(settledBank);
+
       const glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [
-        { accountCode: "1010", debit: netBank, credit: 0, description: `COD Bank Settlement Net Deposit (${cod.code})` },
+        { accountCode: bankGlCode, debit: netBank, credit: 0, description: `COD Bank Settlement Net Deposit (${cod.code})` },
       ];
       if (fee > 0) {
         glLines.push({ accountCode: "6050", debit: fee, credit: 0, description: `Courier COD Collection Fee (${cod.code} - ${cod.courierName})` });
@@ -708,9 +758,7 @@ router.put("/cod/:id/settle", async (req, res) => {
         actor: actor || role,
       });
 
-      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
-      if (resolvedBankAccountId) {
-        await validateActiveBankAccount(tx, resolvedBankAccountId);
+      if (settledBank && resolvedBankAccountId) {
         await tx.bankAccount.update({
           where: { id: resolvedBankAccountId },
           data: { currentBalance: { increment: netBank } },
@@ -769,8 +817,59 @@ router.post("/adjustments", async (req, res) => {
     const code = await generateCode(type === "CUSTOMER_REFUND" ? "CREF" : "VADJ", "treasury");
     const result = await withSerializableTransaction(async (tx) => {
       const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
-      if (resolvedBankAccountId) {
-        await validateActiveBankAccount(tx, resolvedBankAccountId);
+      const adjBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
+      const bankGlCode = resolveBankGlCode(adjBank);
+
+      if (invoiceId) {
+        if (type !== "CUSTOMER_REFUND") {
+          const err: any = new Error("invoiceId is only valid for CUSTOMER_REFUND adjustments.");
+          err.httpStatus = 400;
+          throw err;
+        }
+        const inv = await tx.financeInvoice.findUnique({ where: { id: String(invoiceId) } });
+        if (!inv) {
+          const err: any = new Error("Referenced invoice not found.");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (inv.status === "CANCELLED" || !inv.isIssued) {
+          const err: any = new Error(`Cannot post customer refund against ${inv.status === "CANCELLED" ? "a CANCELLED" : "an unissued"} invoice.`);
+          err.httpStatus = 409;
+          err.code = "INVALID_INVOICE_STATUS";
+          throw err;
+        }
+        if (clientId && inv.clientId !== String(clientId)) {
+          const err: any = new Error("Invoice does not belong to the specified client.");
+          err.httpStatus = 400;
+          err.code = "INVOICE_CLIENT_MISMATCH";
+          throw err;
+        }
+      }
+
+      if (vendorBillId) {
+        if (type !== "VENDOR_ADJUSTMENT") {
+          const err: any = new Error("vendorBillId is only valid for VENDOR_ADJUSTMENT adjustments.");
+          err.httpStatus = 400;
+          throw err;
+        }
+        const vb = await tx.vendorBill.findUnique({ where: { id: String(vendorBillId) } });
+        if (!vb) {
+          const err: any = new Error("Referenced vendor bill not found.");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (vb.status === "CANCELLED") {
+          const err: any = new Error("Cannot post adjustment against a CANCELLED vendor bill.");
+          err.httpStatus = 409;
+          err.code = "VENDOR_BILL_CANCELLED";
+          throw err;
+        }
+        if (!["APPROVED", "PAID"].includes(vb.status)) {
+          const err: any = new Error(`Vendor bill must be APPROVED or PAID before posting a vendor adjustment (current status: ${vb.status}).`);
+          err.httpStatus = 409;
+          err.code = "INVALID_VENDOR_BILL_STATUS";
+          throw err;
+        }
       }
 
       const adj = await tx.financialAdjustment.create({
@@ -789,7 +888,7 @@ router.post("/adjustments", async (req, res) => {
         },
       });
 
-      // CUSTOMER_REFUND:   Dr 1200 AR / Cr 1010 Cash & Bank (refunds credit balance/overpayment to customer)
+      // CUSTOMER_REFUND:   Dr 1200 AR / Cr Bank GL (or 1010) (refunds credit balance/overpayment to customer)
       // VENDOR_ADJUSTMENT: Dr 2010 AP / Cr 5010 Direct Costs (vendor rebate / debit memo reducing payable)
       const jv = await postBalancedGlInTx({
         tx,
@@ -801,7 +900,7 @@ router.post("/adjustments", async (req, res) => {
           type === "CUSTOMER_REFUND"
             ? [
                 { accountCode: "1200", debit: amt, credit: 0, description: `Customer Refund Debit AR (${adj.code})` },
-                { accountCode: "1010", debit: 0, credit: amt, description: `Bank Refund Disbursement (${adj.code})` },
+                { accountCode: bankGlCode, debit: 0, credit: amt, description: `Bank Refund Disbursement (${adj.code})` },
               ]
             : [
                 { accountCode: "2010", debit: amt, credit: 0, description: `Vendor AP Debit Adjustment (${adj.code})` },
@@ -810,7 +909,7 @@ router.post("/adjustments", async (req, res) => {
         actor: actor || role,
       });
 
-      if (type === "CUSTOMER_REFUND" && resolvedBankAccountId) {
+      if (type === "CUSTOMER_REFUND" && adjBank && resolvedBankAccountId) {
         await tx.bankAccount.update({
           where: { id: resolvedBankAccountId },
           data: { currentBalance: { decrement: amt } },

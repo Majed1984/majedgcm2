@@ -18,7 +18,21 @@ import {
   Edit2,
   X,
   ZoomIn,
+  ChevronDown,
+  ChevronRight,
+  Trash2,
+  TrendingUp,
 } from "lucide-react";
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Line,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from "recharts";
 import { ActionButton, StatusBadge, EmptyState } from "../../SharedComponents";
 import { hasPermission } from "../../../lib/erp-engines";
 import { useLanguage } from "../../../lib/i18n";
@@ -64,6 +78,8 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
   const [searchQuery, setSearchQuery] = useState("");
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [ganttZoom, setGanttZoom] = useState<"DAY" | "WEEK" | "MONTH">("WEEK");
+  const [collapsedWbs, setCollapsedWbs] = useState<Record<string, boolean>>({});
+  const [showDepsList, setShowDepsList] = useState(false);
 
   const [durationBasis, setDurationBasis] = useState<"CALENDAR_DAYS" | "WORKING_DAYS">("CALENDAR_DAYS");
   const [holidaysText, setHolidaysText] = useState("");
@@ -256,6 +272,17 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
     }
   };
 
+  const handleDeleteDependency = async (depId: string) => {
+    setError(null);
+    try {
+      await axios.delete(`/api/projects/${project.id}/planning/dependencies/${depId}`);
+      setSuccess(tr("Dependency removed and CPM recalculated.", "تم حذف العلاقة وإعادة حساب المسار الحرج."));
+      await loadPlanning();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to delete dependency.");
+    }
+  };
+
   const handleBaselineAction = async (action: "SUBMIT" | "APPROVE") => {
     setError(null);
     try {
@@ -425,6 +452,126 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
     if (ganttZoom === "WEEK") return Math.max(360, ganttBounds.totalDays * 6);
     return 340;
   }, [ganttZoom, ganttBounds.totalDays]);
+
+  const actById = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const a of activities) m.set(a.id, a);
+    return m;
+  }, [activities]);
+
+  // Build hierarchical display rows: keep native GROUP rows when present, or synthesize WBS group headers from wbsGroup
+  const displayRows = useMemo(() => {
+    const hasNativeGroups = activities.some((a: any) => a.activityType === "GROUP");
+    if (hasNativeGroups) {
+      const rows: any[] = [];
+      let currentGroupKey: string | null = null;
+      for (const act of filteredActivities) {
+        if (act.activityType === "GROUP") {
+          currentGroupKey = act.wbsCode || act.wbsGroup || act.id;
+          rows.push({ ...act, _groupKey: currentGroupKey, _isSyntheticGroup: false });
+        } else {
+          const parent = activities.find(
+            (g: any) =>
+              g.activityType === "GROUP" &&
+              ((g.wbsCode && act.wbsCode && (act.wbsCode === g.wbsCode || act.wbsCode.startsWith(`${g.wbsCode}.`))) ||
+                (g.wbsGroup && act.wbsGroup === g.wbsGroup))
+          );
+          const gk = parent ? (parent.wbsCode || parent.wbsGroup || parent.id) : currentGroupKey || act.wbsGroup || "__ungrouped";
+          if (!collapsedWbs[gk]) {
+            rows.push({ ...act, _groupKey: gk });
+          }
+        }
+      }
+      return rows;
+    }
+
+    const groups = new Map<string, any[]>();
+    for (const act of filteredActivities) {
+      const gk = act.wbsGroup || "Work Package";
+      if (!groups.has(gk)) groups.set(gk, []);
+      groups.get(gk)!.push(act);
+    }
+    const rows: any[] = [];
+    for (const [gk, items] of groups.entries()) {
+      const starts = items.map((i) => simById.get(i.id)?.draftStartDate || i.forecastStartDate || i.plannedStartDate).filter(Boolean).sort();
+      const finishes = items.map((i) => simById.get(i.id)?.draftFinishDate || i.forecastFinishDate || i.plannedFinishDate).filter(Boolean).sort();
+      const bStarts = items.map((i) => i.baselineStartDate).filter(Boolean).sort();
+      const bFinishes = items.map((i) => i.baselineFinishDate).filter(Boolean).sort();
+      const s = starts[0] || "";
+      const f = finishes[finishes.length - 1] || "";
+      const dur = s && f ? Math.max(1, Math.round((Date.parse(`${f}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86_400_000) + 1) : 0;
+      rows.push({
+        id: `SYN-${gk}`,
+        sourceActivityId: "WBS",
+        wbsCode: items[0]?.wbsCode?.split(".")[0] || "",
+        wbsGroup: gk,
+        activityType: "GROUP",
+        name: `${gk} (${items.length})`,
+        durationDays: dur,
+        plannedStartDate: s,
+        plannedFinishDate: f,
+        forecastStartDate: s,
+        forecastFinishDate: f,
+        baselineStartDate: bStarts[0] || null,
+        baselineFinishDate: bFinishes[bFinishes.length - 1] || null,
+        progressPct: items.length ? Math.round(items.reduce((acc, i) => acc + Number(i.progressPct || 0), 0) / items.length) : 0,
+        _groupKey: gk,
+        _isSyntheticGroup: true,
+      });
+      if (!collapsedWbs[gk]) {
+        for (const it of items) rows.push({ ...it, _groupKey: gk });
+      }
+    }
+    return rows;
+  }, [activities, filteredActivities, collapsedWbs, simById]);
+
+  const ganttTicks = useMemo(() => {
+    const stepDays = ganttZoom === "DAY" ? 7 : ganttZoom === "WEEK" ? 14 : Math.max(15, Math.ceil(ganttBounds.totalDays / 6));
+    const ticks: { label: string; leftPct: number }[] = [];
+    for (let d = 0; d < ganttBounds.totalDays; d += stepDays) {
+      const ms = ganttBounds.minMs + d * 86_400_000;
+      const iso = new Date(ms).toISOString().slice(5, 10);
+      ticks.push({ label: iso, leftPct: (d / ganttBounds.totalDays) * 100 });
+    }
+    return ticks;
+  }, [ganttBounds, ganttZoom]);
+
+  const scheduleCurveData = useMemo(() => {
+    const tasks = activities.filter((a: any) => a.activityType !== "GROUP");
+    if (!tasks.length) return [];
+    const points = 7;
+    const total = tasks.length;
+    const out: { date: string; plannedPct: number; forecastPct: number; progressPct: number }[] = [];
+    for (let i = 0; i <= points; i++) {
+      const ms = Math.round(ganttBounds.minMs + ((ganttBounds.maxMs - ganttBounds.minMs) * i) / points);
+      const iso = new Date(ms).toISOString().slice(0, 10);
+      let planned = 0;
+      let forecast = 0;
+      let actualDone = 0;
+      for (const t of tasks) {
+        const ps = t.baselineStartDate || t.plannedStartDate;
+        const pf = t.baselineFinishDate || t.plannedFinishDate;
+        if (pf && pf <= iso) planned += 1;
+        else if (ps && pf && ps <= iso) planned += 0.5;
+
+        const sim = simById.get(t.id);
+        const fs = sim?.draftStartDate || t.forecastStartDate || t.plannedStartDate;
+        const ff = sim?.draftFinishDate || t.forecastFinishDate || t.plannedFinishDate;
+        if (ff && ff <= iso) forecast += 1;
+        else if (fs && ff && fs <= iso) forecast += 0.5;
+
+        if (t.actualFinishDate && t.actualFinishDate <= iso) actualDone += 1;
+        else if (iso <= statusDate) actualDone += Number(t.progressPct || 0) / 100;
+      }
+      out.push({
+        date: iso.slice(5),
+        plannedPct: Math.round((planned / total) * 100),
+        forecastPct: Math.round((forecast / total) * 100),
+        progressPct: Math.min(100, Math.round((actualDone / total) * 100)),
+      });
+    }
+    return out;
+  }, [activities, ganttBounds, simById, statusDate]);
 
   if (loading && !planning) {
     return (
@@ -910,6 +1057,7 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                   <th className="py-2.5 px-2 text-start whitespace-nowrap">{tr("Loc / Sector", "الموقع / القطاع")}</th>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Dur / Rem", "المدة / المتبقي")}</th>
                   <th className="py-2.5 px-2 text-start whitespace-nowrap">{tr("Start → Finish", "البداية ← النهاية")}</th>
+                  <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Δ Base", "فرق الأساس")}</th>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Float", "السماحية")}</th>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Critical", "حرج")}</th>
                   {canEdit && <th className="py-2.5 px-2 text-center whitespace-nowrap">{tr("Update", "تحديث")}</th>}
@@ -920,17 +1068,29 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                         {new Date(ganttBounds.minMs).toISOString().slice(0, 10)} → {new Date(ganttBounds.maxMs).toISOString().slice(0, 10)}
                       </span>
                     </div>
+                    <div className="relative h-4 mt-1 border-t border-slate-200/80 text-[9px] font-mono text-slate-400">
+                      {ganttTicks.map((tk, idx) => (
+                        <span key={idx} style={{ insetInlineStart: `${tk.leftPct}%` }} className="absolute top-0.5 -translate-x-1/2 whitespace-nowrap">
+                          {tk.label}
+                        </span>
+                      ))}
+                    </div>
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredActivities.map((act: any) => {
+                {displayRows.map((act: any) => {
                   const sim = simById.get(act.id);
                   const dStart = sim?.draftStartDate || act.forecastStartDate || act.plannedStartDate;
                   const dFinish = sim?.draftFinishDate || act.forecastFinishDate || act.plannedFinishDate;
                   const isGroup = act.activityType === "GROUP";
                   const isMilestone = act.activityType === "MILESTONE";
                   const isCrit = sim ? sim.calculatedCritical : act.calculatedCritical;
+                  const isCollapsed = isGroup && !!collapsedWbs[act._groupKey];
+                  const deltaFinishDays =
+                    act.baselineFinishDate && dFinish
+                      ? Math.round((Date.parse(`${dFinish}T00:00:00Z`) - Date.parse(`${act.baselineFinishDate}T00:00:00Z`)) / 86_400_000)
+                      : null;
 
                   let leftPct = 0;
                   let widthPct = 2;
@@ -959,6 +1119,21 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                       </td>
                       <td className="py-2 px-3 text-slate-800">
                         <div className="flex items-center gap-1.5">
+                          {isGroup && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedWbs((prev) => ({
+                                  ...prev,
+                                  [act._groupKey]: !prev[act._groupKey],
+                                }))
+                              }
+                              aria-label={isCollapsed ? "Expand WBS group" : "Collapse WBS group"}
+                              className="p-0.5 rounded hover:bg-slate-200 text-slate-600 cursor-pointer shrink-0"
+                            >
+                              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                            </button>
+                          )}
                           {isGroup && <Layers size={13} className="text-slate-500 shrink-0" />}
                           {isMilestone && <Flag size={13} className="text-amber-600 shrink-0" />}
                           <span>{act.name}</span>
@@ -985,6 +1160,17 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                         <div className="text-slate-800">{dStart || "—"} → {dFinish || "—"}</div>
                         {act.baselineFinishDate && act.baselineFinishDate !== dFinish && (
                           <div className="text-slate-400 line-through">{act.baselineStartDate} → {act.baselineFinishDate}</div>
+                        )}
+                      </td>
+                      <td className="py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap">
+                        {deltaFinishDays === null ? (
+                          <span className="text-slate-400">—</span>
+                        ) : deltaFinishDays === 0 ? (
+                          <span className="text-slate-500">0d</span>
+                        ) : (
+                          <span className={deltaFinishDays > 0 ? "text-rose-600 font-semibold" : "text-emerald-600 font-semibold"}>
+                            {deltaFinishDays > 0 ? `+${deltaFinishDays}d` : `${deltaFinishDays}d`}
+                          </span>
                         )}
                       </td>
                       <td className="py-2 px-2 text-center font-mono">
@@ -1046,15 +1232,22 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                           ) : (
                             <div
                               style={{ insetInlineStart: `${leftPct}%`, width: `${widthPct}%` }}
-                              className={`absolute top-1 h-3 rounded-xs ${
+                              className={`absolute top-1 h-3 rounded-xs overflow-hidden ${
                                 isGroup
                                   ? "bg-slate-700"
                                   : isCrit
                                     ? "bg-rose-500"
                                     : "bg-indigo-600"
                               }`}
-                              title={`${act.sourceActivityId}: ${dStart} -> ${dFinish}`}
-                            />
+                              title={`${act.sourceActivityId}: ${dStart} -> ${dFinish} (${Number(act.progressPct || 0)}%)`}
+                            >
+                              {Number(act.progressPct || 0) > 0 && (
+                                <div
+                                  style={{ width: `${Math.min(100, Math.max(0, Number(act.progressPct || 0)))}%` }}
+                                  className="h-full bg-emerald-400/75"
+                                />
+                              )}
+                            </div>
                           )}
                         </div>
                       </td>
@@ -1063,6 +1256,90 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Schedule S-Curve + CPM Dependency Links */}
+      {activities.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {scheduleCurveData.length > 0 && (
+            <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <TrendingUp size={14} className="text-brand-purple" />
+                  <span>{tr("Schedule Completion Distribution (Baseline vs Forecast)", "منحنى توزيع إنجاز الجدول (الأساس مقابل التوقع)")}</span>
+                </h4>
+                <span className="text-[11px] text-slate-500">{tr("Activity count curve %", "نسبة اكتمال الأنشطة")}</span>
+              </div>
+              <div className="h-44 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={scheduleCurveData} margin={{ top: 6, right: 12, left: -18, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#64748b" }} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#64748b" }} unit="%" />
+                    <Tooltip contentStyle={{ fontSize: "11px", borderRadius: "8px", borderColor: "#cbd5e1" }} />
+                    <Bar dataKey="progressPct" name={tr("Reported %", "المنجز %")} fill="#c7d2fe" radius={[3, 3, 0, 0]} />
+                    <Line type="monotone" dataKey="plannedPct" name={tr("Baseline %", "الأساس %")} stroke="#64748b" strokeWidth={2} dot={false} />
+                    <Line type="monotone" dataKey="forecastPct" name={tr("Forecast %", "التوقع %")} stroke="#4F46E5" strokeWidth={2} dot={{ r: 2 }} />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+
+          <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <GitBranch size={14} className="text-brand-purple" />
+                <span>{tr("CPM Dependency Network", "شبكة العلاقات والاعتماديات")} ({(planning?.dependencies || []).length})</span>
+              </h4>
+              {(planning?.dependencies || []).length > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setShowDepsList(!showDepsList)}
+                  className="text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer"
+                >
+                  {showDepsList ? tr("Collapse", "طي") : tr("Show all", "عرض الكل")}
+                </button>
+              )}
+            </div>
+            {(planning?.dependencies || []).length === 0 ? (
+              <p className="text-xs text-slate-400">{tr("No FS/SS dependencies defined yet.", "لم تتم إضافة علاقات FS/SS بعد.")}</p>
+            ) : (
+              <div className={`space-y-1.5 ${showDepsList ? "max-h-56 overflow-y-auto" : "max-h-44 overflow-y-auto"}`}>
+                {(showDepsList ? planning.dependencies : planning.dependencies.slice(0, 12)).map((dep: any) => {
+                  const pred = dep.predecessor || actById.get(dep.predecessorId);
+                  const succ = dep.successor || actById.get(dep.successorId);
+                  return (
+                    <div key={dep.id} className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono font-bold text-slate-800 truncate">
+                          {pred?.sourceActivityId || dep.predecessorId} → {succ?.sourceActivityId || dep.successorId}
+                        </span>
+                        <StatusBadge
+                          status={`${dep.dependencyType}${dep.lagDays ? `+${dep.lagDays}d` : ""}`}
+                          variant={dep.dependencyType === "UNSPECIFIED" ? "warning" : "info"}
+                        />
+                        {dep.reviewStatus === "NEEDS_REVIEW" && (
+                          <span className="text-[10px] font-semibold text-amber-700">{tr("Needs review", "تحتاج مراجعة")}</span>
+                        )}
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDependency(dep.id)}
+                          aria-label={`Delete dependency ${pred?.sourceActivityId || ""} to ${succ?.sourceActivityId || ""}`}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50 cursor-pointer shrink-0"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

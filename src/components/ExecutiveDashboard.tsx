@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
-import { format } from "date-fns";
+import { formatSafe } from "../lib/dateUtils";
 import { Link } from "react-router-dom";
 import {
   FileText, Eye, Users, FileCheck, Send, PhoneCall, Edit3,
@@ -98,8 +98,8 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-full min-h-[400px] space-y-4 px-4">
-        <div className="p-8 text-center text-red-600 bg-red-50 rounded-xl border border-red-200 max-w-lg shadow-sm">
-          <AlertCircle className="w-10 h-10 mx-auto mb-3 text-red-500" />
+        <div className="p-8 text-center text-rose-700 bg-rose-50 rounded-xl border border-rose-200 max-w-lg shadow-sm">
+          <AlertCircle className="w-10 h-10 mx-auto mb-3 text-rose-500" />
           <p className="font-semibold text-base mb-2">{error}</p>
           <div className="flex items-center justify-center gap-3 mt-4">
             <button
@@ -169,7 +169,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
 
   const financeOverviewData = charts?.financeOverview || [];
 
-  const KpiSparkline = ({ value, label, icon: Icon, subtitle, badgeTone = "slate", chartType }: any) => {
+  const KpiSparkline = ({ value, label, icon: Icon, subtitle, badgeTone = "slate", chartType, to }: any) => {
     const toneClass =
       badgeTone === "emerald"
         ? "text-emerald-700 bg-emerald-50 border-emerald-200/70"
@@ -179,37 +179,61 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             ? "text-amber-800 bg-amber-50 border-amber-200/70"
             : "text-slate-600 bg-slate-50 border-slate-200/80";
     const pctNum = Math.min(100, Math.max(0, parseInt(String(value), 10) || 0));
-    return (
-    <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between min-h-[132px] gap-2 hover:border-slate-300 transition-colors">
-      <div className="flex justify-between items-start gap-2">
-        <span className="text-xs font-medium text-slate-500 leading-snug">
-          {isRtl ? translateTerm(label, language) : label}
-        </span>
-        <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/70 flex items-center justify-center text-slate-500 shrink-0">
-          <Icon size={14} />
-        </div>
-      </div>
-      <div className="mt-1">
-        <span className="text-lg sm:text-xl font-semibold tabular-nums text-slate-900 tracking-tight whitespace-nowrap" dir="ltr">{value}</span>
-      </div>
-      <div className="flex items-center justify-between gap-2 mt-auto pt-1.5">
-        <div className={clsx("inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-md border whitespace-nowrap", toneClass)}>
-          {subtitle || (isRtl ? "بيانات مباشرة" : "Current snapshot")}
-        </div>
-        {chartType === "progress" && (
-          <div className="w-6 h-6 shrink-0">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={[{value: pctNum}, {value: 100 - pctNum}]} dataKey="value" cx="50%" cy="50%" innerRadius={8} outerRadius={12} startAngle={90} endAngle={-270} stroke="none">
-                  <Cell fill="#4F46E5" />
-                  <Cell fill="#E2E8F0" />
-                </Pie>
-              </PieChart>
-            </ResponsiveContainer>
+    const radius = 9;
+    const circumference = 2 * Math.PI * radius;
+    const strokeDashoffset = circumference * (1 - pctNum / 100);
+    const cardContent = (
+      <>
+        <div className="flex justify-between items-start gap-2">
+          <span className="text-xs font-medium text-slate-500 group-hover:text-slate-700 leading-snug transition-colors">
+            {isRtl ? translateTerm(label, language) : label}
+          </span>
+          <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/70 flex items-center justify-center text-slate-500 group-hover:text-brand-purple group-hover:border-indigo-200 shrink-0 transition-colors">
+            <Icon size={14} />
           </div>
-        )}
+        </div>
+        <div className="mt-1">
+          <span className="text-lg sm:text-xl font-semibold tabular-nums text-slate-900 tracking-tight whitespace-nowrap" dir="ltr">{value}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2 mt-auto pt-1.5">
+          <div className={clsx("inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-md border whitespace-nowrap", toneClass)}>
+            {subtitle || (isRtl ? "بيانات مباشرة" : "Current snapshot")}
+          </div>
+          {chartType === "progress" && (
+            <svg viewBox="0 0 24 24" className="w-6 h-6 shrink-0 -rotate-90" aria-hidden="true">
+              <circle cx="12" cy="12" r={radius} fill="none" stroke="#E2E8F0" strokeWidth="3" />
+              <circle
+                cx="12"
+                cy="12"
+                r={radius}
+                fill="none"
+                stroke="#4F46E5"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={strokeDashoffset}
+              />
+            </svg>
+          )}
+        </div>
+      </>
+    );
+
+    if (to) {
+      return (
+        <Link
+          to={to}
+          className="group bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between min-h-[132px] gap-2 hover:border-indigo-300 hover:shadow-sm transition-all"
+        >
+          {cardContent}
+        </Link>
+      );
+    }
+
+    return (
+      <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between min-h-[132px] gap-2 hover:border-slate-300 transition-colors">
+        {cardContent}
       </div>
-    </div>
     );
   };
 
@@ -239,7 +263,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
             <span>
               {isRtl
                 ? new Intl.DateTimeFormat("ar-SA", { year: "numeric", month: "short", day: "numeric" }).format(new Date())
-                : format(new Date(), 'MMM dd, yyyy')}
+                : formatSafe(new Date(), 'MMM dd, yyyy')}
             </span>
           </div>
           <button
@@ -259,24 +283,24 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
       <div className="space-y-6">
         {/* Row 1 KPIs */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7 gap-3.5">
-          <KpiSparkline label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle={isRtl ? "ملخص المسار" : "Pipeline snapshot"} badgeTone="emerald" />
-          <KpiSparkline label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} subtitle={isRtl ? "في الانتظار" : "In Queue"} badgeTone="amber" />
-          <KpiSparkline label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} subtitle={isRtl ? "مراجعة الصلاحيات" : "DOA Review"} badgeTone="amber" />
-          <KpiSparkline label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} subtitle={isRtl ? "معتمد" : "Approved"} badgeTone="emerald" />
-          <KpiSparkline label="Submitted Proposals" value={kpis.submittedProposals ?? 0} icon={FileCheck} subtitle={isRtl ? "مراجعة العميل" : "Client Review"} badgeTone="slate" />
-          <KpiSparkline label="Sourcing RFQs" value={kpis.sourcing ?? 0} icon={Search} subtitle={isRtl ? "المشتريات" : "Procurement"} badgeTone="slate" />
-          <KpiSparkline label="Revision Stage" value={kpis.revisionStage ?? 0} icon={Edit3} subtitle={isRtl ? "مراجعات" : "Revisions"} badgeTone={Number(kpis.revisionStage || 0) > 0 ? "rose" : "slate"} />
+          <KpiSparkline to="/rfqs" label="Active Enquiries" value={kpis.activeRfqs ?? 0} icon={FileText} subtitle={isRtl ? "ملخص المسار" : "Pipeline snapshot"} badgeTone="emerald" />
+          <KpiSparkline to="/rfqs" label="Pending Review" value={kpis.pendingReview ?? 0} icon={Eye} subtitle={isRtl ? "في الانتظار" : "In Queue"} badgeTone="amber" />
+          <KpiSparkline to="/dashboard/my?tab=approvals" label="Internal Approval Pending" value={kpis.internalApprovalPending ?? 0} icon={Users} subtitle={isRtl ? "مراجعة الصلاحيات" : "DOA Review"} badgeTone="amber" />
+          <KpiSparkline to="/proposals" label="Ready For Submission" value={kpis.readyForSubmission ?? 0} icon={Send} subtitle={isRtl ? "معتمد" : "Approved"} badgeTone="emerald" />
+          <KpiSparkline to="/proposals" label="Submitted Proposals" value={kpis.submittedProposals ?? 0} icon={FileCheck} subtitle={isRtl ? "مراجعة العميل" : "Client Review"} badgeTone="slate" />
+          <KpiSparkline to="/rfqs" label="Sourcing RFQs" value={kpis.sourcing ?? 0} icon={Search} subtitle={isRtl ? "المشتريات" : "Procurement"} badgeTone="slate" />
+          <KpiSparkline to="/proposals" label="Revision Stage" value={kpis.revisionStage ?? 0} icon={Edit3} subtitle={isRtl ? "مراجعات" : "Revisions"} badgeTone={Number(kpis.revisionStage || 0) > 0 ? "rose" : "slate"} />
         </div>
 
         {/* Row 2 KPIs */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7 gap-3.5">
-          <KpiSparkline label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} subtitle={isRtl ? `نسبة الفوز ${winRatePct}%` : `${winRatePct}% Win Rate`} badgeTone="emerald" />
-          <KpiSparkline label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} subtitle={isRtl ? `الخسارة ${100 - winRatePct}%` : `${100 - winRatePct}% Loss`} badgeTone={Number(kpis.closedLost || 0) > 0 ? "rose" : "slate"} />
-          <KpiSparkline label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} subtitle={isRtl ? "الفرص المفتوحة" : "Open Pipeline"} badgeTone="emerald" />
-          <KpiSparkline label="Project Progress" value={(kpis.projectProgress ?? 0) + "%"} icon={Activity} subtitle={isRtl ? "متوسط الإنجاز" : "Avg Completion"} badgeTone="emerald" chartType="progress" />
-          <KpiSparkline label="Fleet Utilization" value={(kpis.fleetUtilization ?? 0) + "%"} icon={Truck} subtitle={isRtl ? "نسبة التشغيل" : "Deployed Ratio"} badgeTone="emerald" chartType="progress" />
-          <KpiSparkline label="Manpower Hours This Week" value={(kpis.manpowerHoursThisWeek ?? 0).toLocaleString()} icon={Users} subtitle={isRtl ? "ساعات معتمدة" : "Approved Hrs"} badgeTone="slate" />
-          <KpiSparkline label="Accounts Receivable" value={renderCurrency(kpis.accountsReceivable)} icon={DollarSign} subtitle={isRtl ? "ذمم مدينة" : "Open AR"} badgeTone={Number(kpis.accountsReceivable || 0) > 0 ? "amber" : "emerald"} />
+          <KpiSparkline to="/proposals" label="Closed Won" value={kpis.closedWon ?? 0} icon={Trophy} subtitle={isRtl ? `نسبة الفوز ${winRatePct}%` : `${winRatePct}% Win Rate`} badgeTone="emerald" />
+          <KpiSparkline to="/proposals" label="Closed Lost" value={kpis.closedLost ?? 0} icon={XOctagon} subtitle={isRtl ? `الخسارة ${100 - winRatePct}%` : `${100 - winRatePct}% Loss`} badgeTone={Number(kpis.closedLost || 0) > 0 ? "rose" : "slate"} />
+          <KpiSparkline to="/proposals" label="Active Opportunity Value" value={renderCurrency(kpis.activeOpportunityValue)} icon={DollarSign} subtitle={isRtl ? "الفرص المفتوحة" : "Open Pipeline"} badgeTone="emerald" />
+          <KpiSparkline to="/projects" label="Project Progress" value={(kpis.projectProgress ?? 0) + "%"} icon={Activity} subtitle={isRtl ? "متوسط الإنجاز" : "Avg Completion"} badgeTone="emerald" chartType="progress" />
+          <KpiSparkline to="/fleet" label="Fleet Utilization" value={(kpis.fleetUtilization ?? 0) + "%"} icon={Truck} subtitle={isRtl ? "نسبة التشغيل" : "Deployed Ratio"} badgeTone="emerald" chartType="progress" />
+          <KpiSparkline to="/manpower" label="Manpower Hours This Week" value={(kpis.manpowerHoursThisWeek ?? 0).toLocaleString()} icon={Users} subtitle={isRtl ? "ساعات معتمدة" : "Approved Hrs"} badgeTone="slate" />
+          <KpiSparkline to="/finance" label="Accounts Receivable" value={renderCurrency(kpis.accountsReceivable)} icon={DollarSign} subtitle={isRtl ? "ذمم مدينة" : "Open AR"} badgeTone={Number(kpis.accountsReceivable || 0) > 0 ? "amber" : "emerald"} />
         </div>
 
         {/* Row 3 KPIs */}
@@ -523,40 +547,14 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         {/* Bottom Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs flex flex-col hover:border-slate-300 transition-colors">
-            <span className="text-sm font-semibold text-slate-900 mb-5">{isRtl ? "التحصيلات وتكاليف التشغيل · آخر 12 شهراً" : "Collections & operating costs · Rolling 12 months"}</span>
-            
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-              <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "الذمم المدينة" : "Accounts Receivable"}</span>
-                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
-                  <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.accountsReceivable)}</span>
-                  <DollarSign size={14} className="text-brand-blue shrink-0" />
-                </div>
-              </div>
-              <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "الذمم الدائنة" : "Accounts Payable"}</span>
-                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
-                  <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.accountsPayable)}</span>
-                  <HardHat size={14} className="text-amber-600 shrink-0" />
-                </div>
-              </div>
-              <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "إجمالي الإيرادات" : "Total Income"}</span>
-                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
-                  <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.totalIncomeYtd)}</span>
-                  <Activity size={14} className="text-emerald-600 shrink-0" />
-                </div>
-              </div>
-              <div>
-                <span className="text-xs font-medium text-slate-500 mb-1 block">{isRtl ? "إجمالي المصروفات" : "Total Expenses"}</span>
-                <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap" dir="ltr">
-                  <span className="text-base sm:text-lg font-semibold text-slate-900">{renderCurrency(kpis.totalExpensesYtd)}</span>
-                  <AlertCircle size={14} className="text-rose-600 shrink-0" />
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <span className="text-sm font-semibold text-slate-900">{isRtl ? "التحصيلات وتكاليف التشغيل · آخر 12 شهراً" : "Collections & operating costs · Rolling 12 months"}</span>
+              <span className="text-xs font-medium text-slate-500 tabular-nums hidden sm:inline">
+                {isRtl ? `صافي الهامش ${netMarginPct}%` : `${netMarginPct}% Net Margin`}
+              </span>
             </div>
 
-            <div className="flex-1 min-h-[250px]">
+            <div className="flex-1 min-h-[270px]">
               {chartsError ? <p role="status" className="text-sm text-brand-text-secondary">{isRtl ? "الرسم المالي غير متاح حالياً" : "Financial chart currently unavailable."}</p> : <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={financeOverviewData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <defs>
@@ -776,7 +774,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
                           <span>By {log.userEmail || "System"}</span>
                           <span>•</span>
                           <span className="font-mono tabular-nums">
-                            {format(new Date(log.createdAt), "MMM d, yyyy HH:mm")}
+                            {formatSafe(log.createdAt, "MMM d, yyyy HH:mm")}
                           </span>
                         </div>
                       </div>

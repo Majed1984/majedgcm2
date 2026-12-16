@@ -19,7 +19,7 @@ import {
   FormError,
   ActionButton,
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
 
 const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
 
@@ -72,7 +72,8 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
       setLoading(true);
       try {
         const [contractList, managersRes] = await Promise.all([
-          loadContracts(), axios.get("/api/projects/managers")
+          hasPermission(role, "contracts", "view") ? loadContracts() : Promise.resolve([]),
+          axios.get("/api/projects/managers"),
         ]);
         setContracts(contractList);
         const available=Array.isArray(managersRes.data) ? managersRes.data : [];

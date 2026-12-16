@@ -9,6 +9,7 @@ import {
   logAudit,
   roundHalala,
   withSerializableTransaction,
+  isSameActor,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { recomputeSalesOrderProcurementStatus } from "../modules/commercial/material-trading.service";
@@ -282,6 +283,23 @@ router.post("/transfers", async (req, res) => {
     const transferCode = await generateCode("StockTransfer", "materials");
 
     const transfer = await withSerializableTransaction(async (tx) => {
+      const [fromWh, toWh] = await Promise.all([
+        tx.warehouse.findUnique({ where: { id: String(fromWarehouseId) } }),
+        tx.warehouse.findUnique({ where: { id: String(toWarehouseId) } }),
+      ]);
+      if (!fromWh || !fromWh.isActive) {
+        const err: any = new Error("Source warehouse does not exist or is inactive.");
+        err.httpStatus = !fromWh ? 404 : 400;
+        err.code = !fromWh ? "WAREHOUSE_NOT_FOUND" : "INACTIVE_WAREHOUSE";
+        throw err;
+      }
+      if (!toWh || !toWh.isActive) {
+        const err: any = new Error("Destination warehouse does not exist or is inactive.");
+        err.httpStatus = !toWh ? 404 : 400;
+        err.code = !toWh ? "WAREHOUSE_NOT_FOUND" : "INACTIVE_WAREHOUSE";
+        throw err;
+      }
+
       const material = await tx.material.findUnique({ where: { id: materialId } });
       if (!material) {
         const err: any = new Error("Material item not found.");
@@ -538,6 +556,12 @@ router.post("/adjustments", async (req, res) => {
         await AccountingAutomationService.ensureChartOfAccounts(tx);
         const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
         const offsetAcc = await tx.account.findUnique({ where: { code: type === "OPENING_BALANCE" ? "3010" : "5010" } });
+        if ((invAcc && !invAcc.isActive) || (offsetAcc && !offsetAcc.isActive)) {
+          const err: any = new Error("INACTIVE_GL_ACCOUNT: Required inventory adjustment GL account is inactive.");
+          err.httpStatus = 409;
+          err.code = "INACTIVE_GL_ACCOUNT";
+          throw err;
+        }
         if (invAcc && offsetAcc) {
           const isIncrease = delta > 0;
           journalEntry = await tx.journalEntry.create({
@@ -620,7 +644,7 @@ router.post("/adjustments", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to post stock adjustment" });
+    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to post stock adjustment", ...(e.code ? { code: e.code } : {}) });
   }
 });
 
@@ -731,10 +755,49 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
         throw err;
       }
 
+      const creator = cc.createdBy && cc.createdBy !== "SYSTEM" ? cc.createdBy : null;
+      if (creator && isSameActor(creator, user, role)) {
+        const err: any = new Error("Separation of Duties violation: Cycle count creator cannot reconcile their own cycle count.");
+        err.httpStatus = 403;
+        err.code = "CYCLE_COUNT_SELF_RECONCILE";
+        throw err;
+      }
+
       let netVarianceValue = 0;
       for (const item of cc.items) {
-        if (Math.abs(item.varianceQty) < 0.0001) continue;
-        netVarianceValue = roundHalala(netVarianceValue + item.varianceValue);
+        const mat = await tx.material.findUnique({ where: { id: item.materialId } });
+        const ws = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId: cc.warehouseId, materialId: item.materialId } },
+        });
+        const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: item.materialId } });
+        const currentWarehouseQty = ws ? Number(ws.quantity || 0) : (otherStocksCount === 0 ? Number(mat?.quantity || 0) : 0);
+        const currentReservedQty = ws ? Number(ws.reservedQuantity || 0) : 0;
+
+        if (item.countedQty < currentReservedQty) {
+          const err: any = new Error(
+            `Cannot reconcile ${mat?.name || item.materialId}: countedQty (${item.countedQty}) is less than reservedQuantity (${currentReservedQty}).`
+          );
+          err.httpStatus = 409;
+          err.code = "COUNTED_BELOW_RESERVED";
+          throw err;
+        }
+
+        const liveVarianceQty = roundHalala(item.countedQty - currentWarehouseQty);
+        const unitCost = roundHalala(ws?.avgUnitCost || item.unitCost || mat?.unitCost || 0);
+        const liveVarianceValue = roundHalala(liveVarianceQty * unitCost);
+
+        await tx.cycleCountItem.update({
+          where: { id: item.id },
+          data: {
+            systemQty: currentWarehouseQty,
+            varianceQty: liveVarianceQty,
+            unitCost,
+            varianceValue: liveVarianceValue,
+          },
+        });
+
+        if (Math.abs(liveVarianceQty) < 0.0001) continue;
+        netVarianceValue = roundHalala(netVarianceValue + liveVarianceValue);
 
         await tx.warehouseStock.upsert({
           where: { warehouseId_materialId: { warehouseId: cc.warehouseId, materialId: item.materialId } },
@@ -744,19 +807,27 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
             materialId: item.materialId,
             quantity: item.countedQty,
             reservedQuantity: 0,
-            avgUnitCost: item.unitCost,
+            avgUnitCost: unitCost,
           },
         });
-        await tx.material.update({
-          where: { id: item.materialId },
-          data: { quantity: Math.max(0, roundHalala(item.material.quantity + item.varianceQty)) },
-        });
+        if (mat) {
+          await tx.material.update({
+            where: { id: item.materialId },
+            data: { quantity: Math.max(0, roundHalala(Number(mat.quantity || 0) + liveVarianceQty)) },
+          });
+        }
       }
 
       if (Math.abs(netVarianceValue) >= 0.01) {
         await AccountingAutomationService.ensureChartOfAccounts(tx);
         const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
         const expAcc = await tx.account.findUnique({ where: { code: "5010" } });
+        if ((invAcc && !invAcc.isActive) || (expAcc && !expAcc.isActive)) {
+          const err: any = new Error("INACTIVE_GL_ACCOUNT: Required cycle count reconciliation GL account is inactive.");
+          err.httpStatus = 409;
+          err.code = "INACTIVE_GL_ACCOUNT";
+          throw err;
+        }
         if (invAcc && expAcc) {
           const absVal = Math.abs(netVarianceValue);
           const isGain = netVarianceValue > 0;
@@ -800,7 +871,7 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
 
     res.json(maskEntity(reconciled, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reconcile cycle count" });
+    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to reconcile cycle count", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

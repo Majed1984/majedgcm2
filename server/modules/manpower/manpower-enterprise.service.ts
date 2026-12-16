@@ -12,6 +12,7 @@ import { calculateSaudiEosb, calculateSaudiGosi, calculateLeaveSalary } from "..
 import { recalculateCosts } from "../../services/project-controls";
 import { generatePdfFromHtml } from "../../lib/pdfGenerator";
 import { evaluateWorkerComplianceGate } from "./manpower-compliance.service";
+import { postingBank } from "../../services/posting-bank";
 
 function mpFault(message: string, statusCode = 400, code = "MANPOWER_ERROR"): Error {
   return Object.assign(new Error(message), { statusCode, httpStatus: statusCode, code });
@@ -41,8 +42,49 @@ async function getOrCreateGlAccount(
         isActive: true,
       },
     });
+  } else if (!acc.isActive) {
+    throw mpFault(`GL account ${acc.code} (${acc.name}) is inactive.`, 409, "INACTIVE_GL_ACCOUNT");
   }
   return acc;
+}
+
+async function resolveManpowerBankAndCashAccount(tx: any, bankAccountId: string | null) {
+  let ba: any = null;
+  let accCash: any;
+  if (bankAccountId) {
+    const rawBa = await tx.bankAccount.findUnique({
+      where: { id: bankAccountId },
+      include: { glAccount: true },
+    });
+    if (!rawBa || !rawBa.isActive) {
+      throw mpFault("Selected bank account does not exist or is inactive.", 400, "INVALID_BANK_ACCOUNT");
+    }
+    if (rawBa.glAccountId) {
+      ba = await postingBank(tx, bankAccountId);
+      accCash = ba.glAccount;
+      if (!accCash?.isActive) {
+        throw mpFault(`GL account ${accCash?.code || "bank"} is inactive.`, 409, "INACTIVE_GL_ACCOUNT");
+      }
+    } else {
+      ba = rawBa;
+      accCash = await getOrCreateGlAccount(tx, {
+        code: "1010",
+        name: "Cash & Bank Balances",
+        nameAr: "النقدية والأرصدة البنكية",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      });
+    }
+  } else {
+    accCash = await getOrCreateGlAccount(tx, {
+      code: "1010",
+      name: "Cash & Bank Balances",
+      nameAr: "النقدية والأرصدة البنكية",
+      type: "ASSET",
+      category: "CURRENT_ASSETS",
+    });
+  }
+  return { ba, accCash };
 }
 
 async function applyAccountDelta(tx: any, accountId: string, accountType: string, debit: number, credit: number) {
@@ -407,13 +449,7 @@ export async function createAndPayGosiRemittance(body: any, actor: any) {
       type: "LIABILITY",
       category: "CURRENT_LIABILITIES",
     });
-    const accCash = await getOrCreateGlAccount(tx, {
-      code: "1010",
-      name: "Cash & Bank Balances",
-      nameAr: "النقدية والأرصدة البنكية",
-      type: "ASSET",
-      category: "CURRENT_ASSETS",
-    });
+    const { ba, accCash } = await resolveManpowerBankAndCashAccount(tx, bankAccountId);
 
     const jvCode = await AccountingAutomationService.generateJvCode("JV-GOSI", tx);
     const actorLabel = formatAuditUser(actor);
@@ -451,11 +487,7 @@ export async function createAndPayGosiRemittance(body: any, actor: any) {
     await applyAccountDelta(tx, accGosi.id, accGosi.type, totalAmount, 0);
     await applyAccountDelta(tx, accCash.id, accCash.type, 0, totalAmount);
 
-    if (bankAccountId) {
-      const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
-      if (!ba || !ba.isActive) {
-        throw mpFault("Selected bank account does not exist or is inactive.", 400, "INVALID_BANK_ACCOUNT");
-      }
+    if (ba && bankAccountId) {
       await tx.bankAccount.update({
         where: { id: bankAccountId },
         data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - totalAmount) },
@@ -668,13 +700,6 @@ export async function payFinalSettlement(settlementId: string, body: any, actor:
       type: "ASSET",
       category: "CURRENT_ASSETS",
     });
-    const accCash = await getOrCreateGlAccount(tx, {
-      code: "1010",
-      name: "Cash & Bank Balances",
-      nameAr: "النقدية والأرصدة البنكية",
-      type: "ASSET",
-      category: "CURRENT_ASSETS",
-    });
 
     const rawLeaveAndWages = roundHalala(Number(s.leaveEncashment || 0) + Number(s.pendingWages || 0));
     const rawEosb = roundHalala(Number(s.eosbAward || 0));
@@ -695,6 +720,8 @@ export async function payFinalSettlement(settlementId: string, body: any, actor:
     );
     const loanCredit = roundHalala(Math.min(liveLoanBalance, totalDebit));
     const cashCredit = roundHalala(Math.max(0, totalDebit - loanCredit));
+
+    const { ba, accCash } = await resolveManpowerBankAndCashAccount(tx, cashCredit > 0 ? bankAccountId : null);
 
     let jv: any = null;
     if (totalDebit > 0) {
@@ -772,11 +799,7 @@ export async function payFinalSettlement(settlementId: string, body: any, actor:
       remOffset = roundHalala(remOffset - take);
     }
 
-    if (bankAccountId && cashCredit > 0) {
-      const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
-      if (!ba || !ba.isActive) {
-        throw mpFault("Selected bank account was not found or is inactive.", 400, "INVALID_BANK_ACCOUNT");
-      }
+    if (ba && bankAccountId && cashCredit > 0) {
       await tx.bankAccount.update({
         where: { id: bankAccountId },
         data: { currentBalance: roundHalala(Number(ba.currentBalance || 0) - cashCredit) },
@@ -1042,6 +1065,7 @@ export async function postCampCostAllocationToProject(body: any, actor: any) {
   if (!campId || !projectId) throw mpFault("campId and projectId are required.", 400);
 
   return withSerializableTransaction(async (tx) => {
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
     const camp = await tx.accommodationCamp.findUnique({ where: { id: campId } });
     if (!camp) throw mpFault("Camp not found.", 404);
     const project = await tx.project.findUnique({ where: { id: projectId } });

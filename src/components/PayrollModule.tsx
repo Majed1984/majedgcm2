@@ -28,6 +28,7 @@ import {
 } from "./SharedComponents";
 import { hasPermission, shouldMask } from "../lib/erp-engines";
 import { isMaskedValue } from "../lib/manpower-money";
+import { exportCsvSafe } from "../lib/csvExport";
 
 // Strict Mask-Safe SAR Currency Formatter
 const formatSAR = (amount: unknown) => {
@@ -1252,6 +1253,39 @@ function BatchDetails({
             Export WPS (SIF)
           </ActionButton>
 
+          <ActionButton
+            variant="outline"
+            icon={Download}
+            onClick={() => {
+              const rows = (batch.payslips || []).map((ps: any) => {
+                const w = ps.worker;
+                return [
+                  batch.code || "",
+                  w?.code || "",
+                  w?.full_name || `${w?.first_name || ""} ${w?.last_name || ""}`.trim(),
+                  w?.iqama_number || w?.passport_number || "",
+                  isCostMasked ? "[RESTRICTED]" : (w?.iban || ""),
+                  ps.regularHours ?? 0,
+                  ps.overtimeHours ?? 0,
+                  isCostMasked ? "[RESTRICTED]" : Number(ps.basicSalary || 0).toFixed(2),
+                  isCostMasked ? "[RESTRICTED]" : Number(ps.overtimeSalary || 0).toFixed(2),
+                  isCostMasked ? "[RESTRICTED]" : Number(ps.allowances || 0).toFixed(2),
+                  isCostMasked ? "[RESTRICTED]" : Number(ps.deductions || 0).toFixed(2),
+                  isCostMasked ? "[RESTRICTED]" : Number(ps.netSalary || 0).toFixed(2),
+                  ps.status || "",
+                ];
+              });
+              exportCsvSafe(
+                `GCM_Payroll_Register_${batch.code || id}.csv`,
+                ["Batch Code", "Worker Code", "Employee Name", "Iqama / ID", "IBAN", "Regular Hrs", "OT Hrs", "Basic Salary (SAR)", "OT Pay (SAR)", "Allowances (SAR)", "Deductions (SAR)", "Net Salary (SAR)", "Status"],
+                rows
+              );
+            }}
+            title="Export Payroll Register CSV"
+          >
+            Export CSV Register
+          </ActionButton>
+
           {batch.status === "DRAFT" && hasPermission(localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "", "payroll", "approve") && (
             <ActionButton
               variant="primary"
@@ -1481,16 +1515,24 @@ function BatchDetails({
 // ==========================================
 function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
   const [batch, setBatch] = useState<any>(null);
+  const [employerCr, setEmployerCr] = useState<string>("—");
   const [loading, setLoading] = useState(true);
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
-    axios.get("/api/payroll/batches")
-      .then(res => {
-        const list = Array.isArray(res.data) ? res.data : (res.data?.items || []);
+    Promise.all([
+      axios.get("/api/payroll/batches"),
+      axios.get("/api/settings").catch(() => ({ data: null })),
+    ])
+      .then(([batchesRes, settingsRes]) => {
+        const list = Array.isArray(batchesRes.data) ? batchesRes.data : (batchesRes.data?.items || []);
         const item = list.find((x: any) => x.id === id);
         setBatch(item);
+        const cr = settingsRes.data?.crNumber || settingsRes.data?.companyCr || "";
+        if (cr && String(cr).trim()) {
+          setEmployerCr(String(cr).trim());
+        }
       })
       .catch(err => {
         console.warn(err);
@@ -1531,7 +1573,6 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
   const now = new Date();
   const fileDate = format(now, "yyyy-MM-dd");
   const fileTime = format(now, "HH:mm:ss");
-  const employerCr = "2050012345";
   const bankCode = "RIBL";
   const totalSalaries = isSifSalaryMasked ? "[RESTRICTED]" : Number(batch.totalAmount || 0).toFixed(2);
   const employeeCount = (batch.payslips || []).length;
@@ -1619,6 +1660,33 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
             onClick={onDone}
           >
             Close Terminal
+          </ActionButton>
+          <ActionButton
+            variant="outline"
+            icon={Download}
+            onClick={() => {
+              exportCsvSafe(
+                `GCM_Payroll_Register_${batch.code}.csv`,
+                ["Batch Code", "Worker Name", "Iqama / National ID", "Bank Code", "IBAN", "Net Salary (SAR)", "WPS Status"],
+                (batch.payslips || []).map((ps: any) => {
+                  const w = ps.worker;
+                  const iqama = w?.iqama_number || w?.passport_number || "";
+                  const bCode = isSifSalaryMasked ? "****" : detectBankCode(w?.iban);
+                  const hasIban = Boolean(w?.iban && w.iban.trim().length > 15);
+                  return [
+                    batch.code || "",
+                    w?.full_name || `${w?.first_name || ""} ${w?.last_name || ""}`.trim() || "Employee",
+                    iqama,
+                    bCode,
+                    isSifSalaryMasked ? "[RESTRICTED]" : (w?.iban || ""),
+                    isSifSalaryMasked ? "[RESTRICTED]" : Number(ps.netSalary || 0).toFixed(2),
+                    hasIban ? "WPS READY" : "IBAN INCOMPLETE",
+                  ];
+                })
+              );
+            }}
+          >
+            Export CSV Register
           </ActionButton>
           <ActionButton
             variant="primary"

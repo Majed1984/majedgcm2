@@ -13,7 +13,8 @@ import {
   Eye,
   RefreshCw,
   Filter,
-  HardHat
+  HardHat,
+  MoreHorizontal
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -48,6 +49,7 @@ export default function ContractsList() {
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const pageSize = 10;
 
   const fetchContracts = async () => {
@@ -435,60 +437,101 @@ export default function ContractsList() {
                       />
                     </td>
 
-                    {/* Workflow Step Actions */}
-                    <td className="px-3 py-3 text-end" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex flex-wrap items-center justify-end gap-1 max-w-[235px] ms-auto">
-                        <Link
-                          to={`/contracts/${contract.id}`}
-                          className="px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-brand-border rounded-md transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                          title={isRtl ? "عرض الملف" : "View Dossier"}
-                        >
-                          <Eye size={11} />
-                          <span>{isRtl ? "عرض" : "View"}</span>
-                        </Link>
+                    {/* Workflow Step Actions: 1 Status-Relevant Primary CTA + Compact Menu */}
+                    <td className="px-3 py-3 text-end relative" onClick={(e) => e.stopPropagation()}>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {contract.status === "PENDING_APPROVAL" ? (
+                          <Link
+                            to={`/contracts/${contract.id}/approval`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {isRtl ? "اعتماد" : "Approval"}
+                          </Link>
+                        ) : contract.status === "APPROVED" ? (
+                          <Link
+                            to={`/contracts/${contract.id}/activate`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {isRtl ? "تفعيل" : "Activate"}
+                          </Link>
+                        ) : contract.status === "ACTIVE" ? (
+                          <Link
+                            to={`/projects/new?contractId=${contract.id}`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-brand-purple bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/80 rounded-md transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <HardHat size={11} />
+                            <span>{isRtl ? "مشروع ←" : "Project →"}</span>
+                          </Link>
+                        ) : (
+                          <Link
+                            to={`/contracts/${contract.id}`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-brand-border rounded-md transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Eye size={11} />
+                            <span>{isRtl ? "عرض" : "View"}</span>
+                          </Link>
+                        )}
 
-                        <Link
-                          to={`/contracts/${contract.id}/approval`}
-                          className="px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-md transition-colors whitespace-nowrap"
-                          title={isRtl ? "الاعتماد القانوني" : "Legal Approval Gate"}
-                        >
-                          {isRtl ? "اعتماد" : "Approval"}
-                        </Link>
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setOpenMenuId(openMenuId === contract.id ? null : contract.id)}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 bg-white border border-brand-border rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+                            title={isRtl ? "المزيد من الإجراءات" : "More Actions"}
+                          >
+                            <MoreHorizontal size={13} />
+                          </button>
 
-                        <Link
-                          to={`/contracts/${contract.id}/activate`}
-                          className="px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-md transition-colors whitespace-nowrap"
-                          title={isRtl ? "تفعيل العقد" : "Activate Contract"}
-                        >
-                          {isRtl ? "تفعيل" : "Activate"}
-                        </Link>
-
-                        <Link
-                          to={`/contracts/${contract.id}/scope-routing`}
-                          className="px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-md transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                          title={isRtl ? "توجيه النطاق" : "Scope Routing"}
-                        >
-                          <GitFork size={11} />
-                          <span>{isRtl ? "النطاق" : "Scope"}</span>
-                        </Link>
-
-                        <Link
-                          to={`/projects/new?contractId=${contract.id}`}
-                          className="px-1.5 py-0.5 text-[11px] font-semibold text-brand-purple bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/80 rounded-md transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                          title={isRtl ? "إطلاق مشروع" : "Launch Project"}
-                        >
-                          <HardHat size={11} />
-                          <span>{isRtl ? "مشروع ←" : "Project →"}</span>
-                        </Link>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadPdf(contract.id)}
-                          className="p-1 text-slate-400 hover:text-brand-purple hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                          title={isRtl ? "تحميل نسخة PDF" : "Download Official PDF"}
-                        >
-                          <Download size={13} />
-                        </button>
+                          {openMenuId === contract.id && (
+                            <div className="absolute end-0 mt-1 w-44 bg-white border border-brand-border rounded-xl shadow-lg py-1 z-20 text-start text-xs">
+                              <Link
+                                to={`/contracts/${contract.id}`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex items-center gap-2 px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium"
+                              >
+                                <Eye size={12} /> {isRtl ? "عرض الملف" : "View Dossier"}
+                              </Link>
+                              <Link
+                                to={`/contracts/${contract.id}/approval`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex items-center gap-2 px-3 py-1.5 text-amber-800 hover:bg-amber-50 font-medium"
+                              >
+                                {isRtl ? "الاعتماد القانوني" : "Approval Gate"}
+                              </Link>
+                              <Link
+                                to={`/contracts/${contract.id}/activate`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex items-center gap-2 px-3 py-1.5 text-emerald-700 hover:bg-emerald-50 font-medium"
+                              >
+                                {isRtl ? "تفعيل العقد" : "Activate Contract"}
+                              </Link>
+                              <Link
+                                to={`/contracts/${contract.id}/scope-routing`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex items-center gap-2 px-3 py-1.5 text-blue-700 hover:bg-blue-50 font-medium"
+                              >
+                                <GitFork size={12} /> {isRtl ? "توجيه النطاق" : "Scope Routing"}
+                              </Link>
+                              <Link
+                                to={`/projects/new?contractId=${contract.id}`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex items-center gap-2 px-3 py-1.5 text-brand-purple hover:bg-indigo-50 font-medium"
+                              >
+                                <HardHat size={12} /> {isRtl ? "إطلاق مشروع" : "Launch Project"}
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleDownloadPdf(contract.id);
+                                }}
+                                className="w-full text-start flex items-center gap-2 px-3 py-1.5 text-slate-700 hover:bg-slate-50 border-t border-slate-100 mt-1 pt-1.5 font-medium cursor-pointer"
+                              >
+                                <Download size={12} /> {isRtl ? "تحميل PDF" : "Download PDF"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </td>
                   </tr>
@@ -500,15 +543,13 @@ export default function ContractsList() {
 
         {/* Pagination */}
         {!loading && !error && filteredContracts.length > 0 && (
-          <div className="p-4 border-t border-slate-100">
-            <Pagination
-              currentPage={currentPage}
-              totalPages={Math.ceil(totalItems / pageSize)}
-              totalItems={totalItems}
-              pageSize={pageSize}
-              onPageChange={setCurrentPage}
-            />
-          </div>
+          <Pagination
+            currentPage={currentPage}
+            totalPages={Math.ceil(totalItems / pageSize)}
+            totalItems={totalItems}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         )}
       </div>
     </div>

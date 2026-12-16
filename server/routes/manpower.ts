@@ -13,6 +13,7 @@ import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 import { computeKsaWorkerRates, computeTimesheetWorkerBurdenedCost } from "../modules/manpower/manpower-economics.service";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
 import {
   evaluateWorkerComplianceGate,
   syncWorkerIqamaFromCerts,
@@ -2727,8 +2728,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             const rateRegular = costBreakdown.rates.regularRate;
             const rateOvertime = costBreakdown.rates.overtimeRate;
             const payAmount = costBreakdown.wageCost;
+            const workerBurdenedCost =
+              workerObj?.sponsorshipType === "VENDOR_SUBCONTRACTED"
+                ? costBreakdown.wageCost
+                : costBreakdown.totalBurdenedCost;
             totalTimesheetPayrollCost = roundHalala(totalTimesheetPayrollCost + payAmount);
-            totalTimesheetBurdenedCost = roundHalala(totalTimesheetBurdenedCost + costBreakdown.totalBurdenedCost);
+            totalTimesheetBurdenedCost = roundHalala(totalTimesheetBurdenedCost + workerBurdenedCost);
             totalTimesheetHours += approvedReg + approvedOt + approvedHol;
 
             // Snapshot burdened direct labor cost on GroupTimesheetWorker
@@ -2736,7 +2741,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               where: { id: workerTs.id },
               data: {
                 approved_holiday_hours: approvedHol,
-                burdened_cost_total: costBreakdown.totalBurdenedCost,
+                burdened_cost_total: workerBurdenedCost,
               },
             });
 
@@ -2850,6 +2855,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
 
         if (targetStatus === "APPROVED" && ts.project_id && totalTimesheetBurdenedCost > 0) {
+          await AccountingAutomationService.assertAccountingPeriodOpen(new Date(ts.period_end || new Date()), tx);
           const sourceKey = `MP-TS-${ts.id}`;
           if (!(await tx.projectCost.findFirst({ where: { sourceKey } }))) {
             await projectOperation(tx,'projectCost','create',{ data: {

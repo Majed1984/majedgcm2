@@ -1672,7 +1672,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       await waitForText("Tolerance Match");
 
       await clickButtonByText("Verify 3-Way Match (Dry Run)");
-      await waitForText("3-Way Match Verified: 0% Price Variance and 5% Quantity Tolerance Passed");
+      await waitForText("3-Way Match Verified: 0% Price Variance and 0% Over-GRN Quantity Tolerance Passed");
 
       await clickButtonByText("Approve Vendor Invoice & Post to GL");
       await waitForText("Approved & Cleared to AP!");

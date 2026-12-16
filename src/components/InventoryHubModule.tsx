@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 import axios from "axios";
 import {
   Warehouse as WarehouseIcon, ArrowLeftRight, AlertTriangle,
-  ClipboardCheck, Plus, RefreshCw, Package, DollarSign, ShoppingCart, ExternalLink
+  ClipboardCheck, Plus, RefreshCw, Package, DollarSign, ShoppingCart, ExternalLink, Download
 } from "lucide-react";
+import { exportCsvSafe } from "../lib/csvExport";
 import {
   PageBreadcrumb,
   ActionButton,
@@ -288,21 +289,72 @@ export default function InventoryHubModule() {
       {/* TAB 1: REAL-TIME STOCK */}
       {activeTab === "stock" && (
         <div className="space-y-4">
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-bold text-slate-600">Filter by Warehouse:</span>
-            <select
-              value={selectedWhFilter}
-              onChange={(e) => setSelectedWhFilter(e.target.value)}
-              className="px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-bold text-slate-600">Filter by Warehouse:</span>
+              <select
+                value={selectedWhFilter}
+                onChange={(e) => setSelectedWhFilter(e.target.value)}
+                className="px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold bg-white"
+              >
+                <option value="">All Warehouses (Consolidated)</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>{w.code} — {w.name} ({formatSAR(w.totalValuation)})</option>
+                ))}
+              </select>
+            </div>
+            <ActionButton
+              variant="outline"
+              size="sm"
+              icon={Download}
+              onClick={() => {
+                exportCsvSafe(
+                  `GCM_Stock_On_Hand_${new Date().toISOString().slice(0, 10)}.csv`,
+                  ["SKU", "Item Name", "Unit", "On Hand", "Reserved", "Available", "WAC Unit Cost (SAR)", "Total Valuation (SAR)", "Low Stock"],
+                  items.map((it: any) => [
+                    it.code || "",
+                    it.name || "",
+                    it.unit || "Units",
+                    it.onHandQty ?? 0,
+                    it.reservedQty ?? 0,
+                    it.availableQty ?? 0,
+                    typeof it.wacUnitCost === "string" ? it.wacUnitCost : Number(it.wacUnitCost || 0).toFixed(2),
+                    typeof it.valuation === "string" ? it.valuation : Number(it.valuation || 0).toFixed(2),
+                    it.isLowStock ? "YES" : "NO",
+                  ])
+                );
+              }}
             >
-              <option value="">All Warehouses (Consolidated)</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>{w.code} — {w.name} ({formatSAR(w.totalValuation)})</option>
-              ))}
-            </select>
+              Export Stock CSV
+            </ActionButton>
           </div>
 
           <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between bg-slate-50/50">
+              <span className="text-xs font-bold text-slate-700">Warehouse Transfers Ledger ({transfers.length})</span>
+              <ActionButton
+                variant="outline"
+                size="sm"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Warehouse_Transfers_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Transfer #", "Item Code", "Item Name", "From Warehouse", "To Warehouse", "Quantity", "Date"],
+                    transfers.map((tr) => [
+                      tr.code || "",
+                      tr.material?.code || "",
+                      tr.material?.name || "",
+                      tr.fromWarehouse?.code || "",
+                      tr.toWarehouse?.code || "",
+                      tr.quantity ?? 0,
+                      formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm"),
+                    ])
+                  );
+                }}
+              >
+                Export Transfers CSV
+              </ActionButton>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs">
                 <thead className="bg-slate-50 border-b border-brand-border text-xs font-semibold text-slate-600">
@@ -394,6 +446,31 @@ export default function InventoryHubModule() {
           </form>
 
           <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between bg-slate-50/50">
+              <span className="text-xs font-bold text-slate-700">Warehouse Transfers Ledger ({transfers.length})</span>
+              <ActionButton
+                variant="outline"
+                size="sm"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Warehouse_Transfers_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Transfer #", "Item Code", "Item Name", "From Warehouse", "To Warehouse", "Quantity", "Date"],
+                    transfers.map((tr) => [
+                      tr.code || "",
+                      tr.material?.code || "",
+                      tr.material?.name || "",
+                      tr.fromWarehouse?.code || "",
+                      tr.toWarehouse?.code || "",
+                      tr.quantity ?? 0,
+                      formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm"),
+                    ])
+                  );
+                }}
+              >
+                Export Transfers CSV
+              </ActionButton>
+            </div>
             <div className="overflow-x-auto">
             <table className="w-full text-start text-xs">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
@@ -464,6 +541,31 @@ export default function InventoryHubModule() {
           </form>
 
           <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between bg-slate-50/50">
+              <span className="text-xs font-bold text-slate-700">Warehouse Transfers Ledger ({transfers.length})</span>
+              <ActionButton
+                variant="outline"
+                size="sm"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Warehouse_Transfers_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Transfer #", "Item Code", "Item Name", "From Warehouse", "To Warehouse", "Quantity", "Date"],
+                    transfers.map((tr) => [
+                      tr.code || "",
+                      tr.material?.code || "",
+                      tr.material?.name || "",
+                      tr.fromWarehouse?.code || "",
+                      tr.toWarehouse?.code || "",
+                      tr.quantity ?? 0,
+                      formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm"),
+                    ])
+                  );
+                }}
+              >
+                Export Transfers CSV
+              </ActionButton>
+            </div>
             <div className="overflow-x-auto">
             <table className="w-full text-start text-xs">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
@@ -502,23 +604,47 @@ export default function InventoryHubModule() {
       {/* TAB 4: CYCLE COUNTS */}
       {activeTab === "cycle" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-600">
               Record physical warehouse inventory counts and reconcile variances directly against Inventory (1300) &amp; COGS (5010).
             </p>
-            <ActionButton
-              variant="primary"
-              icon={Plus}
-              onClick={() => {
-                setShowCycleForm((prev) => !prev);
-                if (!ccWhId && warehouses.length > 0) {
-                  const defWh = warehouses.find((w) => w.isDefault) || warehouses[0];
-                  setCcWhId(defWh.id);
-                }
-              }}
-            >
-              {showCycleForm ? "Close Form" : "+ New Cycle Count"}
-            </ActionButton>
+            <div className="flex items-center gap-2">
+              <ActionButton
+                variant="outline"
+                size="sm"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Cycle_Counts_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Cycle Count #", "Warehouse Code", "Warehouse Name", "Counted Items", "Status", "Notes", "Created At"],
+                    cycleCounts.map((cc) => [
+                      cc.code || "",
+                      cc.warehouse?.code || "",
+                      cc.warehouse?.name || "",
+                      cc.items?.length || 0,
+                      cc.status || "",
+                      cc.notes || "",
+                      formatSafe(cc.createdAt, "yyyy-MM-dd HH:mm"),
+                    ])
+                  );
+                }}
+              >
+                Export Cycle Counts CSV
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                icon={Plus}
+                onClick={() => {
+                  setShowCycleForm((prev) => !prev);
+                  if (!ccWhId && warehouses.length > 0) {
+                    const defWh = warehouses.find((w) => w.isDefault) || warehouses[0];
+                    setCcWhId(defWh.id);
+                  }
+                }}
+              >
+                {showCycleForm ? "Close Form" : "+ New Cycle Count"}
+              </ActionButton>
+            </div>
           </div>
 
           {showCycleForm && (
@@ -584,6 +710,31 @@ export default function InventoryHubModule() {
           )}
 
           <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between bg-slate-50/50">
+              <span className="text-xs font-bold text-slate-700">Warehouse Transfers Ledger ({transfers.length})</span>
+              <ActionButton
+                variant="outline"
+                size="sm"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Warehouse_Transfers_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Transfer #", "Item Code", "Item Name", "From Warehouse", "To Warehouse", "Quantity", "Date"],
+                    transfers.map((tr) => [
+                      tr.code || "",
+                      tr.material?.code || "",
+                      tr.material?.name || "",
+                      tr.fromWarehouse?.code || "",
+                      tr.toWarehouse?.code || "",
+                      tr.quantity ?? 0,
+                      formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm"),
+                    ])
+                  );
+                }}
+              >
+                Export Transfers CSV
+              </ActionButton>
+            </div>
             <div className="overflow-x-auto">
             <table className="w-full text-start text-xs">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">

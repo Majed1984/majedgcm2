@@ -1567,7 +1567,11 @@ router.use(companyPayrollRouter);
       const result = await withSerializableTransaction(async (tx) => {
         const batch = await tx.payrollBatch.findUnique({
           where: { id: batchId },
-          include: { payslips: true },
+          include: {
+            payslips: true,
+            sources: { include: { groupTimesheet: { select: { period_end: true } } } },
+            companySources: { select: { period: true } },
+          },
         });
         if (!batch) {
           const err: any = new Error("Payroll batch not found.");
@@ -1590,6 +1594,30 @@ router.use(companyPayrollRouter);
           throw err;
         }
 
+        const rawPeriodEnd =
+          (batch as any).periodEnd ||
+          (batch.sources && batch.sources.length > 0
+            ? batch.sources
+                .map((s: any) => s.groupTimesheet?.period_end)
+                .filter(Boolean)
+                .sort((a: Date, b: Date) => new Date(b).getTime() - new Date(a).getTime())[0]
+            : undefined) ||
+          (batch.companySources &&
+          batch.companySources.length > 0 &&
+          /^\d{4}-\d{2}$/.test(String(batch.companySources[0].period || ""))
+            ? (() => {
+                const [y, m] = String(batch.companySources[0].period).split("-").map(Number);
+                return new Date(Date.UTC(y, m, 0, 12, 0, 0));
+              })()
+            : undefined);
+        const parsedPeriodEnd = rawPeriodEnd ? new Date(rawPeriodEnd) : new Date();
+        const accrualEntryDate =
+          !Number.isNaN(parsedPeriodEnd.getTime()) &&
+          parsedPeriodEnd.getUTCFullYear() >= 2000 &&
+          parsedPeriodEnd.getUTCFullYear() <= 2100
+            ? parsedPeriodEnd
+            : new Date();
+
         const journalEntry = await AccountingAutomationService.postPayrollAccrual({
           batch: {
             id: batch.id,
@@ -1602,6 +1630,7 @@ router.use(companyPayrollRouter);
           },
           payslips: batch.payslips,
           performedBy: actor || role,
+          entryDate: accrualEntryDate,
           txClient: tx,
         });
 

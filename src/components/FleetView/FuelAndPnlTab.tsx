@@ -115,6 +115,14 @@ export default function FuelAndPnlTab() {
     e.preventDefault();
     setPageError(null);
     setActionBanner(null);
+    if (isRateMasked && fuelForm.sourceType === 'EXTERNAL_STATION') {
+      setPageError(
+        isRtl
+          ? 'صلاحية الأسعار المالية مطلوبة: لا يمكن تسجيل فواتير محطات الوقود الخارجية بدون صلاحية إدخال سعر اللتر.'
+          : 'Financial rate permission required: External station fuel expenses cannot be logged at SAR 0 without unit price authorization. Contact a Fleet or Finance Manager, or use Yard Stock Tank.'
+      );
+      return;
+    }
     setFuelSubmitting(true);
     try {
       await axios.post('/api/fleet/fuel-logs', {
@@ -447,6 +455,16 @@ export default function FuelAndPnlTab() {
                   onChange={(e) => setFuelForm({ ...fuelForm, liters: e.target.value })}
                   className="px-3 py-2 border border-brand-border rounded-xl font-mono"
                 />
+                {isRateMasked && fuelForm.sourceType === 'EXTERNAL_STATION' && (
+                  <div className="md:col-span-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      {isRtl
+                        ? 'تنبيه صلاحيات الأسعار المالية: دورك الحالي لا يملك صلاحية إدخال تكلفة الوقود الخارجية. يرجى التبديل إلى "خزان المستودع" أو تكليف مدير الأسطول/المالية.'
+                        : 'Financial Rate Permission Required: Your role has masked fleet rates and cannot log External Station fuel expenses (which require a valid SAR/L invoice rate). Switch to Yard Stock Tank or ask a Fleet/Finance Manager.'}
+                    </span>
+                  </div>
+                )}
                 {!isRateMasked && (
                   <input
                     type="number"
@@ -510,7 +528,12 @@ export default function FuelAndPnlTab() {
                   onChange={(e) => setFuelForm({ ...fuelForm, stationRef: e.target.value })}
                   className="px-3 py-2 border border-brand-border rounded-xl"
                 />
-                <ActionButton type="submit" variant="primary" disabled={fuelSubmitting} icon={Plus}>
+                <ActionButton
+                  type="submit"
+                  variant="primary"
+                  disabled={fuelSubmitting || (isRateMasked && fuelForm.sourceType === 'EXTERNAL_STATION')}
+                  icon={Plus}
+                >
                   {fuelSubmitting ? (isRtl ? 'جاري التسجيل...' : 'Logging...') : (isRtl ? 'تسجيل الوقود' : 'Record Fuel Log')}
                 </ActionButton>
               </div>

@@ -452,12 +452,19 @@ export async function reviewProgressEntry(
       include: { activity: true, boqItem: true, location: true, sector: true },
     });
 
-    // Sync approved certified quantities onto BoqItem if linked
+    // Sync approved certified quantities onto BoqItem if linked (preserving any direct BoqMeasurement records)
     if (decision === "APPROVED" && entry.boqItemId) {
-      const allApprovedForBoq = await tx.progressMeasurementEntry.findMany({
-        where: { projectId, boqItemId: entry.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
-      });
-      const cumApproved = roundHalala(allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0));
+      const [allApprovedForBoq, directMeasuredAgg] = await Promise.all([
+        tx.progressMeasurementEntry.findMany({
+          where: { projectId, boqItemId: entry.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
+        }),
+        tx.boqMeasurement.aggregate({
+          where: { projectId, boqItemId: entry.boqItemId, status: { in: ["CERTIFIED", "INVOICED"] } },
+          _sum: { currentQty: true },
+        }),
+      ]);
+      const entryCumApproved = allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0);
+      const cumApproved = roundHalala(Math.max(0, entryCumApproved + Number(directMeasuredAgg._sum?.currentQty || 0)));
       await tx.boqItem.update({
         where: { id: entry.boqItemId },
         data: {
@@ -528,6 +535,7 @@ export async function createMeasurementAdjustment(
     }
 
     const code = await generateCode("PMA", "projects", undefined, tx);
+    const ksaToday = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
     const adj = await tx.progressMeasurementEntry.create({
       data: {
         code,
@@ -536,7 +544,7 @@ export async function createMeasurementAdjustment(
         boqItemId: parent.boqItemId,
         locationId: parent.locationId,
         sectorId: parent.sectorId,
-        entryDate: new Date().toISOString().slice(0, 10),
+        entryDate: ksaToday,
         reportedQty: deltaQty,
         approvedQty: roundHalala(deltaQty),
         unit: parent.unit,
@@ -554,10 +562,17 @@ export async function createMeasurementAdjustment(
     });
 
     if (parent.boqItemId) {
-      const allApprovedForBoq = await tx.progressMeasurementEntry.findMany({
-        where: { projectId, boqItemId: parent.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
-      });
-      const cumApproved = roundHalala(Math.max(0, allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0)));
+      const [allApprovedForBoq, directMeasuredAgg] = await Promise.all([
+        tx.progressMeasurementEntry.findMany({
+          where: { projectId, boqItemId: parent.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
+        }),
+        tx.boqMeasurement.aggregate({
+          where: { projectId, boqItemId: parent.boqItemId, status: { in: ["CERTIFIED", "INVOICED"] } },
+          _sum: { currentQty: true },
+        }),
+      ]);
+      const entryCumApproved = allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0);
+      const cumApproved = roundHalala(Math.max(0, entryCumApproved + Number(directMeasuredAgg._sum?.currentQty || 0)));
       await tx.boqItem.update({
         where: { id: parent.boqItemId },
         data: {
@@ -687,7 +702,7 @@ export async function computeQuantitativeProgress(db: any, projectId: string, st
   });
 
   // Planned cumulative curve through statusDate (duration-weighted over scheduled activities)
-  const effectiveCutoff = cutoff || new Date().toISOString().slice(0, 10);
+  const effectiveCutoff = cutoff || new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
   let plannedPctThroughCutoff = 0;
   if (activities.length > 0) {
     const datedActivities = activities.filter(

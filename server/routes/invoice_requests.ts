@@ -130,7 +130,7 @@ const router = express.Router();
           await releaseRejectedClaim(tx,current,user);
         } else if (current.status === "APPROVED" && validation.data.status === "PENDING") {
           await tx.invoiceReadyRecord.updateMany({
-            where:{source_key:current.id,status:{in:["PENDING","READY"]}},data:{status:"CANCELLED"}
+            where:{source_key:{in:[current.id,current.code]},status:{in:["PENDING","READY"]}},data:{status:"CANCELLED"}
           });
           await tx.claimQuantityReservation.updateMany({
             where:{invoiceRequestId:current.id,status:"CERTIFIED"},data:{status:"DRAFT_RESERVED"}
@@ -192,7 +192,10 @@ const router = express.Router();
           } else if (existingReady.status === "CANCELLED") {
             await tx.invoiceReadyRecord.update({
               where: { id: existingReady.id },
-              data: { status: "READY" }
+              data: {
+                status: "READY",
+                description: current.description || existingReady.description || `Billing Approval for ${current.code}`,
+              }
             });
           }
 

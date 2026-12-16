@@ -252,15 +252,17 @@ export default function CostsTab({ project, onUpdate }: { project: any, onUpdate
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">Estimated budget line items vs. real-time actual incurred expenditures</p>
         </div>
-        <div className="flex items-center gap-3">
-          <ActionButton
-            icon={showForm ? X : Plus}
-            variant={showForm ? "outline" : "primary"}
-            onClick={() => setShowForm(!showForm)}
-          >
-            {showForm ? "Cancel" : "Add Cost Item"}
-          </ActionButton>
-        </div>
+        {canEditCosts && (
+          <div className="flex items-center gap-3">
+            <ActionButton
+              icon={showForm ? X : Plus}
+              variant={showForm ? "outline" : "primary"}
+              onClick={() => setShowForm(!showForm)}
+            >
+              {showForm ? "Cancel" : "Add Cost Item"}
+            </ActionButton>
+          </div>
+        )}
       </div>
 
       {/* Variance KPI Cards */}

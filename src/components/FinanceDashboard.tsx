@@ -23,6 +23,7 @@ import {
   Pagination
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
+import { exportCsvSafe } from "../lib/csvExport";
 import { useLanguage } from "../lib/i18n";
 
 // Strict SAR Currency Formatter (mask-safe)
@@ -78,6 +79,10 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   const [coaFilter, setCoaFilter] = useState("ALL");
   const [coaSearch, setCoaSearch] = useState("");
   const [jvSearch, setJvSearch] = useState("");
+  const [jvPage, setJvPage] = useState(1);
+  const jvPageSize = 50;
+  const [jvServerTotal, setJvServerTotal] = useState<number | null>(null);
+  const [jvLoading, setJvLoading] = useState(false);
   const [expandedJvId, setExpandedJvId] = useState<string | null>(null);
   const [exportStartDate, setExportStartDate] = useState("");
   const [exportEndDate, setExportEndDate] = useState("");
@@ -171,7 +176,12 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
       setActiveRole(role);
       
-      const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await loadFinanceData(role, url => axios.get(url));
+      const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await loadFinanceData(role, (url) => {
+        if (url === "/api/finance/journal-entries") {
+          return axios.get(`/api/finance/journal-entries?page=${jvPage}&pageSize=${jvPageSize}`);
+        }
+        return axios.get(url);
+      });
 
       setInvoices(Array.isArray(invRes.data) ? invRes.data : []);
       setInvoiceReadyRecords(Array.isArray(readyRes.data) ? readyRes.data : []);
@@ -186,7 +196,17 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       const auditData = Array.isArray(auditRes.data) ? auditRes.data : [];
       setAuditLogs(auditData.filter((log: any) => log.entity === "FinanceInvoice" || log.entity === "Payment" || log.entity === "InvoiceReadyRecord"));
       setAccounts(Array.isArray(accRes.data) ? accRes.data : []);
-      setJournalEntries(Array.isArray(jvRes.data) ? jvRes.data : []);
+      const rawJv = jvRes.data;
+      if (Array.isArray(rawJv)) {
+        setJournalEntries(rawJv);
+        setJvServerTotal(null);
+      } else if (rawJv && (Array.isArray(rawJv.items) || Array.isArray(rawJv.data))) {
+        setJournalEntries(rawJv.items || rawJv.data || []);
+        setJvServerTotal(typeof rawJv.total === "number" ? rawJv.total : (rawJv.items || rawJv.data || []).length);
+      } else {
+        setJournalEntries([]);
+        setJvServerTotal(null);
+      }
     } catch (e: any) {
       console.warn("Failed to load finance data", e);
       setError("Failed to load finance data. Please verify your permissions or retry.");
@@ -198,6 +218,26 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   useEffect(() => {
     loadData();
   }, [activeRole]);
+
+  const handleJvPageChange = async (nextPage: number) => {
+    setJvPage(nextPage);
+    setJvLoading(true);
+    try {
+      const res = await axios.get(`/api/finance/journal-entries?page=${nextPage}&pageSize=${jvPageSize}`);
+      const raw = res.data;
+      if (Array.isArray(raw)) {
+        setJournalEntries(raw);
+        setJvServerTotal(null);
+      } else if (raw && (Array.isArray(raw.items) || Array.isArray(raw.data))) {
+        setJournalEntries(raw.items || raw.data || []);
+        setJvServerTotal(typeof raw.total === "number" ? raw.total : (raw.items || raw.data || []).length);
+      }
+    } catch {
+      // preserve current list on transient error
+    } finally {
+      setJvLoading(false);
+    }
+  };
 
   // Is value masked for the active role?
   const isCostMasked = shouldMask(activeRole, "finance_totals");
@@ -336,6 +376,16 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
       );
     });
   }, [journalEntries, jvSearch]);
+
+  const paginatedJvs = useMemo(() => {
+    if (jvServerTotal !== null) {
+      return filteredJvs;
+    }
+    const start = (jvPage - 1) * jvPageSize;
+    return filteredJvs.slice(start, start + jvPageSize);
+  }, [filteredJvs, jvPage, jvPageSize, jvServerTotal]);
+
+  const jvTotalItems = jvServerTotal !== null && !jvSearch.trim() ? jvServerTotal : filteredJvs.length;
 
   // Filters for Chart of Accounts
   const filteredAccounts = useMemo(() => {
@@ -636,71 +686,77 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               </div>
               <span className="font-mono text-xs font-bold text-slate-500">
                 {isRtl ? "إجمالي غير المحصل: " : "Total Uncollected: "}
-                <strong className="text-slate-900" dir="ltr">{isCostMasked ? "SAR [RESTRICTED]" : formatSAR(accountsReceivable)}</strong>
+                <strong className="text-slate-900" dir="ltr">
+                  {isCostMasked || agingData?.ar?.buckets === "Restricted"
+                    ? "SAR [RESTRICTED]"
+                    : formatSAR(
+                        typeof agingData?.ar?.buckets === "object" && agingData?.ar?.buckets !== null
+                          ? agingData.ar.buckets.totalOutstanding ?? 0
+                          : accountsReceivable
+                      )}
+                </strong>
               </span>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
-              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-                <span className="text-[11px] font-bold text-emerald-800 uppercase block">
-                  {isRtl ? "جاري (<30 يوماً)" : "Current (<30d)"}
-                </span>
-                <span className="font-mono font-semibold text-base text-emerald-900 block mt-1" dir="ltr">
-                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.current)}
-                </span>
-                <span className="text-[11px] text-emerald-700 block mt-0.5">
-                  {isRtl ? "سيولة صحية" : "Healthy liquidity"}
-                </span>
-              </div>
-
-              <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl">
-                <span className="text-[11px] font-bold text-blue-800 uppercase block">
-                  {isRtl ? "31 – 60 يوماً" : "31 – 60 Days"}
-                </span>
-                <span className="font-mono font-semibold text-base text-blue-900 block mt-1" dir="ltr">
-                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days30to60)}
-                </span>
-                <span className="text-[11px] text-blue-700 block mt-0.5">
-                  {isRtl ? "تحصيل اعتيادي" : "Standard collection"}
-                </span>
-              </div>
-
-              <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl">
-                <span className="text-[11px] font-bold text-amber-800 uppercase block">
-                  {isRtl ? "61 – 90 يوماً" : "61 – 90 Days"}
-                </span>
-                <span className="font-mono font-semibold text-base text-amber-900 block mt-1" dir="ltr">
-                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days60to90)}
-                </span>
-                <span className="text-[11px] text-amber-700 block mt-0.5">
-                  {isRtl ? "يتطلب متابعة" : "Follow-up required"}
-                </span>
-              </div>
-
-              <div className="p-3.5 bg-orange-50/70 border border-orange-200 rounded-xl">
-                <span className="text-[11px] font-bold text-orange-800 uppercase block">
-                  {isRtl ? "91 – 120 يوماً" : "91 – 120 Days"}
-                </span>
-                <span className="font-mono font-semibold text-base text-orange-900 block mt-1" dir="ltr">
-                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days90to120)}
-                </span>
-                <span className="text-[11px] text-orange-700 block mt-0.5">
-                  {isRtl ? "تنبيه تجاري" : "Commercial alert"}
-                </span>
-              </div>
-
-              <div className="p-3.5 bg-red-50/70 border border-red-200 rounded-xl">
-                <span className="text-[11px] font-bold text-red-800 uppercase block">
-                  {isRtl ? "متأخر +120 يوماً" : "120+ Days Delinquent"}
-                </span>
-                <span className="font-mono font-semibold text-base text-red-900 block mt-1" dir="ltr">
-                  {isCostMasked ? "SAR [RESTRICTED]" : formatSAR(arAging.days120plus)}
-                </span>
-                <span className="text-[11px] text-red-700 block mt-0.5">
-                  {isRtl ? "إشعار قانوني" : "Legal notice trigger"}
-                </span>
-              </div>
-            </div>
+            {(() => {
+              const liveAr = typeof agingData?.ar?.buckets === "object" && agingData?.ar?.buckets !== null ? agingData.ar.buckets : null;
+              const isArRestricted = isCostMasked || agingData?.ar?.buckets === "Restricted";
+              const bucketsList = [
+                {
+                  label: isRtl ? "جاري (اليوم)" : "Current",
+                  sub: isRtl ? "سيولة صحية" : "Healthy liquidity",
+                  val: liveAr ? liveAr.current : arAging.current,
+                  cls: "bg-emerald-50/70 border-emerald-200 text-emerald-900",
+                  lblCls: "text-emerald-800",
+                  subCls: "text-emerald-700",
+                },
+                {
+                  label: isRtl ? "1 – 30 يوماً" : "1 – 30 Days",
+                  sub: isRtl ? "تحصيل اعتيادي" : "Standard collection",
+                  val: liveAr ? liveAr.days1to30 : arAging.days30to60,
+                  cls: "bg-blue-50/70 border-blue-200 text-blue-900",
+                  lblCls: "text-blue-800",
+                  subCls: "text-blue-700",
+                },
+                {
+                  label: isRtl ? "31 – 60 يوماً" : "31 – 60 Days",
+                  sub: isRtl ? "يتطلب متابعة" : "Follow-up required",
+                  val: liveAr ? liveAr.days31to60 : arAging.days60to90,
+                  cls: "bg-amber-50/70 border-amber-200 text-amber-900",
+                  lblCls: "text-amber-800",
+                  subCls: "text-amber-700",
+                },
+                {
+                  label: isRtl ? "61 – 90 يوماً" : "61 – 90 Days",
+                  sub: isRtl ? "تنبيه تجاري" : "Commercial alert",
+                  val: liveAr ? liveAr.days61to90 : arAging.days90to120,
+                  cls: "bg-orange-50/70 border-orange-200 text-orange-900",
+                  lblCls: "text-orange-800",
+                  subCls: "text-orange-700",
+                },
+                {
+                  label: isRtl ? "متأخر +90 يوماً" : "90+ Days Delinquent",
+                  sub: isRtl ? "إشعار قانوني" : "Legal notice trigger",
+                  val: liveAr ? liveAr.days90Plus : arAging.days120plus,
+                  cls: "bg-red-50/70 border-red-200 text-red-900",
+                  lblCls: "text-red-800",
+                  subCls: "text-red-700",
+                },
+              ];
+              return (
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+                  {bucketsList.map((b) => (
+                    <div key={b.label} className={`p-3.5 border rounded-xl ${b.cls}`}>
+                      <span className={`text-[11px] font-bold uppercase block ${b.lblCls}`}>{b.label}</span>
+                      <span className="font-mono font-semibold text-base block mt-1" dir="ltr">
+                        {isArRestricted ? "SAR [RESTRICTED]" : formatSAR(b.val || 0)}
+                      </span>
+                      <span className={`text-[11px] block mt-0.5 ${b.subCls}`}>{b.sub}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Live Accounts Payable (AP) Aging & Treasury Cash Reconciliation */}
@@ -1048,11 +1104,43 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 Statutory Fatoorah documents with Phase 2 cryptographic TLV hashes, QR stamps, and payment collection tracking.
               </p>
             </div>
-            <Link to="/finance/invoices/new">
-              <ActionButton variant="primary" icon={Plus}>
-                {isRtl ? "إنشاء فاتورة ضريبية" : "Create Tax Invoice"}
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton
+                variant="outline"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Tax_Invoices_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Invoice Code", "Type Code", "Client", "Client CR", "Client VAT", "Issue Date", "Net Amount (SAR)", "VAT (SAR)", "Gross Total (SAR)", "ZATCA Status", "Status"],
+                    filteredInvoices.map(inv => {
+                      const net = Number(inv.amount || 0);
+                      const vat = inv.vatAmount !== undefined && inv.vatAmount !== null ? Number(inv.vatAmount) : net * 0.15;
+                      const gross = inv.grossAmount !== undefined && inv.grossAmount !== null ? Number(inv.grossAmount) : net + vat;
+                      return [
+                        inv.code || "",
+                        inv.invoiceTypeCode || "388",
+                        inv.client?.name || "",
+                        inv.client?.crNumber || inv.client?.cr_number || "",
+                        inv.client?.vatNumber || inv.client?.vat_number || "",
+                        formatSafe(inv.createdAt, "yyyy-MM-dd"),
+                        isCostMasked ? "[RESTRICTED]" : net.toFixed(2),
+                        isCostMasked ? "[RESTRICTED]" : vat.toFixed(2),
+                        isCostMasked ? "[RESTRICTED]" : gross.toFixed(2),
+                        inv.zatcaClearanceStatus || (inv.isIssued ? "ISSUED" : "PRE_CLEARANCE"),
+                        inv.status || "",
+                      ];
+                    })
+                  );
+                }}
+              >
+                Export CSV
               </ActionButton>
-            </Link>
+              <Link to="/finance/invoices/new">
+                <ActionButton variant="primary" icon={Plus}>
+                  {isRtl ? "إنشاء فاتورة ضريبية" : "Create Tax Invoice"}
+                </ActionButton>
+              </Link>
+            </div>
           </div>
 
           {/* Search & Status Filters */}
@@ -1247,6 +1335,29 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                     </select>
                   </div>
                 )}
+                <ActionButton
+                  variant="outline"
+                  size="sm"
+                  icon={Download}
+                  onClick={() => {
+                    exportCsvSafe(
+                      `GCM_AP_Vendor_Bills_${new Date().toISOString().slice(0, 10)}.csv`,
+                      ["Bill Code", "Vendor Invoice #", "Supplier", "PO Code", "Total Incl. VAT (SAR)", "3-Way Match Status", "AP Status", "Paid At"],
+                      vendorBills.map((bill: any) => [
+                        bill.code || "",
+                        bill.vendorBillNo || bill.invoiceNumber || "",
+                        bill.supplierName || bill.po?.supplierName || "",
+                        bill.po?.code || "",
+                        isCostMasked ? "[RESTRICTED]" : Number(bill.totalAmount || 0).toFixed(2),
+                        bill.matchingStatus || bill.matchStatus || "",
+                        bill.status || "",
+                        bill.paidAt ? formatSafe(bill.paidAt, "yyyy-MM-dd") : "",
+                      ])
+                    );
+                  }}
+                >
+                  Export CSV
+                </ActionButton>
                 <Link to="/procurement">
                   <ActionButton variant="outline" icon={ExternalLink} className="py-1.5 text-xs">
                     Open Procurement Portal
@@ -1358,6 +1469,14 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </tbody>
               </table>
             </div>
+
+            <Pagination
+              currentPage={jvPage}
+              totalPages={Math.max(1, Math.ceil(jvTotalItems / jvPageSize))}
+              totalItems={jvTotalItems}
+              pageSize={jvPageSize}
+              onPageChange={handleJvPageChange}
+            />
           </div>
 
           {/* Open Purchase Order Commitments */}
@@ -1664,15 +1783,42 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </p>
               </div>
 
-              <div className="relative w-full sm:w-72">
-                <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search entries..."
-                  value={jvSearch}
-                  onChange={e => setJvSearch(e.target.value)}
-                  className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionButton
+                  variant="outline"
+                  size="sm"
+                  icon={Download}
+                  onClick={() => {
+                    exportCsvSafe(
+                      `GCM_Journal_Entries_${new Date().toISOString().slice(0, 10)}.csv`,
+                      ["JV Code", "Entry Date", "Reference Type", "Description", "Debit Total (SAR)", "Credit Total (SAR)", "Status"],
+                      filteredJvs.map(jv => [
+                        jv.code || "",
+                        formatSafe(jv.entryDate, "yyyy-MM-dd"),
+                        jv.referenceType || "",
+                        jv.description || "",
+                        isCostMasked ? "[RESTRICTED]" : Number(jv.totalDebit || 0).toFixed(2),
+                        isCostMasked ? "[RESTRICTED]" : Number(jv.totalCredit || 0).toFixed(2),
+                        jv.status || "POSTED",
+                      ])
+                    );
+                  }}
+                >
+                  Export CSV
+                </ActionButton>
+                <div className="relative w-full sm:w-72">
+                  <Search size={14} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search entries..."
+                    value={jvSearch}
+                    onChange={e => {
+                      setJvSearch(e.target.value);
+                      setJvPage(1);
+                    }}
+                    className="w-full ps-9 pe-3 py-1.5 text-xs bg-slate-50 border border-brand-border rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-purple"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1690,7 +1836,13 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {filteredJvs.length === 0 ? (
+                  {jvLoading ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-xs text-slate-500">
+                        Loading journal entries page...
+                      </td>
+                    </tr>
+                  ) : paginatedJvs.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center">
                         <EmptyState
@@ -1701,7 +1853,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                       </td>
                     </tr>
                   ) : (
-                    filteredJvs.map(jv => {
+                    paginatedJvs.map(jv => {
                       const isExpanded = expandedJvId === jv.id;
                       return (
                         <React.Fragment key={jv.id}>
@@ -1783,6 +1935,14 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </tbody>
               </table>
             </div>
+
+            <Pagination
+              currentPage={jvPage}
+              totalPages={Math.max(1, Math.ceil(jvTotalItems / jvPageSize))}
+              totalItems={jvTotalItems}
+              pageSize={jvPageSize}
+              onPageChange={handleJvPageChange}
+            />
           </div>
 
           {/* Chart of Accounts & Live Balances Table */}
@@ -1799,6 +1959,27 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <ActionButton
+                  variant="outline"
+                  size="sm"
+                  icon={Download}
+                  onClick={() => {
+                    exportCsvSafe(
+                      `GCM_Chart_Of_Accounts_${new Date().toISOString().slice(0, 10)}.csv`,
+                      ["Account Code", "Account Title", "Arabic Name", "Classification", "Category", "Live Balance (SAR)"],
+                      filteredAccounts.map(acc => [
+                        acc.code || "",
+                        acc.name || "",
+                        acc.nameAr || "",
+                        acc.type || "",
+                        acc.category || "GENERAL",
+                        isCostMasked ? "[RESTRICTED]" : Number(acc.balance || 0).toFixed(2),
+                      ])
+                    );
+                  }}
+                >
+                  Export CSV
+                </ActionButton>
                 <select
                   value={coaFilter}
                   onChange={e => setCoaFilter(e.target.value)}
@@ -1883,6 +2064,14 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
                 </tbody>
               </table>
             </div>
+
+            <Pagination
+              currentPage={jvPage}
+              totalPages={Math.max(1, Math.ceil(jvTotalItems / jvPageSize))}
+              totalItems={jvTotalItems}
+              pageSize={jvPageSize}
+              onPageChange={handleJvPageChange}
+            />
           </div>
         </div>
       )}

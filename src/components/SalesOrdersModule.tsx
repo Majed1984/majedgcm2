@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import axios from "axios";
 import {
   ShoppingCart, Truck, Package, Award, Plus, CheckCircle2,
   Receipt, Tag, RefreshCw, AlertCircle, Layers, GitBranch,
-  ArrowRightLeft, ShoppingBag, TrendingUp, X
+  ArrowRightLeft, ShoppingBag, TrendingUp, X, Trash2
 } from "lucide-react";
 import {
   PageBreadcrumb,
@@ -14,6 +14,9 @@ import {
   StatusBadge,
   FormError,
   FormSuccess,
+  SearchFilterBar,
+  Pagination,
+  ConfirmModal
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
 import { useLanguage } from "../lib/i18n";
@@ -48,6 +51,28 @@ export default function SalesOrdersModule() {
   const [clients, setClients] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [commissions, setCommissions] = useState<any>({ summary: [], orders: [] });
+
+  // Search, Filter & Pagination States across Tabs
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("ALL");
+  const [orderPage, setOrderPage] = useState(1);
+
+  const [dnSearch, setDnSearch] = useState("");
+  const [dnStatusFilter, setDnStatusFilter] = useState("ALL");
+  const [dnPage, setDnPage] = useState(1);
+
+  const [catSearch, setCatSearch] = useState("");
+  const [catTypeFilter, setCatTypeFilter] = useState("ALL");
+  const [catPage, setCatPage] = useState(1);
+
+  const [commSearch, setCommSearch] = useState("");
+  const [commPage, setCommPage] = useState(1);
+  const tabPageSize = 15;
+  const catPageSize = 50;
+
+  // ConfirmModal state for Order Confirmation
+  const [pendingConfirmOrder, setPendingConfirmOrder] = useState<{ id: string; code: string; allowBackToBack: boolean } | null>(null);
+  const [confirmModalBusy, setConfirmModalBusy] = useState(false);
 
   // Create Sales Order Form State
   const [showOrderForm, setShowOrderForm] = useState(false);
@@ -107,10 +132,14 @@ export default function SalesOrdersModule() {
     }
   };
 
+  const orderIdParam = searchParams.get("orderId");
+  const contractIdParam = searchParams.get("contractId");
+
   useEffect(() => {
     loadAll();
-    const orderIdParam = searchParams.get("orderId");
-    const contractIdParam = searchParams.get("contractId");
+  }, []);
+
+  useEffect(() => {
     if (orderIdParam) {
       setActiveTab("orders");
       loadFulfillmentChain(orderIdParam);
@@ -126,7 +155,7 @@ export default function SalesOrdersModule() {
         })
         .catch(() => {});
     }
-  }, []);
+  }, [orderIdParam, contractIdParam]);
 
   const handleSelectMaterial = (idx: number, matId: string) => {
     const item = catalogue.find((c) => c.id === matId);
@@ -313,6 +342,92 @@ export default function SalesOrdersModule() {
   const totalOrderValue = orders.reduce((s, o) => s + Number(o.grossTotal || 0), 0);
   const totalCommissions = orders.reduce((s, o) => s + Number(o.commissionAmount || 0), 0);
 
+  // Live Net / VAT / Gross Order Form Totals
+  const orderFormTotals = useMemo(() => {
+    let net = 0;
+    let vat = 0;
+    for (const ln of orderLines) {
+      const qty = Math.max(0, Number(ln.quantity || 0));
+      const price = Math.max(0, Number(ln.unitPrice || 0));
+      const disc = Math.min(100, Math.max(0, Number(ln.discountPct || 0)));
+      const lineNet = qty * price * (1 - disc / 100);
+      const lineVat = ln.taxCategoryCode === "S" ? lineNet * 0.15 : 0;
+      net += lineNet;
+      vat += lineVat;
+    }
+    return { net, vat, gross: net + vat };
+  }, [orderLines]);
+
+  // Filtered & Paginated Orders
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.toLowerCase().trim();
+    return orders.filter((o) => {
+      const matchesStatus = orderStatusFilter === "ALL" || o.status === orderStatusFilter;
+      const matchesSearch =
+        !q ||
+        (o.code || "").toLowerCase().includes(q) ||
+        (o.client?.name || "").toLowerCase().includes(q) ||
+        (o.clientPoNumber || "").toLowerCase().includes(q) ||
+        (o.rfq?.code || "").toLowerCase().includes(q);
+      return matchesStatus && matchesSearch;
+    });
+  }, [orders, orderSearch, orderStatusFilter]);
+
+  const paginatedOrders = useMemo(() => {
+    const start = (orderPage - 1) * tabPageSize;
+    return filteredOrders.slice(start, start + tabPageSize);
+  }, [filteredOrders, orderPage]);
+
+  // Filtered & Paginated Delivery Notes
+  const filteredDns = useMemo(() => {
+    const q = dnSearch.toLowerCase().trim();
+    return deliveryNotes.filter((dn) => {
+      const matchesStatus = dnStatusFilter === "ALL" || dn.status === dnStatusFilter;
+      const matchesSearch =
+        !q ||
+        (dn.code || "").toLowerCase().includes(q) ||
+        (dn.salesOrder?.code || "").toLowerCase().includes(q) ||
+        (dn.client?.name || "").toLowerCase().includes(q);
+      return matchesStatus && matchesSearch;
+    });
+  }, [deliveryNotes, dnSearch, dnStatusFilter]);
+
+  const paginatedDns = useMemo(() => {
+    const start = (dnPage - 1) * tabPageSize;
+    return filteredDns.slice(start, start + tabPageSize);
+  }, [filteredDns, dnPage]);
+
+  // Filtered & Paginated Catalogue
+  const filteredCatalogue = useMemo(() => {
+    const q = catSearch.toLowerCase().trim();
+    return catalogue.filter((item) => {
+      const matchesType = catTypeFilter === "ALL" || (item.itemType || "").toUpperCase() === catTypeFilter;
+      const matchesSearch =
+        !q ||
+        (item.code || "").toLowerCase().includes(q) ||
+        (item.name || "").toLowerCase().includes(q) ||
+        (item.category || "").toLowerCase().includes(q);
+      return matchesType && matchesSearch;
+    });
+  }, [catalogue, catSearch, catTypeFilter]);
+
+  const paginatedCatalogue = useMemo(() => {
+    const start = (catPage - 1) * catPageSize;
+    return filteredCatalogue.slice(start, start + catPageSize);
+  }, [filteredCatalogue, catPage]);
+
+  // Filtered & Paginated Commissions
+  const filteredCommissions = useMemo(() => {
+    const q = commSearch.toLowerCase().trim();
+    const list = commissions.summary || [];
+    return list.filter((row: any) => !q || (row.salesperson || "").toLowerCase().includes(q));
+  }, [commissions.summary, commSearch]);
+
+  const paginatedCommissions = useMemo(() => {
+    const start = (commPage - 1) * tabPageSize;
+    return filteredCommissions.slice(start, start + tabPageSize);
+  }, [filteredCommissions, commPage]);
+
   return (
     <div className="w-full space-y-6 animate-fade-in">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
@@ -457,72 +572,133 @@ export default function SalesOrdersModule() {
                 + Add Line
               </button>
             </div>
-            {orderLines.map((ln, idx) => (
-              <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 bg-slate-50/80 rounded-xl border border-brand-border items-center">
-                <select
-                  value={ln.materialId}
-                  onChange={(e) => handleSelectMaterial(idx, e.target.value)}
-                  className="md:col-span-3 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
-                >
-                  <option value="">Pick Catalogue Item (Optional)</option>
-                  {catalogue.map((c) => (
-                    <option key={c.id} value={c.id}>{c.code} - {c.name} (Avail: {c.availableQuantity})</option>
-                  ))}
-                </select>
-                <input
-                  required
-                  placeholder="Line description"
-                  value={ln.description}
-                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, description: e.target.value } : r))}
-                  className="md:col-span-3 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
-                />
-                <input
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  value={ln.quantity}
-                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, quantity: Number(e.target.value) } : r))}
-                  className="md:col-span-1 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
-                  placeholder="Qty"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={ln.unitPrice}
-                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))}
-                  className="md:col-span-2 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
-                  placeholder="Unit Price"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  value={ln.discountPct}
-                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, discountPct: Number(e.target.value) } : r))}
-                  className="md:col-span-1 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
-                  placeholder="Disc %"
-                />
-                <select
-                  value={ln.taxCategoryCode}
-                  onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, taxCategoryCode: e.target.value as any } : r))}
-                  className="md:col-span-2 h-9 px-2 border border-brand-border rounded-lg text-xs font-medium bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
-                >
-                  <option value="S">S — Standard 15%</option>
-                  <option value="Z">Z — Zero Rated 0%</option>
-                  <option value="E">E — Exempt 0%</option>
-                  <option value="O">O — Out of Scope</option>
-                </select>
+            <div className="hidden md:grid md:grid-cols-12 gap-2 px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+              <div className="md:col-span-3">Catalogue SKU</div>
+              <div className="md:col-span-2">Description</div>
+              <div className="md:col-span-1">Qty</div>
+              <div className="md:col-span-2">Unit Price (SAR)</div>
+              <div className="md:col-span-1">Disc %</div>
+              <div className="md:col-span-2">VAT Category</div>
+              <div className="md:col-span-1 text-end">Line / Del</div>
+            </div>
+            {orderLines.map((ln, idx) => {
+              const lineNet =
+                Math.max(0, Number(ln.quantity || 0)) *
+                Math.max(0, Number(ln.unitPrice || 0)) *
+                (1 - Math.min(100, Math.max(0, Number(ln.discountPct || 0))) / 100);
+              return (
+              <div key={idx} className="p-3 bg-slate-50/80 rounded-xl border border-brand-border space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                  <select
+                    value={ln.materialId}
+                    onChange={(e) => handleSelectMaterial(idx, e.target.value)}
+                    className="md:col-span-3 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                  >
+                    <option value="">Pick Catalogue Item (Optional)</option>
+                    {catalogue.map((c) => (
+                      <option key={c.id} value={c.id}>{c.code} - {c.name} (Avail: {c.availableQuantity})</option>
+                    ))}
+                  </select>
+                  <input
+                    required
+                    placeholder="Line description"
+                    value={ln.description}
+                    onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, description: e.target.value } : r))}
+                    className="md:col-span-2 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                  />
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    value={ln.quantity}
+                    onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, quantity: Number(e.target.value) } : r))}
+                    className="md:col-span-1 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                    placeholder="Qty"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={ln.unitPrice}
+                    onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))}
+                    className="md:col-span-2 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                    placeholder="Unit Price"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={ln.discountPct}
+                    onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, discountPct: Number(e.target.value) } : r))}
+                    className="md:col-span-1 h-9 px-2 border border-brand-border rounded-lg text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                    placeholder="Disc %"
+                  />
+                  <select
+                    value={ln.taxCategoryCode}
+                    onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, taxCategoryCode: e.target.value as any } : r))}
+                    className="md:col-span-2 h-9 px-2 border border-brand-border rounded-lg text-xs font-medium bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
+                  >
+                    <option value="S">S — Standard 15%</option>
+                    <option value="Z">Z — Zero Rated 0%</option>
+                    <option value="E">E — Exempt 0%</option>
+                    <option value="O">O — Out of Scope</option>
+                  </select>
+                  <div className="md:col-span-1 flex items-center justify-end gap-1.5">
+                    <span className="text-[11px] font-mono font-semibold text-slate-700 tabular-nums">
+                      {lineNet.toFixed(0)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={orderLines.length <= 1}
+                      onClick={() => setOrderLines((p) => p.filter((_, i) => i !== idx))}
+                      title="Remove Line"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer rounded-md"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+                {ln.taxCategoryCode !== "S" && (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-slate-200/70">
+                    <label className="text-[11px] font-semibold text-amber-800 whitespace-nowrap">
+                      ZATCA Tax Exemption Reason Code ({ln.taxCategoryCode}):
+                    </label>
+                    <input
+                      type="text"
+                      value={ln.taxExemptionReasonCode}
+                      onChange={(e) => setOrderLines((p) => p.map((r, i) => i === idx ? { ...r, taxExemptionReasonCode: e.target.value } : r))}
+                      placeholder="e.g. VATEX-SA-32 (Exports / Exempt supply)"
+                      className="flex-1 h-8 px-2.5 border border-amber-200 rounded-lg text-xs font-mono bg-white focus:outline-none focus:border-brand-purple"
+                    />
+                  </div>
+                )}
               </div>
-            ))}
+            );
+            })}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <ActionButton variant="outline" onClick={() => setShowOrderForm(false)}>Cancel</ActionButton>
-            <ActionButton variant="primary" type="submit" disabled={submitting}>
-              {submitting ? "Creating..." : "Create Sales Order"}
-            </ActionButton>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-brand-border">
+            <div className="flex flex-wrap items-center gap-4 text-xs bg-slate-50 px-4 py-2.5 rounded-xl border border-brand-border">
+              <div>
+                <span className="text-slate-500">Net Subtotal:</span>{" "}
+                <strong className="font-mono text-slate-900 tabular-nums">{formatSAR(orderFormTotals.net)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">VAT (15%):</span>{" "}
+                <strong className="font-mono text-slate-900 tabular-nums">{formatSAR(orderFormTotals.vat)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-600 font-semibold">Gross Total:</span>{" "}
+                <strong className="font-mono text-brand-purple text-sm tabular-nums">{formatSAR(orderFormTotals.gross)}</strong>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <ActionButton variant="outline" onClick={() => setShowOrderForm(false)}>Cancel</ActionButton>
+              <ActionButton variant="primary" type="submit" disabled={submitting}>
+                {submitting ? "Creating..." : "Create Sales Order"}
+              </ActionButton>
+            </div>
           </div>
         </form>
       )}
@@ -772,7 +948,34 @@ export default function SalesOrdersModule() {
 
       {/* TAB 1: SALES ORDERS */}
       {activeTab === "orders" && (
-        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="space-y-4">
+          <SearchFilterBar
+            searchQuery={orderSearch}
+            onSearchChange={(q) => {
+              setOrderSearch(q);
+              setOrderPage(1);
+            }}
+            searchPlaceholder={isRtl ? "البحث برقم الأمر أو العميل..." : "Search by Order #, Customer, Client PO, or RFQ..."}
+            filters={[
+              {
+                name: "status",
+                value: orderStatusFilter,
+                options: [
+                  { label: "All Order Statuses", value: "ALL" },
+                  { label: "Draft", value: "DRAFT" },
+                  { label: "Confirmed", value: "CONFIRMED" },
+                  { label: "Partially Delivered", value: "PARTIALLY_DELIVERED" },
+                  { label: "Delivered", value: "DELIVERED" },
+                  { label: "Closed", value: "CLOSED" },
+                ],
+              },
+            ]}
+            onFilterChange={(_, val) => {
+              setOrderStatusFilter(val);
+              setOrderPage(1);
+            }}
+          />
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs sm:text-sm">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
@@ -787,7 +990,7 @@ export default function SalesOrdersModule() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {orders.map((o) => (
+                {paginatedOrders.map((o) => (
                   <tr key={o.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="px-3 py-3 font-mono font-semibold text-brand-purple text-xs">
                       <div className="whitespace-nowrap">{o.code}</div>
@@ -850,14 +1053,14 @@ export default function SalesOrdersModule() {
                           <>
                             <button
                               type="button"
-                              onClick={() => handleConfirmOrder(o.id, false)}
+                              onClick={() => setPendingConfirmOrder({ id: o.id, code: o.code, allowBackToBack: false })}
                               className="px-2 py-1 bg-brand-purple text-white rounded-md text-[11px] font-medium hover:bg-indigo-700 cursor-pointer transition-colors whitespace-nowrap"
                             >
                               {isRtl ? "تأكيد (مخزون)" : "Confirm (Stock)"}
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleConfirmOrder(o.id, true)}
+                              onClick={() => setPendingConfirmOrder({ id: o.id, code: o.code, allowBackToBack: true })}
                               className="px-2 py-1 bg-amber-600 text-white rounded-md text-[11px] font-medium hover:bg-amber-700 cursor-pointer transition-colors whitespace-nowrap"
                             >
                               {isRtl ? "تأكيد (شراء مباشر)" : "Confirm (B2B)"}
@@ -893,22 +1096,55 @@ export default function SalesOrdersModule() {
                     </td>
                   </tr>
                 ))}
-                {orders.length === 0 && (
+                {paginatedOrders.length === 0 && (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-slate-400">
-                      {isRtl ? "لم يتم إنشاء أي أوامر بيع بعد." : "No Sales Orders created yet."}
+                      {isRtl ? "لم يتم إنشاء أي أوامر بيع بعد." : "No Sales Orders match active filters."}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={orderPage}
+            totalPages={Math.max(1, Math.ceil(filteredOrders.length / tabPageSize))}
+            totalItems={filteredOrders.length}
+            pageSize={tabPageSize}
+            onPageChange={setOrderPage}
+          />
+          </div>
         </div>
       )}
 
       {/* TAB 2: DELIVERY NOTES */}
       {activeTab === "deliveries" && (
-        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="space-y-4">
+          <SearchFilterBar
+            searchQuery={dnSearch}
+            onSearchChange={(q) => {
+              setDnSearch(q);
+              setDnPage(1);
+            }}
+            searchPlaceholder={isRtl ? "بحث برمز التسليم أو أمر البيع أو العميل..." : "Search by DN code, Sales Order, or Customer..."}
+            filters={[
+              {
+                name: "status",
+                value: dnStatusFilter,
+                options: [
+                  { label: "All DN Statuses", value: "ALL" },
+                  { label: "Draft", value: "DRAFT" },
+                  { label: "Dispatched", value: "DISPATCHED" },
+                  { label: "Delivered", value: "DELIVERED" },
+                ],
+              },
+            ]}
+            onFilterChange={(_, val) => {
+              setDnStatusFilter(val);
+              setDnPage(1);
+            }}
+          />
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs sm:text-sm">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
@@ -923,7 +1159,7 @@ export default function SalesOrdersModule() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {deliveryNotes.map((dn) => (
+                {paginatedDns.map((dn) => (
                   <tr key={dn.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="px-3 py-3 font-mono font-semibold text-brand-purple whitespace-nowrap">{dn.code}</td>
                     <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">{dn.salesOrder?.code || "—"}</td>
@@ -953,15 +1189,23 @@ export default function SalesOrdersModule() {
                     </td>
                   </tr>
                 ))}
-                {deliveryNotes.length === 0 && (
+                {paginatedDns.length === 0 && (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-slate-400">
-                      {isRtl ? "لم يتم تسجيل إشعارات تسليم بعد." : "No Delivery Notes recorded yet."}
+                      {isRtl ? "لم يتم تسجيل إشعارات تسليم بعد." : "No Delivery Notes match active filters."}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
+          </div>
+          <Pagination
+            currentPage={dnPage}
+            totalPages={Math.max(1, Math.ceil(filteredDns.length / tabPageSize))}
+            totalItems={filteredDns.length}
+            pageSize={tabPageSize}
+            onPageChange={setDnPage}
+          />
           </div>
         </div>
       )}
@@ -985,6 +1229,37 @@ export default function SalesOrdersModule() {
             ))}
           </div>
 
+          <SearchFilterBar
+            searchQuery={catSearch}
+            onSearchChange={(q) => {
+              setCatSearch(q);
+              setCatPage(1);
+            }}
+            searchPlaceholder={isRtl ? "ابحث برمز SKU أو اسم الصنف أو الفئة..." : "Search catalogue by SKU, product name, or category..."}
+            filters={[
+              {
+                name: "itemType",
+                value: catTypeFilter,
+                options: [
+                  { label: "All Types", value: "ALL" },
+                  { label: "Materials", value: "MATERIAL" },
+                  { label: "Services", value: "SERVICE" },
+                ],
+              },
+            ]}
+            onFilterChange={(_, val) => {
+              setCatTypeFilter(val);
+              setCatPage(1);
+            }}
+            actions={
+              <span className="text-xs font-medium text-slate-600">
+                Showing <strong className="text-slate-900">{paginatedCatalogue.length}</strong> of{" "}
+                <strong className="text-slate-900">{filteredCatalogue.length}</strong> SKUs
+                {filteredCatalogue.length !== catalogue.length ? ` (${catalogue.length} total)` : ""}
+              </span>
+            }
+          />
+
           <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs sm:text-sm">
@@ -999,7 +1274,7 @@ export default function SalesOrdersModule() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {catalogue.slice(0, 50).map((item) => (
+                  {paginatedCatalogue.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-3 py-3 font-mono font-semibold text-brand-purple whitespace-nowrap">{item.code}</td>
                       <td className="px-3 py-3 font-semibold text-slate-900 max-w-[220px] whitespace-normal">{item.name}</td>
@@ -1012,16 +1287,39 @@ export default function SalesOrdersModule() {
                       </td>
                     </tr>
                   ))}
+                  {paginatedCatalogue.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        No catalogue SKUs match your search criteria.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
+            <Pagination
+              currentPage={catPage}
+              totalPages={Math.max(1, Math.ceil(filteredCatalogue.length / catPageSize))}
+              totalItems={filteredCatalogue.length}
+              pageSize={catPageSize}
+              onPageChange={setCatPage}
+            />
           </div>
         </div>
       )}
 
       {/* TAB 4: SALES COMMISSIONS */}
       {activeTab === "commissions" && (
-        <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+        <div className="space-y-4">
+          <SearchFilterBar
+            searchQuery={commSearch}
+            onSearchChange={(q) => {
+              setCommSearch(q);
+              setCommPage(1);
+            }}
+            searchPlaceholder={isRtl ? "البحث باسم مندوب المبيعات..." : "Search by salesperson name..."}
+          />
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs sm:text-sm">
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
@@ -1033,7 +1331,7 @@ export default function SalesOrdersModule() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums text-slate-700">
-                {(commissions.summary || []).map((row: any) => (
+                {paginatedCommissions.map((row: any) => (
                   <tr key={row.salesperson} className="hover:bg-slate-50/70 transition-colors">
                     <td className="px-3 py-3 font-sans font-semibold text-slate-900">{row.salesperson}</td>
                     <td className="px-3 py-3 text-end">{row.orderCount}</td>
@@ -1041,7 +1339,7 @@ export default function SalesOrdersModule() {
                     <td className="px-3 py-3 text-end font-semibold text-emerald-700">{formatSAR(row.totalCommission)}</td>
                   </tr>
                 ))}
-                {(commissions.summary || []).length === 0 && (
+                {paginatedCommissions.length === 0 && (
                   <tr>
                     <td colSpan={4} className="p-8 text-center font-sans text-slate-400">
                       {isRtl ? "لا توجد عمولات مبيعات مؤكدة مسجلة بعد." : "No confirmed sales commissions recorded yet."}
@@ -1051,8 +1349,44 @@ export default function SalesOrdersModule() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={commPage}
+            totalPages={Math.max(1, Math.ceil(filteredCommissions.length / tabPageSize))}
+            totalItems={filteredCommissions.length}
+            pageSize={tabPageSize}
+            onPageChange={setCommPage}
+          />
+          </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(pendingConfirmOrder)}
+        onClose={() => setPendingConfirmOrder(null)}
+        variant="primary"
+        busy={confirmModalBusy}
+        title={
+          pendingConfirmOrder?.allowBackToBack
+            ? "Confirm Sales Order (Back-to-Back Sourcing)"
+            : "Confirm Sales Order & Reserve Stock"
+        }
+        message={
+          pendingConfirmOrder?.allowBackToBack
+            ? `Confirm Sales Order ${pendingConfirmOrder.code} in Back-to-Back mode? Available warehouse stock will be reserved and any line shortages will be flagged for Back-to-Back Purchase Orders or Inter-Warehouse Transfers.`
+            : `Confirm Sales Order ${pendingConfirmOrder?.code || ""}? Available inventory will be immediately reserved against your selected fulfillment warehouse.`
+        }
+        confirmLabel={pendingConfirmOrder?.allowBackToBack ? "Confirm (B2B)" : "Confirm & Reserve"}
+        onConfirm={async () => {
+          if (!pendingConfirmOrder) return;
+          setConfirmModalBusy(true);
+          try {
+            await handleConfirmOrder(pendingConfirmOrder.id, pendingConfirmOrder.allowBackToBack);
+            setPendingConfirmOrder(null);
+          } finally {
+            setConfirmModalBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

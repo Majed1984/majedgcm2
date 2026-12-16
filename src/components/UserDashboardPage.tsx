@@ -50,6 +50,7 @@ import { PageBreadcrumb } from "./SharedComponents";
 import ApprovalsCenter from "./ApprovalsCenter";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { canAccessExecutiveDashboard, normalizeRole } from "../lib/erp-engines";
+import { formatSafe } from "../lib/dateUtils";
 
 // Dynamic Icon Resolution Helper
 const getIconComponent = (iconName: string) => {
@@ -119,15 +120,16 @@ export function UserDashboardLoading() {
 // Error State Component
 export function UserDashboardError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="bg-red-50 border border-red-200 rounded-2xl p-8 text-center max-w-xl mx-auto my-12" id="user-error">
-      <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-        <AlertTriangle className="text-red-600" size={24} />
+    <div role="alert" className="bg-rose-50 border border-rose-200 rounded-2xl p-8 text-center max-w-xl mx-auto my-12" id="user-error">
+      <div className="w-12 h-12 bg-rose-100 rounded-full flex items-center justify-center mx-auto mb-4">
+        <AlertTriangle className="text-rose-600" size={24} />
       </div>
       <h3 className="text-lg font-bold text-slate-900">Workspace Synchronization Failed</h3>
-      <p className="text-red-700 text-sm mt-2">{message}</p>
+      <p className="text-rose-700 text-sm mt-2">{message}</p>
       <button
+        type="button"
         onClick={onRetry}
-        className="mt-6 px-4 py-2 bg-red-600 text-white font-bold text-sm rounded-xl hover:bg-red-700 transition"
+        className="mt-6 px-4 py-2 bg-rose-600 text-white font-bold text-sm rounded-xl hover:bg-rose-700 transition cursor-pointer"
       >
         Retry Sync
       </button>
@@ -221,40 +223,40 @@ export function UserDashboardHeader({
   );
 }
 
-// Role Summary Widget
+// Role Summary Widget (Compact)
 export function UserRoleSummary({ user }: { user: any }) {
   const { language, isRtl } = useLanguage();
   return (
-    <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs" id="user-role-summary">
-      <div className="flex items-start justify-between">
-        <div>
-          <span className="text-[11px] font-semibold text-brand-purple">
-            {isRtl ? "نطاق الوصول" : "Access Scope"}
+    <div className="bg-white p-4 rounded-xl border border-brand-border shadow-xs" id="user-role-summary">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-brand-purple block">
+            {isRtl ? "نطاق الوصول" : "Role Scope"}
           </span>
-          <h3 className="text-sm font-semibold text-slate-900 mt-0.5">
-            {isRtl ? "صلاحيات حسابك" : "Your access"}
+          <h3 className="text-xs font-semibold text-slate-900 truncate">
+            {isRtl ? "صلاحيات حسابك" : "Your Access Scope"}
           </h3>
         </div>
-        <div className="w-8 h-8 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-center">
-          <Shield size={16} className="text-brand-purple" />
+        <div className="w-7 h-7 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-center shrink-0">
+          <Shield size={14} className="text-brand-purple" />
         </div>
       </div>
 
-      <div className="mt-4 space-y-2.5 text-xs">
-        <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+      <div className="mt-3 space-y-2 text-xs">
+        <div className="flex justify-between items-center gap-2 border-b border-slate-100 pb-1.5">
           <span className="text-slate-500">{isRtl ? "الحساب:" : "Account:"}</span>
-          <span className="font-medium text-slate-800 break-all text-end max-w-[70%]">{user.email || user.name}</span>
+          <span className="font-medium text-slate-800 truncate text-end max-w-[65%]" title={user.email || user.name}>{user.email || user.name}</span>
         </div>
-        <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-          <span className="text-slate-500">{isRtl ? "الدور المعتمد:" : "Authorized Role:"}</span>
-          <span className="font-semibold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+        <div className="flex justify-between items-center gap-2 border-b border-slate-100 pb-1.5">
+          <span className="text-slate-500">{isRtl ? "الدور:" : "Role:"}</span>
+          <span className="font-semibold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100 truncate">
             {isRtl ? translateTerm(user.role, language) : user.role}
           </span>
         </div>
-        <div className="flex justify-between gap-2">
-          <span className="text-slate-500">{isRtl ? "مستوى الوصول للوحدات:" : "Module Access Level:"}</span>
-          <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/80">
-            {isRtl ? `${user.allowedModules?.length || 0} وحدات مصرحة` : `${user.allowedModules?.length || 0} Modules Allowed`}
+        <div className="flex justify-between items-center gap-2">
+          <span className="text-slate-500">{isRtl ? "الوحدات:" : "Modules:"}</span>
+          <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/80 tabular-nums">
+            {isRtl ? `${user.allowedModules?.length || 0} وحدات` : `${user.allowedModules?.length || 0} Allowed`}
           </span>
         </div>
       </div>
@@ -306,6 +308,7 @@ export function UserKpiGrid({ kpis }: { kpis: any[] }) {
 
 // Regular Task Queue Component
 export function UserTaskQueue({ tasks }: { tasks: any[] }) {
+  const { isRtl } = useLanguage();
   if (!tasks || tasks.length === 0) return <UserDashboardEmpty />;
 
   return (
@@ -315,8 +318,8 @@ export function UserTaskQueue({ tasks }: { tasks: any[] }) {
           key={idx}
           className="bg-white p-4 rounded-xl border border-slate-200/85 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 transition"
         >
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold uppercase border border-slate-200">
                 {task.taskType}
               </span>
@@ -324,30 +327,33 @@ export function UserTaskQueue({ tasks }: { tasks: any[] }) {
                 {task.sourceRecordCode}
               </span>
               {task.priority === "HIGH" && (
-                <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600 text-[9px] font-bold border border-red-100">
-                  CRITICAL
+                <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[9px] font-bold border border-rose-200/80">
+                  {isRtl ? "عاجل" : "CRITICAL"}
                 </span>
               )}
             </div>
             <h4 className="text-sm font-bold text-slate-800">{task.title}</h4>
-            <p className="text-xs text-slate-500">Required: <span className="text-slate-700 font-semibold">{task.actionRequired}</span></p>
+            <p className="text-xs text-slate-500">
+              {isRtl ? "المطلوب: " : "Required: "}
+              <span className="text-slate-700 font-semibold">{task.actionRequired}</span>
+            </p>
           </div>
 
-          <div className="flex items-center gap-3 self-end sm:self-auto">
+          <div className="flex items-center gap-3 self-end sm:self-auto shrink-0">
             {task.dueDate && (
               <div className="text-end hidden sm:block">
-                <p className="text-[10px] text-slate-400 font-bold uppercase">Due Date</p>
-                <p className="text-xs font-bold text-slate-700">
-                  {new Date(task.dueDate).toLocaleDateString()}
+                <p className="text-[10px] text-slate-400 font-bold uppercase">{isRtl ? "تاريخ الاستحقاق" : "Due Date"}</p>
+                <p className="text-xs font-bold text-slate-700 tabular-nums">
+                  {formatSafe(task.dueDate, "MMM d, yyyy")}
                 </p>
               </div>
             )}
             <Link
               to={task.route}
-              className="px-3.5 py-2 bg-slate-100 text-slate-800 hover:bg-slate-200 font-bold text-xs rounded-lg flex items-center gap-1.5 transition"
+              className="px-3.5 py-2 bg-slate-100 text-slate-800 hover:bg-indigo-50 hover:text-brand-purple font-bold text-xs rounded-lg flex items-center gap-1.5 transition"
             >
-              Execute
-              <ChevronRight size={14} className="rtl:rotate-180" />
+              {isRtl ? "تنفيذ" : "Execute"}
+              <ChevronRight size={14} className={clsx(isRtl && "rotate-180")} />
             </Link>
           </div>
         </div>
@@ -524,7 +530,7 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get("tab");
   const activeSubTab =
-    urlTab && ["overview", "tasks", "approvals", "followups", "alerts"].includes(urlTab)
+    urlTab && ["tasks", "approvals", "followups", "alerts"].includes(urlTab)
       ? urlTab
       : initialTab || "tasks";
   const [data, setData] = useState<any>(null);
@@ -611,22 +617,16 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
             </div>
           )}
 
-          {/* Action Center Tabs (Overview, Tasks, Approvals, Follow-ups, Alerts) */}
+          {/* Action Center Tabs (Tasks, Approvals, Follow-ups, Alerts) */}
           <div className="bg-white rounded-xl border border-brand-border overflow-hidden shadow-xs">
             {/* Tab selector */}
-            <div className="flex border-b border-brand-border bg-slate-50/70 p-1.5 gap-1 overflow-x-auto">
+            <div role="tablist" aria-label={isRtl ? "أقسام مساحة العمل" : "Workspace sections"} className="flex border-b border-brand-border bg-slate-50/70 p-1.5 gap-1 overflow-x-auto">
               <button
                 type="button"
-                onClick={() => handleSelectTab("overview")}
-                className={clsx(
-                  "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
-                  activeSubTab === "overview" ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/80" : "text-slate-600 hover:text-slate-900"
-                )}
-              >
-                {isRtl ? "نظرة عامة والمقاييس" : "Overview & Metrics"}
-              </button>
-              <button
-                type="button"
+                role="tab"
+                id="workspace-tab-tasks"
+                aria-selected={activeSubTab === "tasks"}
+                aria-controls="workspace-panel-tasks"
                 onClick={() => handleSelectTab("tasks")}
                 className={clsx(
                   "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
@@ -637,6 +637,10 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
               </button>
               <button
                 type="button"
+                role="tab"
+                id="workspace-tab-approvals"
+                aria-selected={activeSubTab === "approvals"}
+                aria-controls="workspace-panel-approvals"
                 data-testid="my-dashboard-approvals-tab"
                 onClick={() => handleSelectTab("approvals")}
                 className={clsx(
@@ -649,6 +653,10 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
               {data.user.role === "Salesperson" && (
                 <button
                   type="button"
+                  role="tab"
+                  id="workspace-tab-followups"
+                  aria-selected={activeSubTab === "followups"}
+                  aria-controls="workspace-panel-followups"
                   onClick={() => handleSelectTab("followups")}
                   className={clsx(
                     "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
@@ -660,6 +668,10 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
               )}
               <button
                 type="button"
+                role="tab"
+                id="workspace-tab-alerts"
+                aria-selected={activeSubTab === "alerts"}
+                aria-controls="workspace-panel-alerts"
                 onClick={() => handleSelectTab("alerts")}
                 className={clsx(
                   "px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer",
@@ -671,26 +683,12 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
             </div>
 
             {/* Tab Panel */}
-            <div className="p-5">
-              {activeSubTab === "overview" && (
-                <div className="space-y-5">
-                  <div className="bg-indigo-50/60 p-4 rounded-xl border border-indigo-100 flex items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-xs font-semibold text-indigo-950">Role Scorecard Summary</h4>
-                      <p className="text-xs text-indigo-800/80 mt-0.5">
-                        {data.user.role} workspace active for {data.user.name || data.user.email}.
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-white text-brand-purple border border-indigo-200/80 font-mono tabular-nums shrink-0">
-                      {data.tasks?.length || 0} Action Items
-                    </span>
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-semibold text-slate-600 mb-3">Priority Action Tasks</h4>
-                    <UserTaskQueue tasks={(data.tasks || []).slice(0, 3)} />
-                  </div>
-                </div>
-              )}
+            <div
+              role="tabpanel"
+              id={`workspace-panel-${activeSubTab}`}
+              aria-labelledby={`workspace-tab-${activeSubTab}`}
+              className="p-5"
+            >
               {activeSubTab === "tasks" && <UserTaskQueue tasks={data.tasks} />}
               {activeSubTab === "approvals" && (
                 <UserApprovalQueue
@@ -719,8 +717,8 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
 
         {/* Right Side Column (1/4 of desktop view) */}
         <div className="space-y-5">
-          <UserRoleSummary user={data.user} />
           <UserQuickActions actions={data.quickActions} />
+          <UserRoleSummary user={data.user} />
           <UserRecentRecords records={data.recentRecords} />
 
           {/* Masked status summary info */}

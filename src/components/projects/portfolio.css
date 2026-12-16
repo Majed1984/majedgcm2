@@ -5,7 +5,7 @@
 .pm-split,.pm-tools,.pm-switch,.pm-button,.pm-switch button,.pm-actions summary,.pm-actions a,.pm-filter label,.pm-tabs{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .pm-split{justify-content:space-between}
 .pm-portfolio button,.pm-actions summary,.pm-portfolio select{cursor:pointer}
-.pm-portfolio :is(button,a,summary,select,input):focus-visible,.pm-project button:focus-visible{outline:3px solid #8075db;outline-offset:2px}
+.pm-portfolio :is(button,a,summary,select,input):focus-visible,.pm-project button:focus-visible{outline:2px solid #4F46E5;outline-offset:2px}
 .pm-button,.pm-filter select,.pm-filter label{font-size:12px;min-height:36px;border:1px solid #d4dce7;border-radius:8px;padding:7px 12px;background:white;color:#33435a;font-weight:550;justify-content:center}
 .pm-button:hover,.pm-actions a:hover,.pm-portfolio tbody tr:hover{background:#f7f8ff}
 .pm-button:disabled{opacity:.45;cursor:default}
@@ -18,13 +18,13 @@
 .pm-summary span,.pm-facts dt,.pm-portfolio small{font-size:12px;font-weight:500;color:var(--muted)}
 .pm-summary button span:before,.pm-phase:before{content:"";display:inline-block;width:7px;height:7px;background:var(--tone,currentColor);border-radius:100%;margin-inline-end:7px;vertical-align:1px}
 .pm-summary b{font-size:28px;line-height:1.1;letter-spacing:-.035em;font-weight:650}
-.pm-progress{background:#1d2d48;color:white;border:none}
-.pm-progress :is(span,small){color:#dbe4ff;font-size:11px}
+.pm-progress{background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.pm-progress :is(span,small){color:#475569;font-size:11px;font-weight:600}
 .pm-portfolio progress,.pm-facts progress{display:block;width:100%;height:6px;appearance:none;border:0;background:#e8ecf5;border-radius:9px;overflow:hidden;margin-top:5px}
 .pm-portfolio progress::-webkit-progress-bar,.pm-facts progress::-webkit-progress-bar{background:#e8ecf5}
 .pm-portfolio progress::-webkit-progress-value,.pm-facts progress::-webkit-progress-value{background:var(--accent);border-radius:9px}
-.pm-progress progress::-webkit-progress-value{background:#4ec7ab}
-.pm-progress progress::-webkit-progress-bar{background:#405473}
+.pm-progress progress::-webkit-progress-value{background:#4F46E5;border-radius:9px}
+.pm-progress progress::-webkit-progress-bar{background:#e2e8f0}
 .pm-actions summary{list-style:none;font-weight:600;padding:13px 18px}
 .pm-actions summary::-webkit-details-marker{display:none}
 .pm-actions summary span{color:var(--accent);background:var(--soft);padding:1px 7px;border-radius:7px}

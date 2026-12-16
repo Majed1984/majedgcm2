@@ -14,7 +14,8 @@ import {
   SummaryCard, 
   ActionButton, 
   FormError, 
-  StatusBadge 
+  StatusBadge,
+  Pagination
 } from "./SharedComponents";
 import { hasPermission, shouldMask } from "../lib/erp-engines";
 
@@ -49,14 +50,13 @@ export default function ClientsList() {
   }, [searchParams]);
 
   useEffect(() => {
-    const interval = setInterval(() => {
+    const handleStorage = () => {
       const activeRole = getRole();
-      if (activeRole !== role) {
-        setRole(activeRole);
-      }
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [role]);
+      setRole((prev) => (prev !== activeRole ? activeRole : prev));
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   const fetchClients = () => {
     setLoading(true);
@@ -519,36 +519,13 @@ export default function ClientsList() {
           </table>
         </div>
 
-        {/* Pagination Bar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3.5 border-t border-brand-border bg-slate-50/60">
-          <div className="text-xs text-slate-500 font-medium">
-            Showing <span className="font-semibold text-slate-900">{filteredClients.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}</span> to{" "}
-            <span className="font-semibold text-slate-900">{Math.min(currentPage * pageSize, filteredClients.length)}</span> of{" "}
-            <span className="font-semibold text-slate-900">{filteredClients.length}</span> partners
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-              className="p-1.5 border border-brand-border bg-white rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <span className="text-xs font-semibold text-slate-700 px-2 tabular-nums">
-              Page {currentPage} of {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-              className="p-1.5 border border-brand-border bg-white rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalItems={filteredClients.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+        />
       </div>
     </div>
   );

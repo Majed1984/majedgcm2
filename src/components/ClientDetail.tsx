@@ -60,14 +60,13 @@ export default function ClientDetail() {
   const [isProcessingStatus, setIsProcessingStatus] = useState(false);
 
   useEffect(() => {
-    const interval = setInterval(() => {
+    const handleStorage = () => {
       const activeRole = getRole();
-      if (activeRole !== role) {
-        setRole(activeRole);
-      }
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [role]);
+      setRole((prev) => (prev !== activeRole ? activeRole : prev));
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -80,9 +79,11 @@ export default function ClientDetail() {
   const fetchClientDetails = () => {
     if (!id) return;
     setLoading(true);
+    let loadedClientCode: string | undefined;
     axios.get(`/api/clients/${id}`)
       .then((res) => {
         setClient(res.data);
+        loadedClientCode = res.data?.code;
         return axios.get(`/api/documents/Client/${id}`);
       })
       .then((res) => {
@@ -93,7 +94,7 @@ export default function ClientDetail() {
         const filteredAudits = (Array.isArray(res.data) ? res.data : []).filter((log: any) => 
           log.entityId === id ||
           (log.entity === "Client" && log.entityId === id) || 
-          (log.details && client && log.details.includes(client.code))
+          (log.details && loadedClientCode && log.details.includes(loadedClientCode))
         );
         setAuditLogs(filteredAudits);
         setLoading(false);

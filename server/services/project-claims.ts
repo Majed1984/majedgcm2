@@ -56,6 +56,12 @@ export async function createProjectClaimInTransaction(db:any,projectId:string,bo
       if (type === 'RETENTION_RELEASE') {
         const held = records.filter((r: any) => ['APPROVED', 'INVOICED'].includes(r.status)).reduce((s: number, r: any) => s + Number(r.retentionDeducted || 0), 0);
         if (amount + used > held + 0.001) throw projectFault('Release exceeds certified retention remaining.');
+        const openSnags = await db.projectSnagItem.count({ where: { projectId, status: { not: 'VERIFIED_CLOSED' } } });
+        if (openSnags > 0) throw projectFault('Close and verify all punch-list snags before releasing retention.', 409);
+        const closeout = await db.projectCloseoutChecklist.findUnique({ where: { projectId } });
+        if (closeout && (!closeout.contractVerified || closeout.finalAcceptanceStatus !== 'APPROVED' || !closeout.punchListClosed || !closeout.asBuiltDocsApproved)) {
+          throw projectFault('Complete Final Acceptance, Punch-list Closure, As-Built documents, and Contract verification in Close-out before claiming retention.', 409);
+        }
       } else if (type === 'ADVANCE_PAYMENT') {
         if (project.contractValue <= 0 || amount + used > project.contractValue + 0.001) throw projectFault('Advance exceeds authorized project value.');
       } else {
@@ -113,6 +119,12 @@ export async function assertProjectClaimApproval(db: any, id: string, actor: any
     const held=related.filter((x:any)=>['APPROVED','INVOICED'].includes(x.status)).reduce((n:number,x:any)=>n+Number(x.retentionDeducted||0),0);
     const released=related.filter((x:any)=>x.requestType==='RETENTION_RELEASE').reduce((n:number,x:any)=>n+x.amount,0);
     if(r.amount+released>held+0.001)throw projectFault('Release no longer matches certified retention remaining.',409);
+    const openSnags = await db.projectSnagItem.count({ where: { projectId: p.id, status: { not: 'VERIFIED_CLOSED' } } });
+    if (openSnags > 0) throw projectFault('Close and verify all punch-list snags before approving retention release.', 409);
+    const closeout = await db.projectCloseoutChecklist.findUnique({ where: { projectId: p.id } });
+    if (closeout && (!closeout.contractVerified || closeout.finalAcceptanceStatus !== 'APPROVED' || !closeout.punchListClosed || !closeout.asBuiltDocsApproved)) {
+      throw projectFault('Close-out prerequisites (Contract, Final Acceptance, Punch-list, As-Builts) must be approved before approving retention release.', 409);
+    }
   }
   if (Number(r.cumulativeWorkVal) > 0) {
     if (r.requestType !== 'PROGRESS_BILLING') throw projectFault('Reconcile this legacy claim before approval.', 409);

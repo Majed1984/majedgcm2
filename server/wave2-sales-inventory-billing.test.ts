@@ -197,7 +197,7 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
 
     const ccRecRes = await fetch(`${baseUrl}/inventory/cycle-counts/${cc.id}/reconcile`, {
       method: "POST",
-      headers: { Authorization: adminAuth },
+      headers: { Authorization: financeAuth },
     });
     expect(ccRecRes.status).toBe(200);
     const recStock = await prisma.warehouseStock.findUnique({

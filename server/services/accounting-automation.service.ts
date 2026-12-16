@@ -53,6 +53,7 @@ export interface PayrollAccrualPostingParams {
     eosbAccrual?: number | null;
   }>;
   performedBy?: AuditUserActor;
+  entryDate?: Date;
   txClient: any;
 }
 
@@ -273,6 +274,7 @@ export class AccountingAutomationService {
         `Accounting period ${lockedPeriod.name} (${lockedPeriod.fiscalYear?.code || "FY"}) is LOCKED. Journal postings dated ${entryDate.toISOString().slice(0, 10)} are forbidden.`
       );
       err.httpStatus = 423;
+      err.statusCode = 423;
       err.code = "ACCOUNTING_PERIOD_LOCKED";
       throw err;
     }
@@ -289,6 +291,7 @@ export class AccountingAutomationService {
         `Fiscal year ${closedFy.code} is CLOSED. Postings dated ${entryDate.toISOString().slice(0, 10)} are forbidden.`
       );
       err.httpStatus = 423;
+      err.statusCode = 423;
       err.code = "FISCAL_YEAR_CLOSED";
       throw err;
     }
@@ -1085,7 +1088,7 @@ export class AccountingAutomationService {
    * - Cr 1250 (Employee Loans & Salary Advances Receivable) = Loan Recovery
    */
   public static async postPayrollAccrual(params: PayrollAccrualPostingParams) {
-    const { batch, payslips, performedBy = "Finance", txClient } = params;
+    const { batch, payslips, performedBy = "Finance", entryDate: paramEntryDate, txClient } = params;
     const db = txClient;
     if (!db) {
       throw new Error("postPayrollAccrual must be executed inside an active database transaction.");
@@ -1206,7 +1209,10 @@ export class AccountingAutomationService {
     }
 
     const jvCode = await this.generateJvCode("JV-PAC", db);
-    const entryDate = new Date();
+    const entryDate =
+      paramEntryDate instanceof Date && !Number.isNaN(paramEntryDate.getTime())
+        ? paramEntryDate
+        : new Date();
     await this.assertAccountingPeriodOpen(entryDate, db);
     const journalEntry = await db.journalEntry.create({
       data: {

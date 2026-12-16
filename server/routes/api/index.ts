@@ -317,6 +317,9 @@ apiRouter.post("/procurement/vendor-bills", async (req, res) => {
       journalEntry: journalEntry ? maskEntity(journalEntry, role) : null,
     });
   } catch (e: any) {
+    if (e.statusCode === 423 || e.httpStatus === 423) {
+      return res.status(423).json({ error: e.message, code: e.code || "ACCOUNTING_PERIOD_LOCKED" });
+    }
     if (e.statusCode === 404) {
       return res.status(404).json({ error: e.message });
     }
@@ -330,7 +333,62 @@ apiRouter.post("/procurement/vendor-bills", async (req, res) => {
         existingBillId: e.existingBillId,
       });
     }
+    const status = e.statusCode || e.httpStatus;
+    if (status && status >= 400 && status < 500) {
+      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     res.status(500).json({ error: "Failed to process vendor bill", details: e.message, code: e.code });
+  }
+});
+
+// POST /api/procurement/vendor-bills/:id/approve-override: Finance override approval for DISCREPANCY bills
+apiRouter.post("/procurement/vendor-bills/:id/approve-override", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied. Finance approval permission required to override-approve vendor bills." });
+  }
+  try {
+    const result = await ThreeWayMatchingService.approveOverrideVendorBill({
+      billId: req.params.id,
+      reason: req.body?.reason,
+      user,
+      role,
+    });
+    res.json({
+      vendorBill: maskEntity(result.vendorBill, role),
+      journalEntry: result.journalEntry ? maskEntity(result.journalEntry, role) : null,
+    });
+  } catch (e: any) {
+    const status = e?.statusCode || e?.httpStatus;
+    if (status && status >= 400 && status < 500) {
+      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to override-approve vendor bill", details: e.message, ...(e.code ? { code: e.code } : {}) });
+  }
+});
+
+// POST /api/procurement/vendor-bills/:id/cancel: Cancel unapproved / discrepancy vendor bill
+apiRouter.post("/procurement/vendor-bills/:id/cancel", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "procurement", "edit") && !hasPermission(role, "finance", "edit") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied. Insufficient permission to cancel vendor bills." });
+  }
+  try {
+    const cancelled = await ThreeWayMatchingService.cancelVendorBill({
+      billId: req.params.id,
+      reason: req.body?.reason,
+      user,
+      role,
+    });
+    res.json({ vendorBill: maskEntity(cancelled, role) });
+  } catch (e: any) {
+    const status = e?.statusCode || e?.httpStatus;
+    if (status && status >= 400 && status < 500) {
+      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to cancel vendor bill", details: e.message, ...(e.code ? { code: e.code } : {}) });
   }
 });
 
@@ -549,6 +607,10 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
       journalEntry: maskEntity(outcome.journalEntry, role),
     });
   } catch (e: any) {
+    const status = e?.statusCode || e?.httpStatus;
+    if (status && status >= 400 && status < 500) {
+      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e.message?.includes("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE")) {
       return res.status(500).json({
         error: e.message,

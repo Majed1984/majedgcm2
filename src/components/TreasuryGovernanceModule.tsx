@@ -1,4 +1,5 @@
-import { hasPermission } from "../lib/erp-engines";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
+import { exportCsvSafe } from "../lib/csvExport";
 import React, { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import {
@@ -12,6 +13,7 @@ import {
   Receipt,
   RefreshCw,
   Plus,
+  Download,
   CheckCircle2,
   XCircle,
   Scale,
@@ -40,6 +42,7 @@ const formatSAR = (val: unknown) => {
 
 export default function TreasuryGovernanceModule() {
   const role = localStorage.getItem("gcm_user_role") || "Viewer";
+  const isFinanceMasked = shouldMask(role, "finance_totals");
   const canEditReconciliation = hasPermission(role, "finance", "edit");
   const canApproveReconciliation = hasPermission(role, "finance", "approve");
   const [activeTab, setActiveTab] = useState<TabId>("BANKS");
@@ -271,9 +274,34 @@ export default function TreasuryGovernanceModule() {
               </div>
 
               <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
-                <h3 className="text-sm font-bold uppercase flex items-center gap-2">
-                  <Scale size={16} className="text-brand-purple" /> Bank Statement Reconciliation
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold uppercase flex items-center gap-2">
+                    <Scale size={16} className="text-brand-purple" /> Bank Statement Reconciliation
+                  </h3>
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={Download}
+                    onClick={() => {
+                      exportCsvSafe(
+                        `GCM_Bank_Reconciliations_${new Date().toISOString().slice(0, 10)}.csv`,
+                        ["Code", "Bank", "Statement Date", "Statement Balance (SAR)", "Book Balance (SAR)", "Variance (SAR)", "Status"],
+                        recons.map((r) => [
+                          r.code || "",
+                          r.bankAccount?.bankName || "",
+                          r.statementDate ? formatSafe(r.statementDate, "yyyy-MM-dd") : "",
+                          isFinanceMasked ? "[RESTRICTED]" : Number(r.statementBalance || 0).toFixed(2),
+                          isFinanceMasked ? "[RESTRICTED]" : Number(r.bookBalance || 0).toFixed(2),
+                          isFinanceMasked ? "[RESTRICTED]" : Number(r.difference || 0).toFixed(2),
+                          r.status || "",
+                        ])
+                      );
+                    }}
+                  >
+                    Export CSV
+                  </ActionButton>
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -388,7 +416,33 @@ export default function TreasuryGovernanceModule() {
               </form>
 
               <div className="lg:col-span-2 bg-white rounded-xl border border-brand-border p-5 space-y-4">
-                <h3 className="text-sm font-bold uppercase">PDC Maturity & Clearing Register</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold uppercase">PDC Maturity & Clearing Register</h3>
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={Download}
+                    onClick={() => {
+                      exportCsvSafe(
+                        `GCM_PDC_Register_${new Date().toISOString().slice(0, 10)}.csv`,
+                        ["Code", "Cheque #", "Bank", "Direction", "Party Name", "Maturity Date", "Amount (SAR)", "Status"],
+                        pdcs.map((p) => [
+                          p.code || "",
+                          p.chequeNumber || "",
+                          p.bankName || "",
+                          p.direction || "",
+                          p.partyName || "",
+                          formatSafe(p.maturityDate, "yyyy-MM-dd"),
+                          isFinanceMasked ? "[RESTRICTED]" : Number(p.amount || 0).toFixed(2),
+                          p.status || "",
+                        ])
+                      );
+                    }}
+                  >
+                    Export CSV
+                  </ActionButton>
+                </div>
                 <div className="overflow-x-auto rounded-xl border border-brand-border">
                   <table className="w-full text-start text-xs">
                     <thead className="bg-slate-50 border-b text-[11px] uppercase text-slate-500">
@@ -432,9 +486,35 @@ export default function TreasuryGovernanceModule() {
           {activeTab === "COD_ADJ" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
-                <h3 className="text-sm font-bold uppercase flex items-center gap-2">
-                  <Truck size={16} className="text-brand-purple" /> Cash on Delivery (COD) Collection & Settlement
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold uppercase flex items-center gap-2">
+                    <Truck size={16} className="text-brand-purple" /> Cash on Delivery (COD) Collection & Settlement
+                  </h3>
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={Download}
+                    onClick={() => {
+                      exportCsvSafe(
+                        `GCM_COD_Settlements_${new Date().toISOString().slice(0, 10)}.csv`,
+                        ["Code", "Customer", "Courier", "Tracking #", "COD Amount (SAR)", "Courier Fee (SAR)", "Net Settlement (SAR)", "Status"],
+                        cods.map((c) => [
+                          c.code || "",
+                          c.customerName || "",
+                          c.courierName || "",
+                          c.trackingNumber || "",
+                          isFinanceMasked ? "[RESTRICTED]" : Number(c.codAmount || 0).toFixed(2),
+                          isFinanceMasked ? "[RESTRICTED]" : Number(c.courierFee || 0).toFixed(2),
+                          isFinanceMasked ? "[RESTRICTED]" : Number(c.netSettlementAmount ?? c.codAmount ?? 0).toFixed(2),
+                          c.status || "",
+                        ])
+                      );
+                    }}
+                  >
+                    Export CSV
+                  </ActionButton>
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -501,9 +581,32 @@ export default function TreasuryGovernanceModule() {
               </div>
 
               <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
-                <h3 className="text-sm font-bold uppercase flex items-center gap-2">
-                  <ArrowLeftRight size={16} className="text-brand-purple" /> Customer Refunds & Vendor Adjustments
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold uppercase flex items-center gap-2">
+                    <ArrowLeftRight size={16} className="text-brand-purple" /> Customer Refunds & Vendor Adjustments
+                  </h3>
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={Download}
+                    onClick={() => {
+                      exportCsvSafe(
+                        `GCM_Treasury_Adjustments_${new Date().toISOString().slice(0, 10)}.csv`,
+                        ["Code", "Adjustment Type", "Party Name", "Amount (SAR)", "Reason"],
+                        adjustments.map((a) => [
+                          a.code || "",
+                          a.adjustmentType || "",
+                          a.partyName || "",
+                          isFinanceMasked ? "[RESTRICTED]" : Number(a.amount || 0).toFixed(2),
+                          a.reason || "",
+                        ])
+                      );
+                    }}
+                  >
+                    Export CSV
+                  </ActionButton>
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();

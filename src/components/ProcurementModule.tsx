@@ -24,7 +24,8 @@ import {
   WorkflowStep,
   ApprovalAuthorityBanner
 } from "./SharedComponents";
-import { shouldMask } from "../lib/erp-engines";
+import { hasPermission, shouldMask } from "../lib/erp-engines";
+import { exportCsvSafe } from "../lib/csvExport";
 import SiteRequisitionsTab from "./procurement/SiteRequisitionsTab";
 import VendorBillsTab from "./procurement/VendorBillsTab";
 
@@ -36,8 +37,14 @@ export default function ProcurementModule() {
   const [pos, setPos] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [vendorBills, setVendorBills] = useState<any[]>([]);
+  const [billActionBusyId, setBillActionBusyId] = useState<string | null>(null);
+  const [billActionMsg, setBillActionMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const canApproveVendorBillOverride = hasPermission(currentRole, "finance", "approve");
+  const canEditVendorBill = hasPermission(currentRole, "finance", "edit") || canApproveVendorBillOverride;
 
   // Main Procurement Tabs — honor ?tab= deep links (e.g. /procurement?tab=requisitions)
   const resolveTabFromSearch = (search: string): "pos" | "smrs" | "bills" | "suppliers" => {
@@ -84,16 +91,18 @@ export default function ProcurementModule() {
     setLoading(true);
     setFormError(null);
     try {
-      const [posRes, projectsRes, suppliersRes] = await Promise.all([
+      const [posRes, projectsRes, suppliersRes, billsRes] = await Promise.all([
         axios.get("/api/procurement/pos"),
         loadProjectOptions().catch(() => ({ data: [] })),
-        axios.get("/api/procurement/suppliers").catch(() => ({ data: [] }))
+        axios.get("/api/procurement/suppliers").catch(() => ({ data: [] })),
+        axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] }))
       ]);
       setPos(posRes.data || []);
       const rawProjects = projectsRes.data;
       const projectList = Array.isArray(rawProjects) ? rawProjects : (rawProjects?.items || []);
       setProjects(projectList);
       setSuppliers(Array.isArray(suppliersRes.data) ? suppliersRes.data : []);
+      setVendorBills(Array.isArray(billsRes.data) ? billsRes.data : []);
     } catch (err: any) {
       console.warn("Failed to fetch procurement data:", err);
       setFormError(err.response?.data?.error || "Failed to load purchase orders.");
@@ -313,16 +322,43 @@ export default function ProcurementModule() {
                 Centralized supplier registry linked to Purchase Orders, Goods Received Notes, and AP 3-Way Matching.
               </p>
             </div>
-            <ActionButton
-              variant="primary"
-              icon={Plus}
-              onClick={() => {
-                setShowSupplierForm(!showSupplierForm);
-                setSupSuccess(null);
-              }}
-            >
-              {showSupplierForm ? "Close Vendor Form" : "+ Register Vendor"}
-            </ActionButton>
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton
+                variant="outline"
+                icon={Download}
+                onClick={() => {
+                  exportCsvSafe(
+                    `GCM_Suppliers_${new Date().toISOString().slice(0, 10)}.csv`,
+                    ["Vendor Code", "Company Name", "Category", "VAT Number", "CR Number", "Contact Person", "Email", "Phone", "PO Count", "Total Committed (SAR)", "Status"],
+                    suppliers.map((s: any) => [
+                      s.code || "",
+                      s.name || "",
+                      s.category || "General",
+                      s.vatNumber || "",
+                      s.crNumber || "",
+                      s.contactPerson || "",
+                      s.email || "",
+                      s.phone || "",
+                      s.poCount ?? 0,
+                      isCostMasked || s.totalCommitted === "Restricted" ? "[RESTRICTED]" : Number(s.totalCommitted || 0).toFixed(2),
+                      s.status || "ACTIVE",
+                    ])
+                  );
+                }}
+              >
+                Export CSV
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                icon={Plus}
+                onClick={() => {
+                  setShowSupplierForm(!showSupplierForm);
+                  setSupSuccess(null);
+                }}
+              >
+                {showSupplierForm ? "Close Vendor Form" : "+ Register Vendor"}
+              </ActionButton>
+            </div>
           </div>
 
           {supSuccess && (
@@ -488,10 +524,140 @@ export default function ProcurementModule() {
       )}
 
       {activeMainTab === "bills" && (
-        <VendorBillsTab
-          pos={pos}
-          currentRole={currentRole}
-        />
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-600">
+              <strong className="text-slate-900">Vendor Bills Ledger:</strong> {vendorBills.length} bill(s) tracked •{" "}
+              <span className="font-semibold text-rose-700">
+                {vendorBills.filter((b: any) => (b.status === "DISCREPANCY" || b.matchingStatus === "TOLERANCE_EXCEEDED") && b.status !== "CANCELLED").length} discrepancy(ies) awaiting Finance resolution
+              </span>
+            </div>
+            <ActionButton
+              variant="outline"
+              size="sm"
+              icon={Download}
+              onClick={() => {
+                exportCsvSafe(
+                  `GCM_Vendor_Bills_${new Date().toISOString().slice(0, 10)}.csv`,
+                  ["Bill Code", "Vendor Invoice #", "Supplier", "PO Code", "Subtotal Ex-VAT", "VAT (15%)", "Total Inc-VAT", "3-Way Match Status", "Status", "Created At"],
+                  vendorBills.map((b: any) => [
+                    b.code || "",
+                    b.vendorBillNo || "",
+                    b.supplierName || "",
+                    b.po?.code || "",
+                    isCostMasked ? "[RESTRICTED]" : Number(b.subtotal || 0).toFixed(2),
+                    isCostMasked ? "[RESTRICTED]" : Number(b.vatAmount || 0).toFixed(2),
+                    isCostMasked ? "[RESTRICTED]" : Number(b.totalAmount || 0).toFixed(2),
+                    b.matchingStatus || "",
+                    b.status || "",
+                    formatSafe(b.createdAt, "yyyy-MM-dd HH:mm"),
+                  ])
+                );
+              }}
+            >
+              Export Vendor Bills CSV
+            </ActionButton>
+          </div>
+
+          {billActionMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                {billActionMsg}
+              </span>
+              <button type="button" onClick={() => setBillActionMsg(null)} className="text-emerald-600 hover:text-emerald-900 font-bold cursor-pointer">✕</button>
+            </div>
+          )}
+
+          {vendorBills.some((b: any) => (b.status === "DISCREPANCY" || b.matchingStatus === "TOLERANCE_EXCEEDED") && !["APPROVED", "PAID", "CANCELLED"].includes(b.status)) && (
+            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+                  <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                  <span>3-Way Match Discrepancy Resolution Queue (Finance Control)</span>
+                </div>
+                <span className="text-[11px] font-mono text-amber-800">
+                  {canApproveVendorBillOverride ? "Finance Approval Active" : canEditVendorBill ? "Finance Edit Active" : "Read-Only (Finance Permission Required)"}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {vendorBills
+                  .filter((b: any) => (b.status === "DISCREPANCY" || b.matchingStatus === "TOLERANCE_EXCEEDED") && !["APPROVED", "PAID", "CANCELLED"].includes(b.status))
+                  .map((b: any) => (
+                    <div key={b.id} className="bg-white border border-amber-200 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900">
+                          <span className="font-mono text-brand-purple">{b.code}</span> • {b.vendorBillNo} — {b.supplierName}
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5">
+                          PO: <span className="font-mono">{b.po?.code || "—"}</span> • Total:{" "}
+                          <span className="font-mono font-semibold">{isCostMasked ? "[RESTRICTED]" : `SAR ${Number(b.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}</span>
+                          {b.matchNotes ? ` • ${b.matchNotes}` : ""}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {canApproveVendorBillOverride && (
+                          <button
+                            type="button"
+                            disabled={billActionBusyId === b.id}
+                            onClick={async () => {
+                              setFormError(null);
+                              setBillActionMsg(null);
+                              setBillActionBusyId(b.id);
+                              try {
+                                await axios.post(`/api/procurement/vendor-bills/${b.id}/approve-override`, {
+                                  overrideReason: "Finance executive override approved",
+                                });
+                                setBillActionMsg(`Discrepancy Bill ${b.code} resolved via Finance Override and posted to AP.`);
+                                await fetchData();
+                              } catch (err: any) {
+                                setFormError(err.response?.data?.error || "Failed to approve discrepancy override.");
+                              } finally {
+                                setBillActionBusyId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                          >
+                            {billActionBusyId === b.id ? "Processing..." : "Resolve Override"}
+                          </button>
+                        )}
+                        {canEditVendorBill && (
+                          <button
+                            type="button"
+                            disabled={billActionBusyId === b.id}
+                            onClick={async () => {
+                              setFormError(null);
+                              setBillActionMsg(null);
+                              setBillActionBusyId(b.id);
+                              try {
+                                await axios.post(`/api/procurement/vendor-bills/${b.id}/cancel`, {
+                                  reason: "Cancelled due to 3-way match tolerance discrepancy",
+                                });
+                                setBillActionMsg(`Discrepancy Bill ${b.code} cancelled.`);
+                                await fetchData();
+                              } catch (err: any) {
+                                setFormError(err.response?.data?.error || "Failed to cancel discrepancy bill.");
+                              } finally {
+                                setBillActionBusyId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 disabled:opacity-50 rounded-lg text-[11px] font-bold cursor-pointer"
+                          >
+                            Cancel Discrepancy Bill
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          <VendorBillsTab
+            pos={pos}
+            currentRole={currentRole}
+          />
+        </div>
       )}
 
       {activeMainTab === "pos" && (
@@ -541,6 +707,28 @@ export default function ProcurementModule() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <ActionButton
+            variant="outline"
+            size="sm"
+            icon={Download}
+            onClick={() => {
+              exportCsvSafe(
+                `GCM_Purchase_Orders_${new Date().toISOString().slice(0, 10)}.csv`,
+                ["PO Code", "Supplier", "Project / Sales Order", "Line Items", "Total Amount (SAR)", "Status", "Created At"],
+                filteredPOs.map((p: any) => [
+                  p.code || "",
+                  p.supplierName || p.supplier || "",
+                  p.salesOrder ? `${p.salesOrder.code} (${p.salesOrder.client?.name || ""})` : p.project?.title ? `${p.project.code || "PRJ"} - ${p.project.title}` : "General Operational Overhead",
+                  p.items?.length || 0,
+                  isCostMasked ? "[RESTRICTED]" : Number(p.totalAmount || 0).toFixed(2),
+                  p.status || "DRAFT",
+                  formatSafe(p.createdAt, "yyyy-MM-dd HH:mm"),
+                ])
+              );
+            }}
+          >
+            Export CSV
+          </ActionButton>
           {[
             { id: "ALL", label: "All POs" },
             { id: "DRAFT", label: "Draft" },
@@ -1170,7 +1358,7 @@ function NewPoForm({ projects, suppliers = [], onDone }: any) {
               <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
                 <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  <strong>Mandatory DOA Gate:</strong> This Purchase Order draft will automatically enter <strong className="font-mono">PENDING_APPROVAL</strong> status. Physical site delivery and Accounts Payable match require executive authorization.
+                  <strong>Mandatory DOA Gate:</strong> This Purchase Order draft will automatically enter <strong className="font-mono">DRAFT</strong> status. Physical site delivery and Accounts Payable match require executive authorization.
                 </p>
               </div>
             </div>
@@ -1830,8 +2018,15 @@ function LogGrnView({ id, onDone }: any) {
 // ==========================================
 function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
   const [po, setPo] = useState<any>(null);
+  const [poVendorBills, setPoVendorBills] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const detailRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const canApproveOverride = hasPermission(detailRole, "finance", "approve");
+  const canEditBill = hasPermission(detailRole, "finance", "edit") || canApproveOverride;
+  const [discrepancyActionBusyId, setDiscrepancyActionBusyId] = useState<string | null>(null);
+  const [discrepancyActionNotice, setDiscrepancyActionNotice] = useState<string | null>(null);
 
   // 3-Way Matching State
   const [invoiceNumber, setInvoiceNumber] = useState<string>("");
@@ -1841,21 +2036,50 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
   const [matchResult, setMatchResult] = useState<any>(null);
   const [approvalSuccess, setApprovalSuccess] = useState<any>(null);
 
+  const alreadyBilledByPoItem = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const bill of poVendorBills) {
+      if (bill.status !== "APPROVED" && bill.status !== "PAID") continue;
+      for (const bi of bill.billItems || []) {
+        if (!bi.poItemId) continue;
+        map[bi.poItemId] = (map[bi.poItemId] || 0) + Number(bi.quantityBilled || 0);
+      }
+    }
+    return map;
+  }, [poVendorBills]);
+
   const fetchPo = async () => {
     try {
-      const res = await axios.get(`/api/procurement/pos`);
-      const list = Array.isArray(res.data) ? res.data : [];
+      const [poRes, billsRes] = await Promise.all([
+        axios.get(`/api/procurement/pos`),
+        axios.get(`/api/procurement/vendor-bills`).catch(() => ({ data: [] })),
+      ]);
+      const list = Array.isArray(poRes.data) ? poRes.data : [];
       const found = list.find((x: any) => x.id === id);
+      const allBills = Array.isArray(billsRes.data) ? billsRes.data : [];
+      const relatedBills = allBills.filter((b: any) => b.poId === id);
+      setPoVendorBills(relatedBills);
       setPo(found);
       if (found) {
         if (!invoiceNumber) {
           const suffix = (found.code || "").replace(/[^0-9]/g, "").slice(-4) || "001";
           setInvoiceNumber(`VINV-2026-${suffix}`);
         }
+        const billedMap: Record<string, number> = {};
+        for (const bill of relatedBills) {
+          if (bill.status !== "APPROVED" && bill.status !== "PAID") continue;
+          for (const bi of bill.billItems || []) {
+            if (!bi.poItemId) continue;
+            billedMap[bi.poItemId] = (billedMap[bi.poItemId] || 0) + Number(bi.quantityBilled || 0);
+          }
+        }
         const initialOverrides: Record<string, { quantity: number; unitPrice: number }> = {};
         (found.items || []).forEach((item: any) => {
+          const received = Number(item.receivedQuantity || 0);
+          const alreadyBilled = billedMap[item.id] || 0;
+          const remainingUnbilledAccepted = Math.max(0, Number((received - alreadyBilled).toFixed(4)));
           initialOverrides[item.id] = {
-            quantity: item.receivedQuantity > 0 ? item.receivedQuantity : item.quantity,
+            quantity: remainingUnbilledAccepted,
             unitPrice: item.unitPrice
           };
         });
@@ -2153,7 +2377,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
               <h3 className="font-bold text-sm text-brand-text-primary flex items-center gap-2">
                 Step 5: 3-Way Matching & Vendor Invoice Approval
                 <span className="px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-blue-100 text-blue-800 border border-blue-200">
-                  0% Price / 5% Qty Tolerance - SOCPA Standard
+                  0% Price / 0% Over-GRN Qty Tolerance - SOCPA Standard
                 </span>
               </h3>
               <p className="text-xs text-brand-text-secondary mt-0.5">
@@ -2191,17 +2415,19 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {po.items?.map((item: any) => {
-                const override = lineOverrides[item.id] || { quantity: item.receivedQuantity || item.quantity, unitPrice: item.unitPrice };
-                const priceDiff = Math.abs(Number(override.unitPrice) - Number(item.unitPrice));
-                const priceVariance = item.unitPrice > 0 ? (priceDiff / item.unitPrice) : 0;
-
                 const grnQty = Number(item.receivedQuantity || 0);
-                const invQty = Number(override.quantity);
-                const qtyDiff = Math.abs(invQty - grnQty);
-                const qtyVariance = grnQty > 0 ? (qtyDiff / grnQty) : (invQty === 0 ? 0 : 1);
+                const alreadyBilled = alreadyBilledByPoItem[item.id] || 0;
+                const remainingAllowed = Math.max(0, Number((grnQty - alreadyBilled).toFixed(4)));
+                const override = lineOverrides[item.id] || { quantity: remainingAllowed, unitPrice: item.unitPrice };
+                const priceIncrease = Number(override.unitPrice) - Number(item.unitPrice);
+                const priceVariance = item.unitPrice > 0 ? (priceIncrease / item.unitPrice) : (priceIncrease > 0 ? 1 : 0);
 
-                const priceExceeded = priceVariance > 0.0001;
-                const qtyExceeded = qtyVariance > 0.05;
+                const invQty = Number(override.quantity);
+                const qtyExcess = invQty - remainingAllowed;
+                const qtyVariance = remainingAllowed > 0 ? (qtyExcess / remainingAllowed) : (invQty > 0 ? 1 : 0);
+
+                const priceExceeded = priceIncrease > 0.001 && priceVariance > 0.0001;
+                const qtyExceeded = grnQty <= 0 ? invQty > 0.001 : invQty > remainingAllowed + 0.001;
 
                 return (
                   <tr key={item.id} className="hover:bg-slate-50/50">
@@ -2247,7 +2473,9 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                           )}
                           {qtyExceeded && (
                             <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800">
-                              Qty vs GRN: +{(qtyVariance * 100).toFixed(1)}% (&gt;5%)
+                              {grnQty <= 0
+                                ? "Unaccepted Goods (0 GRN)"
+                                : `Over-GRN Qty: +${(qtyVariance * 100).toFixed(1)}% (>0% tol.)`}
                             </span>
                           )}
                         </div>
@@ -2278,7 +2506,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
               {matchResult.passed ? (
                 <>
                   <CheckCircle2 size={16} className="text-emerald-600" />
-                  <span>3-Way Match Verified: 0% Price Variance and 5% Quantity Tolerance Passed</span>
+                  <span>3-Way Match Verified: 0% Price Variance and 0% Over-GRN Quantity Tolerance Passed</span>
                 </>
               ) : (
                 <>
@@ -2292,8 +2520,23 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
               <div className="space-y-1.5 ps-6 pt-1">
                 <span className="font-semibold block">Identified Tolerances & Discrepancies:</span>
                 {matchResult.discrepancies.map((d: any, idx: number) => (
-                  <div key={idx} className="bg-white/80 p-2.5 rounded-lg border border-red-200 text-[11px] font-mono">
-                    <span className="font-bold text-slate-800">{d.itemDescription}:</span> {d.reason} (PO Qty: {d.poQty}, GRN Received: {d.grnQty}, Inv Qty: {d.invoiceQty}; PO Price: SAR {d.poPrice}, Inv Price: SAR {d.invoicePrice})
+                  <div key={idx} className="bg-white/80 p-2.5 rounded-lg border border-red-200 text-[11px] font-mono space-y-1">
+                    <div>
+                      <span className="font-bold text-slate-800">{d.description || d.poItemId}:</span>{" "}
+                      <span>{d.message || d.discrepancyType}</span>
+                    </div>
+                    <div className="text-slate-600 flex flex-wrap gap-3">
+                      {(d.expectedQty !== undefined || d.actualQty !== undefined) && (
+                        <span>
+                          Expected Qty: <strong>{d.expectedQty ?? "—"}</strong>, Actual Qty: <strong>{d.actualQty ?? "—"}</strong>
+                        </span>
+                      )}
+                      {(d.expectedPrice !== undefined || d.actualPrice !== undefined) && (
+                        <span>
+                          Expected Price: <strong>{d.expectedPrice !== undefined ? `SAR ${Number(d.expectedPrice).toFixed(2)}` : "—"}</strong>, Actual Price: <strong>{d.actualPrice !== undefined ? `SAR ${Number(d.actualPrice).toFixed(2)}` : "—"}</strong>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2345,6 +2588,85 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             </ActionButton>
           </div>
         </div>
+
+        {discrepancyActionNotice && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center justify-between">
+            <span>{discrepancyActionNotice}</span>
+            <button type="button" onClick={() => setDiscrepancyActionNotice(null)} className="font-bold cursor-pointer">✕</button>
+          </div>
+        )}
+
+        {poVendorBills.some((b: any) => (b.status === "DISCREPANCY" || b.matchingStatus === "TOLERANCE_EXCEEDED") && !["APPROVED", "PAID", "CANCELLED"].includes(b.status)) && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2.5">
+            <div className="text-xs font-bold text-amber-900 flex items-center gap-2">
+              <AlertTriangle size={15} className="text-amber-600" />
+              <span>Pending Vendor Bill Discrepancies on {po.code}</span>
+            </div>
+            {poVendorBills
+              .filter((b: any) => (b.status === "DISCREPANCY" || b.matchingStatus === "TOLERANCE_EXCEEDED") && !["APPROVED", "PAID", "CANCELLED"].includes(b.status))
+              .map((b: any) => (
+                <div key={b.id} className="bg-white border border-amber-200 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-brand-purple">{b.code}</span> • {b.vendorBillNo} —{" "}
+                    <span className="font-mono">{isCostMasked ? "[RESTRICTED]" : `SAR ${Number(b.totalAmount || 0).toFixed(2)}`}</span>
+                    {b.matchNotes && <div className="text-[11px] text-slate-600 mt-0.5">{b.matchNotes}</div>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canApproveOverride && (
+                      <button
+                        type="button"
+                        disabled={discrepancyActionBusyId === b.id}
+                        onClick={async () => {
+                          setFormError(null);
+                          setDiscrepancyActionNotice(null);
+                          setDiscrepancyActionBusyId(b.id);
+                          try {
+                            await axios.post(`/api/procurement/vendor-bills/${b.id}/approve-override`, {
+                              overrideReason: "Finance executive override approved from PO Dossier",
+                            });
+                            setDiscrepancyActionNotice(`Vendor Bill ${b.code} approved via Finance Override.`);
+                            await fetchPo();
+                          } catch (err: any) {
+                            setFormError(err.response?.data?.error || "Failed to approve discrepancy override.");
+                          } finally {
+                            setDiscrepancyActionBusyId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        Resolve Override
+                      </button>
+                    )}
+                    {canEditBill && (
+                      <button
+                        type="button"
+                        disabled={discrepancyActionBusyId === b.id}
+                        onClick={async () => {
+                          setFormError(null);
+                          setDiscrepancyActionNotice(null);
+                          setDiscrepancyActionBusyId(b.id);
+                          try {
+                            await axios.post(`/api/procurement/vendor-bills/${b.id}/cancel`, {
+                              reason: "Cancelled due to 3-way match discrepancy",
+                            });
+                            setDiscrepancyActionNotice(`Vendor Bill ${b.code} cancelled.`);
+                            await fetchPo();
+                          } catch (err: any) {
+                            setFormError(err.response?.data?.error || "Failed to cancel discrepancy bill.");
+                          } finally {
+                            setDiscrepancyActionBusyId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 disabled:opacity-50 rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        Cancel Discrepancy Bill
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
       </div>
     </div>
   );

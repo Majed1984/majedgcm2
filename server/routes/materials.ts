@@ -2,12 +2,11 @@ import {projectOperation} from '../services/project-operation';
 import { recalculateCosts } from '../services/project-controls';
 import { AccountingAutomationService } from '../services/accounting-automation.service';
 import express from "express";
-import { prisma, hasPermission, shouldMask, maskEntity, logAudit } from "../utils";
+import { prisma, hasPermission, shouldMask, maskEntity, logAudit, withSerializableTransaction } from "../utils";
 
 const router = express.Router();
 
 const VALID_MOVEMENT_TYPES = new Set(["RECEIVE", "ISSUE"]);
-const materialLocks = new Map<string, Promise<any>>();
 
 async function ensureDefaultWarehouse(tx: any) {
   let wh = await tx.warehouse.findFirst({ where: { isDefault: true, isActive: true } });
@@ -54,7 +53,7 @@ async function syncWarehouseStock(
         materialId,
         quantity: baseQty + delta,
         reservedQuantity: 0,
-        avgUnitCost: unitCost,
+        avgUnitCost: Number.isFinite(unitCost) && unitCost > 0 ? unitCost : 0,
       },
     });
   } else if (delta < 0) {
@@ -67,7 +66,7 @@ async function syncWarehouseStock(
           materialId,
           quantity: Math.max(0, priorMaterialQty - issueQty),
           reservedQuantity: 0,
-          avgUnitCost: unitCost,
+          avgUnitCost: Number.isFinite(unitCost) && unitCost > 0 ? unitCost : 0,
         },
       });
     } else {
@@ -93,23 +92,24 @@ async function syncWarehouseStock(
   return wh;
 }
 
-async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Promise<T> {
-  const previous = materialLocks.get(materialId) || Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const chain = previous.then(() => current);
-  materialLocks.set(materialId, chain);
-  await previous;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (materialLocks.get(materialId) === chain) {
-      materialLocks.delete(materialId);
+async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: string | null): Promise<number> {
+  const matCost = Number(mat?.unitCost || 0);
+  if (Number.isFinite(matCost) && matCost > 0) return matCost;
+  if (preferredWarehouseId) {
+    const ws = await tx.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: String(preferredWarehouseId), materialId: mat.id } },
+      select: { avgUnitCost: true },
+    });
+    if (ws && Number.isFinite(Number(ws.avgUnitCost)) && Number(ws.avgUnitCost) > 0) {
+      return Number(ws.avgUnitCost);
     }
   }
+  const anyWs = await tx.warehouseStock.findFirst({
+    where: { materialId: mat.id, avgUnitCost: { gt: 0 } },
+    orderBy: { quantity: "desc" },
+    select: { avgUnitCost: true },
+  });
+  return anyWs && Number.isFinite(Number(anyWs.avgUnitCost)) ? Number(anyWs.avgUnitCost) : 0;
 }
 
   router.get("/", async (req, res) => {
@@ -391,64 +391,68 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         return res.status(400).json({ error: "Invalid quantity specified." });
       }
 
-      const result = await withMaterialLock(matId, async () => {
-        return await prisma.$transaction(async (tx) => {
-          const mat = await tx.material.findUnique({ where: { id: matId } });
-          if (!mat) {
-            const err: any = new Error("Material not found");
-            err.httpStatus = 404;
-            throw err;
+      const result = await withSerializableTransaction(async (tx) => {
+        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "Material" WHERE "id" = ${matId} FOR UPDATE`;
+        }
+        const mat = await tx.material.findUnique({ where: { id: matId } });
+        if (!mat) {
+          const err: any = new Error("Material not found");
+          err.httpStatus = 404;
+          throw err;
+        }
+
+        const safeUnitCost = await resolveSafeUnitCost(tx, mat, req.body.warehouseId || null);
+        const year = new Date().getFullYear();
+        const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+        const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+
+        const wh = await syncWarehouseStock(
+          tx,
+          matId,
+          qty,
+          safeUnitCost,
+          mat.quantity,
+          req.body.warehouseId || null
+        );
+
+        const mvt = await projectOperation(tx,'materialMovement','create',{
+          data: {
+            code,
+            materialId: matId,
+            warehouseId: wh?.id || null,
+            type: "RECEIVE",
+            quantity: qty,
+            unitCost: safeUnitCost,
+            reference: req.body.reference || null,
+            notes: req.body.notes || "Stock Intake",
+            createdBy: user?.name || user?.email || role || "Storekeeper"
           }
-
-          const year = new Date().getFullYear();
-          const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-          const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-
-          const wh = await syncWarehouseStock(
-            tx,
-            matId,
-            qty,
-            Number(mat.unitCost || 0),
-            mat.quantity,
-            req.body.warehouseId || null
-          );
-
-          const mvt = await projectOperation(tx,'materialMovement','create',{
-            data: {
-              code,
-              materialId: matId,
-              warehouseId: wh?.id || null,
-              type: "RECEIVE",
-              quantity: qty,
-              unitCost: Number(mat.unitCost || 0),
-              reference: req.body.reference || null,
-              notes: req.body.notes || "Stock Intake",
-              createdBy: user?.name || user?.email || role || "Storekeeper"
-            }
-          });
-
-          await tx.material.update({
-            where: { id: matId },
-            data: { quantity: { increment: qty } }
-          });
-
-          await logAudit(
-            "CREATE",
-            "MaterialMovement",
-            mvt.id,
-            `Received ${qty} units of material ${mat.name} (${mat.code})`,
-            user || role,
-            tx
-          );
-
-          return mvt;
         });
+
+        await tx.material.update({
+          where: { id: matId },
+          data: { quantity: { increment: qty } }
+        });
+
+        await logAudit(
+          "CREATE",
+          "MaterialMovement",
+          mvt.id,
+          `Received ${qty} units of material ${mat.name} (${mat.code})`,
+          user || role,
+          tx
+        );
+
+        return mvt;
       });
 
       res.json(result);
     } catch (e: any) {
-      if (e?.httpStatus === 404) {
-        return res.status(404).json({ error: e.message });
+      if (e?.statusCode || e?.httpStatus) {
+        return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to record stock receipt." });
@@ -469,134 +473,138 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
         return res.status(400).json({ error: "Invalid quantity specified." });
       }
 
-      const result = await withMaterialLock(matId, async () => {
-        return await prisma.$transaction(async (tx) => {
-          const mat = await tx.material.findUnique({ where: { id: matId } });
-          if (!mat) {
-            const err: any = new Error("Material not found");
-            err.httpStatus = 404;
-            throw err;
-          }
+      const result = await withSerializableTransaction(async (tx) => {
+        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "Material" WHERE "id" = ${matId} FOR UPDATE`;
+        }
+        const mat = await tx.material.findUnique({ where: { id: matId } });
+        if (!mat) {
+          const err: any = new Error("Material not found");
+          err.httpStatus = 404;
+          throw err;
+        }
 
-          // Respect reserved warehouse stock before issuing
-          const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
-          const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
-          const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
-          if (unreservedAvailable < qty) {
-            const err: any = new Error(
-              totalReserved > 0
-                ? `Insufficient unreserved stock. On hand: ${mat.quantity}, Reserved for Sales Orders: ${totalReserved}, Available: ${unreservedAvailable}.`
-                : `Insufficient stock. Current quantity: ${mat.quantity} units.`
-            );
-            err.httpStatus = 400;
-            err.code = "INSUFFICIENT_STOCK";
-            throw err;
-          }
-
-          // Atomic conditional decrement: only succeeds if quantity >= qty
-          const updated = await tx.material.updateMany({
-            where: {
-              id: matId,
-              quantity: { gte: qty }
-            },
-            data: {
-              quantity: { decrement: qty }
-            }
-          });
-
-          if (updated.count === 0) {
-            const err: any = new Error(`Insufficient stock. Current quantity: ${mat.quantity} units.`);
-            err.httpStatus = 400;
-            err.code = "INSUFFICIENT_STOCK";
-            throw err;
-          }
-
-          const wh = await syncWarehouseStock(
-            tx,
-            matId,
-            -qty,
-            Number(mat.unitCost || 0),
-            mat.quantity,
-            req.body.warehouseId || null
+        // Respect reserved warehouse stock before issuing
+        const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
+        const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
+        const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
+        if (unreservedAvailable < qty) {
+          const err: any = new Error(
+            totalReserved > 0
+              ? `Insufficient unreserved stock. On hand: ${mat.quantity}, Reserved for Sales Orders: ${totalReserved}, Available: ${unreservedAvailable}.`
+              : `Insufficient stock. Current quantity: ${mat.quantity} units.`
           );
+          err.httpStatus = 400;
+          err.code = "INSUFFICIENT_STOCK";
+          throw err;
+        }
 
-          const year = new Date().getFullYear();
-          const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-          const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-
-          const mvt = await projectOperation(tx,'materialMovement','create',{
-            data: {
-              code,
-              materialId: matId,
-              warehouseId: wh?.id || null,
-              type: "ISSUE",
-              quantity: qty,
-              unitCost: Number(mat.unitCost || 0),
-              projectId: typeof req.body.projectId === "string" ? req.body.projectId : null,
-              reference: req.body.reference || req.body.projectId || null,
-              notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Issuance"),
-              createdBy: user?.name || user?.email || role || "Storekeeper"
-            }
-          });
-
-          // Cross-module project cost handoff + SOCPA GL (Dr 5010 / Cr 1300) when issued to a valid project
-          if (req.body.projectId) {
-            const targetProject = await tx.project.findUnique({ where: { id: String(req.body.projectId) } });
-            if (targetProject) {
-              let resolvedStageId: string | null = null;
-              if (req.body.stageId) {
-                const stg = await tx.stage.findUnique({
-                  where: { id: String(req.body.stageId) },
-                  include: { milestone: true },
-                });
-                if (stg && stg.milestone?.projectId === targetProject.id) {
-                  resolvedStageId = stg.id;
-                }
-              }
-              const issueCost = Math.round(((qty * Number(mat.unitCost || 0)) + Number.EPSILON) * 100) / 100;
-              await projectOperation(tx,'projectCost','create',{
-                data: {
-                  projectId: targetProject.id,
-                  stageId: resolvedStageId,
-                  code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
-                  category: "Materials",
-                  description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
-                  quantity: qty,
-                  unit: mat.unit,
-                  unitCost: Number(mat.unitCost || 0),
-                  estimatedCost: 0,
-                  actualCost: issueCost,
-                  reference: mvt.code,
-                  sourceModule: "MATERIALS",
-                  sourceKey: mvt.id,
-                  notes: mvt.notes || undefined
-                }
-              });
-              await recalculateCosts(tx, targetProject.id);
-              if (issueCost > 0) {
-                await AccountingAutomationService.postMaterialIssueToProject(tx, {
-                  movementId: mvt.id,
-                  movementCode: mvt.code,
-                  materialName: `${mat.name} (${mat.code})`,
-                  projectCode: targetProject.code,
-                  amount: issueCost,
-                  performedBy: user || role,
-                });
-              }
-            }
+        // Atomic conditional decrement: only succeeds if quantity >= qty
+        const updated = await tx.material.updateMany({
+          where: {
+            id: matId,
+            quantity: { gte: qty }
+          },
+          data: {
+            quantity: { decrement: qty }
           }
-
-          await logAudit(
-            "CREATE",
-            "MaterialMovement",
-            mvt.id,
-            `Issued ${qty} units of material ${mat.name} (${mat.code})`,
-            user || role,
-            tx
-          );
-
-          return mvt;
         });
+
+        if (updated.count === 0) {
+          const err: any = new Error(`Insufficient stock. Current quantity: ${mat.quantity} units.`);
+          err.httpStatus = 400;
+          err.code = "INSUFFICIENT_STOCK";
+          throw err;
+        }
+
+        const safeUnitCost = await resolveSafeUnitCost(tx, mat, req.body.warehouseId || null);
+        const wh = await syncWarehouseStock(
+          tx,
+          matId,
+          -qty,
+          safeUnitCost,
+          mat.quantity,
+          req.body.warehouseId || null
+        );
+
+        const year = new Date().getFullYear();
+        const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+        const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+
+        const mvt = await projectOperation(tx,'materialMovement','create',{
+          data: {
+            code,
+            materialId: matId,
+            warehouseId: wh?.id || null,
+            type: "ISSUE",
+            quantity: qty,
+            unitCost: safeUnitCost,
+            projectId: typeof req.body.projectId === "string" ? req.body.projectId : null,
+            reference: req.body.reference || req.body.projectId || null,
+            notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Issuance"),
+            createdBy: user?.name || user?.email || role || "Storekeeper"
+          }
+        });
+
+        // Cross-module project cost handoff + SOCPA GL (Dr 5010 / Cr 1300) when issued to a valid project
+        if (req.body.projectId) {
+          const targetProject = await tx.project.findUnique({ where: { id: String(req.body.projectId) } });
+          if (targetProject) {
+            let resolvedStageId: string | null = null;
+            if (req.body.stageId) {
+              const stg = await tx.stage.findUnique({
+                where: { id: String(req.body.stageId) },
+                include: { milestone: true },
+              });
+              if (stg && stg.milestone?.projectId === targetProject.id) {
+                resolvedStageId = stg.id;
+              }
+            }
+            const issueCost = Math.round(((qty * safeUnitCost) + Number.EPSILON) * 100) / 100;
+            await projectOperation(tx,'projectCost','create',{
+              data: {
+                projectId: targetProject.id,
+                stageId: resolvedStageId,
+                code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
+                category: "Materials",
+                description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
+                quantity: qty,
+                unit: mat.unit,
+                unitCost: safeUnitCost,
+                estimatedCost: 0,
+                actualCost: issueCost,
+                reference: mvt.code,
+                sourceModule: "MATERIALS",
+                sourceKey: mvt.id,
+                notes: mvt.notes || undefined
+              }
+            });
+            await recalculateCosts(tx, targetProject.id);
+            if (issueCost > 0) {
+              await AccountingAutomationService.postMaterialIssueToProject(tx, {
+                movementId: mvt.id,
+                movementCode: mvt.code,
+                materialName: `${mat.name} (${mat.code})`,
+                projectCode: targetProject.code,
+                amount: issueCost,
+                performedBy: user || role,
+              });
+            }
+          }
+        }
+
+        await logAudit(
+          "CREATE",
+          "MaterialMovement",
+          mvt.id,
+          `Issued ${qty} units of material ${mat.name} (${mat.code})`,
+          user || role,
+          tx
+        );
+
+        return mvt;
       });
 
       res.status(201).json(maskEntity(result, role));
@@ -631,134 +639,138 @@ async function withMaterialLock<T>(materialId: string, fn: () => Promise<T>): Pr
       }
       const type = rawType as "RECEIVE" | "ISSUE";
 
-      const result = await withMaterialLock(matId, async () => {
-        return await prisma.$transaction(async (tx) => {
-          const mat = await tx.material.findUnique({ where: { id: matId } });
-          if (!mat) {
-            const err: any = new Error("Material not found");
-            err.httpStatus = 404;
+      const result = await withSerializableTransaction(async (tx) => {
+        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "Material" WHERE "id" = ${matId} FOR UPDATE`;
+        }
+        const mat = await tx.material.findUnique({ where: { id: matId } });
+        if (!mat) {
+          const err: any = new Error("Material not found");
+          err.httpStatus = 404;
+          throw err;
+        }
+
+        const safeUnitCost = await resolveSafeUnitCost(tx, mat, req.body.warehouseId || null);
+        let wh: any = null;
+        if (type === "ISSUE") {
+          const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
+          const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
+          const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
+          if (unreservedAvailable < qty) {
+            const err: any = new Error(
+              totalReserved > 0
+                ? `Insufficient unreserved stock. On hand: ${mat.quantity}, Reserved for Sales Orders: ${totalReserved}, Available: ${unreservedAvailable}.`
+                : `Insufficient stock. Current quantity: ${mat.quantity} units.`
+            );
+            err.httpStatus = 400;
+            err.code = "INSUFFICIENT_STOCK";
             throw err;
           }
 
-          let wh: any = null;
-          if (type === "ISSUE") {
-            const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
-            const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
-            const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
-            if (unreservedAvailable < qty) {
-              const err: any = new Error(
-                totalReserved > 0
-                  ? `Insufficient unreserved stock. On hand: ${mat.quantity}, Reserved for Sales Orders: ${totalReserved}, Available: ${unreservedAvailable}.`
-                  : `Insufficient stock. Current quantity: ${mat.quantity} units.`
-              );
-              err.httpStatus = 400;
-              err.code = "INSUFFICIENT_STOCK";
-              throw err;
-            }
-
-            const updated = await tx.material.updateMany({
-              where: {
-                id: matId,
-                quantity: { gte: qty }
-              },
-              data: {
-                quantity: { decrement: qty }
-              }
-            });
-
-            if (updated.count === 0) {
-              const err: any = new Error(`Insufficient stock. Current quantity: ${mat.quantity} units.`);
-              err.httpStatus = 400;
-              err.code = "INSUFFICIENT_STOCK";
-              throw err;
-            }
-            wh = await syncWarehouseStock(tx, matId, -qty, Number(mat.unitCost || 0), mat.quantity, req.body.warehouseId || null);
-          } else {
-            await tx.material.update({
-              where: { id: matId },
-              data: {
-                quantity: { increment: qty }
-              }
-            });
-            wh = await syncWarehouseStock(tx, matId, qty, Number(mat.unitCost || 0), mat.quantity, req.body.warehouseId || null);
-          }
-
-          const year = new Date().getFullYear();
-          const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-          const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-
-          const mvt = await projectOperation(tx,'materialMovement','create',{
+          const updated = await tx.material.updateMany({
+            where: {
+              id: matId,
+              quantity: { gte: qty }
+            },
             data: {
-              code,
-              materialId: matId,
-              warehouseId: wh?.id || null,
-              type,
-              quantity: qty,
-              unitCost: Number(mat.unitCost || 0),
-              projectId: typeof req.body.projectId === "string" ? req.body.projectId : null,
-              reference: req.body.reference || req.body.projectId || null,
-              notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Movement"),
-              createdBy: user?.name || user?.email || role || "Storekeeper"
+              quantity: { decrement: qty }
             }
           });
 
-          if (type === "ISSUE" && typeof req.body.projectId === "string" && req.body.projectId) {
-            const targetProject = await tx.project.findUnique({ where: { id: req.body.projectId } });
-            if (targetProject) {
-              let resolvedStageId: string | null = null;
-              if (req.body.stageId) {
-                const stg = await tx.stage.findUnique({
-                  where: { id: String(req.body.stageId) },
-                  include: { milestone: true },
-                });
-                if (stg && stg.milestone?.projectId === targetProject.id) {
-                  resolvedStageId = stg.id;
-                }
-              }
-              const issueCost = Math.round(((qty * Number(mat.unitCost || 0)) + Number.EPSILON) * 100) / 100;
-              await projectOperation(tx, "projectCost", "create", {
-                data: {
-                  projectId: targetProject.id,
-                  stageId: resolvedStageId,
-                  code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
-                  category: "Materials",
-                  description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
-                  quantity: qty,
-                  unit: mat.unit,
-                  unitCost: Number(mat.unitCost || 0),
-                  estimatedCost: 0,
-                  actualCost: issueCost,
-                  reference: mvt.code,
-                  sourceModule: "MATERIALS",
-                  sourceKey: mvt.id,
-                  notes: mvt.notes || undefined,
-                },
+          if (updated.count === 0) {
+            const err: any = new Error(`Insufficient stock. Current quantity: ${mat.quantity} units.`);
+            err.httpStatus = 400;
+            err.code = "INSUFFICIENT_STOCK";
+            throw err;
+          }
+          wh = await syncWarehouseStock(tx, matId, -qty, safeUnitCost, mat.quantity, req.body.warehouseId || null);
+        } else {
+          await tx.material.update({
+            where: { id: matId },
+            data: {
+              quantity: { increment: qty }
+            }
+          });
+          wh = await syncWarehouseStock(tx, matId, qty, safeUnitCost, mat.quantity, req.body.warehouseId || null);
+        }
+
+        const year = new Date().getFullYear();
+        const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+        const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
+
+        const mvt = await projectOperation(tx,'materialMovement','create',{
+          data: {
+            code,
+            materialId: matId,
+            warehouseId: wh?.id || null,
+            type,
+            quantity: qty,
+            unitCost: safeUnitCost,
+            projectId: typeof req.body.projectId === "string" ? req.body.projectId : null,
+            reference: req.body.reference || req.body.projectId || null,
+            notes: req.body.notes || (req.body.projectId ? `Dispatched to Project ${req.body.projectId}` : "Stock Movement"),
+            createdBy: user?.name || user?.email || role || "Storekeeper"
+          }
+        });
+
+        if (type === "ISSUE" && typeof req.body.projectId === "string" && req.body.projectId) {
+          const targetProject = await tx.project.findUnique({ where: { id: req.body.projectId } });
+          if (targetProject) {
+            let resolvedStageId: string | null = null;
+            if (req.body.stageId) {
+              const stg = await tx.stage.findUnique({
+                where: { id: String(req.body.stageId) },
+                include: { milestone: true },
               });
-              await recalculateCosts(tx, targetProject.id);
-              if (issueCost > 0) {
-                await AccountingAutomationService.postMaterialIssueToProject(tx, {
-                  movementId: mvt.id,
-                  movementCode: mvt.code,
-                  materialName: `${mat.name} (${mat.code})`,
-                  projectCode: targetProject.code,
-                  amount: issueCost,
-                  performedBy: user || role,
-                });
+              if (stg && stg.milestone?.projectId === targetProject.id) {
+                resolvedStageId = stg.id;
               }
             }
+            const issueCost = Math.round(((qty * safeUnitCost) + Number.EPSILON) * 100) / 100;
+            await projectOperation(tx, "projectCost", "create", {
+              data: {
+                projectId: targetProject.id,
+                stageId: resolvedStageId,
+                code: `PCOST-MAT-${Date.now().toString().slice(-6)}-${uniqueSuffix}`,
+                category: "Materials",
+                description: `Material Issue: ${mat.name} (${mat.code}) x ${qty} ${mat.unit}`,
+                quantity: qty,
+                unit: mat.unit,
+                unitCost: safeUnitCost,
+                estimatedCost: 0,
+                actualCost: issueCost,
+                reference: mvt.code,
+                sourceModule: "MATERIALS",
+                sourceKey: mvt.id,
+                notes: mvt.notes || undefined,
+              },
+            });
+            await recalculateCosts(tx, targetProject.id);
+            if (issueCost > 0) {
+              await AccountingAutomationService.postMaterialIssueToProject(tx, {
+                movementId: mvt.id,
+                movementCode: mvt.code,
+                materialName: `${mat.name} (${mat.code})`,
+                projectCode: targetProject.code,
+                amount: issueCost,
+                performedBy: user || role,
+              });
+            }
           }
+        }
 
-          await logAudit(
-            "CREATE",
-            "MaterialMovement",
-            mvt.id,
-            `Movement ${type} of ${qty} units for material ${mat.name} (${mat.code})`,
-            user || role,
-            tx
-          );
+        await logAudit(
+          "CREATE",
+          "MaterialMovement",
+          mvt.id,
+          `Movement ${type} of ${qty} units for material ${mat.name} (${mat.code})`,
+          user || role,
+          tx
+        );
 
-          return mvt;
-        });
+        return mvt;
       });
 
       res.status(201).json(maskEntity(result, role));

@@ -5,7 +5,7 @@ import {
   FileText, Clock, Activity, CheckCircle2, 
   Search, Plus, Building, Hash, 
   ArrowRight, ShieldCheck, Users, Eye, 
-  ChevronRight, ChevronLeft
+  ChevronRight, ChevronLeft, MoreHorizontal
 } from "lucide-react";
 import axios from "axios";
 import { formatSafe } from "../lib/dateUtils";
@@ -37,6 +37,7 @@ export default function RfqList() {
   // Segmented Type Tabs & Status Filters
   const [typeFilter, setTypeFilter] = useState<"ALL" | "INBOUND" | "OUTBOUND">("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -69,10 +70,6 @@ export default function RfqList() {
     }, 300);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [currentPage, searchQuery, categoryFilter, typeFilter, statusFilter, reloadKey]);
-  
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, typeFilter, statusFilter, categoryFilter]);
 
   const filteredRfqs = rfqs;
 
@@ -183,7 +180,10 @@ export default function RfqList() {
             <input 
               type="text" 
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               placeholder={
                 isRtl
                   ? "ابحث برمز المناقصة أو عنوان المشروع أو اسم العميل..."
@@ -201,7 +201,10 @@ export default function RfqList() {
               <select
                 id="enquiry-category-filter"
                 value={categoryFilter}
-                onChange={e => setCategoryFilter(e.target.value)}
+                onChange={e => {
+                  setCategoryFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="w-full sm:w-auto min-w-0 h-9 px-3 border border-brand-border rounded-lg text-xs sm:text-[13px] font-medium text-slate-700 bg-white hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer transition-colors"
               >
                 <option value="">{isRtl ? "جميع أنواع الاستفسارات" : "All enquiry types"}</option>
@@ -232,7 +235,10 @@ export default function RfqList() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setTypeFilter(tab.id as any)}
+              onClick={() => {
+                setTypeFilter(tab.id as any);
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer border ${
                 typeFilter === tab.id
                   ? "bg-indigo-50 text-brand-purple border-indigo-200"
@@ -264,7 +270,10 @@ export default function RfqList() {
             <button
               key={pill.id}
               type="button"
-              onClick={() => setStatusFilter(pill.id)}
+              onClick={() => {
+                setStatusFilter(pill.id);
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer border ${
                 statusFilter === pill.id
                   ? "bg-brand-purple text-white border-brand-purple shadow-xs"
@@ -402,44 +411,96 @@ export default function RfqList() {
                       {formatSafe(rfq.createdAt, "MMM d, yyyy")}
                     </td>
 
-                    {/* Direct Step Actions */}
-                    <td className="px-3 py-3 text-end" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex flex-wrap items-center justify-end gap-1 max-w-[235px] ms-auto">
-                        <Link 
-                          to={`/rfqs/${rfq.id}`}
-                          className="px-2 py-0.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
-                          title={isRtl ? "عرض الملف" : "View Dossier"}
-                        >
-                          {isRtl ? "الملف" : "Dossier"}
-                        </Link>
-                        <Link 
-                          to={`/rfqs/${rfq.id}/review`}
-                          className="px-2 py-0.5 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-md transition-colors whitespace-nowrap"
-                          title={isRtl ? "الفحص الفني" : "Technical Screening"}
-                        >
-                          {isRtl ? "فحص" : "Screen"}
-                        </Link>
-                        <Link 
-                          to={`/rfqs/${rfq.id}/assignment`}
-                          className="px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-md transition-colors whitespace-nowrap"
-                          title={isRtl ? "تعيين مسعّر" : "Assign Estimator"}
-                        >
-                          {isRtl ? "تعيين" : "Assign"}
-                        </Link>
-                        <Link 
-                          to={`/rfqs/${rfq.id}/transaction`}
-                          className="px-2 py-0.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-md transition-colors whitespace-nowrap"
-                          title={isRtl ? "التكلفة وجدول الكميات" : "Costing Ledger & BoQ"}
-                        >
-                          {isRtl ? "التكلفة" : "Costing"}
-                        </Link>
-                        <Link 
-                          to={`/proposals/new?rfqId=${rfq.id}&clientId=${rfq.clientId}`}
-                          className="px-2 py-0.5 text-[11px] font-semibold text-white bg-brand-purple hover:bg-indigo-700 rounded-md transition-colors shadow-xs whitespace-nowrap"
-                          title={isRtl ? "إنشاء عرض سعر" : "Generate Proposal"}
-                        >
-                          {isRtl ? "عرض ←" : "Proposal →"}
-                        </Link>
+                    {/* Direct Step Actions: 1 Status-Relevant Primary CTA + Compact Menu */}
+                    <td className="px-3 py-3 text-end relative" onClick={(e) => e.stopPropagation()}>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {rfq.status === "Pending Review" || rfq.status === "Internal Approval Pending" ? (
+                          <Link
+                            to={`/rfqs/${rfq.id}/review`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {isRtl ? "فحص" : "Screen"}
+                          </Link>
+                        ) : rfq.status === "Accepted" ? (
+                          <Link
+                            to={`/rfqs/${rfq.id}/assignment`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {isRtl ? "تعيين" : "Assign"}
+                          </Link>
+                        ) : rfq.status === "Assigned" || rfq.status === "On Sourcing" || rfq.status === "Proposal Preparation" ? (
+                          <Link
+                            to={`/rfqs/${rfq.id}/transaction`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {isRtl ? "التكلفة" : "Costing"}
+                          </Link>
+                        ) : rfq.status === "Ready for Submission" || rfq.status === "Submitted" || rfq.status === "Closed Won" ? (
+                          <Link
+                            to={`/proposals/new?rfqId=${rfq.id}&clientId=${rfq.clientId}`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-white bg-brand-purple hover:bg-indigo-700 rounded-md transition-colors shadow-xs whitespace-nowrap"
+                          >
+                            {isRtl ? "عرض ←" : "Proposal →"}
+                          </Link>
+                        ) : (
+                          <Link
+                            to={`/rfqs/${rfq.id}`}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {isRtl ? "الملف" : "Dossier"}
+                          </Link>
+                        )}
+
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setOpenMenuId(openMenuId === rfq.id ? null : rfq.id)}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 bg-white border border-brand-border rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+                            title={isRtl ? "المزيد" : "More Actions"}
+                          >
+                            <MoreHorizontal size={13} />
+                          </button>
+
+                          {openMenuId === rfq.id && (
+                            <div className="absolute end-0 mt-1 w-44 bg-white border border-brand-border rounded-xl shadow-lg py-1 z-20 text-start text-xs">
+                              <Link
+                                to={`/rfqs/${rfq.id}`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="block px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium"
+                              >
+                                {isRtl ? "عرض الملف" : "View Dossier"}
+                              </Link>
+                              <Link
+                                to={`/rfqs/${rfq.id}/review`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="block px-3 py-1.5 text-amber-800 hover:bg-amber-50 font-medium"
+                              >
+                                {isRtl ? "الفحص الفني" : "Technical Screening"}
+                              </Link>
+                              <Link
+                                to={`/rfqs/${rfq.id}/assignment`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="block px-3 py-1.5 text-blue-700 hover:bg-blue-50 font-medium"
+                              >
+                                {isRtl ? "تعيين مسعّر" : "Assign Estimator"}
+                              </Link>
+                              <Link
+                                to={`/rfqs/${rfq.id}/transaction`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="block px-3 py-1.5 text-emerald-700 hover:bg-emerald-50 font-medium"
+                              >
+                                {isRtl ? "التكلفة وجدول الكميات" : "Costing Ledger & BoQ"}
+                              </Link>
+                              <Link
+                                to={`/proposals/new?rfqId=${rfq.id}&clientId=${rfq.clientId}`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="block px-3 py-1.5 text-brand-purple hover:bg-indigo-50 font-semibold border-t border-slate-100 mt-1 pt-1.5"
+                              >
+                                {isRtl ? "إنشاء عرض سعر" : "Generate Proposal →"}
+                              </Link>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </td>
                   </tr>

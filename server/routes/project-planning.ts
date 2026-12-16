@@ -14,6 +14,7 @@ import {
   applyScheduleImportBatch,
   createOrApproveBaseline,
   addDependency,
+  deleteDependency,
   updateActivityForecast,
   parseCalendarSpec,
   simulateScheduleNetwork,
@@ -266,6 +267,16 @@ projectPlanningRouter.put("/:id/planning/activities/:actId", async (req, res) =>
   if (!hasPermission(user?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
   try {
     res.json(await updateActivityForecast(req.params.id, req.params.actId, req.body, user));
+  } catch (err) {
+    projectError(res, err);
+  }
+});
+
+projectPlanningRouter.delete("/:id/planning/dependencies/:depId", async (req, res) => {
+  const user = (req as any).user;
+  if (!hasPermission(user?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  try {
+    res.json(await deleteDependency(req.params.id, req.params.depId, user));
   } catch (err) {
     projectError(res, err);
   }

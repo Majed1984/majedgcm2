@@ -875,7 +875,7 @@ export default function ExecutionReadinessTab({ project, onUpdate }: { project: 
                         onClick={() =>
                           setReviewingDelay({
                             delay: d,
-                            reviewStatus: d.reviewStatus === "EOT_APPROVED" ? "EOT_APPROVED" : "EOT_APPROVED",
+                            reviewStatus: d.reviewStatus || "UNDER_REVIEW",
                             approvedExtensionDays: String(d.approvedExtensionDays || d.forecastImpactDays || 0),
                             notes: d.notes || "",
                           })

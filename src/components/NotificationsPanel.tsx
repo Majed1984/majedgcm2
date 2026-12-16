@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Bell, Check, Clock, ShieldCheck } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatSafe } from '../lib/dateUtils';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import { useLanguage, translateTerm } from '../lib/i18n';
@@ -23,6 +23,15 @@ export default function NotificationsPanel() {
       window.removeEventListener("gcm:approvals-updated", onApprovalsUpdated);
     };
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   const fetchNotifications = async () => {
     try {
@@ -80,7 +89,7 @@ export default function NotificationsPanel() {
       >
         <Bell size={17} />
         {unreadCount > 0 && (
-          <span className="absolute top-2 right-2 w-2 h-2 bg-brand-purple rounded-full ring-2 ring-white" />
+          <span className="absolute top-2 end-2 w-2 h-2 bg-brand-purple rounded-full ring-2 ring-white" />
         )}
       </button>
 
@@ -88,9 +97,10 @@ export default function NotificationsPanel() {
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
+            role="dialog"
+            aria-label={isRtl ? "الإشعارات وطلبات الاعتماد" : "Notifications & Approvals"}
             className={clsx(
-              "absolute mt-2 w-80 sm:w-96 bg-white border border-brand-border shadow-lg rounded-xl z-50 overflow-hidden animate-fade-in",
-              isRtl ? "left-0" : "right-0"
+              "absolute end-0 mt-2 w-[min(22rem,calc(100vw-2rem))] sm:w-96 bg-white border border-brand-border shadow-lg rounded-xl z-50 overflow-hidden animate-fade-in"
             )}
           >
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/80">
@@ -156,7 +166,7 @@ export default function NotificationsPanel() {
                             <div className="mt-1.5 flex items-center justify-between gap-2">
                               <p className="text-[11px] text-slate-400 flex items-center gap-1 tabular-nums">
                                 <Clock size={11} />
-                                {format(new Date(notif.createdAt), 'MMM d, h:mm a')}
+                                {formatSafe(notif.createdAt, 'MMM d, h:mm a')}
                               </p>
                               {targetRoute && (
                                 <button

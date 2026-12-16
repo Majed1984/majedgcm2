@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
 import {
@@ -29,6 +29,9 @@ import {
   ApprovalAuthorityBanner,
   ErrorPanel,
   EmptyState,
+  ConfirmModal,
+  Pagination,
+  exportCsvSafe,
 } from "./SharedComponents";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { formatSafe } from "../lib/dateUtils";
@@ -165,8 +168,16 @@ export default function ApprovalsCenter({
   const [escalating, setEscalating] = useState(false);
   const [escalationBanner, setEscalationBanner] = useState<string | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
+  const [pendingApproveItem, setPendingApproveItem] = useState<any | null>(null);
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [rejectValidationError, setRejectValidationError] = useState<string | null>(null);
+  const [auditPage, setAuditPage] = useState(1);
+
+  const isRtlRef = useRef(isRtl);
+  isRtlRef.current = isRtl;
+  const onCountChangeRef = useRef(onCountChange);
+  onCountChangeRef.current = onCountChange;
 
   const loadApprovals = useCallback(async () => {
     setLoading(true);
@@ -178,18 +189,18 @@ export default function ApprovalsCenter({
       ]);
       setData(centerRes.data);
       if (typeof centerRes.data?.summary?.actionRequiredCount === "number") {
-        onCountChange?.(centerRes.data.summary.actionRequiredCount);
+        onCountChangeRef.current?.(centerRes.data.summary.actionRequiredCount);
       }
       if (auditRes.data) setAuditData(auditRes.data);
     } catch (err: any) {
       setError(
         err?.response?.data?.error ||
-          (isRtl ? "تعذر تحميل مركز الاعتمادات." : "Failed to load Approvals Center.")
+          (isRtlRef.current ? "تعذر تحميل مركز الاعتمادات." : "Failed to load Approvals Center.")
       );
     } finally {
       setLoading(false);
     }
-  }, [isRtl, onCountChange]);
+  }, []);
 
   useEffect(() => {
     loadApprovals();
@@ -226,9 +237,12 @@ export default function ApprovalsCenter({
   const handleInlineDecision = async (item: any, decision: "APPROVE" | "REJECT", reason?: string) => {
     const key = `${item.type}-${item.id}`;
     if (decision === "REJECT" && !String(reason || "").trim()) {
-      setError(isRtl ? "يرجى إدخال سبب الرفض قبل التأكيد." : "Please enter a rejection reason before confirming.");
+      setRejectValidationError(
+        isRtl ? "يرجى إدخال سبب الرفض قبل التأكيد." : "Please enter a rejection reason before confirming."
+      );
       return;
     }
+    setRejectValidationError(null);
     setProcessingKey(key);
     setError(null);
     setEscalationBanner(null);
@@ -407,14 +421,23 @@ export default function ApprovalsCenter({
     });
   }, [auditData, decisionFilter, auditSearch]);
 
+  const AUDIT_PAGE_SIZE = 15;
+  const totalAuditPages = Math.max(1, Math.ceil(filteredDecisions.length / AUDIT_PAGE_SIZE));
+  const safeAuditPage = Math.min(auditPage, totalAuditPages);
+  const paginatedDecisions = useMemo(() => {
+    const start = (safeAuditPage - 1) * AUDIT_PAGE_SIZE;
+    return filteredDecisions.slice(start, start + AUDIT_PAGE_SIZE);
+  }, [filteredDecisions, safeAuditPage]);
+
   const availableTypes = useMemo(() => {
     return Object.keys(summary.byType || {}).filter((k) => (summary.byType[k] || 0) > 0);
   }, [summary.byType]);
 
   const exportAuditCsv = () => {
-    const rows = [
+    exportCsvSafe(
+      `approval_audit_sla_report_${new Date().toISOString().slice(0, 10)}.csv`,
       ["Timestamp", "Workflow", "Reference", "Decision", "Approver", "Role", "Turnaround (Hours)", "Details"],
-      ...filteredDecisions.map((d) => [
+      filteredDecisions.map((d) => [
         d.decidedAt ? new Date(d.decidedAt).toISOString() : "",
         d.entityLabelEn || d.entity,
         d.code || "",
@@ -423,97 +446,74 @@ export default function ApprovalsCenter({
         d.actorRole || "",
         d.turnaroundHours !== null && d.turnaroundHours !== undefined ? String(d.turnaroundHours) : "",
         String(d.details || "").replace(/\s+/g, " "),
-      ]),
-    ];
-    const csv = rows
-      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `approval_audit_sla_report_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+      ])
+    );
   };
 
   return (
     <div className={clsx("w-full animate-fade-in", embedded ? "space-y-4" : "space-y-6")} data-testid="approvals-center-page">
-      {/* Header — compact inline toolbar when embedded in My Dashboard, full executive header if standalone */}
-      <div
-        className={clsx(
-          "flex flex-col md:flex-row md:items-center justify-between gap-3",
-          embedded
-            ? "pb-3 border-b border-slate-100"
-            : "bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs gap-4"
-        )}
-      >
-        <div className="min-w-0">
-          {!embedded && (
+      {/* Standalone executive header (skipped when embedded in My Dashboard to avoid duplicate header/KPI frame) */}
+      {!embedded && (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs">
+          <div className="min-w-0">
             <PageBreadcrumb
               items={[
                 { label: "Executive & Governance" },
                 { label: isRtl ? "مركز الاعتمادات" : "Approvals Center" },
               ]}
             />
-          )}
-          <div className="flex items-center gap-3 mt-0.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
-              <ShieldCheck size={16} />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                {embedded ? (
-                  <h3 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900">
-                    {isRtl ? "مركز الاعتمادات الموحد" : "Approvals Needed"}
-                  </h3>
-                ) : (
+            <div className="flex items-center gap-3 mt-0.5">
+              <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
+                <ShieldCheck size={16} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
                     {isRtl ? "مركز الاعتمادات الموحد" : "My Approvals Center"}
                   </h1>
-                )}
-                {summary.actionRequiredCount > 0 && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-200 tabular-nums">
-                    {summary.actionRequiredCount} {isRtl ? "بانتظار اعتمادك" : "Pending Your Approval"}
-                  </span>
-                )}
-                {(summary.overdueCount || 0) > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
-                    <AlertTriangle size={11} />
-                    {summary.overdueCount} {isRtl ? "متجاوز لوقت SLA" : "SLA Overdue"}
-                  </span>
-                )}
+                  {summary.actionRequiredCount > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-brand-purple border border-indigo-200 tabular-nums">
+                      {summary.actionRequiredCount} {isRtl ? "بانتظار اعتمادك" : "Pending Your Approval"}
+                    </span>
+                  )}
+                  {(summary.overdueCount || 0) > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                      <AlertTriangle size={11} />
+                      {summary.overdueCount} {isRtl ? "متجاوز لوقت SLA" : "SLA Overdue"}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isRtl
+                    ? `يعرض فقط طلبات الاعتماد الموجهة لصلاحيتك (${translateTerm(summary.currentRole, language)}) مع تتبع وقت الاستجابة والتصعيد.`
+                    : `Showing only approval requests assigned to your role (${summary.currentRole}), with inline sign-off, SLA tracking, and audit trail.`}
+                </p>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {isRtl
-                  ? `يعرض فقط طلبات الاعتماد الموجهة لصلاحيتك (${translateTerm(summary.currentRole, language)}) مع تتبع وقت الاستجابة والتصعيد.`
-                  : `Showing only approval requests assigned to your role (${summary.currentRole}), with inline sign-off, SLA tracking, and audit trail.`}
-              </p>
             </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          {(summary.overdueCount || 0) > 0 && (
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {(summary.overdueCount || 0) > 0 && (
+              <ActionButton
+                variant="danger"
+                icon={BellRing}
+                loading={escalating}
+                onClick={() => handleEscalate()}
+              >
+                {isRtl ? "تصعيد المتأخرة" : "Escalate Overdue SLA"}
+              </ActionButton>
+            )}
             <ActionButton
-              variant="danger"
-              icon={BellRing}
-              loading={escalating}
-              onClick={() => handleEscalate()}
+              variant="outline"
+              icon={RefreshCw}
+              loading={loading}
+              onClick={loadApprovals}
             >
-              {isRtl ? "تصعيد المتأخرة" : "Escalate Overdue SLA"}
+              {isRtl ? "تحديث" : "Refresh"}
             </ActionButton>
-          )}
-          <ActionButton
-            variant="outline"
-            icon={RefreshCw}
-            loading={loading}
-            onClick={loadApprovals}
-          >
-            {isRtl ? "تحديث" : "Refresh"}
-          </ActionButton>
+          </div>
         </div>
-      </div>
+      )}
 
       {escalationBanner && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-3">
@@ -524,7 +524,7 @@ export default function ApprovalsCenter({
           <button
             type="button"
             onClick={() => setEscalationBanner(null)}
-            className="text-emerald-700 hover:underline text-[11px]"
+            className="text-emerald-700 hover:underline text-[11px] cursor-pointer"
           >
             {isRtl ? "إغلاق" : "Dismiss"}
           </button>
@@ -534,6 +534,8 @@ export default function ApprovalsCenter({
       {/* Primary View Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedTabs
+          idPrefix="approvals"
+          ariaLabel={isRtl ? "أقسام مركز الاعتمادات" : "Approvals sections"}
           activeTab={activeTab}
           onChange={(id) => setActiveTab(id as ActiveTab)}
           tabs={[
@@ -549,14 +551,38 @@ export default function ApprovalsCenter({
             },
           ]}
         />
+        {embedded && (
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {(summary.overdueCount || 0) > 0 && (
+              <ActionButton
+                variant="danger"
+                size="sm"
+                icon={BellRing}
+                loading={escalating}
+                onClick={() => handleEscalate()}
+              >
+                {isRtl ? "تصعيد المتأخرة" : "Escalate Overdue SLA"}
+              </ActionButton>
+            )}
+            <ActionButton
+              variant="outline"
+              size="sm"
+              icon={RefreshCw}
+              loading={loading}
+              onClick={loadApprovals}
+            >
+              {isRtl ? "تحديث" : "Refresh"}
+            </ActionButton>
+          </div>
+        )}
       </div>
 
       {error && <ErrorPanel message={error} onRetry={loadApprovals} />}
 
       {activeTab === "pending" ? (
-        <>
-          {/* Pending KPI Cards */}
-          <SummaryCardGrid>
+        <div role="tabpanel" id="approvals-panel-pending" aria-labelledby="approvals-tab-pending" className="space-y-4">
+          {/* Pending KPI Cards (standalone only) */}
+          {!embedded && <SummaryCardGrid>
             <SummaryCard
               title={isRtl ? "بانتظار اعتمادي" : "Pending My Approval"}
               value={summary.actionRequiredCount}
@@ -601,7 +627,7 @@ export default function ApprovalsCenter({
                   : `${summary.approvableModules.length} approvable modules`
               }
             />
-          </SummaryCardGrid>
+          </SummaryCardGrid>}
 
           {/* Filter & Search Toolbar */}
           <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
@@ -798,7 +824,7 @@ export default function ApprovalsCenter({
                         <button
                           type="button"
                           disabled={processingKey !== null}
-                          onClick={() => handleInlineDecision(item, "APPROVE")}
+                          onClick={() => setPendingApproveItem(item)}
                           data-testid={`inline-approve-${item.code || item.id}`}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors whitespace-nowrap shadow-xs cursor-pointer"
                         >
@@ -815,6 +841,7 @@ export default function ApprovalsCenter({
                             const key = `${item.type}-${item.id}`;
                             setRejectingKey((prev) => (prev === key ? null : key));
                             setRejectReason("");
+                            setRejectValidationError(null);
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold bg-white text-rose-700 border border-rose-200 hover:bg-rose-50 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
                         >
@@ -833,38 +860,53 @@ export default function ApprovalsCenter({
                     </div>
 
                     {rejectingKey === `${item.type}-${item.id}` && (
-                      <div className="bg-rose-50/60 border border-rose-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center gap-2.5">
-                        <input
-                          type="text"
-                          value={rejectReason}
-                          onChange={(e) => setRejectReason(e.target.value)}
-                          placeholder={
-                            isRtl
-                              ? "أدخل سبب الرفض الإلزامي لسجل التدقيق..."
-                              : "Enter mandatory rejection justification for audit trail..."
-                          }
-                          className="flex-1 h-9 px-3 rounded-lg border border-rose-200 bg-white text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400"
-                        />
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={processingKey !== null}
-                            onClick={() => handleInlineDecision(item, "REJECT", rejectReason)}
-                            className="h-9 px-3 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors cursor-pointer"
-                          >
-                            {isRtl ? "تأكيد الرفض" : "Confirm Reject"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRejectingKey(null);
-                              setRejectReason("");
+                      <div className="bg-rose-50/60 border border-rose-200 rounded-lg p-3.5 space-y-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                          <input
+                            type="text"
+                            value={rejectReason}
+                            onChange={(e) => {
+                              setRejectReason(e.target.value);
+                              if (rejectValidationError) setRejectValidationError(null);
                             }}
-                            className="h-9 px-3 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
-                          >
-                            {isRtl ? "إلغاء" : "Cancel"}
-                          </button>
+                            aria-invalid={Boolean(rejectValidationError)}
+                            placeholder={
+                              isRtl
+                                ? "أدخل سبب الرفض الإلزامي لسجل التدقيق..."
+                                : "Enter mandatory rejection justification for audit trail..."
+                            }
+                            className={clsx(
+                              "flex-1 h-9 px-3 rounded-lg border bg-white text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500/20",
+                              rejectValidationError ? "border-rose-500" : "border-rose-200 focus:border-rose-400"
+                            )}
+                          />
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={processingKey !== null}
+                              onClick={() => handleInlineDecision(item, "REJECT", rejectReason)}
+                              className="h-9 px-3 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              {isRtl ? "تأكيد الرفض" : "Confirm Reject"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectingKey(null);
+                                setRejectReason("");
+                                setRejectValidationError(null);
+                              }}
+                              className="h-9 px-3 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
+                            >
+                              {isRtl ? "إلغاء" : "Cancel"}
+                            </button>
+                          </div>
                         </div>
+                        {rejectValidationError && (
+                          <p role="alert" className="text-xs font-medium text-rose-700">
+                            {rejectValidationError}
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -881,10 +923,10 @@ export default function ApprovalsCenter({
               })}
             </div>
           )}
-        </>
+        </div>
       ) : (
         /* Audit Trail & SLA Escalation Report Tab */
-        <div className="space-y-6" data-testid="approvals-audit-tab">
+        <div role="tabpanel" id="approvals-panel-audit" aria-labelledby="approvals-tab-audit" className="space-y-6" data-testid="approvals-audit-tab">
           <SummaryCardGrid>
             <SummaryCard
               title={isRtl ? "القرارات المسجلة" : "Decisions Logged"}
@@ -1005,7 +1047,10 @@ export default function ApprovalsCenter({
                 <input
                   type="text"
                   value={auditSearch}
-                  onChange={(e) => setAuditSearch(e.target.value)}
+                  onChange={(e) => {
+                    setAuditSearch(e.target.value);
+                    setAuditPage(1);
+                  }}
                   placeholder={
                     isRtl
                       ? "ابحث في سجل القرارات بالكود، المعتمد، أو التفاصيل..."
@@ -1022,7 +1067,10 @@ export default function ApprovalsCenter({
                 <select
                   aria-label={isRtl ? "تصفية حسب القرار" : "Filter by decision"}
                   value={decisionFilter}
-                  onChange={(e) => setDecisionFilter(e.target.value)}
+                  onChange={(e) => {
+                    setDecisionFilter(e.target.value);
+                    setAuditPage(1);
+                  }}
                   className="h-9 border border-brand-border rounded-lg px-3 text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple cursor-pointer"
                 >
                   <option value="ALL">{isRtl ? "جميع القرارات" : "All Decisions"}</option>
@@ -1069,7 +1117,7 @@ export default function ApprovalsCenter({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {filteredDecisions.map((entry) => (
+                    {paginatedDecisions.map((entry) => (
                       <tr key={entry.id} className="hover:bg-slate-50/60 transition-colors align-top">
                         <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap tabular-nums">
                           {formatSafe(entry.decidedAt, "MMM d, HH:mm")}
@@ -1110,11 +1158,50 @@ export default function ApprovalsCenter({
                     ))}
                   </tbody>
                 </table>
+                <Pagination
+                  currentPage={safeAuditPage}
+                  totalPages={totalAuditPages}
+                  totalItems={filteredDecisions.length}
+                  pageSize={AUDIT_PAGE_SIZE}
+                  onPageChange={setAuditPage}
+                />
               </div>
             )}
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(pendingApproveItem)}
+        onClose={() => setPendingApproveItem(null)}
+        variant="primary"
+        busy={Boolean(pendingApproveItem && processingKey === `${pendingApproveItem.type}-${pendingApproveItem.id}`)}
+        title={isRtl ? "تأكيد الاعتماد النهائي" : "Confirm Approval Sign-Off"}
+        confirmLabel={isRtl ? "تأكيد الاعتماد" : "Confirm Approval"}
+        cancelLabel={isRtl ? "إلغاء" : "Cancel"}
+        message={
+          pendingApproveItem
+            ? (() => {
+                const entityCode = pendingApproveItem.code || pendingApproveItem.sourceRecordCode || pendingApproveItem.title;
+                const formattedAmount =
+                  pendingApproveItem.amount !== null && pendingApproveItem.amount !== undefined
+                    ? typeof pendingApproveItem.amount === "number"
+                      ? `SAR ${pendingApproveItem.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : String(pendingApproveItem.amount)
+                    : null;
+                return isRtl
+                  ? `أنت على وشك اعتماد السجل (${entityCode})${formattedAmount ? ` بقيمة ${formattedAmount}` : ""}. بالمتابعة فإنك تؤكد المراجعة المستقلة وتطبيق ضوابط فصل المهام (SOD) وتسجيل القرار في سجل التدقيق.`
+                  : `Confirm approval for ${entityCode}${formattedAmount ? ` (${formattedAmount})` : ""}. By confirming, you attest independent Segregation of Duties (SOD) review and record your executive sign-off in the audit trail.`;
+              })()
+            : ""
+        }
+        onConfirm={async () => {
+          if (!pendingApproveItem) return;
+          const target = pendingApproveItem;
+          await handleInlineDecision(target, "APPROVE");
+          setPendingApproveItem(null);
+        }}
+      />
     </div>
   );
 }

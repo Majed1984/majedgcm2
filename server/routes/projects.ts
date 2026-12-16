@@ -136,7 +136,7 @@ router.get("/", async (req, res) => {
     }
 
     if (status && status !== "ALL") {
-      const groups: Record<string,string[]> = { ACTIVE:executing, PLANNED:planning, FINISHED:["COMPLETED","CLOSED","ARCHIVED"] };
+      const groups: Record<string,string[]> = { ACTIVE:executing, PLANNED:planning, FINISHED:["COMPLETED","CLOSED","ARCHIVED","CANCELLED"] };
       conditions.push({ status: Object.hasOwn(groups,status) ? { in: groups[status] } : status });
     }
     const dates = portfolioDates();
@@ -377,7 +377,7 @@ router.get("/dashboard/stats", async (req, res) => {
     res.json({
       totalProjects: total,
       deadlines:{overdue,due,undated,...dates},
-      finishedProjects:count("COMPLETED","CLOSED","ARCHIVED"),
+      finishedProjects:count("COMPLETED","CLOSED","ARCHIVED","CANCELLED"),
       activeProjects: active,
       projectsNotStarted: notStarted,
       projectsOnHold: onHold,

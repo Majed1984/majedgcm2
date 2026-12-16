@@ -17,6 +17,7 @@ import {
   withSerializableTransaction,
   formatAuditUser,
 } from "../utils";
+import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import {
   normalizeEquipmentCategory,
@@ -1823,6 +1824,7 @@ router.put("/usage/:id", async (req, res) => {
       let invoiceReadyCreated = false;
 
       if (newlyApproved) {
+        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(usageBefore.date), tx);
         const deterministicSourceKey = `FLEET-USAGE-${usage.id}`;
         const vatRate = approvalVatRate;
 
@@ -1875,41 +1877,43 @@ router.put("/usage/:id", async (req, res) => {
             const resolvedClientId = project?.clientId || project?.contract?.clientId || null;
             const resolvedContractId = project?.contractId || sourceAssignment?.contractId || null;
             if (project && resolvedClientId && !suppressTmBilling) {
-              const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
               const billingAmount = roundHalala(
                 Number((usage as any).billableAmount || 0) > 0
                   ? Number((usage as any).billableAmount)
                   : usage.cost
               );
-              const vatAmount = roundHalala(billingAmount * vatRate);
-              const totalAmount = roundHalala(billingAmount + vatAmount);
+              if (billingAmount > 0) {
+                const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
+                const vatAmount = roundHalala(billingAmount * vatRate);
+                const totalAmount = roundHalala(billingAmount + vatAmount);
 
-              await tx.invoiceReadyRecord.create({
-                data: {
-                  code: irrCode,
-                  sourceModule: "equipment",
-                  sourceType: "fleet_usage",
-                  source_module: "EQUIPMENT",
-                  source_type: "FLEET_USAGE",
-                  source_key: deterministicSourceKey,
-                  clientId: resolvedClientId,
-                  client_id: resolvedClientId,
-                  contractId: resolvedContractId,
-                  contract_id: resolvedContractId,
-                  projectId: project.id,
-                  project_id: project.id,
-                  description: `Fleet Project Plant: ${usageBefore.equipment.name} (${usageBefore.equipment.type}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
-                  amount: billingAmount,
-                  billing_amount: billingAmount,
-                  total_billable_amount: billingAmount,
-                  total_billing: billingAmount,
-                  vatAmount,
-                  totalAmount,
-                  status: "PENDING",
-                  createdBy: "SYSTEM",
-                },
-              });
-              invoiceReadyCreated = true;
+                await tx.invoiceReadyRecord.create({
+                  data: {
+                    code: irrCode,
+                    sourceModule: "equipment",
+                    sourceType: "fleet_usage",
+                    source_module: "EQUIPMENT",
+                    source_type: "FLEET_USAGE",
+                    source_key: deterministicSourceKey,
+                    clientId: resolvedClientId,
+                    client_id: resolvedClientId,
+                    contractId: resolvedContractId,
+                    contract_id: resolvedContractId,
+                    projectId: project.id,
+                    project_id: project.id,
+                    description: `Fleet Project Plant: ${usageBefore.equipment.name} (${usageBefore.equipment.type}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
+                    amount: billingAmount,
+                    billing_amount: billingAmount,
+                    total_billable_amount: billingAmount,
+                    total_billing: billingAmount,
+                    vatAmount,
+                    totalAmount,
+                    status: "PENDING",
+                    createdBy: "SYSTEM",
+                  },
+                });
+                invoiceReadyCreated = true;
+              }
             }
           }
         } else {
@@ -1962,41 +1966,43 @@ router.put("/usage/:id", async (req, res) => {
               }));
 
             if (rentalAssignment && rentalAssignment.clientId) {
-              const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
               const billingAmount = roundHalala(
                 Number((usage as any).billableAmount || 0) > 0
                   ? Number((usage as any).billableAmount)
                   : usage.cost
               );
-              const vatAmount = roundHalala(billingAmount * vatRate);
-              const totalAmount = roundHalala(billingAmount + vatAmount);
+              if (billingAmount > 0) {
+                const irrCode = await generateUniqueFleetCode("IRR", "invoiceReadyRecord", tx);
+                const vatAmount = roundHalala(billingAmount * vatRate);
+                const totalAmount = roundHalala(billingAmount + vatAmount);
 
-              await tx.invoiceReadyRecord.create({
-                data: {
-                  code: irrCode,
-                  sourceModule: "equipment",
-                  sourceType: "fleet_rental",
-                  source_module: "EQUIPMENT",
-                  source_type: "FLEET_RENTAL",
-                  source_key: deterministicSourceKey,
-                  clientId: rentalAssignment.clientId,
-                  client_id: rentalAssignment.clientId,
-                  contractId: rentalAssignment.contractId || null,
-                  contract_id: rentalAssignment.contractId || null,
-                  projectId: null,
-                  project_id: null,
-                  description: `Fleet Commercial Rental (${rentalAssignment.code}): ${usageBefore.equipment.name} (${usageBefore.equipment.type}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
-                  amount: billingAmount,
-                  billing_amount: billingAmount,
-                  total_billable_amount: billingAmount,
-                  total_billing: billingAmount,
-                  vatAmount,
-                  totalAmount,
-                  status: "PENDING",
-                  createdBy: "SYSTEM",
-                },
-              });
-              invoiceReadyCreated = true;
+                await tx.invoiceReadyRecord.create({
+                  data: {
+                    code: irrCode,
+                    sourceModule: "equipment",
+                    sourceType: "fleet_rental",
+                    source_module: "EQUIPMENT",
+                    source_type: "FLEET_RENTAL",
+                    source_key: deterministicSourceKey,
+                    clientId: rentalAssignment.clientId,
+                    client_id: rentalAssignment.clientId,
+                    contractId: rentalAssignment.contractId || null,
+                    contract_id: rentalAssignment.contractId || null,
+                    projectId: null,
+                    project_id: null,
+                    description: `Fleet Commercial Rental (${rentalAssignment.code}): ${usageBefore.equipment.name} (${usageBefore.equipment.type}) — ${usage.hoursUsed} hrs on ${format(new Date(usageBefore.date), "yyyy-MM-dd")}`,
+                    amount: billingAmount,
+                    billing_amount: billingAmount,
+                    total_billable_amount: billingAmount,
+                    total_billing: billingAmount,
+                    vatAmount,
+                    totalAmount,
+                    status: "PENDING",
+                    createdBy: "SYSTEM",
+                  },
+                });
+                invoiceReadyCreated = true;
+              }
             }
           }
         }
@@ -3215,6 +3221,12 @@ router.post("/maintenance", async (req, res) => {
         .json({ error: "Missing required fields: equipmentId, title, scheduledDate" });
     }
 
+    const parsedScheduledDate = new Date(scheduledDate);
+    if (Number.isNaN(parsedScheduledDate.getTime())) {
+      return res.status(400).json({ error: "Invalid scheduledDate provided." });
+    }
+    await AccountingAutomationService.assertAccountingPeriodOpen(parsedScheduledDate);
+
     const eq = await prisma.equipment.findUnique({ where: { id: equipmentId } });
     if (!eq) {
       return res.status(404).json({ error: "Equipment asset not found." });
@@ -3351,6 +3363,14 @@ router.put("/maintenance/:id", async (req, res) => {
         : roundHalala((dataToUpdate.partsCost ?? existing.partsCost) + (dataToUpdate.laborCost ?? existing.laborCost));
     }
 
+    const effectiveMaintDate =
+      dataToUpdate.completedDate ||
+      dataToUpdate.scheduledDate ||
+      existing.completedDate ||
+      existing.scheduledDate ||
+      new Date();
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(effectiveMaintDate));
+
     const updated = await prisma.equipmentMaintenance.update({
       where: { id: req.params.id },
       data: dataToUpdate,
@@ -3397,8 +3417,8 @@ router.put("/maintenance/:id", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);

@@ -1,4 +1,4 @@
-import { navigationGroups, searchNavigation, activeNavigationPath } from "./lib/navigation";
+import { navigationGroups, searchNavigation, visibleNavigation, NAVIGATION_GROUPS, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
 import React, { useState, useEffect, useRef, Suspense, useCallback } from "react";
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -9,7 +9,7 @@ import {
   History, DollarSign, Clock, Bot, Send, Loader2, ArrowRight,
   Truck, ShoppingBag, ShieldCheck, Search, Bell, Settings, Package, FileCode, FolderOpen,
   AlertTriangle, CheckCircle2, XCircle, AlertCircle, TrendingUp, BarChart3, Check, FileSpreadsheet, Menu, X,
-  Building2, UserCog, Banknote, Receipt, Globe, LogOut, ChevronRight, ChevronDown, CreditCard, UserCheck
+  Building2, UserCog, Banknote, Receipt, Globe, LogOut, ChevronRight, ChevronDown, CreditCard, UserCheck, UserCircle
 } from "lucide-react";
 import clsx from "clsx";
 import axios from "axios";
@@ -87,40 +87,35 @@ const ContractApproval = React.lazy(() => import("./components/ContractApproval"
 const ContractActivate = React.lazy(() => import("./components/ContractActivate"));
 const ContractScopeRouting = React.lazy(() => import("./components/ContractScopeRouting"));
 
-const ENTERPRISE_ROLES = [
-  "Admin",
-  "MD / Executive Director",
-  "Finance Manager",
-  "HR / Payroll",
-  "Procurement Manager",
-  "Fleet Manager",
-  "Manpower Manager",
-  "Sales Manager",
-  "Salesperson",
-  "Team Lead",
-  "Project Manager",
-  "Supervisor",
-  "Document Controller",
-  "Viewer"
-];
-
 const NAV_ICONS: Record<string, React.ComponentType<any>> = { LayoutDashboard, Users, Building2, FileText, FileCode2, Briefcase, Receipt, ShoppingBag, CreditCard, HardHat, UserCog, Truck, Package, UserCheck, Banknote, DollarSign, ShieldCheck, FolderOpen, History, Settings, Bot };
 
 
 interface SidebarProps {
   onLogout?: () => void;
   role: string;
-  onRoleChange?: (newRole: string) => void;
   isMobileMenuOpen?: boolean;
   setIsMobileMenuOpen?: (isOpen: boolean) => void;
 }
 
-function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRoleChange }: SidebarProps) {
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "gcm_sidebar_collapsed_groups";
+
+function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout }: SidebarProps) {
   const location = useLocation();
   const { t, isRtl } = useLanguage();
   const navRef = useRef<HTMLDivElement>(null);
   const menuWasOpen = useRef(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return {};
+  });
   useEffect(() => {
     if (isMobileMenuOpen && window.matchMedia("(max-width: 767px)").matches) navRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
     else if (menuWasOpen.current) document.getElementById("main-menu-trigger")?.focus();
@@ -140,7 +135,15 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
   const activePath = activeNavigationPath(role, location.pathname, location.search);
 
   const toggleGroup = (groupKey: string) => {
-    setCollapsedGroups(prev => ({ ...prev, [groupKey]: !prev[groupKey] }));
+    setCollapsedGroups(prev => {
+      const next = { ...prev, [groupKey]: !prev[groupKey] };
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
   };
 
   return (
@@ -260,6 +263,7 @@ function Sidebar({ role, isMobileMenuOpen, setIsMobileMenuOpen, onLogout, onRole
           <button
             type="button"
             onClick={onLogout}
+            title="Sign Out of GCM Smart ERP"
             className="w-full h-9 flex items-center justify-center gap-2 px-3 rounded-lg text-xs font-semibold text-slate-600 hover:text-rose-600 hover:bg-rose-50/80 border border-transparent hover:border-rose-200/80 transition-colors cursor-pointer"
           >
             <LogOut size={15} />
@@ -275,21 +279,24 @@ interface LayoutProps {
   onLogout?: () => void;
   children: React.ReactNode;
   role: string;
-  onRoleChange?: (newRole: string) => void;
   user?: any;
 }
 
-function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
+function Layout({ children, role, user, onLogout }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchIndex, setSearchIndex] = useState(0);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [mobileViewport, setMobileViewport] = useState(() => window.matchMedia("(max-width: 767px)").matches);
   const [previewMode, setPreviewMode] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const searchRef = useRef<HTMLDivElement>(null);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { language, toggleLanguage, isRtl, t } = useLanguage();
@@ -305,8 +312,14 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setSearchIndex(0);
         setIsSearchOpen(true);
+        if (window.matchMedia("(max-width: 639px)").matches) {
+          setIsMobileSearchOpen(true);
+          requestAnimationFrame(() => mobileSearchInputRef.current?.focus());
+        } else {
+          searchInputRef.current?.focus();
+        }
       }
     };
     window.addEventListener("keydown", onGlobalKeyDown);
@@ -357,35 +370,85 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     setIsMobileMenuOpen(false);
     setIsMobileSearchOpen(false);
     setIsSearchOpen(false);
+    setIsProfileMenuOpen(false);
     setSearchQuery("");
   }, [location.pathname, location.search]);
 
-  // Click outside listener for search dropdown
+  // Click outside & Escape listeners for search dropdown and profile menu
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        searchRef.current &&
+        !searchRef.current.contains(target) &&
+        (!mobileSearchRef.current || !mobileSearchRef.current.contains(target))
+      ) {
         setIsSearchOpen(false);
+      }
+      if (profileMenuRef.current && !profileMenuRef.current.contains(target)) {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsProfileMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   const filteredModules = searchNavigation(role, searchQuery, language);
+  const quickAccessModules = React.useMemo(() => {
+    return visibleNavigation(role).slice(0, 8).map((item) => ({
+      ...item,
+      name: language === "ar" ? item.arabicName : item.name,
+      category:
+        NAVIGATION_GROUPS.find((group) => group.id === item.group)?.[
+          language === "ar" ? "arabicName" : "name"
+        ] || item.group,
+    }));
+  }, [role, language]);
+
+  const showQuickAccess = searchQuery.trim() === "";
+  const activeSearchResults = showQuickAccess ? quickAccessModules : filteredModules;
+
+  const groupedQuickAccess = React.useMemo(() => {
+    const groups: Array<{ category: string; items: Array<(typeof quickAccessModules)[number] & { flatIndex: number }> }> = [];
+    quickAccessModules.forEach((item, flatIndex) => {
+      const existing = groups.find((g) => g.category === item.category);
+      if (existing) {
+        existing.items.push({ ...item, flatIndex });
+      } else {
+        groups.push({ category: item.category, items: [{ ...item, flatIndex }] });
+      }
+    });
+    return groups;
+  }, [quickAccessModules]);
 
   const handleSearchSelect = (path: string) => {
     navigate(path);
     setIsSearchOpen(false);
+    setIsMobileSearchOpen(false);
     setSearchQuery("");
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (["ArrowDown", "ArrowUp"].includes(e.key) && filteredModules.length) {
-      e.preventDefault(); setIsSearchOpen(true);
-      setSearchIndex(index => (index + (e.key === "ArrowDown" ? 1 : -1) + filteredModules.length) % filteredModules.length);
-    } else if (e.key === "Enter" && filteredModules.length > 0) {
-      e.preventDefault(); handleSearchSelect(filteredModules[Math.min(searchIndex, filteredModules.length - 1)].path);
-    } else if (e.key === "Escape") setIsSearchOpen(false);
+    if (["ArrowDown", "ArrowUp"].includes(e.key) && activeSearchResults.length) {
+      e.preventDefault();
+      setIsSearchOpen(true);
+      setSearchIndex((index) => (index + (e.key === "ArrowDown" ? 1 : -1) + activeSearchResults.length) % activeSearchResults.length);
+    } else if (e.key === "Enter" && activeSearchResults.length > 0) {
+      e.preventDefault();
+      handleSearchSelect(activeSearchResults[Math.min(searchIndex, activeSearchResults.length - 1)].path);
+    } else if (e.key === "Escape") {
+      setIsSearchOpen(false);
+      setIsMobileSearchOpen(false);
+    }
   };
 
   const displayName = user?.name || "System User";
@@ -398,13 +461,92 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
     .join("")
     .toUpperCase() || "US";
 
+  const renderSearchDropdown = (listboxId: string, optionIdPrefix: string) => (
+    <>
+      <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+        <span>
+          {showQuickAccess
+            ? (isRtl ? `الوصول السريع المقترح (${activeSearchResults.length})` : `Suggested quick access (${activeSearchResults.length})`)
+            : (isRtl ? `الوصول السريع (${filteredModules.length})` : `Quick jump (${filteredModules.length})`)}
+        </span>
+        <span className="text-[10px] text-slate-400">{isRtl ? "اضغط Enter للفتح" : "Press Enter to open"}</span>
+      </div>
+      <div id={listboxId} role="listbox" aria-label={isRtl ? "نتائج البحث" : "Module search results"} className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+        {showQuickAccess ? (
+          groupedQuickAccess.length > 0 ? (
+            groupedQuickAccess.map((group) => (
+              <div key={group.category} role="group" aria-label={group.category}>
+                <div className="px-3.5 py-1.5 bg-slate-50/60 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {group.category}
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {group.items.map((item) => (
+                    <button
+                      key={item.path}
+                      type="button"
+                      id={`${optionIdPrefix}-${item.flatIndex}`}
+                      role="option"
+                      aria-selected={item.flatIndex === searchIndex}
+                      onMouseEnter={() => setSearchIndex(item.flatIndex)}
+                      onClick={() => handleSearchSelect(item.path)}
+                      className={clsx(
+                        "w-full px-3.5 py-2.5 text-start flex items-center justify-between hover:bg-indigo-50/60 transition-colors group cursor-pointer",
+                        item.flatIndex === searchIndex && "bg-indigo-50/80"
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 group-hover:text-brand-purple truncate">{item.name}</p>
+                        <p className="text-[11px] text-slate-400 font-mono truncate">{item.path}</p>
+                      </div>
+                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 group-hover:bg-indigo-100 group-hover:text-brand-purple shrink-0 ms-2">
+                        {item.category}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="p-4 text-center text-xs text-slate-500">
+              {isRtl ? "لا توجد وحدات متاحة" : "No available modules"}
+            </div>
+          )
+        ) : filteredModules.length > 0 ? (
+          filteredModules.map((item, index) => (
+            <button
+              key={item.path}
+              type="button"
+              id={`${optionIdPrefix}-${index}`}
+              role="option"
+              aria-selected={index === searchIndex}
+              onMouseEnter={() => setSearchIndex(index)}
+              onClick={() => handleSearchSelect(item.path)}
+              className={clsx("w-full px-3.5 py-2.5 text-start flex items-center justify-between hover:bg-indigo-50/60 transition-colors group cursor-pointer", index === searchIndex && "bg-indigo-50/80")}
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 group-hover:text-brand-purple truncate">{item.name}</p>
+                <p className="text-[11px] text-slate-400 font-mono truncate">{item.path}</p>
+              </div>
+              <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 group-hover:bg-indigo-100 group-hover:text-brand-purple shrink-0 ms-2">
+                {item.category}
+              </span>
+            </button>
+          ))
+        ) : (
+          <div className="p-4 text-center text-xs text-slate-500">
+            {isRtl ? "لا توجد وحدات مطابقة" : "No matching modules"}
+          </div>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div className="app-shell flex h-dvh bg-brand-bg text-brand-text-primary font-sans overflow-hidden" dir={isRtl ? "rtl" : "ltr"}>
       <a href="#main-content" className="skip-link">{isRtl ? "الانتقال إلى المحتوى" : "Skip to content"}</a>
       <Sidebar 
         role={role} 
         onLogout={onLogout} 
-        onRoleChange={onRoleChange}
         isMobileMenuOpen={isMobileMenuOpen} 
         setIsMobileMenuOpen={setIsMobileMenuOpen} 
       />
@@ -413,7 +555,7 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
         {previewMode && (
           <div
             data-testid="ephemeral-preview-banner"
-            className="bg-amber-50 border-b border-amber-200 px-4 md:px-6 py-2 flex items-center justify-between gap-3 text-xs text-amber-950 shrink-0"
+            className="no-print bg-amber-50 border-b border-amber-200 px-4 md:px-6 py-2 flex items-center justify-between gap-3 text-xs text-amber-950 shrink-0"
           >
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle size={14} className="text-amber-600 shrink-0" />
@@ -445,8 +587,17 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
               type="button"
               className="sm:hidden h-9 w-9 inline-flex items-center justify-center text-slate-500 hover:text-brand-purple rounded-lg hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
               onClick={() => {
-                setIsMobileSearchOpen((v) => !v);
-                setTimeout(() => searchInputRef.current?.focus(), 40);
+                setIsMobileSearchOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setSearchIndex(0);
+                    setIsSearchOpen(true);
+                    requestAnimationFrame(() => mobileSearchInputRef.current?.focus());
+                  } else {
+                    setIsSearchOpen(false);
+                  }
+                  return next;
+                });
               }}
               aria-label={isRtl ? "البحث في الوحدات والإجراءات" : "Find a module or action"}
               aria-expanded={isMobileSearchOpen}
@@ -461,8 +612,8 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
                 role="combobox"
                 aria-autocomplete="list"
                 aria-controls="module-search-results"
-                aria-expanded={isSearchOpen && searchQuery.trim() !== ""}
-                aria-activedescendant={isSearchOpen && filteredModules.length ? `module-search-${Math.min(searchIndex, filteredModules.length - 1)}` : undefined}
+                aria-expanded={isSearchOpen}
+                aria-activedescendant={isSearchOpen && activeSearchResults.length ? `module-search-${Math.min(searchIndex, activeSearchResults.length - 1)}` : undefined}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
@@ -478,7 +629,24 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
                   isRtl ? "pr-9 pl-12" : "pl-9 pr-12"
                 )}
               />
-              {!searchQuery && (
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchIndex(0);
+                    setIsSearchOpen(true);
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label={isRtl ? "مسح البحث" : "Clear search"}
+                  className={clsx(
+                    "absolute top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded transition-colors cursor-pointer",
+                    isRtl ? "left-2" : "right-2"
+                  )}
+                >
+                  <X size={14} />
+                </button>
+              ) : (
                 <kbd
                   aria-hidden="true"
                   className={clsx(
@@ -491,44 +659,14 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
               )}
 
               {/* Instant Quick-Jump Search Results Dropdown */}
-              {isSearchOpen && searchQuery.trim() !== "" && (
+              {isSearchOpen && (
                 <div
                   className={clsx(
                     "absolute top-full mt-1.5 w-full md:w-[400px] bg-white border border-brand-border rounded-xl shadow-lg z-50 overflow-hidden animate-fade-in",
                     isRtl ? "right-0" : "left-0"
                   )}
                 >
-                  <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 text-[11px] font-semibold text-slate-500">
-                    <span>{isRtl ? `الوصول السريع (${filteredModules.length})` : `Quick jump (${filteredModules.length})`}</span>
-                    <span className="text-[10px] text-slate-400">{isRtl ? "اضغط Enter للفتح" : "Press Enter to open"}</span>
-                  </div>
-                  <div id="module-search-results" role="listbox" aria-label={isRtl ? "نتائج البحث" : "Module search results"} className="max-h-72 overflow-y-auto divide-y divide-slate-100">
-                    {filteredModules.length > 0 ? (
-                      filteredModules.map((item, index) => (
-                        <button
-                          key={item.path}
-                          id={`module-search-${index}`}
-                          role="option"
-                          aria-selected={index === searchIndex}
-                          onMouseEnter={() => setSearchIndex(index)}
-                          onClick={() => handleSearchSelect(item.path)}
-                          className={clsx("w-full px-3.5 py-2.5 text-start flex items-center justify-between hover:bg-indigo-50/60 transition-colors group cursor-pointer", index === searchIndex && "bg-indigo-50/80")}
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 group-hover:text-brand-purple truncate">{item.name}</p>
-                            <p className="text-[11px] text-slate-400 font-mono truncate">{item.path}</p>
-                          </div>
-                          <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 group-hover:bg-indigo-100 group-hover:text-brand-purple shrink-0 ms-2">
-                            {item.category}
-                          </span>
-                        </button>
-                      ))
-                    ) : (
-                      <div className="p-4 text-center text-xs text-slate-500">
-                        {isRtl ? "لا توجد وحدات مطابقة" : "No matching modules"}
-                      </div>
-                    )}
-                  </div>
+                  {renderSearchDropdown("module-search-results", "module-search")}
                 </div>
               )}
             </div>
@@ -583,44 +721,90 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
                 <span className="hidden xl:inline">{isRtl ? "مراجعة الطلبات" : "Request reviews"}</span>
               </Link>
             )}
-            <Link
-              to="/account/security"
-              className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-brand-purple hover:bg-slate-100/80 transition-colors"
-              aria-label="Account security"
-            >
-              <ShieldCheck size={15} className="text-brand-purple" />
-              <span className="hidden xl:inline">{isRtl ? "الأمان" : "Security"}</span>
-            </Link>
-
-            {/* Profile context & Sign Out */}
-            <div className={clsx("hidden sm:flex items-center gap-2.5", isRtl ? "border-r border-brand-border pr-2.5 mr-1" : "border-l border-brand-border pl-2.5 ml-1")}>
-              <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple font-semibold text-xs shrink-0">
-                {initials}
-              </div>
-              <div className="hidden lg:block max-w-[140px]">
-                <span className="text-xs font-semibold text-slate-900 block truncate leading-tight">{displayName}</span>
-                <span className="text-[11px] text-slate-500 block truncate leading-tight">{displayEmail}</span>
-              </div>
+            {/* Consolidated Profile, Role, Account Security & Sign Out Dropdown */}
+            <div ref={profileMenuRef} className={clsx("relative flex items-center", isRtl ? "border-r border-brand-border pr-2 mr-0.5" : "border-l border-brand-border pl-2 ml-0.5")}>
               <button
                 type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-brand-border bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-600 text-xs font-semibold transition-colors cursor-pointer"
-                title="Sign Out of GCM Smart ERP"
+                onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+                aria-expanded={isProfileMenuOpen}
+                aria-haspopup="menu"
+                aria-label={isRtl ? "قائمة الحساب والأمان" : "Account & security menu"}
+                className="inline-flex items-center gap-2 h-9 px-1.5 sm:px-2 rounded-lg hover:bg-slate-100/80 transition-colors cursor-pointer"
               >
-                <LogOut size={14} />
-                <span className="hidden md:inline">{t("common.sign_out", "Sign Out")}</span>
+                <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-brand-purple font-semibold text-xs shrink-0">
+                  {initials || <UserCircle size={16} />}
+                </div>
+                <div className="hidden lg:block max-w-[130px] text-start">
+                  <span className="text-xs font-semibold text-slate-900 block truncate leading-tight">{displayName}</span>
+                  <span className="text-[11px] text-slate-500 block truncate leading-tight">{role}</span>
+                </div>
+                <ChevronDown size={14} className={clsx("text-slate-400 transition-transform duration-150 shrink-0", isProfileMenuOpen && "rotate-180")} />
               </button>
+
+              {isProfileMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={isRtl ? "خيارات الحساب" : "Account options"}
+                  className={clsx(
+                    "absolute top-full mt-2 w-64 bg-white border border-brand-border rounded-xl shadow-lg z-50 overflow-hidden animate-fade-in",
+                    isRtl ? "left-0" : "right-0"
+                  )}
+                >
+                  <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-100 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <UserCircle size={16} className="text-brand-purple shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900 truncate">{displayName}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate">{displayEmail}</p>
+                    <div className="pt-1">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-brand-purple border border-indigo-100 text-[10px] font-semibold">
+                        <ShieldCheck size={10} />
+                        {isRtl ? translateTerm(role, language) : role}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-1.5 space-y-0.5">
+                    <Link
+                      to="/account/security"
+                      role="menuitem"
+                      onClick={() => setIsProfileMenuOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100/80 hover:text-brand-purple transition-colors"
+                    >
+                      <ShieldCheck size={14} className="text-brand-purple shrink-0" />
+                      <span>{isRtl ? "أمان الحساب" : "Account Security"}</span>
+                    </Link>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onLogout?.();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-start"
+                    >
+                      <LogOut size={14} className="shrink-0" />
+                      <span>{t("common.sign_out", "Sign Out")}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </header>
 
         {/* Full-width Mobile Search Bar (outside header so backdrop-blur never constrains width) */}
         {isMobileSearchOpen && (
-          <div className="sm:hidden bg-white border-b border-brand-border px-4 py-2.5 shadow-sm z-30 shrink-0 relative">
+          <div ref={mobileSearchRef} className="no-print sm:hidden bg-white border-b border-brand-border px-4 py-2.5 shadow-sm z-30 shrink-0 relative">
             <div className="relative w-full">
               <Search size={15} className={clsx("absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none", isRtl ? "right-3" : "left-3")} />
               <input
+                ref={mobileSearchInputRef}
                 type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls="mobile-module-search-results"
+                aria-expanded={isSearchOpen}
+                aria-activedescendant={isSearchOpen && activeSearchResults.length ? `mobile-module-search-${Math.min(searchIndex, activeSearchResults.length - 1)}` : undefined}
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => {
@@ -628,50 +812,42 @@ function Layout({ children, role, user, onLogout, onRoleChange }: LayoutProps) {
                   setSearchIndex(0);
                   setIsSearchOpen(true);
                 }}
+                onFocus={() => setIsSearchOpen(true)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder={isRtl ? "ابحث عن وحدة أو إجراء…" : "Find a module or action…"}
                 aria-label={isRtl ? "البحث في الوحدات والإجراءات" : "Find a module or action"}
                 className={clsx(
                   "w-full h-9 bg-slate-50 border border-brand-border rounded-lg text-xs font-medium text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple",
-                  isRtl ? "pr-9 pl-9" : "pl-9 pr-9"
+                  isRtl ? "pr-9 pl-16" : "pl-9 pr-16"
                 )}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchIndex(0);
+                    setIsSearchOpen(true);
+                    mobileSearchInputRef.current?.focus();
+                  }}
+                  aria-label={isRtl ? "مسح البحث" : "Clear search"}
+                  className={clsx("absolute top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer", isRtl ? "left-9" : "right-9")}
+                >
+                  <X size={14} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => { setIsMobileSearchOpen(false); setSearchQuery(""); setIsSearchOpen(false); }}
                 aria-label={isRtl ? "إغلاق البحث" : "Close search"}
-                className={clsx("absolute top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700", isRtl ? "left-2" : "right-2")}
+                className={clsx("absolute top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer", isRtl ? "left-1.5" : "right-1.5")}
               >
-                <X size={15} />
+                {isRtl ? "إغلاق" : "Esc"}
               </button>
             </div>
-            {searchQuery.trim() !== "" && (
-              <div className="mt-2 bg-white border border-brand-border rounded-xl shadow-lg max-h-64 overflow-y-auto divide-y divide-slate-100">
-                {filteredModules.length > 0 ? (
-                  filteredModules.map((item) => (
-                    <button
-                      key={item.path}
-                      type="button"
-                      onClick={() => {
-                        handleSearchSelect(item.path);
-                        setIsMobileSearchOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2.5 text-start flex items-center justify-between hover:bg-indigo-50/60 transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 truncate">{item.name}</p>
-                        <p className="text-[11px] text-slate-400 font-mono truncate">{item.path}</p>
-                      </div>
-                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 shrink-0 ms-2">
-                        {item.category}
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="p-3.5 text-center text-xs text-slate-500">
-                    {isRtl ? "لا توجد وحدات مطابقة" : "No matching modules"}
-                  </div>
-                )}
+            {isSearchOpen && (
+              <div className="mt-2 bg-white border border-brand-border rounded-xl shadow-lg overflow-hidden animate-fade-in">
+                {renderSearchDropdown("mobile-module-search-results", "mobile-module-search")}
               </div>
             )}
           </div>
@@ -875,7 +1051,7 @@ export default function App() {
       ) : (
         <BrowserRouter>
           <Layout role={role} user={user} onLogout={handleLogout}>
-          <Suspense fallback={<div className="flex items-center justify-center h-screen"><span className="text-sm text-slate-500">Loading...</span></div>}>
+          <Suspense fallback={<div className="flex items-center justify-center min-h-[320px] gap-2"><Loader2 size={18} className="animate-spin text-brand-purple" /><span className="text-sm text-slate-500">Loading...</span></div>}>
             <Routes>
             <Route path="account/security" element={<AccountSecurity />} />
             <Route path="approvals" element={<Navigate replace to="/dashboard/my?tab=approvals" />} />

@@ -104,8 +104,8 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate, role = get
     setSaving(true);
     setError(null);
     setSuccess(null);
+    const intent = JSON.stringify([item.measurementEntryId, qty, queueData.closeoutChecklist?.retentionPct ?? 10]);
     try {
-      const intent = JSON.stringify([item.measurementEntryId,qty,queueData.closeoutChecklist?.retentionPct ?? 10]);
       const submissionKey = pendingKeys.current.get(intent) ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
       pendingKeys.current.set(intent,submissionKey);
       await axios.post(`/api/projects/${project.id}/claims-queue/reserve`, {
@@ -120,6 +120,9 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate, role = get
       await loadQueue();
       onUpdate();
     } catch (err: any) {
+      if ([400, 403, 404, 409].includes(err?.response?.status)) {
+        pendingKeys.current.delete(intent);
+      }
       setError(err.response?.data?.error || "Failed to reserve claim quantity.");
     } finally {
       submitting.current = false;

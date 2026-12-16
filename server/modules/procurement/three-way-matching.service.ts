@@ -588,179 +588,19 @@ export class ThreeWayMatchingService {
           throw simErr;
         }
 
-        const postingDate = new Date();
-        await AccountingAutomationService.assertAccountingPeriodOpen(postingDate, tx);
-
-        const grnAccrualAcc = await tx.account.findUnique({ where: { code: "2020" } });
-        const expenseAcc = await tx.account.findUnique({ where: { code: "5010" } });
-        const vatInputAcc = await tx.account.findUnique({ where: { code: "1050" } });
-        const apAcc = await tx.account.findUnique({ where: { code: "2010" } });
-
-        // The PO lock above serializes bills and receipts. Reconcile the actual posted
-        // accrual against cumulative quantities, including partial and paid bills.
-        const grnIds = po.grns.map((g: any) => g.id);
-        const receipts = await tx.journalEntryLine.aggregate({
-          where: { account: { code: "2020" }, journalEntry: {
-            referenceType: "GRN", referenceId: { in: grnIds }, status: "POSTED"
-          } }, _sum: { credit: true, debit: true }
+        journalEntry = await ThreeWayMatchingService.postApprovedVendorBillAccounting({
+          tx,
+          po,
+          bill: createdBill,
+          cleanBillNo,
+          subtotal,
+          vatAmount,
+          totalAmount,
+          priorApprovedBills,
+          historicalBilledItems,
+          normalizedInput,
+          isOverride: false,
         });
-        const accrued = roundHalala((receipts._sum.credit || 0) - (receipts._sum.debit || 0));
-        const existingGrnAccrualJv = accrued > 0;
-        let clearing = subtotal;
-        if (existingGrnAccrualJv) {
-          const prior = await tx.journalEntryLine.aggregate({
-            where: { account: { code: "2020" }, journalEntry: {
-              referenceType: "VENDOR_BILL", referenceId: { in: priorApprovedBills.map((bill: any) => bill.id) }, status: "POSTED"
-            } }, _sum: { debit: true, credit: true }
-          });
-          const open = roundHalala(accrued - (prior._sum.debit || 0) + (prior._sum.credit || 0));
-          const remaining = (includeNew: boolean) => {
-            const billed = new Map<string, number>();
-            for (const row of includeNew ? [...historicalBilledItems, ...normalizedInput] : historicalBilledItems) {
-              billed.set(row.poItemId, (billed.get(row.poItemId) || 0) + row.quantityBilled);
-            }
-            return roundHalala(po.items.reduce((sum: number, line: PoItemMatchInput) =>
-              sum + Math.max(0, Number(line.receivedQuantity || 0) - (billed.get(line.id) || 0)) * line.unitPrice, 0));
-          };
-          const after = remaining(true);
-          if (Math.abs(open - remaining(false)) > 0.010001 || open < 0 || after > open + 0.010001) {
-            throw Object.assign(new Error("Reconcile posted receipts and previous vendor bills before billing this PO."), {
-              code: "GRNI_RECONCILIATION_REQUIRED", statusCode: 409, httpStatus: 409
-            });
-          }
-          clearing = roundHalala(Math.max(0, open - after));
-        }
-        const variance = roundHalala(clearing - subtotal);
-        if ((variance !== 0 && !expenseAcc?.isActive) || (vatAmount > 0 && !vatInputAcc?.isActive)) {
-          throw Object.assign(new Error("Activate the required purchase variance and input VAT accounts before billing."), {
-            code: "GL_ACCOUNT_MISSING", statusCode: 409, httpStatus: 409
-          });
-        }
-
-        const debitTargetAcc = existingGrnAccrualJv && grnAccrualAcc ? grnAccrualAcc : expenseAcc;
-
-        if (!debitTargetAcc || !apAcc || !debitTargetAcc.isActive || !apAcc.isActive) {
-          const glErr: any = new Error(
-            "GL_ACCOUNT_MISSING: Required SOCPA General Ledger accounts (2020 GRN Accrual / 5010 Project Cost, 2010 Trade Accounts Payable) are missing or inactive. Vendor bill approval rolled back."
-          );
-          glErr.statusCode = 500;
-          glErr.code = "GL_ACCOUNT_MISSING";
-          throw glErr;
-        }
-
-        const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
-        const debitBaseAmt = clearing;
-        const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
-
-        const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
-          {
-            accountId: debitTargetAcc.id,
-            debit: debitBaseAmt,
-            credit: 0,
-            description: existingGrnAccrualJv
-              ? `Clear GRN Accrual / Unbilled Payables (2020) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`
-              : `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
-          },
-        ];
-
-        if (variance !== 0) {
-          jvLines.push({ accountId: expenseAcc.id, debit: Math.max(0, -variance), credit: Math.max(0, variance),
-            description: "Purchase price variance for " + createdBill.code });
-          await tx.account.update({ where: { id: expenseAcc.id }, data: { balance: { decrement: variance } } });
-        }
-        if (useVatInput && vatInputAcc) {
-          jvLines.push({
-            accountId: vatInputAcc.id,
-            debit: vatAmount,
-            credit: 0,
-            description: `Debit VAT Input Recoverable (1050) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
-          });
-        }
-
-        jvLines.push({
-          accountId: apAcc.id,
-          debit: 0,
-          credit: totalAmount,
-          description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
-        });
-
-        journalEntry = await tx.journalEntry.create({
-          data: {
-            code: jvCode,
-            entryDate: postingDate,
-            description: `3-Way Matched Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
-            referenceType: "VENDOR_BILL",
-            referenceId: createdBill.id,
-            status: "POSTED",
-            totalDebit: roundHalala(totalAmount + Math.max(0, variance)),
-            totalCredit: roundHalala(totalAmount + Math.max(0, variance)),
-            lines: {
-              create: jvLines,
-            },
-          },
-          include: { lines: true },
-        });
-
-        // Respect normal balance sign: 2020 is LIABILITY (debit decreases balance); 5010 is EXPENSE (debit increases balance)
-        const isDebitNormalTarget = debitTargetAcc.type === "ASSET" || debitTargetAcc.type === "EXPENSE";
-        await tx.account.update({
-          where: { id: debitTargetAcc.id },
-          data: {
-            balance: isDebitNormalTarget ? { increment: debitBaseAmt } : { decrement: debitBaseAmt },
-          },
-        });
-        if (useVatInput && vatInputAcc) {
-          await tx.account.update({
-            where: { id: vatInputAcc.id },
-            data: { balance: { increment: vatAmount } },
-          });
-        }
-        await tx.account.update({
-          where: { id: apAcc.id },
-          data: { balance: { increment: totalAmount } },
-        });
-
-        const projectOrigin = po.requisitionId ? await tx.siteMaterialRequisition.findUnique({ where: { id: po.requisitionId }, select: { stageId: true } }) : null;
-        // Wave C1: Auto-post approved project-linked Vendor Bill into ProjectCost idempotently
-        if (po.projectId && subtotal > 0) {
-          const pcSourceKey = `PROC-VB-${createdBill.id}`;
-          const existingPc = await tx.projectCost.findFirst({
-            where: { sourceKey: pcSourceKey },
-          });
-          if (!existingPc) {
-            const pcCode = `PC-VB-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
-            await projectOperation(tx,'projectCost','create',{
-              data: {
-                code: pcCode,
-                projectId: po.projectId,
-                stageId: projectOrigin?.stageId || null,
-                category: "Materials",
-                description: `Procurement Vendor Bill ${createdBill.code} (${cleanBillNo}) — PO ${po.code} (${createdBill.supplierName})`,
-                quantity: 1,
-                unit: "LS",
-                unitCost: subtotal,
-                estimatedCost: 0,
-                actualCost: subtotal,
-                supplier: createdBill.supplierName,
-                reference: createdBill.code,
-                sourceModule: "PROCUREMENT",
-                sourceKey: pcSourceKey,
-                notes: `3-Way Matched against PO ${po.code}`,
-              },
-            });
-          }
-        }
-        if (po.projectId) {
-          const ledger = await tx.projectCost.findMany({ where: { projectId: po.projectId } });
-          const lines = await tx.stageCostLineItem.findMany({ where: { stage: { milestone: { projectId: po.projectId } }, isActual: true } });
-          await tx.project.update({ where: { id: po.projectId }, data: { actualCost: roundHalala(ledger.reduce((sum, cost) => sum + cost.actualCost, 0) + lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)) } });
-          if (projectOrigin?.stageId) {
-            const stageId = projectOrigin.stageId;
-            const stage = await tx.stage.update({ where: { id: stageId }, data: { actMaterials: roundHalala(ledger.filter(cost => cost.stageId === stageId && ["MATERIAL", "MATERIALS"].includes(cost.category.toUpperCase())).reduce((sum, cost) => sum + cost.actualCost, 0) + lines.filter(line => line.stageId === stageId && ["MATERIAL", "MATERIALS"].includes(line.category.toUpperCase())).reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)), actualCost: roundHalala(ledger.filter(cost => cost.stageId === stageId).reduce((sum, cost) => sum + cost.actualCost, 0) + lines.filter(line => line.stageId === stageId).reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)) } });
-            const total = await tx.stage.aggregate({ where: { milestoneId: stage.milestoneId }, _sum: { actualCost: true } });
-            await tx.milestone.update({ where: { id: stage.milestoneId }, data: { actualCost: roundHalala(total._sum.actualCost || 0) } });
-          }
-        }
       }
 
       await logAudit(
@@ -773,6 +613,447 @@ export class ThreeWayMatchingService {
       );
 
       return { vendorBill: createdBill, matchResult: evalResult, journalEntry };
+    });
+  }
+
+  /**
+   * Shared transactional helper to post SOCPA GL and ProjectCost for an approved VendorBill.
+   */
+  private static async postApprovedVendorBillAccounting(params: {
+    tx: any;
+    po: any;
+    bill: any;
+    cleanBillNo: string;
+    subtotal: number;
+    vatAmount: number;
+    totalAmount: number;
+    priorApprovedBills: any[];
+    historicalBilledItems: { poItemId: string; quantityBilled: number }[];
+    normalizedInput: BillItemMatchInput[];
+    isOverride: boolean;
+  }): Promise<any> {
+    const {
+      tx,
+      po,
+      bill: createdBill,
+      cleanBillNo,
+      subtotal,
+      vatAmount,
+      totalAmount,
+      priorApprovedBills,
+      historicalBilledItems,
+      normalizedInput,
+      isOverride,
+    } = params;
+
+    const postingDate = new Date();
+    await AccountingAutomationService.assertAccountingPeriodOpen(postingDate, tx);
+
+    const grnAccrualAcc = await tx.account.findUnique({ where: { code: "2020" } });
+    const expenseAcc = await tx.account.findUnique({ where: { code: "5010" } });
+    const vatInputAcc = await tx.account.findUnique({ where: { code: "1050" } });
+    const apAcc = await tx.account.findUnique({ where: { code: "2010" } });
+
+    const grnIds = (po.grns || []).map((g: any) => g.id);
+    const receipts = grnIds.length
+      ? await tx.journalEntryLine.aggregate({
+          where: {
+            account: { code: "2020" },
+            journalEntry: { referenceType: "GRN", referenceId: { in: grnIds }, status: "POSTED" },
+          },
+          _sum: { credit: true, debit: true },
+        })
+      : { _sum: { credit: 0, debit: 0 } };
+    const accrued = roundHalala((receipts._sum.credit || 0) - (receipts._sum.debit || 0));
+    let existingGrnAccrualJv = accrued > 0;
+    let clearing = subtotal;
+    if (existingGrnAccrualJv) {
+      const priorBillIds = priorApprovedBills.map((b: any) => b.id);
+      const prior = priorBillIds.length
+        ? await tx.journalEntryLine.aggregate({
+            where: {
+              account: { code: "2020" },
+              journalEntry: { referenceType: "VENDOR_BILL", referenceId: { in: priorBillIds }, status: "POSTED" },
+            },
+            _sum: { debit: true, credit: true },
+          })
+        : { _sum: { debit: 0, credit: 0 } };
+      const open = roundHalala(accrued - (prior._sum.debit || 0) + (prior._sum.credit || 0));
+      const remaining = (includeNew: boolean) => {
+        const billed = new Map<string, number>();
+        for (const row of includeNew ? [...historicalBilledItems, ...normalizedInput] : historicalBilledItems) {
+          billed.set(row.poItemId, (billed.get(row.poItemId) || 0) + row.quantityBilled);
+        }
+        return roundHalala(
+          po.items.reduce(
+            (sum: number, line: PoItemMatchInput) =>
+              sum + Math.max(0, Number(line.receivedQuantity || 0) - (billed.get(line.id) || 0)) * line.unitPrice,
+            0
+          )
+        );
+      };
+      const after = remaining(true);
+      if (!isOverride) {
+        if (Math.abs(open - remaining(false)) > 0.010001 || open < 0 || after > open + 0.010001) {
+          throw Object.assign(new Error("Reconcile posted receipts and previous vendor bills before billing this PO."), {
+            code: "GRNI_RECONCILIATION_REQUIRED",
+            statusCode: 409,
+            httpStatus: 409,
+          });
+        }
+        clearing = roundHalala(Math.max(0, open - after));
+      } else {
+        // Override approval clears any remaining open GRN accrual up to open balance; excess posts to 5010 variance.
+        if (open > 0) {
+          clearing = roundHalala(Math.min(open, Math.max(0, open - after) || Math.min(open, subtotal)));
+        } else {
+          existingGrnAccrualJv = false;
+          clearing = subtotal;
+        }
+      }
+      if (existingGrnAccrualJv && clearing <= 0) {
+        existingGrnAccrualJv = false;
+        clearing = subtotal;
+      }
+    }
+    const variance = roundHalala(clearing - subtotal);
+    if ((variance !== 0 && !expenseAcc?.isActive) || (vatAmount > 0 && !vatInputAcc?.isActive)) {
+      throw Object.assign(new Error("Activate the required purchase variance and input VAT accounts before billing."), {
+        code: "GL_ACCOUNT_MISSING",
+        statusCode: 409,
+        httpStatus: 409,
+      });
+    }
+
+    const debitTargetAcc = existingGrnAccrualJv && grnAccrualAcc ? grnAccrualAcc : expenseAcc;
+
+    if (!debitTargetAcc || !apAcc || !debitTargetAcc.isActive || !apAcc.isActive) {
+      const glErr: any = new Error(
+        "GL_ACCOUNT_MISSING: Required SOCPA General Ledger accounts (2020 GRN Accrual / 5010 Project Cost, 2010 Trade Accounts Payable) are missing or inactive. Vendor bill approval rolled back."
+      );
+      glErr.statusCode = 500;
+      glErr.code = "GL_ACCOUNT_MISSING";
+      throw glErr;
+    }
+
+    const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
+    const debitBaseAmt = clearing;
+    const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
+
+    const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
+      {
+        accountId: debitTargetAcc.id,
+        debit: debitBaseAmt,
+        credit: 0,
+        description: existingGrnAccrualJv
+          ? `Clear GRN Accrual / Unbilled Payables (2020) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`
+          : `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
+      },
+    ];
+
+    if (variance !== 0) {
+      jvLines.push({
+        accountId: expenseAcc.id,
+        debit: Math.max(0, -variance),
+        credit: Math.max(0, variance),
+        description: "Purchase price variance for " + createdBill.code,
+      });
+      await tx.account.update({ where: { id: expenseAcc.id }, data: { balance: { decrement: variance } } });
+    }
+    if (useVatInput && vatInputAcc) {
+      jvLines.push({
+        accountId: vatInputAcc.id,
+        debit: vatAmount,
+        credit: 0,
+        description: `Debit VAT Input Recoverable (1050) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+      });
+    }
+
+    jvLines.push({
+      accountId: apAcc.id,
+      debit: 0,
+      credit: totalAmount,
+      description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+    });
+
+    const journalEntry = await tx.journalEntry.create({
+      data: {
+        code: jvCode,
+        entryDate: postingDate,
+        description: `${isOverride ? "Override-Approved" : "3-Way Matched"} Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
+        referenceType: "VENDOR_BILL",
+        referenceId: createdBill.id,
+        status: "POSTED",
+        totalDebit: roundHalala(totalAmount + Math.max(0, variance)),
+        totalCredit: roundHalala(totalAmount + Math.max(0, variance)),
+        lines: { create: jvLines },
+      },
+      include: { lines: true },
+    });
+
+    const isDebitNormalTarget = debitTargetAcc.type === "ASSET" || debitTargetAcc.type === "EXPENSE";
+    await tx.account.update({
+      where: { id: debitTargetAcc.id },
+      data: {
+        balance: isDebitNormalTarget ? { increment: debitBaseAmt } : { decrement: debitBaseAmt },
+      },
+    });
+    if (useVatInput && vatInputAcc) {
+      await tx.account.update({
+        where: { id: vatInputAcc.id },
+        data: { balance: { increment: vatAmount } },
+      });
+    }
+    await tx.account.update({
+      where: { id: apAcc.id },
+      data: { balance: { increment: totalAmount } },
+    });
+
+    const projectOrigin = po.requisitionId
+      ? await tx.siteMaterialRequisition.findUnique({ where: { id: po.requisitionId }, select: { stageId: true } })
+      : null;
+    if (po.projectId && subtotal > 0) {
+      const pcSourceKey = `PROC-VB-${createdBill.id}`;
+      const existingPc = await tx.projectCost.findFirst({ where: { sourceKey: pcSourceKey } });
+      if (!existingPc) {
+        const pcCode = `PC-VB-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+        await projectOperation(tx, "projectCost", "create", {
+          data: {
+            code: pcCode,
+            projectId: po.projectId,
+            stageId: projectOrigin?.stageId || null,
+            category: "Materials",
+            description: `Procurement Vendor Bill ${createdBill.code} (${cleanBillNo}) — PO ${po.code} (${createdBill.supplierName})`,
+            quantity: 1,
+            unit: "LS",
+            unitCost: subtotal,
+            estimatedCost: 0,
+            actualCost: subtotal,
+            supplier: createdBill.supplierName,
+            reference: createdBill.code,
+            sourceModule: "PROCUREMENT",
+            sourceKey: pcSourceKey,
+            notes: isOverride ? `Finance override-approved against PO ${po.code}` : `3-Way Matched against PO ${po.code}`,
+          },
+        });
+      }
+    }
+    if (po.projectId) {
+      const ledger = await tx.projectCost.findMany({ where: { projectId: po.projectId } });
+      const lines = await tx.stageCostLineItem.findMany({
+        where: { stage: { milestone: { projectId: po.projectId } }, isActual: true },
+      });
+      await tx.project.update({
+        where: { id: po.projectId },
+        data: {
+          actualCost: roundHalala(
+            ledger.reduce((sum, cost) => sum + cost.actualCost, 0) +
+              lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)
+          ),
+        },
+      });
+      if (projectOrigin?.stageId) {
+        const stageId = projectOrigin.stageId;
+        const stage = await tx.stage.update({
+          where: { id: stageId },
+          data: {
+            actMaterials: roundHalala(
+              ledger
+                .filter((cost) => cost.stageId === stageId && ["MATERIAL", "MATERIALS"].includes(cost.category.toUpperCase()))
+                .reduce((sum, cost) => sum + cost.actualCost, 0) +
+                lines
+                  .filter((line) => line.stageId === stageId && ["MATERIAL", "MATERIALS"].includes(line.category.toUpperCase()))
+                  .reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)
+            ),
+            actualCost: roundHalala(
+              ledger.filter((cost) => cost.stageId === stageId).reduce((sum, cost) => sum + cost.actualCost, 0) +
+                lines.filter((line) => line.stageId === stageId).reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)
+            ),
+          },
+        });
+        const total = await tx.stage.aggregate({ where: { milestoneId: stage.milestoneId }, _sum: { actualCost: true } });
+        await tx.milestone.update({
+          where: { id: stage.milestoneId },
+          data: { actualCost: roundHalala(total._sum.actualCost || 0) },
+        });
+      }
+    }
+
+    return journalEntry;
+  }
+
+  /**
+   * Finance override-approval for a DISCREPANCY / TOLERANCE_EXCEEDED VendorBill.
+   * Atomically transitions status to APPROVED and posts SOCPA GL + ProjectCost.
+   */
+  public static async approveOverrideVendorBill(params: {
+    billId: string;
+    reason?: string;
+    user?: any;
+    role: string;
+  }): Promise<{ vendorBill: any; journalEntry: any }> {
+    const { billId, reason, user, role } = params;
+    const cleanReason = reason ? String(reason).trim() : "";
+
+    return await withSerializableTransaction(async (tx) => {
+      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "VendorBill" WHERE "id" = ${billId} FOR UPDATE`;
+      }
+
+      const bill = await tx.vendorBill.findUnique({
+        where: { id: billId },
+        include: {
+          billItems: true,
+          po: { include: { items: true, grns: true } },
+        },
+      });
+      if (!bill) {
+        const err: any = new Error("Vendor bill not found.");
+        err.statusCode = 404;
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (bill.status === "CANCELLED") {
+        const err: any = new Error(`Vendor bill ${bill.code} is CANCELLED and cannot be approved.`);
+        err.statusCode = 409;
+        err.httpStatus = 409;
+        err.code = "VENDOR_BILL_CANCELLED";
+        throw err;
+      }
+      if (bill.status === "APPROVED" || bill.status === "PAID") {
+        const err: any = new Error(`Vendor bill ${bill.code} is already ${bill.status}.`);
+        err.statusCode = 409;
+        err.httpStatus = 409;
+        err.code = "VENDOR_BILL_ALREADY_APPROVED";
+        throw err;
+      }
+
+      const po = bill.po;
+      if (!po) {
+        const err: any = new Error("Parent Purchase Order not found for vendor bill.");
+        err.statusCode = 404;
+        err.httpStatus = 404;
+        throw err;
+      }
+
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "PurchaseOrder" WHERE "id" = ${po.id} FOR UPDATE`;
+      }
+
+      const priorApprovedBills = await tx.vendorBill.findMany({
+        where: { poId: po.id, id: { not: bill.id }, status: { in: ["APPROVED", "PAID"] } },
+        include: { billItems: true },
+      });
+      const historicalBilledItems: { poItemId: string; quantityBilled: number }[] = [];
+      for (const pb of priorApprovedBills) {
+        for (const bit of pb.billItems) {
+          historicalBilledItems.push({
+            poItemId: bit.poItemId,
+            quantityBilled: Number(bit.quantityBilled),
+          });
+        }
+      }
+
+      const normalizedInput: BillItemMatchInput[] = bill.billItems.map((it: any) => ({
+        poItemId: it.poItemId,
+        quantityBilled: Number(it.quantityBilled),
+        unitPrice: Number(it.unitPrice),
+      }));
+
+      const journalEntry = await ThreeWayMatchingService.postApprovedVendorBillAccounting({
+        tx,
+        po,
+        bill,
+        cleanBillNo: bill.vendorBillNo,
+        subtotal: roundHalala(bill.subtotal),
+        vatAmount: roundHalala(bill.vatAmount),
+        totalAmount: roundHalala(bill.totalAmount),
+        priorApprovedBills,
+        historicalBilledItems,
+        normalizedInput,
+        isOverride: true,
+      });
+
+      const overrideNote = `Finance override-approved${cleanReason ? `: ${cleanReason}` : ""}`;
+      const updatedBill = await tx.vendorBill.update({
+        where: { id: bill.id },
+        data: {
+          status: "APPROVED",
+          matchingStatus: bill.matchingStatus === "MATCHED" ? "MATCHED" : "OVERRIDE_APPROVED",
+          matchNotes: bill.matchNotes ? `${bill.matchNotes} | ${overrideNote}` : overrideNote,
+        },
+        include: { billItems: true, po: true },
+      });
+
+      await logAudit(
+        "APPROVE",
+        "VendorBill",
+        updatedBill.id,
+        `Finance override-approved Vendor Bill ${updatedBill.code} (Invoice: ${updatedBill.vendorBillNo}) for PO ${po.code}${cleanReason ? `. Reason: ${cleanReason}` : ""}`,
+        user || role,
+        tx
+      );
+
+      return { vendorBill: updatedBill, journalEntry };
+    });
+  }
+
+  /**
+   * Cancels an unapproved / discrepancy VendorBill so it is not a workflow dead-end.
+   */
+  public static async cancelVendorBill(params: {
+    billId: string;
+    reason?: string;
+    user?: any;
+    role: string;
+  }): Promise<any> {
+    const { billId, reason, user, role } = params;
+    const cleanReason = reason ? String(reason).trim() : "";
+
+    return await withSerializableTransaction(async (tx) => {
+      const bill = await tx.vendorBill.findUnique({ where: { id: billId } });
+      if (!bill) {
+        const err: any = new Error("Vendor bill not found.");
+        err.statusCode = 404;
+        err.httpStatus = 404;
+        throw err;
+      }
+      if (bill.status === "APPROVED" || bill.status === "PAID") {
+        const err: any = new Error(`Cannot cancel Vendor Bill ${bill.code} with status ${bill.status}.`);
+        err.statusCode = 409;
+        err.httpStatus = 409;
+        err.code = "VENDOR_BILL_NOT_CANCELLABLE";
+        throw err;
+      }
+      if (bill.status === "CANCELLED") {
+        const err: any = new Error(`Vendor Bill ${bill.code} is already CANCELLED.`);
+        err.statusCode = 409;
+        err.httpStatus = 409;
+        err.code = "VENDOR_BILL_ALREADY_CANCELLED";
+        throw err;
+      }
+
+      const cancelNote = `Cancelled${cleanReason ? `: ${cleanReason}` : ""}`;
+      const cancelled = await tx.vendorBill.update({
+        where: { id: bill.id },
+        data: {
+          status: "CANCELLED",
+          matchNotes: bill.matchNotes ? `${bill.matchNotes} | ${cancelNote}` : cancelNote,
+        },
+        include: { billItems: true, po: true },
+      });
+
+      await logAudit(
+        "CANCEL",
+        "VendorBill",
+        cancelled.id,
+        `Cancelled Vendor Bill ${cancelled.code} (Invoice: ${cancelled.vendorBillNo})${cleanReason ? `. Reason: ${cleanReason}` : ""}`,
+        user || role,
+        tx
+      );
+
+      return cancelled;
     });
   }
 

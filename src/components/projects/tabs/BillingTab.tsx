@@ -73,6 +73,21 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     0
   );
 
+  const [formData, setFormData] = useState({
+    milestoneId: "",
+    stageId: "",
+    requestType: "PROGRESS_BILLING",
+    amount: "",
+    progressPercent: "",
+    description: "",
+    cumulativeWorkVal: "",
+    retentionRate: "10.0",
+    advanceDeducted: "0",
+  });
+
+  const retRateNum = formData.retentionRate === "" ? 10 : Number(formData.retentionRate);
+  const advanceDeducted = parseFloat(formData.advanceDeducted) || 0;
+
   const handleGenerateBoqIpc = async () => {
     setGeneratingBoqIpc(true);
     setError(null);
@@ -82,7 +97,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           retentionRate: retRateNum,
-          advanceDeducted: parseFloat(formData.advanceDeducted) || 0,
+          advanceDeducted,
         }),
       });
       if (!res.ok) {
@@ -111,27 +126,13 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     ? Math.max(...previousIpcRequests.map((r: any) => Number(r.cumulativeWorkVal || 0)))
     : 0);
 
-  const [formData, setFormData] = useState({
-    milestoneId: "",
-    stageId: "",
-    requestType: "PROGRESS_BILLING",
-    amount: "",
-    progressPercent: "",
-    description: "",
-    cumulativeWorkVal: "",
-    retentionRate: "10.0",
-    advanceDeducted: "0",
-  });
-
   const selectedMilestone = allMilestones.find((m: any) => m.id === formData.milestoneId);
   const availableStages = selectedMilestone?.stages || [];
 
   // Compute live IPC values
   const cumValNum = parseFloat(formData.cumulativeWorkVal) || 0;
   const currentWorkVal = roundHalala(Math.max(0, cumValNum - previousCumulativeVal));
-  const retRateNum = formData.retentionRate === "" ? 10 : Number(formData.retentionRate);
   const retentionDeducted = roundHalala(currentWorkVal * retRateNum / 100);
-  const advanceDeducted = parseFloat(formData.advanceDeducted) || 0;
   const ipcNetPayable = roundHalala(Math.max(0, currentWorkVal - retentionDeducted - advanceDeducted));
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -647,14 +648,14 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                       <td className="px-5 py-3.5 text-slate-800 font-medium">
                         <div className="flex items-center gap-2">
                           <span>{r.description || "Progress Billing"}</span>
-                          {r.cumulativeWorkVal > 0 && (
+                          {(Number(r.cumulativeWorkVal || 0) > 0 || r.requestType === "QUANTITY") && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-bold bg-indigo-50 text-brand-purple border border-indigo-200">
-                              IPC Claim
+                              {r.requestType === "QUANTITY" ? "Measurement Claim" : "IPC Claim"}
                             </span>
                           )}
                         </div>
 
-                        {!isFinancialMasked && r.cumulativeWorkVal > 0 ? (
+                        {!isFinancialMasked && (Number(r.cumulativeWorkVal || 0) > 0 || r.requestType === "QUANTITY") ? (
                           <div className="mt-1">
                             <button
                               type="button"

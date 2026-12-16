@@ -385,6 +385,19 @@ export async function executeDurableInvoiceIssuance(params: {
   }
 
   // 3. Atomic Database Claim: Only one concurrent request can transition DRAFT/REJECTED/FAILED_RETRYABLE -> CLAIMED
+  try {
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date());
+  } catch (e: any) {
+    if (e?.statusCode === 423 || e?.httpStatus === 423) {
+      return {
+        httpStatus: 423,
+        ok: false,
+        errorBody: { error: e.message, code: e.code || "ACCOUNTING_PERIOD_LOCKED" },
+      };
+    }
+    throw e;
+  }
+
   const claimToken = crypto.randomUUID();
   const staleClaimCutoff = new Date(Date.now() - 60_000);
 
@@ -662,6 +675,24 @@ export async function executeDurableInvoiceIssuance(params: {
   );
 }
 
+function parseOptionalPagination(query: any): {
+  paginated: boolean;
+  page: number;
+  pageSize: number;
+  skip: number;
+} {
+  const hasPage = query?.page !== undefined && String(query.page).trim() !== "";
+  const isPaginatedFlag = String(query?.paginated || "").toLowerCase() === "true";
+  if (!hasPage && !isPaginatedFlag) {
+    return { paginated: false, page: 1, pageSize: 50, skip: 0 };
+  }
+  const rawPage = Number(query?.page ?? 1);
+  const rawPageSize = Number(query?.pageSize ?? query?.limit ?? 50);
+  const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const pageSize = Number.isInteger(rawPageSize) && rawPageSize >= 1 ? Math.min(rawPageSize, 100) : 50;
+  return { paginated: true, page, pageSize, skip: (page - 1) * pageSize };
+}
+
 router.get("/export", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
@@ -683,7 +714,18 @@ router.get("/export", async (req, res) => {
     const vatRate = Number(settings.vatRate ?? 0.15);
 
     const invoices = await prisma.financeInvoice.findMany({
-      where: Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : undefined,
+      where: {
+        isIssued: true,
+        status: { not: "CANCELLED" },
+        ...(Object.keys(dateFilter).length > 0
+          ? {
+              OR: [
+                { zatcaSubmittedAt: dateFilter },
+                { zatcaSubmittedAt: null, createdAt: dateFilter },
+              ],
+            }
+          : {}),
+      },
       include: {
         client: true,
         payments: true,
@@ -696,12 +738,17 @@ router.get("/export", async (req, res) => {
     csvRows.push(headers.join(","));
 
     for (const inv of invoices) {
-      const date = inv.createdAt.toISOString().split("T")[0];
+      const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
+      const effectiveDate = inv.zatcaSubmittedAt || inv.createdAt;
+      const date = effectiveDate.toISOString().split("T")[0];
       const invNumber = inv.code;
       const customer = `"${(inv.client?.name || "").replace(/"/g, '""')}"`;
-      const netAmt = roundHalala(inv.amount);
-      const vatAmt = inv.vatAmount !== null && inv.vatAmount !== undefined ? roundHalala(inv.vatAmount) : roundHalala(netAmt * vatRate);
-      const grossAmt = inv.grossAmount !== null && inv.grossAmount !== undefined ? roundHalala(inv.grossAmount) : roundHalala(netAmt + vatAmt);
+      const rawNet = Number(inv.amount || 0);
+      const rawVat = inv.vatAmount !== null && inv.vatAmount !== undefined ? Number(inv.vatAmount) : roundHalala(rawNet * vatRate);
+      const rawGross = inv.grossAmount !== null && inv.grossAmount !== undefined ? Number(inv.grossAmount) : roundHalala(rawNet + rawVat);
+      const netAmt = roundHalala(sign * rawNet);
+      const vatAmt = roundHalala(sign * rawVat);
+      const grossAmt = roundHalala(sign * rawGross);
       const status = inv.status;
       const totalPaid = roundHalala(inv.payments.reduce((sum, p) => sum + p.amount, 0)).toFixed(2);
 
@@ -726,15 +773,31 @@ router.get("/invoices", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const items = await prisma.financeInvoice.findMany({
-      include: {
-        client: true,
-        request: true,
-        payments: {
-          include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
-        },
-        lines: { orderBy: { lineNumber: "asc" } },
+    const include = {
+      client: true,
+      request: true,
+      payments: {
+        include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
       },
+      lines: { orderBy: { lineNumber: "asc" as const } },
+    };
+
+    const { paginated, page, pageSize, skip } = parseOptionalPagination(req.query);
+    if (paginated) {
+      const [total, items] = await Promise.all([
+        prisma.financeInvoice.count(),
+        prisma.financeInvoice.findMany({
+          include,
+          orderBy: { createdAt: "desc" },
+          skip,
+          take: pageSize,
+        }),
+      ]);
+      return res.json({ items: maskEntity(items, role), total, page, pageSize });
+    }
+
+    const items = await prisma.financeInvoice.findMany({
+      include,
       orderBy: { createdAt: "desc" },
     });
     res.json(maskEntity(items, role));
@@ -1620,6 +1683,10 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
 
     return res.status(outcome.httpStatus).json(responsePayload);
   } catch (e: any) {
+    const errStatus = e?.statusCode || e?.httpStatus;
+    if (errStatus && errStatus >= 400 && errStatus < 500) {
+      return res.status(errStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
     if (e.message?.includes("GL_ACCOUNT_MISSING")) {
       return res.status(500).json({
         error: e.message,
@@ -2456,14 +2523,30 @@ router.get("/journal-entries", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const entries = await prisma.journalEntry.findMany({
-      include: {
-        lines: {
-          include: {
-            account: true,
-          },
+    const include = {
+      lines: {
+        include: {
+          account: true,
         },
       },
+    };
+
+    const { paginated, page, pageSize, skip } = parseOptionalPagination(req.query);
+    if (paginated) {
+      const [total, items] = await Promise.all([
+        prisma.journalEntry.count(),
+        prisma.journalEntry.findMany({
+          include,
+          orderBy: { entryDate: "desc" },
+          skip,
+          take: pageSize,
+        }),
+      ]);
+      return res.json({ items: maskEntity(items, role), total, page, pageSize });
+    }
+
+    const entries = await prisma.journalEntry.findMany({
+      include,
       orderBy: { entryDate: "desc" },
       take: 100,
     });
@@ -3147,12 +3230,19 @@ router.get("/statements/vat-return", async (req, res) => {
     if (startDate) dateFilter.gte = startDate;
     if (endDate) dateFilter.lte = endDate;
 
-    const [issuedInvoices, approvedBills, accounts] = await Promise.all([
+    const [issuedInvoices, approvedBills, accounts, activeWhtCodes] = await Promise.all([
       prisma.financeInvoice.findMany({
         where: {
           isIssued: true,
           status: { not: "CANCELLED" },
-          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
+          ...(Object.keys(dateFilter).length > 0
+            ? {
+                OR: [
+                  { zatcaSubmittedAt: dateFilter },
+                  { zatcaSubmittedAt: null, createdAt: dateFilter },
+                ],
+              }
+            : {}),
         },
       }),
       prisma.vendorBill.findMany({
@@ -3172,6 +3262,9 @@ router.get("/statements/vat-return", async (req, res) => {
             },
           },
         },
+      }),
+      prisma.taxCode.findMany({
+        where: { taxType: "WHT", isActive: true },
       }),
     ]);
 
@@ -3231,6 +3324,25 @@ router.get("/statements/vat-return", async (req, res) => {
     const zakatableBase = roundHalala(Math.max(0, equityBase + netProfitBase));
     const estimatedZakatProvision = roundHalala(zakatableBase * 0.025);
 
+    const whtGlCodes = new Set(
+      activeWhtCodes
+        .map((tc) => tc.glAccountCode)
+        .filter((c): c is string => Boolean(c && c.trim()))
+    );
+    let totalWhtPayable = 0;
+    const whtJournalEntryIds = new Set<string>();
+    for (const acc of accounts) {
+      if (!whtGlCodes.has(acc.code)) continue;
+      for (const line of acc.lines) {
+        const netCr = Number(line.credit || 0) - Number(line.debit || 0);
+        totalWhtPayable = roundHalala(totalWhtPayable + netCr);
+        if (Number(line.credit || 0) > 0 && line.journalEntryId) {
+          whtJournalEntryIds.add(line.journalEntryId);
+        }
+      }
+    }
+    totalWhtPayable = roundHalala(Math.max(0, totalWhtPayable));
+
     res.json(
       maskEntity(
         {
@@ -3255,8 +3367,8 @@ router.get("/statements/vat-return", async (req, res) => {
           },
           wht: {
             note: "Withholding Tax (5%–20%) applies to cross-border non-resident vendor services.",
-            applicableVendorsCount: 0,
-            totalWhtPayable: 0,
+            applicableVendorsCount: whtJournalEntryIds.size,
+            totalWhtPayable,
           },
         },
         role

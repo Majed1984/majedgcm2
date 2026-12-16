@@ -502,7 +502,11 @@ const router = express.Router();
               ...(allocForSalesOrder > 0 ? { reservedQuantity: { increment: allocForSalesOrder } } : {}),
             },
           });
-          await tx.material.update({ where: { id: material.id }, data: { quantity: { increment: qty }, unitCost: Math.round(((material.quantity * material.unitCost + qty * item.unitPrice) / (material.quantity + qty)) * 100) / 100 } });
+          const totalWacQty = material.quantity + qty;
+          const nextUnitCost = totalWacQty <= 0
+            ? roundHalala(item.unitPrice)
+            : Math.round(((material.quantity * material.unitCost + qty * item.unitPrice) / totalWacQty) * 100) / 100;
+          await tx.material.update({ where: { id: material.id }, data: { quantity: { increment: qty }, unitCost: nextUnitCost } });
           await tx.materialMovement.create({ data: { code: `MM-GRN-${crypto.randomUUID()}`, materialId: material.id, warehouseId: warehouse.id,
             type: "RECEIVE", quantity: qty, unitCost: item.unitPrice, reference: grn.code, notes: `PO ${po.code}${linkedSalesOrder ? ` / Back-to-Back ${linkedSalesOrder.code}` : ""}${body.deliveryNote ? ` / DN ${body.deliveryNote}` : ""}`, createdBy: (req as any).user?.name || role } });
         }
@@ -715,6 +719,12 @@ const router = express.Router();
         message: "Vendor invoice verified and approved successfully under 3-way matching rules (0% price tolerance, 5% quantity tolerance)."
       });
     } catch (e: any) {
+      if (e.statusCode === 423 || e.httpStatus === 423) {
+        return res.status(423).json({
+          error: e.message,
+          code: e.code || "ACCOUNTING_PERIOD_LOCKED",
+        });
+      }
       if (e.statusCode === 404) {
         return res.status(404).json({ error: e.message });
       }
@@ -731,6 +741,10 @@ const router = express.Router();
           code: e.code || "MATCHING_TOLERANCE_EXCEEDED",
           discrepancies: e.discrepancies || [],
         });
+      }
+      const fallbackStatus = e.statusCode || e.httpStatus;
+      if (fallbackStatus && fallbackStatus >= 400 && fallbackStatus < 500) {
+        return res.status(fallbackStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
       }
       res.status(500).json({ error: "Failed to approve vendor invoice", message: e.message, code: e.code });
     }
@@ -778,6 +792,12 @@ const router = express.Router();
         message: "Vendor invoice verified and approved successfully under 3-way matching rules (0% price tolerance, 5% quantity tolerance)."
       });
     } catch (e: any) {
+      if (e.statusCode === 423 || e.httpStatus === 423) {
+        return res.status(423).json({
+          error: e.message,
+          code: e.code || "ACCOUNTING_PERIOD_LOCKED",
+        });
+      }
       if (e.statusCode === 404) {
         return res.status(404).json({ error: e.message });
       }
@@ -795,7 +815,62 @@ const router = express.Router();
           discrepancies: e.discrepancies || [],
         });
       }
+      const fallbackStatus = e.statusCode || e.httpStatus;
+      if (fallbackStatus && fallbackStatus >= 400 && fallbackStatus < 500) {
+        return res.status(fallbackStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      }
       res.status(500).json({ error: "Failed to approve vendor invoice", message: e.message, code: e.code });
+    }
+  });
+
+  // Override-approve a DISCREPANCY / TOLERANCE_EXCEEDED vendor bill (Finance approval required)
+  router.post("/vendor-bills/:id/approve-override", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({ error: "Access denied: finance:approve permission is required to override-approve vendor bills." });
+      }
+      const result = await ThreeWayMatchingService.approveOverrideVendorBill({
+        billId: req.params.id,
+        reason: req.body?.reason,
+        user,
+        role,
+      });
+      res.json({
+        vendorBill: maskEntity(result.vendorBill, role),
+        journalEntry: result.journalEntry ? maskEntity(result.journalEntry, role) : null,
+      });
+    } catch (e: any) {
+      const status = e?.statusCode || e?.httpStatus;
+      if (status && status >= 400 && status < 500) {
+        return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      }
+      res.status(500).json({ error: "Failed to override-approve vendor bill", message: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+  });
+
+  // Cancel an unapproved / discrepancy vendor bill
+  router.post("/vendor-bills/:id/cancel", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "procurement", "edit") && !hasPermission(role, "finance", "edit") && !hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({ error: "Access denied: Insufficient permission to cancel vendor bills." });
+      }
+      const cancelled = await ThreeWayMatchingService.cancelVendorBill({
+        billId: req.params.id,
+        reason: req.body?.reason,
+        user,
+        role,
+      });
+      res.json({ vendorBill: maskEntity(cancelled, role) });
+    } catch (e: any) {
+      const status = e?.statusCode || e?.httpStatus;
+      if (status && status >= 400 && status < 500) {
+        return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      }
+      res.status(500).json({ error: "Failed to cancel vendor bill", message: e.message, ...(e.code ? { code: e.code } : {}) });
     }
   });
 
