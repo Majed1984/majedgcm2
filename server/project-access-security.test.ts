@@ -44,3 +44,72 @@ it('creates an explicitly owned first project from an unused contract without gr
  const blocked=await prisma.contract.create({data:{code:'OTHER-EXECUTION',title:'Other execution contract',clientId:client.id,value:10000,status:'ACTIVE'}});await prisma.project.update({where:{id:other.id},data:{contractId:blocked.id}});
  expect((await call('Project Manager','/projects','POST',{title:'Unassigned contract reuse',clientId:client.id,contractId:blocked.id,status:'ACTIVE'})).status).toBe(404);expect(await prisma.project.count({where:{title:'Unassigned contract reuse'}})).toBe(0);
 });
+
+it('keeps deadlines, counts and compact search scoped to the same portfolio',async()=>{
+ const {portfolioDates}=await import('./services/project-portfolio');
+ const {today,through}=portfolioDates();
+ const actor=users.Supervisor;
+ const cases=[
+   ['late','ACTIVE','2000-01-01'], ['today','ON_HOLD',today], ['boundary','CLOSING',through],
+   ['old','ARCHIVED','2000-01-01'], ['future','PLANNED','2099-12-31'], ['none','PLANNED',null]
+ ] as const;
+ for(const [name,status,targetEndDate] of cases) {
+   await prisma.project.create({data:{code:'DEADLINE-'+name,title:'Deadline '+name,status,targetEndDate,
+     estimatedCost:15000,actualCost:18000,memberships:{create:{userId:actor.id,assignedBy:users.Admin.id}}}});
+ }
+ await prisma.project.update({where:{id:other.id},data:{targetEndDate:'2000-01-01',status:'ACTIVE'}});
+ const read=async(path:string)=>{
+   const r=await call('Supervisor','/projects'+path);
+   expect(r.status).toBe(200);return r.json() as Promise<any>;
+ };
+ const stats=await read('/dashboard/stats');
+ expect(stats.totalProjects).toBe(7);
+ expect(stats.deadlines).toMatchObject({overdue:1,due:2,undated:2});
+ expect(stats.finishedProjects).toBe(1);
+ const page=await read('?view=portfolio&sort=target&deadline=due&pageSize=1&page=2');
+ expect(page.total).toBe(2);
+ expect(page.items[0].code).toBe('DEADLINE-boundary');
+ expect(page.items[0]).not.toHaveProperty('milestones');
+ expect(page.items[0].estimatedCost).toBeNull();
+ expect(stats.totalActualCost).toBeNull();
+ const overdue=await read('?view=portfolio&deadline=overdue');
+ expect(overdue.items.map((p:any)=>p.code)).toEqual(['DEADLINE-late']);
+ expect((await read('?view=portfolio&deadline=undated&status=PLANNED&search=Deadline')).total).toBe(1);
+ expect((await read('?view=portfolio&status=FINISHED')).total).toBe(1);
+ expect((await call('Supervisor','/projects?deadline=oops')).status).toBe(400);
+});
+
+it('assigns scoped accounts with an audit and rolls back failed memberships',async()=>{
+ const manager=users['Project Manager'];
+ const payload={title:"New delivery assignment",projectManagerId:manager.id,status:'PLANNED'};
+ const created=await call("Admin","/projects","POST",payload);
+ expect(created.status).toBe(201);
+ const project:any=await created.json();
+ expect((await call("Project Manager","/projects/"+project.id)).status).toBe(200);
+ expect(await prisma.auditLog.count({where:{entityId:project.id,action:'GRANT_PROJECT_ACCESS'}})).toBe(1);
+ expect((await call("Project Manager","/projects","POST",{...payload,projectManagerId:users.Supervisor.id})).status).toBe(403);
+ await prisma.$executeRawUnsafe("CREATE TRIGGER assignment_fault BEFORE INSERT ON ProjectMembership BEGIN SELECT RAISE(ABORT, 'Simulated membership failure'); END");
+ try {
+   const failed=await call("Admin","/projects","POST",{...payload,title:"Rollback test"});
+   expect(failed.status).toBeGreaterThanOrEqual(400);
+   expect(await prisma.project.count({where:{title:"Rollback test"}})).toBe(0);
+ } finally {await prisma.$executeRawUnsafe("DROP TRIGGER assignment_fault");}
+});
+
+it('shows full resource counts and stable approval counts across limited workspace previews',async()=>{
+ const milestone=await prisma.milestone.create({data:{code:"PM-SUM-M",projectId:own.id,name:"Mobilization"}});
+ await prisma.stage.create({data:{code:"PM-SUM-S",milestoneId:milestone.id,name:"Survey",progress:40,approvedProgress:20}});
+ await prisma.siteMaterialRequisition.createMany({data:Array.from({length:12},(_,i)=>({
+   code:"PM-SUM-"+i,projectId:own.id,requestedBy:users.Supervisor.id
+ }))});
+ for(const workspace of ['overview','billing','personnel']){
+   const result=await call('Supervisor','/projects/'+own.id+'?workspace='+workspace);
+   const detail:any=await result.json();
+   expect(result.status,JSON.stringify(detail.error)).toBe(200);
+   expect(detail.pendingStageCount).toBe(1);
+   if(workspace==='overview'){
+     expect(detail.siteMaterialRequisitions).toHaveLength(10);
+     expect(detail._count.siteMaterialRequisitions).toBe(12);
+   }
+ }
+});

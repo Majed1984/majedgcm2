@@ -194,10 +194,10 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
     expect(project.projectManagerId).toBe(pmUser.id);
     expect(project.projectManager).toBe(pmUser.name);
 
-    // Grant PM membership so scoped queries succeed
-    await prisma.projectMembership.create({
-      data: { userId: pmUser.id, projectId: project.id, assignedBy: adminUser.id },
+    const assigned=await prisma.projectMembership.findUniqueOrThrow({
+      where:{userId_projectId:{userId:pmUser.id,projectId:project.id}}
     });
+    expect(assigned.assignedBy).toBe(adminUser.id);
 
     // Create Milestone + Stage
     milestone = await prisma.milestone.create({

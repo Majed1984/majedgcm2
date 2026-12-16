@@ -7,16 +7,14 @@ import {
   FileText,
   List,
   DollarSign,
-  Activity,
   Clock,
   RefreshCw,
-  Calendar,
   Edit,
-  TrendingUp,
   FolderOpen,
 } from "lucide-react";
 import axios from "axios";
-import { formatSafe } from "../lib/dateUtils";
+import { dateLabel } from "./projects/portfolio";
+import "./projects/portfolio.css";
 import {
   PageBreadcrumb,
   StatusBadge,
@@ -144,7 +142,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   const setActiveTab = (tab: string) => {
     setHistoryPage(1);
-    navigate(`/projects/${id}?tab=${tab}`);
+    navigate(`/projects/${id}?tab=${tab}`,{state:location.state});
   };
 
   const fetchProject = async (signal?: AbortSignal) => {
@@ -211,7 +209,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   }
 
   // Count pending gate sign-offs (stages + IPCs + variation orders) for Workspace 4 badge
-  const pendingStageCount = (project.milestones || []).reduce((acc: number, m: any) => {
+  const pendingStageCount = project.pendingStageCount ?? (project.milestones || []).reduce((acc: number, m: any) => {
     return acc + (m.stages || []).filter((s: any) => Number(s.progress || 0) > Number(s.approvedProgress || 0)).length;
   }, 0);
   const pendingBillingCount = project.pendingBillingCount??(project.invoiceRequests || []).filter((r: any) => r.status === "PENDING").length;
@@ -242,6 +240,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       case "CLOSING":
         return "purple";
       case "NOT_STARTED":
+      case "PLANNED":
       case "PLANNING":
         return "warning";
       default:
@@ -251,201 +250,60 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
 
   const progressPercent = Math.min(100, Math.max(0, Number(project.progress) || 0));
 
+  const closed = ["ARCHIVED","COMPLETED","CANCELLED","CLOSED"].includes(project.status);
+  const plan = ["PLANNED","DRAFT","PLANNING","NOT_STARTED"].includes(project.status);
+  const groups = [
+    {label:tr("Project","المشروع"), ids:["overview","wbs"]},
+    {label:tr("Site delivery","تنفيذ الموقع"), ids:["personnel","requisitions"]},
+    {label:tr("Commercial","الإدارة التجارية"), ids:["costs","billing"]},
+    {label:tr("Governance","الحوكمة"), ids:["controls","documents","timeline"]}
+  ];
+  const amount = (value:number|null) => value==null ? "—" : Number(value).toLocaleString(isRtl?"ar-SA":"en-US",{maximumFractionDigits:2});
+  const from = (location.state as {portfolio?:string}|null)?.portfolio;
+  const back = from && /^\/projects(?:\/list)?(?:\?|$)/.test(from) ? from : "/projects";
   return (
-    <div dir={isRtl ? "rtl" : "ltr"} className="w-full space-y-6 animate-fade-in">
-      {/* Top Breadcrumb & Actions Bar */}
-      <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="min-w-0">
-          <PageBreadcrumb
-            items={[
-              { label: tr("Operations & Projects", "العمليات والمشاريع") },
-              { label: tr("Projects Control", "إدارة المشاريع"), href: "/projects" },
-              { label: project.code || tr("Project Detail", "تفاصيل المشروع") },
-            ]}
-          />
-          <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 flex flex-wrap items-center gap-2">
-              <span className="font-mono bg-indigo-50 border border-indigo-100 text-brand-purple px-2 py-0.5 rounded-lg text-xs sm:text-sm font-semibold">
-                {project.code || "PRJ-TBD"}
-              </span>
-              <span>{project.title}</span>
-            </h1>
-            <StatusBadge
-              status={project.status || "PLANNING"}
-              variant={mapProjectStatusVariant(project.status)}
-            />
-            {project.billingModel && (
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                {BILLING_MODEL_LABELS[project.billingModel] || project.billingModel}
-              </span>
-            )}
+    <div dir={isRtl ? "rtl" : "ltr"} className="pm-project w-full min-w-0 space-y-4">
+      <header className="pm-split">
+        <div className="min-w-0 flex-1 basis-80">
+          <button type="button" onClick={()=>navigate(back)} className="flex items-center gap-2 text-xs font-semibold text-brand-purple cursor-pointer">
+            <ArrowLeft size={14} className="rtl:rotate-180"/>{tr("All Projects","جميع المشاريع")}
+          </button>
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <span className="font-mono text-xs text-slate-600">{project.code}</span>
+            <StatusBadge status={project.status} variant={mapProjectStatusVariant(project.status)}/>
+            {project.contract?.code && <span className="text-xs text-slate-500">{project.contract.code}</span>}
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {project.description || tr("Project work breakdown structure (WBS), physical milestones, cost attribution, and invoicing.", "هيكل تجزئة الأعمال (WBS)، والمراحل التنفيذية، وضبط التكاليف، والفوترة.")}
-          </p>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight mt-1 break-words">{project.title}</h1>
+          <p className="text-sm text-slate-600 mt-1">{[project.client?.name||project.contract?.client?.name,project.site||project.location,BILLING_MODEL_LABELS[project.billingModel]].filter(Boolean).join(" · ")}</p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <ActionButton
-            icon={ArrowLeft}
-            variant="outline"
-            onClick={() => navigate("/projects")}
-          >
-            {tr("All Projects", "جميع المشاريع")}
-          </ActionButton>
-          {canEditProject && (
-            <ActionButton
-              icon={Edit}
-              variant="outline"
-              onClick={() => navigate(`/projects/${project.id}/edit`)}
-            >
-              {tr("Edit Project", "تعديل المشروع")}
-            </ActionButton>
-          )}
-          {canCreateBilling && (
-            <ActionButton
-              icon={FileText}
-              variant="primary"
-              onClick={() => setActiveTab("billing")}
-            >
-              {tr("Billing Request", "طلب مستخلص")}
-            </ActionButton>
-          )}
+        <div className="pm-tools">
+          {canEditProject && !closed && <ActionButton icon={Edit} variant="outline" onClick={()=>navigate("/projects/"+project.id+"/edit")}>{tr("Edit Project","تعديل المشروع")}</ActionButton>}
+          {plan && canEditProject && !isFinancialMasked ? <ActionButton icon={List} variant="primary" onClick={()=>setActiveTab("controls")}>{tr("Baseline & review","الخطة والاعتماد")}</ActionButton>
+            : !plan && !closed && canCreateBilling && <ActionButton icon={FileText} variant="primary" onClick={()=>setActiveTab("billing")}>{tr("Billing Request","طلب مستخلص")}</ActionButton>}
         </div>
-      </div>
-
-      {/* Unified ISO 21502 / PMI / FIDIC Project Lifecycle Stage-Gate Ribbon */}
-      <ProjectLifecycleRibbon
-        project={project}
-        activeWorkspace={activeWorkspace}
-        onNavigateTab={setActiveTab}
-      />
-
-      {/* Project Meta Summary Header Card */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Physical Progress */}
-        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">{tr("Physical Progress", "الإنجاز الفعلي")}</span>
-              <Activity size={15} className="text-brand-purple" />
-            </div>
-            <div className="flex items-baseline gap-2 mt-1.5">
-              <span className="text-2xl font-semibold tabular-nums text-brand-purple">{progressPercent}%</span>
-              <span className="text-[11px] text-slate-500 font-medium">{tr("WBS Completion", "اكتمال هيكل العمل")}</span>
-            </div>
-          </div>
-          <div className="w-full bg-slate-100 rounded-full h-2 mt-3 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                progressPercent >= 100
-                  ? "bg-emerald-500"
-                  : progressPercent >= 60
-                  ? "bg-brand-purple"
-                  : progressPercent >= 30
-                  ? "bg-blue-500"
-                  : "bg-amber-500"
-              }`}
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Contract Commitment Value */}
-        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">{tr("Contract Commitment", "قيمة العقد المعتمدة")}</span>
-              <DollarSign size={15} className="text-emerald-600" />
-            </div>
-            <div className="flex items-baseline gap-2 mt-1.5">
-              <span className="text-2xl font-semibold tabular-nums text-emerald-700 font-mono">
-                {isFinancialMasked || project.contractValue === null || project.contractValue === undefined
-                  ? "***"
-                  : `SAR ${Number(project.contractValue).toLocaleString()}`}
-              </span>
-            </div>
-          </div>
-          <span className="text-[11px] text-slate-500 mt-2 block">
-            {project.contract ? `${tr("Linked Contract:", "العقد المرتبط:")} ${project.contract.code}` : tr("Direct operational delivery", "تنفيذ تشغيلي مباشر")}
-          </span>
-        </div>
-
-        {/* Internal Estimated Budget */}
-        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">{tr("Estimated Cost (BAC)", "التكلفة التقديرية (BAC)")}</span>
-              <TrendingUp size={15} className="text-blue-600" />
-            </div>
-            <div className="flex items-baseline gap-2 mt-1.5">
-              <span className="text-2xl font-semibold tabular-nums text-slate-900 font-mono">
-                {isFinancialMasked || project.estimatedCost === null || project.estimatedCost === undefined
-                  ? "***"
-                  : `SAR ${Number(project.estimatedCost).toLocaleString()}`}
-              </span>
-            </div>
-          </div>
-          <span className="text-[11px] text-slate-500 mt-2 block">
-            {tr("Labor, equipment & subcontractor allocations", "مخصصات العمالة والمعدات ومقاولي الباطن")}
-          </span>
-        </div>
-
-        {/* Key Operational Authority & Lead */}
-        <div className="bg-white p-5 rounded-xl border border-brand-border shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">{tr("Project Leadership", "قيادة المشروع")}</span>
-              <HardHat size={15} className="text-amber-600" />
-            </div>
-            <div className="mt-1.5">
-              <span className="text-sm font-semibold text-slate-900 block truncate">
-                {project.projectManager || tr("Unassigned PM", "بدون مدير مشروع")}
-              </span>
-              <span className="text-xs text-slate-500 block truncate mt-0.5">
-                {tr("Site:", "الموقع:")} {project.site || project.location || tr("Industrial Site", "موقع صناعي")}
-              </span>
-            </div>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-2 flex items-center gap-1">
-            <Calendar size={12} />
-            <span>{tr("Target End:", "تاريخ الانتهاء:")} {formatSafe(project.targetEndDate, "MMM d, yyyy") || tr("Open-ended", "مفتوح")}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Consolidated Workspace Navigation Bar & Contextual Sub-Switchers */}
+      </header>
+      <dl className="pm-facts">
+        <div><dt>{tr("Project manager","مدير المشروع")}</dt><dd>{project.projectManager||tr("Unassigned","غير مسند")}</dd></div>
+        <div><dt>{tr("Target finish","الانتهاء المستهدف")}</dt><dd>{dateLabel(project.targetEndDate,isRtl)}</dd></div>
+        <div><dt>{tr("Physical progress","الإنجاز الفعلي")}</dt><dd>{progressPercent}%<progress aria-label={tr("Physical progress","الإنجاز الفعلي")} max={100} value={progressPercent}/></dd></div>
+        {isFinancialMasked ? <div><dt>{tr("Start date","تاريخ البدء")}</dt><dd>{dateLabel(project.startDate,isRtl)}</dd></div>
+          : <div><dt>{tr("Actual / budget · SAR","الفعلي والميزانية · ر.س")}</dt><dd>{amount(project.actualCost)} / {amount(project.estimatedCost)}</dd></div>}
+      </dl>
+      <nav className="pm-nav" aria-label={tr("Project workspaces","مساحات المشروع")}>
+        {groups.map(group=><section key={group.label}><h2>{group.label}</h2>
+          {group.ids.map(key=>{
+            const ws=workspaces.find(w=>w.id===key)!;
+            return <button key={key} type="button" aria-current={activeWorkspace===key?"page":undefined} onClick={()=>setActiveTab(key)}>
+              {ws.icon}<span>{ws.label}</span>{!!ws.badge&&<b>{ws.badge}</b>}
+            </button>;
+          })}
+        </section>)}
+      </nav>
+      {activeWorkspace==="overview" && <>
+        {project.description && <p className="text-sm text-slate-600 whitespace-pre-wrap break-words">{project.description}</p>}
+        <ProjectLifecycleRibbon key={project.id} project={project} activeWorkspace={activeWorkspace} onNavigateTab={setActiveTab}/>
+      </>}
       <div className="space-y-4">
-        <div className="bg-slate-100/90 border border-slate-200/80 p-1.5 rounded-xl">
-          <div className="flex flex-wrap items-center gap-1">
-            {workspaces.map((ws) => {
-              const isActive = activeWorkspace === ws.id;
-              return (
-                <button
-                  key={ws.id}
-                  type="button"
-                  onClick={() => setActiveTab(ws.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                    isActive
-                      ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-                  }`}
-                >
-                  {ws.icon}
-                  <span>{ws.label}</span>
-                  {typeof ws.badge === "number" && ws.badge > 0 && (
-                    <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold ${
-                      isActive ? "bg-indigo-50 text-brand-purple" : "bg-amber-100 text-amber-800"
-                    }`}>
-                      {ws.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         {/* Contextual Sub-Switcher for Workspace 2 (WBS, BOQ & Schedule) */}
         {activeWorkspace === "wbs" && (
           <div className="bg-white rounded-xl border border-brand-border px-4 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
@@ -466,7 +324,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "planning" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              {tr("Plan, CPM & Full-Page Gantt", "الجدول الزمني والشبكة وجانت")}
+              {tr("Schedule & critical path", "الجدول الزمني والشبكة وجانت")}
             </button>
             <button
               type="button"
@@ -475,7 +333,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 wbsSubTab === "scope" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              {tr("Commercial BOQ & Scope", "جدول الكميات والنطاق")} ({(project._count?.boqItems ?? project.boqItems?.length ?? 0) + (project._count?.scopes ?? project.scopes?.length ?? 0)})
+              {tr("Scope & bill of quantities", "جدول الكميات والنطاق")} ({(project._count?.boqItems ?? project.boqItems?.length ?? 0) + (project._count?.scopes ?? project.scopes?.length ?? 0)})
             </button>
           </div>
         )}
@@ -550,7 +408,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
                 costsSubTab === "costs" ? "bg-indigo-50 text-brand-purple border border-indigo-200" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              {tr("4-Col Cost Ledger & VOs", "دفتر التكاليف وأوامر التغيير")}
+              {tr("Cost ledger & variations", "دفتر التكاليف وأوامر التغيير")}
             </button>
             <button
               type="button"

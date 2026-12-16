@@ -537,7 +537,11 @@ async function main() {
       });
     }
 
-    // Projects (65 projects)
+    // Vary the delivery scenarios without changing the linked commercial fixtures.
+    const dateAt = (days:number) => new Date(Date.now()+10800000+days*86400000).toISOString().slice(0,10);
+    const progressByPhase = [100, 60 + (i % 9)*5, (i % 6)*7];
+    const phase = i > 4 && i % 13 === 0 ? "ON_HOLD" : i > 4 && i % 11 === 0 ? "CLOSING" : "ACTIVE";
+    if (phase === "CLOSING") progressByPhase.splice(0,3,100,100,100);
     const project = await prisma.project.create({
       data: {
         code: `PRJ-2026-${String(1000 + i).padStart(6, '0')}`,
@@ -548,13 +552,13 @@ async function main() {
         site: ["Yanbu Industrial City", "Jubail Complex Sector 4", "Ras Tanura Terminal", "Riyadh Logistics Hub"][i % 4],
         location: ["Western Province, KSA", "Eastern Province, KSA", "Eastern Province, KSA", "Central Region, KSA"][i % 4],
         priority: i % 3 === 0 ? "HIGH" : "NORMAL",
-        startDate: "2026-01-15",
-        targetEndDate: "2026-12-31",
+        startDate: dateAt(-180-(i%9)*12),
+        targetEndDate: dateAt(i%10 === 5 ? -7 : i%5 === 1 ? 8 : 18+(i%12)*9),
         contractValue: contractValue,
         estimatedCost: Number((contractValue * 0.75).toFixed(2)),
         actualCost: Number((contractValue * 0.42).toFixed(2)),
-        progress: 58,
-        status: "ACTIVE"
+        progress: Math.round(progressByPhase.reduce((a,b)=>a+b,0)/3),
+        status: phase
       }
     });
     projects.push(project);
@@ -619,7 +623,7 @@ async function main() {
           estimatedCost: (contractValue / 3) * 0.75,
           weight: 33.33,
           billingMethod: "MILESTONE_BASED",
-          progress: m === 0 ? 100 : (m === 1 ? 65 : 10),
+          progress: progressByPhase[m],
           approvedProgress: m === 0 ? 100 : (m === 1 ? 60 : 0),
           invoiceStatus: m === 0 ? "INVOICED" : (m === 1 ? "PARTIALLY_INVOICED" : "UNINVOICED")
         }
@@ -2419,6 +2423,25 @@ async function main() {
   const controlProject=await prisma.project.findFirst();
   const controlOwner=await prisma.user.findFirst({where:{role:'Project Manager'}});
   if(controlProject&&controlOwner)await prisma.projectControlRecord.create({data:{projectId:controlProject.id,kind:'RISK',title:'Demo site readiness review',description:'Synthetic fixture: review site readiness before mobilization.',createdById:controlOwner.id,ownerId:controlOwner.id}});
+  // Planning examples have no delivered quantities, postings or fabricated approvals.
+  if (controlOwner) {
+    for (const [index, title] of ["Substation cable upgrade","Cooling water pump renewal","Warehouse extension"].entries()) {
+      const source=projects[index];
+      await prisma.project.create({data:{
+        code:"PRJ-PLAN-00"+(index+1), title, clientId:source.clientId, site:source.site,
+        projectManager:controlOwner.name, projectManagerId:controlOwner.id, status:"PLANNED",
+        priority:index===0?"HIGH":"NORMAL", billingModel:"LUMP_SUM_IPC",
+        description:"Demo planning package awaiting scope, schedule and independent baseline review."
+      }});
+    }
+    for (const p of projects.filter(p=>p.status==="ON_HOLD" || p.status==="CLOSING")) {
+      const paused=p.status==="ON_HOLD";
+      await prisma.projectControlRecord.create({data:{projectId:p.id,kind:paused?"QUALITY_ISSUE":"RISK",
+        title:paused?"Confirm site access before remobilization":"Check handover evidence and outstanding inspections",
+        ownerId:controlOwner.id, createdById:controlOwner.id, targetDate:p.targetEndDate,
+        description:"Synthetic project follow-up. Review site evidence before closing this item."}});
+    }
+  }
   console.log("📊 MODEL RECORD SUMMARY COUNTS (ALL PRISMA MODELS)");
   console.log("================================================================");
   const models = Prisma.dmmf.datamodel.models.map(m => m.name);

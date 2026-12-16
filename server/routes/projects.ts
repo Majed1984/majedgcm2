@@ -1,3 +1,4 @@
+import { portfolioDates, deadlineFilter, executing, planning, terminal, portfolioSelect } from "../services/project-portfolio";
 import {projectIpcHandler} from './project-claim-handlers';
 import {hasRetentionSettlement} from '../services/project-financial-close';
 import {projectOperation} from '../services/project-operation';
@@ -134,13 +135,26 @@ router.get("/", async (req, res) => {
     }
 
     if (status && status !== "ALL") {
-      conditions.push({ status: status === "ACTIVE" ? { in: ["ACTIVE","IN_PROGRESS"] } : status === "PLANNED" ? { in: ["PLANNED","DRAFT","NOT_STARTED"] } : status });
+      const groups: Record<string,string[]> = { ACTIVE:executing, PLANNED:planning, FINISHED:["COMPLETED","CLOSED","ARCHIVED"] };
+      conditions.push({ status: Object.hasOwn(groups,status) ? { in: groups[status] } : status });
     }
+    const dates = portfolioDates();
+    if (req.query.deadline) {
+      const filter = deadlineFilter(String(req.query.deadline), dates);
+      if (!filter) return res.status(400).json({ error:"Unknown deadline filter." });
+      conditions.push(filter);
+    }
+    const compact = req.query.view === "portfolio";
+    const sort = String(req.query.sort || "recent");
+    const orderBy:any[] = sort === "target" ? [{targetEndDate:{sort:"asc",nulls:"last"}}]
+      : sort === "progress" ? [{progress:"asc"}] : sort === "name" ? [{title:"asc"}] : [{createdAt:"desc"}];
+    orderBy.push({id:"desc"});
 
     const where = conditions.length > 0 ? { AND: conditions } : {};
 
     const [items, total] = await Promise.all([
-      prisma.project.findMany({
+      compact ? prisma.project.findMany({where,select:portfolioSelect,skip:(page-1)*pageSize,take:pageSize,orderBy})
+      : prisma.project.findMany({
         where,
         include: {
           client: true,
@@ -153,16 +167,16 @@ router.get("/", async (req, res) => {
         },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
+        orderBy
       }),
       prisma.project.count({ where })
     ]);
 
-    if (!shouldMask(role, "procurement_costs")) await enrichMaterialBudgets(prisma, items);
+    if (!compact && !shouldMask(role, "procurement_costs")) await enrichMaterialBudgets(prisma, items);
     const maskFinancials = shouldMask(role, "projects");
     const maskedItems = items.map(p => maskProject(p, maskFinancials));
 
-    res.json({ items: maskedItems, total, page, pageSize });
+    res.json({ items: maskedItems, total, page, pageSize, ...(compact ? dates : {}) });
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Error fetching projects:", error);
@@ -197,7 +211,7 @@ router.post("/", async (req, res) => {
       estimatedCost
     } = req.body;
     
-    if (!title) return res.status(400).json({ error: "Title is required" });
+    if (typeof title !== "string" || !title.trim()) return res.status(400).json({ error: "Title is required" });
 
     const normBillingModel = billingModel
       ? String(billingModel).trim().toUpperCase()
@@ -206,15 +220,10 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ error: `Invalid billingModel '${billingModel}'.` });
     }
 
-    let resolvedPmId: string | null = projectManagerId ? String(projectManagerId) : null;
-    let resolvedPmName: string | null = projectManager ? String(projectManager).trim() : null;
-    if (resolvedPmId) {
-      const pmUser = await prisma.user.findUnique({ where: { id: resolvedPmId }, select: { id: true, name: true, isActive: true } });
-      if (!pmUser || !pmUser.isActive) {
-        return res.status(400).json({ error: "Selected Project Manager user not found or inactive." });
-      }
-      if (!resolvedPmName) resolvedPmName = pmUser.name;
-    }
+    const resolvedPmId: string | null = projectManagerId ? String(projectManagerId) : null;
+    const displayName = projectManager ? String(projectManager).trim() : null;
+    if (role === "Project Manager" && resolvedPmId && resolvedPmId !== user.id)
+      return res.status(403).json({error:"Only project access administrators can assign another account at creation."});
 
     const parsedStart=startDate?validDate(startDate,'startDate'):null,parsedEnd=targetEndDate?validDate(targetEndDate,'targetEndDate'):null;
     if(parsedStart&&parsedEnd&&parsedStart>parsedEnd)throw Object.assign(new Error('Project end must not precede start.'),{httpStatus:400});
@@ -264,6 +273,11 @@ router.post("/", async (req, res) => {
           }
         }
       }
+      const manager = resolvedPmId ? await tx.user.findUnique({
+        where:{id:resolvedPmId}, select:{id:true,name:true,role:true,isActive:true}
+      }) : null;
+      if (resolvedPmId && (!manager?.isActive || !["Project Manager","MD / Executive Director","Admin","System Admin","Supervisor","Team Lead"].includes(manager.role)))
+        throw Object.assign(new Error("Select an active project manager account."),{httpStatus:400});
       const created = await tx.project.create({
       data: {
         code,
@@ -275,7 +289,7 @@ router.post("/", async (req, res) => {
         description,
         startDate:parsedStart,
         targetEndDate:parsedEnd,
-        projectManager: resolvedPmName,
+        projectManager: manager?.name ?? displayName,
         projectManagerId: resolvedPmId,
         billingModel: normBillingModel,
         priority: priority || "NORMAL",
@@ -286,12 +300,12 @@ router.post("/", async (req, res) => {
       }
     });
 
-    if (resolvedPmId) {
-      await tx.projectMembership.upsert({
-        where: { projectId_userId: { projectId: created.id, userId: resolvedPmId } },
-        update: {},
-        create: { projectId: created.id, userId: resolvedPmId, projectRole: "Project Manager" },
-      }).catch(() => {});
+    // Scoped creators receive their own membership from the project-access middleware.
+    if (manager && ["Project Manager","Supervisor"].includes(manager.role) &&
+        ["Admin","System Admin","MD / Executive Director"].includes(role)) {
+      await tx.projectMembership.create({data:{projectId:created.id,userId:manager.id,assignedBy:user.id}});
+      await logAudit("GRANT_PROJECT_ACCESS","Project",created.id,
+        "Assigned project at creation to user "+manager.id,user,tx);
     }
     await logAudit("CREATE", "Project", created.id, "Project created", user || role,tx);return created;});
 
@@ -311,25 +325,21 @@ router.get("/dashboard/stats", async (req, res) => {
   }
   
   try {
-    const [total, active, notStarted, onHold, closing, completed] = await Promise.all([
-      prisma.project.count(),
-      prisma.project.count({ where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } } }),
-      prisma.project.count({ where: { status: { in: ["NOT_STARTED", "PLANNED", "DRAFT"] } } }),
-      prisma.project.count({ where: { status: "ON_HOLD" } }),
-      prisma.project.count({ where: { status: "CLOSING" } }),
-      prisma.project.count({ where: { status: "COMPLETED" } }),
-    ]);
-    
+    const dates = portfolioDates();
     const projects = await prisma.project.findMany({
       select: {
-        status: true,
-        contractValue: true,
-        estimatedCost: true,
-        actualCost: true,
-        progress: true,
-        invoiceRequests: { select: { status: true, amount: true } }
+        status:true, targetEndDate:true, contractValue:true, estimatedCost:true, actualCost:true, progress:true,
+        invoiceRequests: { select: { status:true, amount:true } }
       }
     });
+    const count = (...statuses:string[]) => projects.filter(p=>statuses.includes(p.status)).length;
+    const total=projects.length, active=count(...executing), notStarted=count(...planning),
+      onHold=count("ON_HOLD"), closing=count("CLOSING"), completed=count("COMPLETED");
+    const open = projects.filter(p=>!terminal.includes(p.status));
+    const overdue = open.filter(p=>p.targetEndDate && p.targetEndDate < dates.today).length;
+    const due = open.filter(p=>p.targetEndDate && p.targetEndDate >= dates.today && p.targetEndDate <= dates.through).length;
+    const undated = open.filter(p=>!p.targetEndDate).length;
+    const maskFinancials = shouldMask(role, "projects");
 
     let overallContractValue = 0;
     let totalEstimatedCost = 0;
@@ -347,7 +357,7 @@ router.get("/dashboard/stats", async (req, res) => {
       totalEstimatedCost += est;
       totalActualCost += act;
       totalProgressSum += (p.progress || 0);
-      if (p.status === "ON_HOLD" || (est > 0 && act > est)) {
+      if (p.status === "ON_HOLD" || (!maskFinancials && est > 0 && act > est)) {
         atRiskProjects++;
       }
       p.invoiceRequests.forEach(ir => {
@@ -363,10 +373,10 @@ router.get("/dashboard/stats", async (req, res) => {
     const grossMargin = roundHalala(overallContractValue - totalActualCost);
     const grossMarginPct = overallContractValue > 0 ? roundHalala((grossMargin / overallContractValue) * 100) : 0;
     const budgetUtilizationPct = totalEstimatedCost > 0 ? roundHalala((totalActualCost / totalEstimatedCost) * 100) : 0;
-    const maskFinancials = shouldMask(role, "projects");
-
     res.json({
       totalProjects: total,
+      deadlines:{overdue,due,undated,...dates},
+      finishedProjects:count("COMPLETED","CLOSED","ARCHIVED"),
       activeProjects: active,
       projectsNotStarted: notStarted,
       projectsOnHold: onHold,
@@ -416,7 +426,13 @@ router.get("/:id", async (req, res) => {
     const project: any = await prisma.project.findUnique({
       where: { id: req.params.id },
       include: {
-        _count: {select:{milestones:true,scopes:true,costs:true,amendments:true,documents:true,invoiceRequests:true,audits:true}},
+        _count: {select:{milestones:true,scopes:true,costs:true,amendments:true,documents:true,invoiceRequests:true,audits:true,
+          ...(workspace==="overview" ? {
+            equipmentAssignments:{where:{status:"ACTIVE"}},
+            siteMaterialRequisitions:true,
+            ManpowerRequirement:{where:{status:{notIn:["CLOSED","CANCELLED","REJECTED"]}}}
+          } : {})
+        }},
         client: true,
         contract: {
           include: { scopeRoutes: true }
@@ -573,8 +589,11 @@ router.get("/:id", async (req, res) => {
     }
 
     if (!shouldMask(role, "procurement_costs")) await enrichMaterialBudgets(prisma, [project]);
-    const pendingBillingCount=await prisma.invoiceRequest.count({where:{projectId:project.id,status:'PENDING'}});
-    const pendingVariationCount=await prisma.projectAmendment.count({where:{projectId:project.id,status:'PENDING'}});
+    const [pendingBillingCount,pendingVariationCount,pendingStageCount] = await Promise.all([
+      prisma.invoiceRequest.count({where:{projectId:project.id,status:"PENDING"}}),
+      prisma.projectAmendment.count({where:{projectId:project.id,status:"PENDING"}}),
+      prisma.stage.count({where:{milestone:{projectId:project.id},progress:{gt:prisma.stage.fields.approvedProgress}}})
+    ]);
     const [claimGroups,claimMaximum,pendingIpcs]=await Promise.all([
       prisma.invoiceRequest.groupBy({by:['status'],where:{projectId:project.id},_sum:{amount:true}}),
       prisma.invoiceRequest.aggregate({where:{projectId:project.id,status:{in:['APPROVED','INVOICED']}},_max:{cumulativeWorkVal:true}}),
@@ -588,7 +607,7 @@ router.get("/:id", async (req, res) => {
     const enrichedProject = {
       ...project,
       _pagination: {page,pageSize,total:historyTotal},
-      pendingBillingCount,pendingVariationCount,claimSummary,hasPendingIpc:pendingIpcs>0,
+      pendingBillingCount,pendingVariationCount,pendingStageCount,claimSummary,hasPendingIpc:pendingIpcs>0,
       invoiceRequests: enrichedInvoiceRequests,
       audits: mergedAudits,
       documents: mergedDocuments,
