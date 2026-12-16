@@ -1,3 +1,4 @@
+import { releaseRejectedClaim } from '../services/project-claims';
 import {assertProjectClaimApproval, createProjectClaim} from '../services/project-claims';
 import {lockProject, projectFault, projectError} from '../services/project-controls';
 import express from "express";
@@ -125,19 +126,14 @@ const router = express.Router();
           data: safeUpdateData
         });
 
-        // If reverting an APPROVED request back to REJECTED or PENDING, cancel any uninvoiced paired InvoiceReadyRecord & release quantity reservations
-        if (
-          current.status === "APPROVED" &&
-          validation.data.status &&
-          ["REJECTED", "PENDING"].includes(validation.data.status)
-        ) {
+        if (validation.data.status === "REJECTED") {
+          await releaseRejectedClaim(tx,current,user);
+        } else if (current.status === "APPROVED" && validation.data.status === "PENDING") {
           await tx.invoiceReadyRecord.updateMany({
-            where: { source_key: current.id, status: { in: ["PENDING", "READY"] } },
-            data: { status: "CANCELLED" }
+            where:{source_key:current.id,status:{in:["PENDING","READY"]}},data:{status:"CANCELLED"}
           });
           await tx.claimQuantityReservation.updateMany({
-            where: { invoiceRequestId: current.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
-            data: { status: "RELEASED", releasedAt: new Date(), releasedBy: user?.name || user?.role || "Reviewer" }
+            where:{invoiceRequestId:current.id,status:"CERTIFIED"},data:{status:"DRAFT_RESERVED"}
           });
         }
 
@@ -410,18 +406,7 @@ const router = express.Router();
               : current.description
           }
         });
-        await tx.invoiceReadyRecord.updateMany({
-          where: { source_key: current.id, status: { in: ["PENDING", "READY"] } },
-          data: { status: "CANCELLED" }
-        });
-        await tx.boqMeasurement.updateMany({
-          where: { invoiceRequestId: current.id },
-          data: { status: "CERTIFIED", invoiceRequestId: null }
-        });
-        await tx.claimQuantityReservation.updateMany({
-          where: { invoiceRequestId: current.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
-          data: { status: "RELEASED", releasedAt: new Date(), releasedBy: user?.name || user?.email || role },
-        });
+        await releaseRejectedClaim(tx,current,user);
         await logAudit("reject", "InvoiceRequest", current.id, `Rejected Invoice Request ${current.code}: ${reason}`, user || role, tx);
         return rec;
       });

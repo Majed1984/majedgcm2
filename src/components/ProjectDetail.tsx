@@ -145,8 +145,11 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
     navigate(`/projects/${id}?tab=${tab}`,{state:location.state});
   };
 
+  const workspaceKey = JSON.stringify([id,apiWorkspace,historyPage]);
+  const [loadedWorkspace,setLoadedWorkspace] = useState("");
+  const currentWorkspace = useRef(workspaceKey);
   const fetchProject = async (signal?: AbortSignal) => {
-    if (!id) return;
+    if (!id || currentWorkspace.current !== workspaceKey) return;
     const gen = ++fetchGenRef.current;
     const isSameProject = loadedProjectIdRef.current === id;
     if (isSameProject) setTabRefreshing(true);
@@ -158,6 +161,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       });
       if (gen !== fetchGenRef.current) return;
       loadedProjectIdRef.current = id;
+      setLoadedWorkspace(workspaceKey);
       setProject(res.data);
       setError(null);
     } catch (err: any) {
@@ -172,12 +176,13 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   };
 
   useEffect(() => {
+    currentWorkspace.current = workspaceKey;
     const controller = new AbortController();
     fetchProject(controller.signal);
     return () => controller.abort();
   }, [id, safeTab, historyPage]);
 
-  if (loading) {
+  if (loading || (project && project.id !== id && !error)) {
     return (
       <div className="w-full min-h-[400px] flex flex-col items-center justify-center p-12">
         <RefreshCw className="animate-spin text-brand-purple mb-3" size={28} />
@@ -464,7 +469,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
               <span>Refreshing workspace data...</span>
             </div>
           )}
-          <Suspense fallback={<TabFallback />}>
+          {loadedWorkspace !== workspaceKey ? <TabFallback /> : <Suspense fallback={<TabFallback />}>
             {activeWorkspace === "controls" && <ProjectControlsWorkspace key={project.id} project={project} role={role} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "personnel" && personnelSubTab === "personnel" && <ProjectPersonnelTimesheets key={project.id} project={project} role={role} />}
             {activeWorkspace === "personnel" && personnelSubTab === "execution" && <ExecutionReadinessTab project={project} onUpdate={() => fetchProject()} />}
@@ -477,13 +482,13 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
             {activeWorkspace === "costs" && costsSubTab === "costs" && <CostsTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "costs" && costsSubTab === "subcontracts" && <SubcontractsAndWipPanel project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "billing" && billingSubTab === "billing" && <BillingTab project={project} onUpdate={() => fetchProject()} />}
-            {activeWorkspace === "billing" && billingSubTab === "claims_queue" && <ClaimsQueueCloseoutPanel project={project} onUpdate={() => fetchProject()} />}
+            {activeWorkspace === "billing" && billingSubTab === "claims_queue" && <ClaimsQueueCloseoutPanel key={project.id+role} role={role} project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "billing" && billingSubTab === "approval" && <ApprovalTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "documents" && docsSubTab === "documents" && <DocumentsTab project={project} onUpdate={() => fetchProject()} />}
             {activeWorkspace === "documents" && docsSubTab === "report" && <ReportTab project={project} />}
             {activeWorkspace === "timeline" && <TimelineTab project={project} />}
-          </Suspense>
-          {project._pagination?.total>50&&<nav aria-label="Project history pages" className="flex flex-wrap gap-3 items-center mt-5"><ActionButton disabled={historyPage===1} onClick={()=>setHistoryPage(p=>p-1)}>Previous records</ActionButton><span className="text-xs font-medium text-slate-600">{historyPage} / {Math.ceil(project._pagination.total/50)}</span><ActionButton disabled={historyPage*50>=project._pagination.total} onClick={()=>setHistoryPage(p=>p+1)}>Next records</ActionButton></nav>}
+          </Suspense>}
+          {loadedWorkspace === workspaceKey && project._pagination?.total>50&&<nav aria-label="Project history pages" className="flex flex-wrap gap-3 items-center mt-5"><ActionButton disabled={historyPage===1} onClick={()=>setHistoryPage(p=>p-1)}>Previous records</ActionButton><span className="text-xs font-medium text-slate-600">{historyPage} / {Math.ceil(project._pagination.total/50)}</span><ActionButton disabled={historyPage*50>=project._pagination.total} onClick={()=>setHistoryPage(p=>p+1)}>Next records</ActionButton></nav>}
         </div>
       </div>
     </div>

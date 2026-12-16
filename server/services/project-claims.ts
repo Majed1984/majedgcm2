@@ -1,3 +1,4 @@
+import { grossWorkTotal } from './project-claim-totals';
 import {hasRetentionSettlement} from './project-financial-close';
 import crypto from 'node:crypto';
 import { withSerializableTransaction, generateCode, logAudit } from '../utils';
@@ -9,8 +10,11 @@ async function claimScope(db: any, projectId: string, body: any) {
   if (body.stageId) { const stage = await db.stage.findFirst({ where: { id: body.stageId, milestone: { projectId } } }); if (!stage || (body.milestoneId && stage.milestoneId !== body.milestoneId)) throw projectFault('Stage does not belong to the selected project and milestone.'); }
 }
 export async function createProjectClaim(projectId: string, body: any, actor: any, ipc: boolean, key?: string) {
+  return withSerializableTransaction(db=>createProjectClaimInTransaction(db,projectId,body,actor,ipc,key));
+}
+
+export async function createProjectClaimInTransaction(db:any,projectId:string,body:any,actor:any,ipc:boolean,key?:string) {
   if (!ipc && (ipcFields.some(k => k in body) || body.requestType === 'PROGRESS_BILLING')) throw projectFault('Cumulative claims must use the IPC calculation endpoint; derived financial fields cannot be supplied.');
-  return withSerializableTransaction(async db => {
     const project = await lockProject(db, projectId, false);
 
     const fingerprint = crypto.createHash('sha256').update(JSON.stringify(canonical(body))).digest('hex');
@@ -35,7 +39,7 @@ export async function createProjectClaim(projectId: string, body: any, actor: an
       const previous = earlier.length ? Math.max(...earlier.map((r: any) => Number(r.cumulativeWorkVal))) : 0;
       if (cumulative <= previous) throw projectFault('Cumulative value must exceed previously certified work.', 400, 'IPC_CUMULATIVE_BELOW_PREVIOUS');
       if (project.contractValue <= 0 || cumulative > project.contractValue + 0.001) throw projectFault('Cumulative work exceeds the authorized project value. Approve a variation first.', 400, 'IPC_EXCEEDS_CONTRACT_VALUE');
-      const mixed = records.filter((r: any) => ['PROGRESS', 'MANUAL', 'MILESTONE_COMPLETION'].includes(r.requestType));
+      const mixed = records.filter((r: any) => ['PROGRESS', 'MANUAL', 'MILESTONE_COMPLETION', 'QUANTITY'].includes(r.requestType));
       if (mixed.length) throw projectFault('Reconcile existing non-cumulative work claims before using cumulative billing.', 409);
       const rate = finiteNumber(body.retentionRate ?? 10, 'retentionRate', 100);
       const advance = roundMoney(finiteNumber(body.advanceDeducted ?? 0, 'advanceDeducted'));
@@ -56,7 +60,7 @@ export async function createProjectClaim(projectId: string, body: any, actor: an
         if (project.contractValue <= 0 || amount + used > project.contractValue + 0.001) throw projectFault('Advance exceeds authorized project value.');
       } else {
         if (records.some((r: any) => Number(r.cumulativeWorkVal) > 0)) throw projectFault('Use cumulative billing consistently; reconcile the existing IPC sequence first.', 409);
-        const work = records.filter((r: any) => !['ADVANCE_PAYMENT', 'RETENTION_RELEASE'].includes(r.requestType)).reduce((s: number, r: any) => s + r.amount, 0);
+        const work = grossWorkTotal(records);
         if (project.contractValue > 0 && work + amount > project.contractValue + 0.001) throw projectFault('Claims exceed authorized project value.');
         if (type === 'MILESTONE_COMPLETION') {
           if (!body.milestoneId) throw projectFault('Milestone completion requires a milestone.');
@@ -75,6 +79,21 @@ export async function createProjectClaim(projectId: string, body: any, actor: an
     await logAudit('CREATE', 'Project', projectId, `Created billing request ${record.code}.`, actor, db);
     await logAudit('CLAIM_FINGERPRINT', 'InvoiceRequest', record.id, fingerprint, actor, db);
     return record;
+}
+
+// All rejection routes must restore the same units and cancel the same unissued billing record.
+export async function releaseRejectedClaim(db:any, claim:any, actor:any) {
+  await db.invoiceReadyRecord.updateMany({
+    where:{source_key:{in:[claim.id,claim.code]},status:{in:["PENDING","READY"]}},
+    data:{status:"CANCELLED"}
+  });
+  await db.boqMeasurement.updateMany({
+    where:{projectId:claim.projectId,invoiceRequestId:claim.id,status:"INVOICED"},
+    data:{invoiceRequestId:null,status:"CERTIFIED"}
+  });
+  await db.claimQuantityReservation.updateMany({
+    where:{invoiceRequestId:claim.id,status:{in:["DRAFT_RESERVED","SUBMITTED","CERTIFIED"]}},
+    data:{status:"RELEASED",releasedAt:new Date(),releasedBy:actor?.name || actor?.email || actor?.role || "Reviewer"}
   });
 }
 
@@ -102,7 +121,7 @@ export async function assertProjectClaimApproval(db: any, id: string, actor: any
     const current = roundMoney(r.cumulativeWorkVal - previous), retention = roundMoney(current * r.retentionRate / 100), net = roundMoney(current - retention - r.advanceDeducted);
     if (r.cumulativeWorkVal > p.contractValue + 0.001 || current <= 0 || Math.abs(r.previousWorkVal - previous) > 0.001 || Math.abs(r.currentWorkVal - current) > 0.001 || Math.abs(r.retentionDeducted - retention) > 0.001 || Math.abs(r.netPayable - net) > 0.001 || Math.abs(r.amount - net) > 0.001) throw projectFault('Claim sequence or calculations no longer match the approved project value. Reconcile before approval.', 409);
   } else if (!['ADVANCE_PAYMENT', 'RETENTION_RELEASE'].includes(r.requestType)) {
-    const other = await db.invoiceRequest.aggregate({ where: { projectId: p.id, id: { not: r.id }, status: { in: ['APPROVED', 'INVOICED'] }, requestType: { notIn: ['ADVANCE_PAYMENT', 'RETENTION_RELEASE'] } }, _sum: { amount: true } });
-    if (p.contractValue > 0 && Number(other._sum.amount || 0) + r.amount > p.contractValue + 0.001) throw projectFault('Approved claims would exceed project value.', 409);
+    const approved = related.filter((x:any)=>['APPROVED','INVOICED'].includes(x.status));
+    if (p.contractValue > 0 && grossWorkTotal([...approved,r]) > p.contractValue + 0.001) throw projectFault('Approved claims would exceed project value.', 409);
   }
 }

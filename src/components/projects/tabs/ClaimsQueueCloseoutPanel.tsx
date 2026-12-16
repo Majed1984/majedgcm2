@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
   ShieldCheck,
@@ -36,20 +36,26 @@ function deriveHoldCodes(item: any): Array<"UNPRICED_BOQ" | "BLOCKED_GATE" | "NO
   return Array.from(codes);
 }
 
-export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { project: any; onUpdate: () => void }) {
+export default function ClaimsQueueCloseoutPanel({ project, onUpdate, role = getRole() }: { project: any; role?:string; onUpdate: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const openTab = (tab:string)=>navigate(`/projects/${project.id}?tab=${tab}`,{state:location.state});
+  const pendingKeys = useRef(new Map<string,string>());
   const { language, isRtl } = useLanguage();
   const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
-  const role = getRole();
+  const readOnly = ["ARCHIVED","CLOSED","CANCELLED"].includes(project.status);
   const isMasked = shouldMask(role, "projects");
-  const canEdit = hasPermission(role, "projects", "edit");
-  const canCreate = (canEdit || hasPermission(role, "finance", "create")) && !isMasked;
+  const canEdit = !readOnly && hasPermission(role, "projects", "edit");
+  const canCreate = (canEdit || hasPermission(role, "finance", "create")) && !isMasked && !["COMPLETED","CANCELLED","ARCHIVED","CLOSED"].includes(project.status);
   const canApproveProjects = hasPermission(role, "projects", "approve");
-  const canApproveClaims = canApproveProjects || hasPermission(role, "finance", "approve");
+  const canApproveClaims = !readOnly && (canApproveProjects || hasPermission(role, "finance", "approve"));
 
   const [queueData, setQueueData] = useState<any>(null);
   const [selectedQty, setSelectedQty] = useState<Record<string, string>>({});
   const [releasingReq, setReleasingReq] = useState<{ id: string; code: string; reason: string } | null>(null);
+  const submitting = useRef(false);
+  const [saving,setSaving] = useState(false);
+  const loadVersion = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -62,20 +68,25 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
 
   const loadQueue = async () => {
     if (!project?.id) return;
+    const version = ++loadVersion.current;
     setLoading(true);
     try {
       const res = await axios.get(`/api/projects/${project.id}/claims-queue`);
+      if (version !== loadVersion.current) return;
       setQueueData(res.data);
       setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.error || "Failed to load Invoice-Ready Queue.");
+      if (version !== loadVersion.current) return;
+      setQueueData(null);
+      setError(err.response?.data?.error || tr("Could not load claims. Please retry.","تعذر تحميل المطالبات. يرجى إعادة المحاولة."));
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadQueue();
+    return () => { loadVersion.current++; };
   }, [project?.id]);
 
   const handleReserveClaim = async (item: any) => {
@@ -83,25 +94,36 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
       setError(tr("Item is held and cannot be reserved until BOQ pricing, eligibility, and readiness gates pass.", "البند موقوف ولا يمكن حجزه حتى استيفاء التسعير والجاهزية."));
       return;
     }
-    const qty = parseFloat(selectedQty[item.measurementEntryId] || String(item.availableQty || 0));
-    if (!Number.isFinite(qty) || qty <= 0) {
-      setError("Enter a positive quantity to reserve.");
+    const qty = Number(selectedQty[item.measurementEntryId] ?? item.availableQty);
+    if (!Number.isFinite(qty) || qty <= 0 || qty > item.availableQty || Number(qty.toFixed(2)) !== qty) {
+      setError(tr("Enter a positive quantity up to the available balance, with at most two decimals.","أدخل كمية موجبة لا تتجاوز المتاح وبمنزلتين عشريتين كحد أقصى."));
       return;
     }
+    if (submitting.current || loading) return;
+    submitting.current = true;
+    setSaving(true);
     setError(null);
     setSuccess(null);
     try {
+      const intent = JSON.stringify([item.measurementEntryId,qty,queueData.closeoutChecklist?.retentionPct ?? 10]);
+      const submissionKey = pendingKeys.current.get(intent) ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+      pendingKeys.current.set(intent,submissionKey);
       await axios.post(`/api/projects/${project.id}/claims-queue/reserve`, {
+        submissionKey,
         allocations: [{ measurementEntryId: item.measurementEntryId, claimQty: qty }],
         retentionRate: queueData?.closeoutChecklist?.retentionPct ?? 10,
-        allowUnpricedDraft: false,
         description: `Claim draft for ${item.code} (${qty} ${item.unit})`,
       });
+      pendingKeys.current.delete(intent);
+      setSelectedQty({});
       setSuccess(tr(`Reserved ${qty} ${item.unit} in a new claim draft.`, `تم حجز ${qty} ${item.unit} في مسودة مطالبة جديدة.`));
       await loadQueue();
       onUpdate();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to reserve claim quantity.");
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
   };
 
@@ -113,6 +135,9 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
       setError(tr("A release reason is required.", "سبب فك الحجز مطلوب."));
       return;
     }
+    if (submitting.current || loading) return;
+    submitting.current = true;
+    setSaving(true);
     setError(null);
     setSuccess(null);
     try {
@@ -123,10 +148,16 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
       onUpdate();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to release claim reservations.");
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
   };
 
   const handleUpdateCloseout = async (patch: any) => {
+    if (submitting.current || loading) return;
+    submitting.current = true;
+    setSaving(true);
     setError(null);
     setSuccess(null);
     try {
@@ -135,6 +166,9 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
       await loadQueue();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to update closeout gates.");
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
   };
 
@@ -159,6 +193,14 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
     );
   }
 
+  if (!queueData) return (
+    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+      {error}
+      <button type="button" className="ms-3 font-semibold underline" onClick={loadQueue}>{tr("Retry","إعادة المحاولة")}</button>
+    </div>
+  );
+  const openSnags = queueData.openSnags ?? 0;
+  const readyCount = queueData.queueItems.filter((item:any)=>item.claimStatus==="READY_TO_CLAIM").length;
   const checklist = queueData?.closeoutChecklist || {
     finalAcceptanceStatus: "PENDING",
     punchListClosed: false,
@@ -168,14 +210,28 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
   };
 
   const allRetentionPrereqsComplete = Boolean(
-    checklist.contractVerified &&
+    !openSnags && checklist.contractVerified &&
       checklist.finalAcceptanceStatus === "APPROVED" &&
       checklist.punchListClosed &&
       checklist.asBuiltDocsApproved
   );
 
   return (
-    <div dir={isRtl ? "rtl" : "ltr"} className="space-y-5 w-full animate-fade-in">
+    <fieldset dir={isRtl ? "rtl" : "ltr"} disabled={saving || loading} aria-busy={saving || loading} className="space-y-5 min-w-0 w-full animate-fade-in">
+      <legend className="sr-only">{tr("Claims and closeout","المطالبات والإغلاق")}</legend>
+      <div className="grid gap-3 sm:grid-cols-3 text-sm">
+        {[[tr("Ready to claim","جاهزة للمطالبة"),readyCount],
+          [tr("Active reservations","الحجوزات النشطة"),activeReservationsByReq.size],
+          [tr("Open defects","الملاحظات المفتوحة"),openSnags]].map(([label,count])=>(
+          <div key={label} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <span className="text-slate-600">{label}</span><strong className="text-xl tabular-nums">{count}</strong>
+          </div>
+        ))}
+      </div>
+      {openSnags > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        {tr("Verify and close all defects before final acceptance.","تحقق من جميع الملاحظات وأغلقها قبل الاستلام النهائي.")}
+        <button type="button" className="font-semibold underline" onClick={()=>openTab("field")}>{tr("Review defects","مراجعة الملاحظات")}</button>
+      </div>}
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-3 text-xs flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -205,7 +261,7 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => navigate(`/projects/${project.id}?tab=scope`)}
+            onClick={() => openTab("scope")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-slate-700 hover:text-brand-purple font-semibold transition-colors cursor-pointer"
           >
             <ExternalLink size={12} />
@@ -213,7 +269,7 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
           </button>
           <button
             type="button"
-            onClick={() => navigate(`/projects/${project.id}?tab=billing`)}
+            onClick={() => openTab("billing")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-slate-700 hover:text-brand-purple font-semibold transition-colors cursor-pointer"
           >
             <ExternalLink size={12} />
@@ -221,7 +277,7 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
           </button>
           <button
             type="button"
-            onClick={() => navigate(`/projects/${project.id}?tab=approval`)}
+            onClick={() => openTab("approval")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-slate-700 hover:text-brand-purple font-semibold transition-colors cursor-pointer"
           >
             <ExternalLink size={12} />
@@ -247,7 +303,7 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
       <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
         <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
           <Receipt size={16} className="text-brand-purple" />
-          <span>{tr("Invoice-Ready Approved Quantities & Atomic Reservation", "طابور الكميات المعتمدة الجاهزة للفوترة والحجز الذري")}</span>
+          <span>{tr("Approved quantities", "الكميات المعتمدة")}</span>
         </h3>
 
         {(queueData?.queueItems || []).length === 0 ? (
@@ -257,13 +313,13 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
             <table className="w-full text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                 <tr>
-                  <th className="py-2 px-3 text-start">Entry / Activity</th>
-                  <th className="py-2 px-3 text-start">Location / Sector</th>
-                  <th className="py-2 px-3 text-end">Approved</th>
-                  <th className="py-2 px-3 text-end">Reserved</th>
-                  <th className="py-2 px-3 text-end">Available</th>
-                  <th className="py-2 px-3 text-start">Status / Hold Reasons</th>
-                  <th className="py-2 px-3 text-end">Reserve to Claim</th>
+                  <th className="py-2 px-3 text-start">{tr("Entry / Activity","السجل والنشاط")}</th>
+                  <th className="py-2 px-3 text-start">{tr("Location / Sector","الموقع والقطاع")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Approved","المعتمد")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Reserved","المحجوز")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Available","المتاح")}</th>
+                  <th className="py-2 px-3 text-start">{tr("Status / Hold Reasons","الحالة وأسباب التعليق")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Reserve to Claim","حجز للمطالبة")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -298,6 +354,8 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
                           <div className="inline-flex items-center gap-1.5">
                             <input
                               type="number"
+                              aria-label={tr("Reserve quantity for ","كمية الحجز للبند ")+it.code}
+                              min="0.01"
                               step="0.01"
                               max={it.availableQty}
                               disabled={!canReserveItem}
@@ -363,12 +421,12 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
             <table className="w-full text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                 <tr>
-                  <th className="py-2 px-3 text-start">Claim Code / Type</th>
-                  <th className="py-2 px-3 text-start">Description & Reservations</th>
-                  <th className="py-2 px-3 text-end">Qty</th>
-                  <th className="py-2 px-3 text-end">Amount</th>
-                  <th className="py-2 px-3 text-center">Status</th>
-                  <th className="py-2 px-3 text-end">Action</th>
+                  <th className="py-2 px-3 text-start">{tr("Claim Code / Type","رمز المطالبة ونوعها")}</th>
+                  <th className="py-2 px-3 text-start">{tr("Description & Reservations","الوصف والحجوزات")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Qty","الكمية")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Amount","المبلغ")}</th>
+                  <th className="py-2 px-3 text-center">{tr("Status","الحالة")}</th>
+                  <th className="py-2 px-3 text-end">{tr("Action","الإجراء")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -445,7 +503,7 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
             <div className="font-semibold text-slate-800">{tr("1. Contract Terms Verified", "١. التحقق من شروط العقد")}</div>
             <StatusBadge status={checklist.contractVerified ? "VERIFIED" : "UNVERIFIED"} variant={checklist.contractVerified ? "success" : "warning"} />
-            {canEdit && !checklist.contractVerified && (
+            {(canEdit || canApproveClaims) && !checklist.contractVerified && (
               <button type="button" onClick={() => handleUpdateCloseout({ contractVerified: true })} className="block text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer">
                 {tr("Mark Contract Verified", "تأكيد مطابقة العقد")}
               </button>
@@ -454,8 +512,8 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
             <div className="font-semibold text-slate-800">{tr("2. Final Acceptance (A150)", "٢. الاستلام النهائي (A150)")}</div>
             <StatusBadge status={checklist.finalAcceptanceStatus} variant={checklist.finalAcceptanceStatus === "APPROVED" ? "success" : "warning"} />
-            {canEdit && checklist.finalAcceptanceStatus !== "APPROVED" && (
-              <button type="button" onClick={() => handleUpdateCloseout({ finalAcceptanceStatus: "APPROVED", finalAcceptanceDate: new Date().toISOString().slice(0, 10) })} className="block text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer">
+            {canApproveClaims && !openSnags && checklist.finalAcceptanceStatus !== "APPROVED" && (
+              <button type="button" onClick={() => handleUpdateCloseout({ finalAcceptanceStatus: "APPROVED", finalAcceptanceDate: new Date(Date.now()+3*3600000).toISOString().slice(0, 10) })} className="block text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer">
                 {tr("Approve Final Acceptance", "اعتماد الاستلام النهائي")}
               </button>
             )}
@@ -466,7 +524,7 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
               <StatusBadge status={checklist.punchListClosed ? "Punch Closed" : "Punch Open"} variant={checklist.punchListClosed ? "success" : "warning"} />
               <StatusBadge status={checklist.asBuiltDocsApproved ? "As-Builts OK" : "As-Builts Pending"} variant={checklist.asBuiltDocsApproved ? "success" : "warning"} />
             </div>
-            {canEdit && (!checklist.punchListClosed || !checklist.asBuiltDocsApproved) && (
+            {(canEdit || canApproveClaims) && !openSnags && (!checklist.punchListClosed || !checklist.asBuiltDocsApproved) && (
               <button type="button" onClick={() => handleUpdateCloseout({ punchListClosed: true, asBuiltDocsApproved: true })} className="block text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer">
                 {tr("Verify Punch-List & As-Builts", "اعتماد الإغلاق والمخططات")}
               </button>
@@ -478,11 +536,11 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
               {checklist.retentionReleaseStatus === "APPROVED" || checklist.retentionReleaseStatus === "COLLECTED" ? <Unlock size={13} className="text-emerald-600" /> : <Lock size={13} className="text-amber-600" />}
               <span className="font-mono font-bold">{checklist.retentionReleaseStatus}</span>
             </div>
-            {canApproveProjects && checklist.retentionReleaseStatus !== "APPROVED" && checklist.retentionReleaseStatus !== "COLLECTED" && (
+            {canApproveClaims && checklist.retentionReleaseStatus !== "APPROVED" && checklist.retentionReleaseStatus !== "COLLECTED" && (
               <button
                 type="button"
                 disabled={!allRetentionPrereqsComplete}
-                onClick={() => handleUpdateCloseout({ retentionReleaseStatus: "APPROVED", retentionReleaseDate: new Date().toISOString().slice(0, 10) })}
+                onClick={() => handleUpdateCloseout({ retentionReleaseStatus: "APPROVED", retentionReleaseDate: new Date(Date.now()+3*3600000).toISOString().slice(0, 10) })}
                 className="block text-[11px] font-semibold text-brand-purple hover:underline cursor-pointer disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed"
               >
                 {tr("Approve Retention Release", "اعتماد فك الاحتجاز")}
@@ -494,6 +552,6 @@ export default function ClaimsQueueCloseoutPanel({ project, onUpdate }: { projec
           </div>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }

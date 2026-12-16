@@ -55,6 +55,10 @@ describe('reseeded role fixtures', () => {
     const reserved=await db.claimQuantityReservation.aggregate({where:{invoiceRequestId:claim.id},_sum:{reservedQty:true,reservedAmount:true}});
     expect(reserved._sum).toEqual({reservedQty:500,reservedAmount:100000});
     expect(claim.netPayable).toBe(90000);
+    expect(claim.cumulativeWorkVal).toBe(0);
+    const reviewer = await db.user.findFirstOrThrow({where:{role:"Finance Manager"}});
+    const {assertProjectClaimApproval} = await import("./services/project-claims");
+    await db.$transaction(tx=>assertProjectClaimApproval(tx,claim.id,reviewer));
     await db.project.update({where:{id:claim.projectId},data:{notes:'User edit'}});
     expect(refresh).toThrow(/edited portfolio/);
     expect((await db.project.findUniqueOrThrow({where:{id:claim.projectId}})).notes).toBe('User edit');

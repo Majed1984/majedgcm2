@@ -1,3 +1,4 @@
+import { roundHalala } from "../../../lib/money";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { formatSafe } from "../../../lib/dateUtils";
@@ -80,7 +81,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
-          retentionRate: parseFloat(formData.retentionRate) || 10,
+          retentionRate: retRateNum,
           advanceDeducted: parseFloat(formData.advanceDeducted) || 0,
         }),
       });
@@ -102,7 +103,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
   // Calculate previous cumulative IPC value for this project (excluding REJECTED claims)
   const previousIpcRequests = (project.invoiceRequests || []).filter(
     (r: any) =>
-      r.status !== "REJECTED" &&
+      ["APPROVED","INVOICED"].includes(r.status) &&
       (r.requestType === "PROGRESS" || r.requestType === "PROGRESS_BILLING") &&
       Number(r.cumulativeWorkVal || 0) > 0
   );
@@ -127,11 +128,11 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
 
   // Compute live IPC values
   const cumValNum = parseFloat(formData.cumulativeWorkVal) || 0;
-  const currentWorkVal = Math.max(0, cumValNum - previousCumulativeVal);
-  const retRateNum = parseFloat(formData.retentionRate) || 10.0;
-  const retentionDeducted = Number(((currentWorkVal * retRateNum) / 100).toFixed(2));
+  const currentWorkVal = roundHalala(Math.max(0, cumValNum - previousCumulativeVal));
+  const retRateNum = formData.retentionRate === "" ? 10 : Number(formData.retentionRate);
+  const retentionDeducted = roundHalala(currentWorkVal * retRateNum / 100);
   const advanceDeducted = parseFloat(formData.advanceDeducted) || 0;
-  const ipcNetPayable = Number(Math.max(0, currentWorkVal - retentionDeducted - advanceDeducted).toFixed(2));
+  const ipcNetPayable = roundHalala(Math.max(0, currentWorkVal - retentionDeducted - advanceDeducted));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -209,7 +210,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
   };
 
   const invoiceRequests = project.invoiceRequests || [];
-  const totalBilled = project.claimSummary?.total ?? invoiceRequests.reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
+  const totalBilled = project.claimSummary?.total ?? invoiceRequests.filter((r:any)=>r.status!=="REJECTED").reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
   const approvedBilled = project.claimSummary?.approved ?? invoiceRequests
     .filter((r: any) => r.status === "APPROVED" || r.status === "INVOICED")
     .reduce((sum: number, r: any) => sum + (r.amount || 0), 0);
@@ -284,7 +285,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
             <ActionButton
               icon={Layers}
               variant="secondary"
-              disabled={generatingBoqIpc}
+              disabled={generatingBoqIpc || project.hasPendingIpc}
               onClick={handleGenerateBoqIpc}
             >
               {generatingBoqIpc ? "Valuing BOQ..." : `Value IPC from BOQ (SAR ${boqCertifiedTotal.toLocaleString()})`}
@@ -516,6 +517,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
               type="submit"
               icon={CheckCircle2}
               variant="primary"
+              disabled={submitting || (formData.requestType === "PROGRESS_BILLING" && project.hasPendingIpc)}
               loading={submitting}
             >
               {submitting ? "Submitting..." : "Submit Billing Request"}
@@ -681,7 +683,7 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                                   <span>SAR {Number(r.currentWorkVal || r.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                 </div>
                                 <div className="flex justify-between text-amber-700">
-                                  <span>Less: Retention ({Number(r.retentionRate || 10)}%):</span>
+                                  <span>Less: Retention ({Number(r.retentionRate ?? 10)}%):</span>
                                   <span>- SAR {Number(r.retentionDeducted || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                 </div>
                                 {Number(r.advanceDeducted || 0) > 0 && (

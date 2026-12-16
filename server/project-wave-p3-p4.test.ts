@@ -536,6 +536,26 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
     expect(genClaimDb.cumulativeWorkVal).toBe(270000);
     expect(genClaimDb.currentWorkVal).toBe(70000);
     expect(genClaimDb.netPayable).toBe(63000);
+    const linked = await prisma.boqMeasurement.findMany({where:{invoiceRequestId:genClaimDb.id}});
+    expect(linked.length).toBeGreaterThan(0);
+    const rejected = await fetch(`${baseUrl}/projects/${project.id}/billing/${genClaimDb.id}/reject`, {
+      method:"POST", headers:{"Content-Type":"application/json",Authorization:financeToken},
+      body:JSON.stringify({reason:"Correct agreed retention rate"})
+    });
+    expect(rejected.status).toBe(200);
+    const ids=linked.map(row=>row.id);
+    expect(await prisma.boqMeasurement.count({where:{id:{in:ids},status:"CERTIFIED",invoiceRequestId:null}})).toBe(ids.length);
+    const corrected = await fetch(`${baseUrl}/projects/${project.id}/boq/generate-ipc`,{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:pmToken,"Idempotency-Key":`corrected-${suffix}`},
+      body:JSON.stringify({retentionRate:0})
+    });
+    expect(corrected.status).toBe(201);
+    const replacement=await corrected.json();
+    expect(replacement.claim.netPayable).toBe("Restricted");
+    const rebilled = await prisma.invoiceRequest.findUniqueOrThrow({where:{id:replacement.claim.id}});
+    expect(rebilled.retentionRate).toBe(0);
+    expect(rebilled.netPayable).toBe(70000);
+    expect(await prisma.boqMeasurement.count({where:{id:{in:ids},invoiceRequestId:replacement.claim.id}})).toBe(ids.length);
   });
 
   it("5. Approves 3-Dimensional Variation Order (Contract + Budget + EOT), generates VO PDF, and returns 4-Column Cost Control Analytics", async () => {

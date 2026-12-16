@@ -1,3 +1,4 @@
+import { grossWorkTotal } from "../../services/project-claim-totals";
 import { format } from "date-fns";
 import {
   generateCode,
@@ -9,7 +10,7 @@ import {
   shouldMask,
 } from "../../utils";
 import { lockProject, projectFault, finiteNumber, recalculateCosts } from "../../services/project-controls";
-import { createProjectClaim } from "../../services/project-claims";
+import { createProjectClaimInTransaction } from "../../services/project-claims";
 import { normalizeProjectCostCategory, PROJECT_COST_CATEGORIES } from "./project-cost-control.service";
 
 /**
@@ -308,40 +309,45 @@ export async function generateIpcFromBoq(
   actor: any,
   idempotencyKey?: string
 ) {
-  const items = await db.boqItem.findMany({ where: { projectId } });
-  if (!items.length) {
-    throw projectFault("No BOQ items exist on this project to value an IPC.", 400);
-  }
-  const certifiedCumulative = roundHalala(
-    items.reduce((s: number, it: any) => s + Number(it.certifiedQty || 0) * Number(it.unitRate || 0), 0)
-  );
-  if (certifiedCumulative <= 0) {
-    throw projectFault("Record and certify BOQ measured quantities before generating a BOQ-valued IPC.", 400);
-  }
+  return withSerializableTransaction(async tx => {
+    await lockProject(tx, projectId);
+    const items = await tx.boqItem.findMany({ where: { projectId } });
+    if (!items.length) {
+      throw projectFault("No BOQ items exist on this project to value an IPC.", 400);
+    }
+    const certifiedCumulative = roundHalala(
+      items.reduce((s: number, it: any) => s + Number(it.certifiedQty || 0) * Number(it.unitRate || 0), 0)
+    );
+    if (certifiedCumulative <= 0) {
+      throw projectFault("Record and certify BOQ measured quantities before generating a BOQ-valued IPC.", 400);
+    }
 
-  const claim = await createProjectClaim(
-    projectId,
-    {
-      requestType: "PROGRESS_BILLING",
-      cumulativeWorkVal: certifiedCumulative,
-      retentionRate: body.retentionRate !== undefined ? Number(body.retentionRate) : 10,
-      advanceDeducted: body.advanceDeducted !== undefined ? Number(body.advanceDeducted) : 0,
-      description:
-        body.description ||
-        `BOQ-Measured Interim Payment Certificate (Certified Cumulative: SAR ${certifiedCumulative.toLocaleString()})`,
-    },
-    actor,
-    true,
-    idempotencyKey
-  );
+    const claim = await createProjectClaimInTransaction(
+      tx,
+      projectId,
+      {
+        requestType: "PROGRESS_BILLING",
+        cumulativeWorkVal: certifiedCumulative,
+        retentionRate: body.retentionRate !== undefined ? Number(body.retentionRate) : 10,
+        advanceDeducted: body.advanceDeducted !== undefined ? Number(body.advanceDeducted) : 0,
+        description:
+          body.description ||
+          `BOQ-Measured Interim Payment Certificate (Certified Cumulative: SAR ${certifiedCumulative.toLocaleString()})`,
+      },
+      actor,
+      true,
+      idempotencyKey
+    );
 
-  // Link certified uninvoiced BOQ measurements to this newly generated IPC
-  await db.boqMeasurement.updateMany({
-    where: { projectId, status: "CERTIFIED", invoiceRequestId: null },
-    data: { invoiceRequestId: claim.id, status: "INVOICED" },
-  });
+    if (claim.status !== "PENDING") throw projectFault("This IPC has already been reviewed.",409);
+    // Link certified uninvoiced BOQ measurements to this newly generated IPC
+    await tx.boqMeasurement.updateMany({
+      where: { projectId, status: "CERTIFIED", invoiceRequestId: null },
+      data: { invoiceRequestId: claim.id, status: "INVOICED" },
+    });
 
-  return { claim, certifiedCumulative };
+    return { claim, certifiedCumulative };
+  }, {dbClient:db});
 }
 
 /**
@@ -383,14 +389,14 @@ export async function approveVariationOrder3D(projectId: string, amdId: string, 
 
     // Dimension 1: Commercial Contract Value
     const valueDelta = roundHalala(Number(amendment.valueChange || 0));
-    const maxCertified = await tx.invoiceRequest.aggregate({
+    const certified = await tx.invoiceRequest.findMany({
       where: { projectId, status: { in: ["APPROVED", "INVOICED"] } },
-      _max: { cumulativeWorkVal: true },
     });
+    const certifiedFloor = certified.reduce((floor:number,row:any)=>Math.max(floor,row.cumulativeWorkVal),grossWorkTotal(certified));
     const newContractValue = roundHalala(Number(project.contractValue || 0) + valueDelta);
-    if (newContractValue < Number(maxCertified._max.cumulativeWorkVal || 0) - 0.001) {
+    if (valueDelta < 0 && newContractValue < certifiedFloor - 0.001) {
       throw projectFault(
-        `Deduction would reduce Project Contract Value (SAR ${newContractValue.toFixed(2)}) below already certified IPC work (SAR ${Number(maxCertified._max.cumulativeWorkVal || 0).toFixed(2)}).`,
+        `Deduction would reduce Project Contract Value (SAR ${newContractValue.toFixed(2)}) below already certified work (SAR ${certifiedFloor.toFixed(2)}).`,
         409
       );
     }

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { grossWorkTotal } from "../../services/project-claim-totals";
 import {
   generateCode,
   logAudit,
@@ -51,7 +53,7 @@ export async function allocateBoqAcrossLocations(
   body: { allocations: Array<{ locationId?: string | null; sectorId?: string | null; allocatedQty: number; approvedWeightPct?: number | null; notes?: string }>; approve?: boolean },
   actor: any
 ) {
-  const rows = Array.isArray(body.allocations) ? body.allocations : [];
+  const rows = Array.isArray(body?.allocations) ? body.allocations : [];
   const approve = Boolean(body.approve);
   if (approve && !hasPermission(actor?.role, "projects", "approve") && !hasPermission(actor?.role, "finance", "approve")) {
     throw projectFault("Approval authority required to approve BOQ location allocations.", 403);
@@ -797,7 +799,7 @@ export async function reviewDelayEvent(
 // Stage 3: Invoice-Ready Queue & Atomic Concurrent Quantity Reservation
 export async function getClaimsQueue(db: any, projectId: string, role: string) {
   const masked = shouldMask(role, "projects");
-  const [project, entries, reservations, invoiceRequests, checklist, readiness] = await Promise.all([
+  const [project, entries, reservations, invoiceRequests, checklist, readiness, openSnags] = await Promise.all([
     db.project.findUnique({
       where: { id: projectId },
       include: { contract: { select: { id: true, code: true, status: true, type: true, description: true } }, dlpRecord: true },
@@ -818,11 +820,12 @@ export async function getClaimsQueue(db: any, projectId: string, role: string) {
     }),
     db.invoiceRequest.findMany({
       where: { projectId },
-      include: { invoices: { include: { payments: true } } },
+      include: { invoices: { where: { status: { not: "CANCELLED" } }, select: { id: true, status: true } } },
       orderBy: { createdAt: "desc" },
     }),
     db.projectCloseoutChecklist.findUnique({ where: { projectId } }),
     evaluateActivityReadiness(db, projectId),
+    db.projectSnagItem.count({where:{projectId,status:{not:"VERIFIED_CLOSED"}}}),
   ]);
   if (!project) throw projectFault("Project not found.", 404);
 
@@ -872,7 +875,8 @@ export async function getClaimsQueue(db: any, projectId: string, role: string) {
       availableAmount: masked ? "Restricted" : roundHalala(availableQty * unitRate),
       claimStatus: holdReasons.length === 0 ? "READY_TO_CLAIM" : "ON_HOLD",
       holdReasons,
-      activeReservations: entryReservations,
+      activeReservations: masked ? entryReservations.map(({id, invoiceRequestId, reservedQty, status}:any) =>
+        ({id, invoiceRequestId, reservedQty, status})) : entryReservations,
     };
   });
 
@@ -886,8 +890,14 @@ export async function getClaimsQueue(db: any, projectId: string, role: string) {
 
   return {
     queueItems,
-    invoiceRequests: masked ? invoiceRequests.map((r: any) => ({ ...r, amount: "Restricted" })) : invoiceRequests,
-    closeoutChecklist: checklist,
+    openSnags,
+    invoiceRequests: masked ? invoiceRequests.map(({id,code,status,requestType,quantity,invoices}:any) =>
+      ({id,code,status,requestType,quantity,invoices,amount:"Restricted"})) : invoiceRequests,
+    closeoutChecklist: masked && checklist ? {
+      contractVerified: checklist.contractVerified, finalAcceptanceStatus: checklist.finalAcceptanceStatus,
+      punchListClosed: checklist.punchListClosed, asBuiltDocsApproved: checklist.asBuiltDocsApproved,
+      retentionReleaseStatus: checklist.retentionReleaseStatus
+    } : checklist,
     unresolvedContractItems,
   };
 }
@@ -899,18 +909,44 @@ export async function createClaimFromMeasurementQueue(
     description?: string;
     retentionRate?: number;
     advanceDeducted?: number;
-    allowUnpricedDraft?: boolean;
+    submissionKey?: string;
+
   },
   actor: any
 ) {
   if ((!hasPermission(actor?.role, "projects", "edit") && !hasPermission(actor?.role, "finance", "create")) || shouldMask(actor?.role, "projects")) {
     throw projectFault("Unmasked Project Edit or Finance Billing permission required to create claim reservations.", 403);
   }
-  const allocations = Array.isArray(body.allocations) ? body.allocations : [];
+  const allocations = Array.isArray(body?.allocations) ? body.allocations : [];
   if (!allocations.length) throw projectFault("Select at least one measurement entry quantity to reserve.", 400);
 
+  const seen = new Set<string>();
+  for (const line of allocations) {
+    const id = line?.measurementEntryId;
+    if (typeof id !== "string" || !id.trim()) throw projectFault("Each allocation requires a measurement ID.");
+    if (seen.has(id)) throw projectFault("Combine duplicate measurements into one quantity per entry.", 409);
+    seen.add(id);
+  }
+
   return withSerializableTransaction(async (tx) => {
-    const project = await lockProject(tx, projectId, false);
+    const project = await lockProject(tx, projectId);
+    let replayCode: string | undefined;
+    let requestFingerprint: string | undefined;
+    if (body.submissionKey !== undefined) {
+      if (typeof body.submissionKey !== "string" || !/^[a-zA-Z0-9_-]{8,100}$/.test(body.submissionKey))
+        throw projectFault("Invalid submission key.");
+      const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+      replayCode = "BREQ-Q-" + digest([projectId,actor.id,body.submissionKey]).slice(0,32);
+      requestFingerprint = digest([allocations.map(l=>[l.measurementEntryId,l.claimQty]),body.retentionRate ?? 10,
+        body.advanceDeducted ?? 0,body.description ?? ""]);
+      const claim = await tx.invoiceRequest.findUnique({where:{code:replayCode}});
+      if (claim) {
+        if (claim.requestFingerprint !== requestFingerprint || claim.status === "REJECTED")
+          throw projectFault("Submission has changed or was released. Refresh the claims queue.",409);
+        const reservations = await tx.claimQuantityReservation.findMany({where:{projectId,invoiceRequestId:claim.id}});
+        return {claim,reservations};
+      }
+    }
     const readiness = await evaluateActivityReadiness(tx, projectId);
     const readinessByActivity = new Map(readiness.items.map((r: any) => [r.activityId, r]));
 
@@ -968,7 +1004,7 @@ export async function createClaimFromMeasurementQueue(
       }
 
       const unitRate = Number(entry.boqItem?.unitRate || 0);
-      if (!body.allowUnpricedDraft && unitRate <= 0) {
+      if (unitRate <= 0) {
         throw projectFault(
           `Measurement ${entry.code} lacks a priced BOQ rate; confirm BOQ prices before claiming or submit priced rates first.`,
           400
@@ -986,19 +1022,24 @@ export async function createClaimFromMeasurementQueue(
     const grossAmount = roundHalala(resolvedLines.reduce((s, l) => s + l.amount, 0));
     const totalQtyReserved = roundHalala(resolvedLines.reduce((s, l) => s + l.claimQty, 0));
     const retentionRate = body.retentionRate !== undefined ? finiteNumber(body.retentionRate, "retentionRate", 100) : 10;
-    const advanceDeducted = body.advanceDeducted !== undefined ? finiteNumber(body.advanceDeducted, "advanceDeducted") : 0;
+    const advanceDeducted = body.advanceDeducted !== undefined ? roundHalala(finiteNumber(body.advanceDeducted, "advanceDeducted")) : 0;
     const retentionDeducted = roundHalala((grossAmount * retentionRate) / 100);
     if (retentionDeducted + advanceDeducted > grossAmount + 0.001) {
       throw projectFault("Retention and advance deductions cannot exceed gross claim amount.", 400);
     }
     const netPayable = roundHalala(grossAmount - retentionDeducted - advanceDeducted);
 
+    const prior = await tx.invoiceRequest.findMany({ where: {projectId,status:{not:"REJECTED"}} });
+    if (prior.some(row => row.requestType === "PROGRESS_BILLING")) {
+      throw projectFault("Reconcile the cumulative billing sequence before claiming measured quantities.",409);
+    }
+    const advanceBalance = prior.reduce((total,row) =>
+      total + (row.requestType === "ADVANCE_PAYMENT" && ["APPROVED","INVOICED"].includes(row.status) ? row.amount : 0)
+      - row.advanceDeducted, 0);
+    if (advanceDeducted > Math.max(0,roundHalala(advanceBalance)) + 0.001)
+      throw projectFault("Advance recovery exceeds the remaining approved advance.");
     if (project.contractValue > 0) {
-      const priorClaimsAgg = await tx.invoiceRequest.aggregate({
-        where: { projectId, status: { not: "REJECTED" } },
-        _sum: { currentWorkVal: true, amount: true },
-      });
-      const priorGross = roundHalala(Number(priorClaimsAgg._sum?.currentWorkVal ?? priorClaimsAgg._sum?.amount ?? 0));
+      const priorGross = grossWorkTotal(prior);
       if (priorGross + grossAmount > project.contractValue + 0.001) {
         throw projectFault(
           `Cumulative project claims (${(priorGross + grossAmount).toFixed(2)}) would exceed project contract value (${Number(project.contractValue).toFixed(2)}).`,
@@ -1007,13 +1048,14 @@ export async function createClaimFromMeasurementQueue(
       }
     }
 
-    const code = await generateCode("BREQ", "BillingRequest", undefined, tx);
+    const code = replayCode ?? await generateCode("BREQ", "BillingRequest", undefined, tx);
     const claim = await tx.invoiceRequest.create({
       data: {
         code,
         projectId,
         requestedById: actor?.id || null,
         requestType: "QUANTITY",
+        requestFingerprint,
         amount: netPayable,
         quantity: totalQtyReserved,
         currentWorkVal: grossAmount,
@@ -1128,13 +1170,31 @@ export async function updateCloseoutChecklist(projectId: string, body: any, acto
     await lockProject(tx, projectId, false);
     const existing = await tx.projectCloseoutChecklist.findUnique({ where: { projectId } });
 
-    const finalAcceptanceStatus = body.finalAcceptanceStatus || existing?.finalAcceptanceStatus || "PENDING";
-    const punchListClosed = body.punchListClosed !== undefined ? Boolean(body.punchListClosed) : Boolean(existing?.punchListClosed);
-    const asBuiltDocsApproved = body.asBuiltDocsApproved !== undefined ? Boolean(body.asBuiltDocsApproved) : Boolean(existing?.asBuiltDocsApproved);
-    const contractVerified = body.contractVerified !== undefined ? Boolean(body.contractVerified) : Boolean(existing?.contractVerified);
-    const retentionReleaseStatus = String(body.retentionReleaseStatus || existing?.retentionReleaseStatus || "LOCKED").toUpperCase();
+    const canApprove = hasPermission(actor?.role,"projects","approve") || hasPermission(actor?.role,"finance","approve");
+    for (const key of ["contractVerified","punchListClosed","asBuiltDocsApproved"]) {
+      if (body[key] !== undefined && typeof body[key] !== "boolean") throw projectFault(key+" must be true or false.");
+    }
+    const finalAcceptanceStatus = body.finalAcceptanceStatus === undefined ? existing?.finalAcceptanceStatus ?? "PENDING" : body.finalAcceptanceStatus;
+    const retentionReleaseStatus = body.retentionReleaseStatus === undefined ? existing?.retentionReleaseStatus ?? "LOCKED" : body.retentionReleaseStatus;
+    if (!["PENDING","APPROVED"].includes(finalAcceptanceStatus) || !["LOCKED","ELIGIBLE","APPROVED","COLLECTED"].includes(retentionReleaseStatus))
+      throw projectFault("Invalid acceptance or retention status.");
+    if (!canApprove && (body.finalAcceptanceStatus !== undefined || body.finalAcceptanceDate !== undefined || body.retentionReleaseStatus !== undefined))
+      throw projectFault("Project or finance approval required.",403);
+    if (existing?.retentionReleaseStatus === "COLLECTED" && retentionReleaseStatus !== "COLLECTED")
+      throw projectFault("Collected retention cannot be reopened from the checklist.",409);
+    if (retentionReleaseStatus === "COLLECTED" && !["APPROVED","COLLECTED"].includes(existing?.retentionReleaseStatus ?? ""))
+      throw projectFault("Approve retention before recording collection.",409);
+    const punchListClosed = body.punchListClosed ?? existing?.punchListClosed ?? false;
+    const asBuiltDocsApproved = body.asBuiltDocsApproved ?? existing?.asBuiltDocsApproved ?? false;
+    const contractVerified = body.contractVerified ?? existing?.contractVerified ?? false;
+    if ((punchListClosed || finalAcceptanceStatus === "APPROVED") &&
+        await tx.projectSnagItem.count({where:{projectId,status:{not:"VERIFIED_CLOSED"}}}))
+      throw projectFault("Verify and close all outstanding snags before final acceptance or punch-list closure.",409);
+    if (body.retentionClaimId != null && (typeof body.retentionClaimId !== "string" ||
+        !await tx.invoiceRequest.findFirst({where:{id:body.retentionClaimId,projectId,requestType:"RETENTION_RELEASE",status:{not:"REJECTED"}}})))
+      throw projectFault("Select a valid retention release claim for this project.");
 
-    if (["APPROVED", "COLLECTED"].includes(retentionReleaseStatus)) {
+    if (["ELIGIBLE", "APPROVED", "COLLECTED"].includes(retentionReleaseStatus)) {
       if (!hasPermission(actor?.role, "finance", "approve") && !hasPermission(actor?.role, "projects", "approve")) {
         throw projectFault("Financial/Executive approval required to release retention.", 403);
       }

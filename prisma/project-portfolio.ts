@@ -235,7 +235,7 @@ export async function seedProjectPortfolio(db:Tx, contracts:Contract[], users:Pe
       const boqItemId=boq.id;
       await db.boqLocationAllocation.create({data:{...zone,boqItemId,allocatedQty:1000,approvedWeightPct:100,status:"APPROVED",approvedBy:admin.name,approvedAt:now}});
       const claim=await db.invoiceRequest.create({data:{code:claimCode,projectId,requestedById:pm.id,requestType:"QUANTITY",
-        quantity:500,cumulativeWorkVal:100000,currentWorkVal:100000,retentionRate:10,retentionDeducted:10000,advanceDeducted:0,
+        quantity:500,currentWorkVal:100000,retentionRate:10,retentionDeducted:10000,advanceDeducted:0,
         netPayable:90000,amount:90000,status:"PENDING",description:demo}});
       for(const [j,qty] of [150,150,200,200,150,150].entries()){
         const activityId=activities[j].id;

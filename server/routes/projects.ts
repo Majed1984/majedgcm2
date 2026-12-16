@@ -1,3 +1,4 @@
+import { releaseRejectedClaim } from '../services/project-claims';
 import { portfolioDates, deadlineFilter, executing, planning, terminal, portfolioSelect } from "../services/project-portfolio";
 import {projectIpcHandler} from './project-claim-handlers';
 import {hasRetentionSettlement} from '../services/project-financial-close';
@@ -599,7 +600,7 @@ router.get("/:id", async (req, res) => {
       prisma.invoiceRequest.aggregate({where:{projectId:project.id,status:{in:['APPROVED','INVOICED']}},_max:{cumulativeWorkVal:true}}),
       prisma.invoiceRequest.count({where:{projectId:project.id,requestType:'PROGRESS_BILLING',status:'PENDING'}})
     ]);
-    const claimSummary=shouldMask(role,'projects')?null:{total:claimGroups.reduce((n,r)=>n+Number(r._sum.amount||0),0),approved:claimGroups.filter(r=>['APPROVED','INVOICED'].includes(r.status)).reduce((n,r)=>n+Number(r._sum.amount||0),0),pending:claimGroups.filter(r=>r.status==='PENDING').reduce((n,r)=>n+Number(r._sum.amount||0),0),certifiedCumulative:Number(claimMaximum._max.cumulativeWorkVal||0)};
+    const claimSummary=shouldMask(role,'projects')?null:{total:claimGroups.filter(r=>r.status!=="REJECTED").reduce((n,r)=>n+Number(r._sum.amount||0),0),approved:claimGroups.filter(r=>['APPROVED','INVOICED'].includes(r.status)).reduce((n,r)=>n+Number(r._sum.amount||0),0),pending:claimGroups.filter(r=>r.status==='PENDING').reduce((n,r)=>n+Number(r._sum.amount||0),0),certifiedCumulative:Number(claimMaximum._max.cumulativeWorkVal||0)};
 
     let historyTotal=workspace==='costs'?Math.max(project._count.costs,project._count.amendments):workspace==='billing'?project._count.invoiceRequests:workspace==='approval'?Math.max(pendingBillingCount,pendingVariationCount):0;
     if(['documents','report'].includes(workspace))historyTotal=Math.max(project._count.documents,await prisma.document.count({where:{entityType:'Project',entityId:project.id}}));
@@ -963,14 +964,7 @@ router.post("/:id/billing/:reqId/reject", async (req, res) => {
             : reqRecord.description
         }
       });
-      await tx.invoiceReadyRecord.updateMany({
-        where: { source_key: reqRecord.id, status: { in: ["PENDING", "READY"] } },
-        data: { status: "CANCELLED" }
-      });
-      await tx.claimQuantityReservation.updateMany({
-        where: { invoiceRequestId: reqRecord.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
-        data: { status: "RELEASED", releasedAt: new Date(), releasedBy: user?.name || user?.email || role },
-      });
+      await releaseRejectedClaim(tx,reqRecord,user);
       await logAudit("reject", "InvoiceRequest", reqRecord.id, `Rejected billing request ${reqRecord.code}: ${reason}`, user || role, tx);
       await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} rejected: ${reason}`, user || role, tx);
       return rec;

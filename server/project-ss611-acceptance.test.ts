@@ -358,12 +358,36 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
 
   it("Stage 3: reserves 600 m3 leaving 430 m3 available, prevents concurrent double-allocation, and enforces separate closeout & retention gates", async () => {
     // 1. Reserve 600 m3 on the 1,030 m3 eligible excavation entry -> 430 m3 remains
+    const reserveUrl = `/api/projects/${projectId}/claims-queue/reserve`;
+    const allocation = {measurementEntryId:approvedExcavEntryId,claimQty:600};
+    const countBefore = await prisma.invoiceRequest.count({where:{projectId}});
+    expect((await api("POST",reserveUrl,"pm",{allocations:[allocation,allocation]})).status).toBe(409);
+    expect((await api("POST",reserveUrl,"pm",{allocations:[allocation],advanceDeducted:100})).status).toBe(400);
+    const manual = await prisma.invoiceRequest.create({data:{projectId,code:"SS611-MANUAL",requestType:"MANUAL",amount:1499999}});
+    expect((await api("POST",reserveUrl,"pm",{allocations:[allocation]})).status).toBe(400);
+    await prisma.invoiceRequest.delete({where:{id:manual.id}});
+    expect(await prisma.invoiceRequest.count({where:{projectId}})).toBe(countBefore);
+    expect(await prisma.claimQuantityReservation.count({where:{projectId}})).toBe(0);
     const claim1 = await api("POST", `/api/projects/${projectId}/claims-queue/reserve`, "pm", {
       allocations: [{ measurementEntryId: approvedExcavEntryId, claimQty: 600 }],
       retentionRate: 10,
+      submissionKey:"ss611-first-claim",
     });
     expect(claim1.status).toBe(201);
+    const replay = await api("POST",reserveUrl,"pm",{allocations:[allocation],submissionKey:"ss611-first-claim"});
+    expect(replay.data.claim.id).toBe(claim1.data.claim.id);
+    expect((await api("POST",reserveUrl,"pm",{allocations:[{...allocation,claimQty:1}],submissionKey:"ss611-first-claim"})).status).toBe(409);
+    expect(await prisma.claimQuantityReservation.count({where:{projectId}})).toBe(1);
 
+    const restricted = await api("GET",`/api/projects/${projectId}/claims-queue`,"site");
+    expect(restricted.status).toBe(200);
+    const summary = restricted.data.invoiceRequests.find((row:any)=>row.id===claim1.data.claim.id);
+    expect(summary.amount).toBe("Restricted");
+    expect(summary).not.toHaveProperty("netPayable");
+    const reservation = restricted.data.queueItems.find((row:any)=>row.measurementEntryId===approvedExcavEntryId).activeReservations[0];
+    expect(reservation.reservedQty).toBe(600);
+    expect(reservation).not.toHaveProperty("reservedAmount");
+    expect(reservation).not.toHaveProperty("unitRate");
     const queueAfterClaim1 = await api("GET", `/api/projects/${projectId}/claims-queue`, "pm");
     const qItem = queueAfterClaim1.data.queueItems.find((i: any) => i.measurementEntryId === approvedExcavEntryId);
     expect(qItem.approvedQty).toBe(1030);
@@ -387,6 +411,13 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     expect(queueExhausted.data.queueItems.find((i: any) => i.measurementEntryId === approvedExcavEntryId).availableQty).toBe(0);
 
     // 3. Separate closeout events: Retention release stays locked until contractVerified + Final Acceptance + Punch List + As-Builts!
+    const checklistUrl = `/api/projects/${projectId}/closeout-checklist`;
+    expect((await api("PUT",checklistUrl,"admin",{punchListClosed:"false"})).status).toBe(400);
+    expect((await api("PUT",checklistUrl,"admin",{retentionReleaseStatus:"COLLECTED"})).status).toBe(409);
+    const defect = await prisma.projectSnagItem.create({data:{projectId,code:"SS611-DEFECT",title:"Missing label",createdBy:"QA"}});
+    expect((await api("PUT",checklistUrl,"admin",{punchListClosed:true})).status).toBe(409);
+    expect((await api("PUT",checklistUrl,"admin",{finalAcceptanceStatus:"APPROVED"})).status).toBe(409);
+    await prisma.projectSnagItem.update({where:{id:defect.id},data:{status:"VERIFIED_CLOSED"}});
     const prematureRet = await api("PUT", `/api/projects/${projectId}/closeout-checklist`, "admin", {
       finalAcceptanceStatus: "APPROVED",
       retentionReleaseStatus: "APPROVED",
@@ -468,5 +499,43 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     expect(zeroNetClaim.status).toBe(201);
     expect(zeroNetClaim.data.claim.netPayable).toBe(0);
     expect(zeroNetClaim.data.claim.amount).toBe(0);
+    const partial = await api("POST",reserveUrl,"pm",{allocations:[{...allocation,claimQty:50}],retentionRate:10});
+    expect(partial.status).toBe(201);
+    const approvalUrl = `/api/projects/${projectId}/billing/${partial.data.claim.id}/approve`;
+    expect((await api("POST",approvalUrl,"finance",{})).status).toBe(200);
+    expect((await api("POST",approvalUrl,"finance",{})).status).toBe(200);
+    expect(await prisma.invoiceReadyRecord.count({where:{source_key:partial.data.claim.id}})).toBe(1);
+    const billing = await api("GET",`/api/projects/${projectId}?workspace=billing`,"admin");
+    expect(billing.status).toBe(200);
+    const {total,approved,pending}=billing.data.claimSummary;
+    expect(total).toBeCloseTo(approved+pending,2);
+  });
+
+  it("rolls back IPC creation if linking certified quantities fails, then retries cleanly",async()=>{
+    const project = await prisma.project.create({data:{
+      code:"SS611-ROLLBACK",title:"BOQ transaction test",status:"ACTIVE",contractValue:1000
+    }});
+    const projectId = project.id;
+    const item = await prisma.boqItem.create({data:{
+      projectId,code:"SS611-BOQ-TX",itemNo:"01",description:"Trench",unitRate:10,contractQty:100,certifiedQty:10
+    }});
+    const row = await prisma.boqMeasurement.create({data:{
+      projectId,boqItemId:item.id,code:"SS611-CERT-TX",measuredBy:"QA",currentQty:10,cumulativeQty:10,measuredAmount:100
+    }});
+    const url = `/api/projects/${projectId}/boq/generate-ipc`;
+    // This suite owns a disposable SQLite database. Fail the last write after claim creation.
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_measurement_link BEFORE UPDATE OF invoiceRequestId ON BoqMeasurement
+      WHEN OLD.code='SS611-CERT-TX' BEGIN SELECT RAISE(ABORT,'simulated measurement linkage failure'); END`);
+    try {
+      expect((await api("POST",url,"admin",{})).status).toBe(500);
+      expect(await prisma.invoiceRequest.count({where:{projectId}})).toBe(0);
+      expect((await prisma.boqMeasurement.findUniqueOrThrow({where:{id:row.id}})).invoiceRequestId).toBeNull();
+    } finally {
+      await prisma.$executeRawUnsafe("DROP TRIGGER fail_measurement_link");
+    }
+    const result=await api("POST",url,"admin",{});
+    expect(result.status).toBe(201);
+    expect(await prisma.invoiceRequest.count({where:{projectId}})).toBe(1);
+    expect((await prisma.boqMeasurement.findUniqueOrThrow({where:{id:row.id}})).invoiceRequestId).toBe(result.data.claim.id);
   });
 });
