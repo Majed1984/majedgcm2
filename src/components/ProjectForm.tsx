@@ -31,6 +31,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
   const role = propRole || getRole();
   const isFinancialMasked = shouldMask(role, "projects");
 
+  const [originalPhase,setOriginalPhase]=useState("");
   const [contracts, setContracts] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
   const [formData, setFormData] = useState({
@@ -42,7 +43,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
     projectManagerId: "",
     billingModel: "LUMP_SUM_IPC",
     site: "",
-    location: "Riyadh Industrial City",
+    location: "",
     priority: "NORMAL",
     status: "DRAFT",
     startDate: "",
@@ -57,22 +58,31 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
+    const loadContracts = async () => {
+      const rows:any[]=[];
+      for(let page=1;;page++){
+        const {data}=await axios.get("/api/contracts",{params:{page,pageSize:100}});
+        if(Array.isArray(data)) return data;
+        const batch=data.items||[];
+        rows.push(...batch);
+        if(rows.length>=data.total || !batch.length || !Number.isInteger(data.total)) return rows;
+      }
+    };
     const fetchData = async () => {
       setLoading(true);
       try {
-        const [contractsRes, managersRes] = await Promise.all([
-          axios.get("/api/contracts?pageSize=500"),
-          axios.get("/api/projects/managers").catch(() => ({ data: [] })),
+        const [contractList, managersRes] = await Promise.all([
+          loadContracts(), axios.get("/api/projects/managers")
         ]);
-        const contractList = Array.isArray(contractsRes.data)
-          ? contractsRes.data
-          : (Array.isArray(contractsRes.data?.items) ? contractsRes.data.items : []);
         setContracts(contractList);
-        setManagers(Array.isArray(managersRes.data) ? managersRes.data : []);
+        const available=Array.isArray(managersRes.data) ? managersRes.data : [];
+        const me=JSON.parse(localStorage.getItem("gcm_user")||"{}");
+        setManagers(!isEdit && role==="Project Manager" ? available.filter((m:any)=>m.id===me.id) : available);
 
         if (isEdit && id) {
           const projectRes = await axios.get(`/api/projects/${id}`);
           const p = projectRes.data;
+          setOriginalPhase(p.status);
           setFormData({
             title: p.title || "",
             contractId: p.contractId || "",
@@ -82,7 +92,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             projectManagerId: p.projectManagerId || "",
             billingModel: p.billingModel || "TIME_AND_MATERIAL",
             site: p.site || "",
-            location: p.location || "Riyadh Industrial City",
+            location: p.location || "",
             priority: p.priority || "NORMAL",
             status: p.status || "ACTIVE",
             startDate: p.startDate ? p.startDate.split("T")[0] : "",
@@ -116,7 +126,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
     };
 
     fetchData();
-  }, [isEdit, id, initialContractId]);
+  }, [isEdit, id, initialContractId, role]);
 
   const handleContractChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const selectedId = e.target.value;
@@ -152,6 +162,10 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
       return;
     }
 
+    if (formData.startDate && formData.targetEndDate && formData.startDate > formData.targetEndDate) {
+      setFormError("Target finish must be on or after the project start date.");
+      return;
+    }
     setSaving(true);
     try {
       const payload: any = {
@@ -223,10 +237,10 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                {isEdit ? "Edit Project Delivery Baseline" : "Initiate New Project Delivery WBS"}
+                {isEdit ? "Edit project details" : "New project"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Configure contractual authority, milestone breakdown structure (WBS), internal cost budgets, and site leadership.
+                {isEdit ? "Manage the team, schedule and project details. Approved budget changes require a baseline revision." : "Start in planning. Define scope and milestones, then submit a baseline for independent approval."}
               </p>
             </div>
           </div>
@@ -349,11 +363,12 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Project Manager (PM Account)
+                Project manager account
               </label>
               <div className="relative">
                 <User className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <select
+                  aria-label="Project manager account"
                   name="projectManagerId"
                   value={formData.projectManagerId}
                   onChange={(e) => {
@@ -362,7 +377,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                     setFormData((prev) => ({
                       ...prev,
                       projectManagerId: selectedId,
-                      projectManager: mgr ? mgr.name : prev.projectManager,
+                      projectManager: mgr ? mgr.name : "",
                     }));
                   }}
                   className="w-full ps-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
@@ -375,9 +390,12 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                   ))}
                 </select>
               </div>
+              <p className="mt-1 text-xs text-slate-500">{isEdit ? "Changing this field does not grant or revoke access. Use Project access on the overview." : "Select an account to assign the project. A display name alone does not grant access."}</p>
               <input
                 type="text"
                 name="projectManager"
+                aria-label="Manager display name"
+                readOnly={Boolean(formData.projectManagerId)}
                 placeholder="PM display name (e.g., Eng. Tariq Al-Ghamdi)"
                 value={formData.projectManager}
                 onChange={handleChange}
@@ -414,6 +432,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
               >
                 <option value="LOW">Low</option>
                 <option value="NORMAL">Normal</option>
+                <option value="HIGH">High</option>
                 <option value="URGENT">Urgent</option>
                 <option value="CRITICAL">Critical / Turnaround</option>
               </select>
@@ -429,17 +448,10 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                 onChange={handleChange}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
               >
-                <option value="DRAFT">Draft</option>
-                <option value="PLANNED">Planned / Initiation</option>
-                <option value="NOT_STARTED">Not Started</option>
-                {isEdit && (
-                  <>
-                    <option value="ACTIVE">Active Execution</option>
-                    <option value="ON_HOLD">On Hold</option>
-                    <option value="CLOSING">Closing / PAC</option>
-                    <option value="COMPLETED">Completed</option>
-                  </>
-                )}
+                {(!isEdit ? ["DRAFT","PLANNED","NOT_STARTED"] :
+                  [originalPhase,...(originalPhase==="ACTIVE" || originalPhase==="IN_PROGRESS" ? ["ON_HOLD","CLOSING"] :
+                    originalPhase==="ON_HOLD" ? ["ACTIVE","CLOSING"] : originalPhase==="CLOSING" ? ["ACTIVE","ON_HOLD"] : [])]
+                ).map(stage=><option key={stage} value={stage}>{stage.replaceAll("_"," ")}</option>)}
               </select>
             </div>
           </div>
@@ -480,6 +492,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                 <input
                   type="date"
                   name="targetEndDate"
+                  min={formData.startDate||undefined}
                   value={formData.targetEndDate}
                   onChange={handleChange}
                   className="w-full ps-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
@@ -553,7 +566,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             variant="primary"
             loading={saving}
           >
-            {saving ? "Saving Project..." : (isEdit ? "Update Project" : "Create Project Baseline")}
+            {saving ? "Saving Project..." : (isEdit ? "Update Project" : "Create project")}
           </ActionButton>
         </div>
       </form>

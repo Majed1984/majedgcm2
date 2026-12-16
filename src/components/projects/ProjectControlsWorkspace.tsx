@@ -91,7 +91,7 @@ export default function ProjectControlsWorkspace({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
 
-  const [kind, setKind] = useState(hasPermission(role, "projects", "edit") ? "RISK" : "FINANCIAL_CLOSE");
+  const [kind, setKind] = useState(hasPermission(role, "projects", "edit") ? (!shouldMask(role,"projects") && ["DRAFT","PLANNED","NOT_STARTED"].includes(project.status) ? "BASELINE" : "RISK") : "FINANCIAL_CLOSE");
   const [filter, setFilter] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
