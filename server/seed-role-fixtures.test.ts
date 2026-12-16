@@ -31,28 +31,33 @@ describe('reseeded role fixtures', () => {
     for (const model of Prisma.dmmf.datamodel.models) modelCounts[model.name] = await (db as any)[model.name.charAt(0).toLowerCase() + model.name.slice(1)].count();
     expect(Object.keys(modelCounts)).toHaveLength(Prisma.dmmf.datamodel.models.length);
     expect(Object.keys(modelCounts).filter(name => modelCounts[name] === 0).sort()).toEqual([
-      'ActivityBoqLink',
-      'ActivityDependency',
-      'BoqLocationAllocation',
-      'ClaimQuantityReservation',
       'ConsumedDownloadToken',
       'FiscalDocument',
       'FiscalSequence',
       'MfaChallenge',
       'MfaCredential',
       'PaymentIdempotencyRecord',
-      'ProgressMeasurementEntry',
-      'ProjectActivity',
-      'ProjectCalendar',
-      'ProjectCloseoutChecklist',
-      'ProjectDelayEvent',
-      'ProjectLocation',
-      'ProjectReadinessGate',
-      'ProjectSector',
-      'ScheduleBaseline',
-      'ScheduleImportBatch',
     ]);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
+    const refresh = () => execFileSync(process.execPath, ['--import','tsx','prisma/seed-projects.ts'], {
+      env: {...process.env,NODE_ENV:'test'}, stdio:'pipe', timeout:120000
+    });
+    const before = await db.contract.findMany({orderBy:{id:'asc'}});
+    const shared = await db.project.findUniqueOrThrow({where:{code:'PRJ-DEMO-ROLE-WORKFLOW'}});
+    refresh();
+    expect(await db.contract.findMany({orderBy:{id:'asc'}})).toEqual(before);
+    expect(await db.project.findUnique({where:{id:shared.id}})).toEqual(shared);
+    expect(await db.project.count()).toBe(72);
+    expect(await db.projectActivity.count()).toBe(426);
+    expect(await db.activityDependency.count()).toBe(355);
+    expect(await db.$queryRawUnsafe('SELECT r.id FROM SiteMaterialRequisition r JOIN Stage s ON r.stageId=s.id JOIN Milestone m ON m.id=s.milestoneId WHERE m.projectId<>r.projectId')).toEqual([]);
+    const claim=await db.invoiceRequest.findUniqueOrThrow({where:{code:'PM-QTY-001'}});
+    const reserved=await db.claimQuantityReservation.aggregate({where:{invoiceRequestId:claim.id},_sum:{reservedQty:true,reservedAmount:true}});
+    expect(reserved._sum).toEqual({reservedQty:500,reservedAmount:100000});
+    expect(claim.netPayable).toBe(90000);
+    await db.project.update({where:{id:claim.projectId},data:{notes:'User edit'}});
+    expect(refresh).toThrow(/edited portfolio/);
+    expect((await db.project.findUniqueOrThrow({where:{id:claim.projectId}})).notes).toBe('User edit');
     const plantTime=await db.equipmentTimesheet.findUniqueOrThrow({where:{code:'ETS-DEMO-ENTERPRISE'}});
     expect(plantTime.status).toBe('DRAFT');expect(plantTime.projectCostId).toBeNull();expect(plantTime.journalEntryId).toBeNull();
     expect((await db.gosiRemittance.findUniqueOrThrow({where:{code:'GOSI-DEMO-ENTERPRISE'}})).status).toBe('DRAFT');

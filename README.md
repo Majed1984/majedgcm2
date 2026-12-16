@@ -126,3 +126,13 @@ See [Project module study and development plan — 3 December 2026](docs/PROJECT
 See [Project personnel, timesheets and requisition workflows](docs/PROJECT-PERSONNEL-AND-REQUEST-WORKFLOW.md) for the project roster, native manpower time submission and independent project fulfilment options.
 
 See [All-role review and seed coverage](docs/ALL-ROLE-REVIEW-AND-SEED-COVERAGE.md) for the disposable reseed command, module coverage, agent feedback and remaining verification gates.
+
+### Refreshing the local Projects demo
+
+Run `npm run seed:projects` from the repository root to refresh the 71 managed examples in the local development SQLite database. The shared role-workflow project is preserved. The refresh requires a database initialized with the current full demo seed. It checks the recorded inventory before changing anything and rolls back if a step fails. If the inventory is missing or changed, keep the existing database and initialize a separate disposable demo database. The full application seed clears other modules.
+
+- Open `PRJ-PLAN-003` to review a submitted delivery baseline.
+- Open `PRJ-PM-MEASURE` to trace 500 m of approved progress through three reservations and a pending SAR 90,000 claim after retention.
+- Compare `PRJ-PM-HANDOVER` with `PRJ-PM-COMPLETE` to review open defects and final acceptance.
+
+All examples are synthetic. No external invoice, payment or approval is sent.

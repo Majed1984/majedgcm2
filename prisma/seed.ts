@@ -3,7 +3,8 @@ import {gosiFixture,seedPayrollPolicyFixtures} from "../server/lib/test-payroll-
 import { seedRoleWorkflows } from "./seed-role-workflows";
 import fs from 'fs';
 import path from 'path';
-import { PrismaClient, Prisma } from '@prisma/client';
+import { seedProjectPortfolio, sealPortfolio } from './project-portfolio';
+import { PrismaClient, Prisma, type Contract, type User } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { faker } from '@faker-js/faker';
 
@@ -101,6 +102,20 @@ async function main() {
   // 1. CLEANING DEMO TABLES IN SAFE REFERENTIAL ORDER (Preserving AuditLog)
   console.log("\n[1/13] Cleaning database tables in safe referential order...");
   await prisma.$transaction([
+    prisma.claimQuantityReservation.deleteMany(),
+    prisma.progressMeasurementEntry.deleteMany(),
+    prisma.projectDelayEvent.deleteMany(),
+    prisma.projectReadinessGate.deleteMany(),
+    prisma.activityDependency.deleteMany(),
+    prisma.activityBoqLink.deleteMany(),
+    prisma.boqLocationAllocation.deleteMany(),
+    prisma.projectCloseoutChecklist.deleteMany(),
+    prisma.scheduleImportBatch.deleteMany(),
+    prisma.scheduleBaseline.deleteMany(),
+    prisma.projectActivity.deleteMany(),
+    prisma.projectCalendar.deleteMany(),
+    prisma.projectSector.deleteMany(),
+    prisma.projectLocation.deleteMany(),
     prisma.campBedAssignment.deleteMany(),
     prisma.campRoom.deleteMany(),
     prisma.accommodationCamp.deleteMany(),
@@ -239,7 +254,7 @@ async function main() {
 
   // 2. SEED USERS (EXACTLY 17 ROLE-BASED LOGINS)
   console.log("\n[2/12] Seeding Role-Based Users & System Logins...");
-  const users = [];
+  const users: User[] = [];
   for (const u of USERS_SEED_DATA) {
     const passwordHash = await bcrypt.hash(u.password, 10);
     const user = await prisma.user.create({
@@ -495,9 +510,7 @@ async function main() {
 
   // 6. SEED CONTRACTS (65+), CONTRACT SCOPE ROUTES & PROJECTS
   console.log("\n[6/12] Seeding Contracts (65+), Scope Routes, Projects, Milestones & Stages...");
-  const contracts = [];
-  const projects = [];
-  const stages = [];
+  const contracts: Contract[] = [];
 
   for (let i = 0; i < CONTRACTS_TARGET; i++) {
     const prop = proposals[i]; // Unique 1-to-1 mapping
@@ -537,150 +550,8 @@ async function main() {
       });
     }
 
-    // Vary the delivery scenarios without changing the linked commercial fixtures.
-    const dateAt = (days:number) => new Date(Date.now()+10800000+days*86400000).toISOString().slice(0,10);
-    const progressByPhase = [100, 60 + (i % 9)*5, (i % 6)*7];
-    const phase = i > 4 && i % 13 === 0 ? "ON_HOLD" : i > 4 && i % 11 === 0 ? "CLOSING" : "ACTIVE";
-    if (phase === "CLOSING") progressByPhase.splice(0,3,100,100,100);
-    const project = await prisma.project.create({
-      data: {
-        code: `PRJ-2026-${String(1000 + i).padStart(6, '0')}`,
-        contractId: contract.id,
-        clientId: contract.clientId,
-        title: `${contract.title.replace("Master Framework Contract - ", "")} Execution Phase`,
-        projectManager: "Eng. Khalid Al-Ghamdi",
-        site: ["Yanbu Industrial City", "Jubail Complex Sector 4", "Ras Tanura Terminal", "Riyadh Logistics Hub"][i % 4],
-        location: ["Western Province, KSA", "Eastern Province, KSA", "Eastern Province, KSA", "Central Region, KSA"][i % 4],
-        priority: i % 3 === 0 ? "HIGH" : "NORMAL",
-        startDate: dateAt(-180-(i%9)*12),
-        targetEndDate: dateAt(i%10 === 5 ? -7 : i%5 === 1 ? 8 : 18+(i%12)*9),
-        contractValue: contractValue,
-        estimatedCost: Number((contractValue * 0.75).toFixed(2)),
-        actualCost: Number((contractValue * 0.42).toFixed(2)),
-        progress: Math.round(progressByPhase.reduce((a,b)=>a+b,0)/3),
-        status: phase
-      }
-    });
-    projects.push(project);
-
-    await prisma.projectScope.create({
-      data: {
-        projectId: project.id,
-        title: `Core Engineering & Site Delivery Package - ${project.code}`,
-        description: "Civil, mechanical, manpower supply, and QA/QC commissioning deliverables.",
-        quantity: 1,
-        unit: "LUMPSUM",
-        contractValue: contractValue,
-        notes: "Baseline scope derived from executed master framework contract."
-      }
-    });
-
-    if (i < 25) {
-      await prisma.projectAmendment.create({
-        data: {
-          code: `PAMD-2026-${String(1000 + i).padStart(6, '0')}`,
-          projectId: project.id,
-          type: i % 2 === 0 ? "Scope Change" : "Value Increase",
-          description: "Additional industrial scaffolding and certified inspection hours requested by site QA.",
-          valueChange: randInt(25000, 120000),
-          status: i % 3 === 0 ? "APPROVED" : "PENDING",
-          approvedBy: i % 3 === 0 ? "Tariq Al-Mansoor" : null,
-          effectiveDate: "2026-06-01",
-          reason: "Client site expansion variation order"
-        }
-      });
-    }
-
-    await prisma.projectDocument.create({
-      data: {
-        code: `PDOC-2026-${String(1000 + i).padStart(6, '0')}`,
-        projectId: project.id,
-        category: i % 2 === 0 ? "DRAWING" : "HSE_PLAN",
-        title: i % 2 === 0 ? `IFC Structural Drawings - ${project.code}` : `Approved Site HSE Execution Plan - ${project.code}`,
-        fileUrl: `https://gcm-cloud-storage.internal/projects/${project.code}/doc-${i + 1}.pdf`,
-        notes: "Reviewed by Document Controller"
-      }
-    });
-
-    await prisma.projectAudit.create({
-      data: {
-        code: `PAUD-2026-${String(1000 + i).padStart(6, '0')}`,
-        projectId: project.id,
-        action: "Project Initialized",
-        description: `Project ${project.code} mobilized under Contract ${contract.code} with baseline value SR ${contractValue.toLocaleString()}.`,
-        performedBy: "Eng. Khalid Al-Ghamdi"
-      }
-    });
-
-    // Milestones & Stages (3 milestones per project = 195 milestones; 2 stages per milestone = 390 stages)
-    for (let m = 0; m < 3; m++) {
-      const milestone = await prisma.milestone.create({
-        data: {
-          code: `MS-2026-${String(1000 + i)}-${m + 1}`,
-          projectId: project.id,
-          name: `Milestone ${m + 1}: ${["Mobilization & Site Prep", "Primary Civil & Mechanical Works", "Testing, Commissioning & Handover"][m]}`,
-          estimatedValue: contractValue / 3,
-          estimatedCost: (contractValue / 3) * 0.75,
-          weight: 33.33,
-          billingMethod: "MILESTONE_BASED",
-          progress: progressByPhase[m],
-          approvedProgress: m === 0 ? 100 : (m === 1 ? 60 : 0),
-          invoiceStatus: m === 0 ? "INVOICED" : (m === 1 ? "PARTIALLY_INVOICED" : "UNINVOICED")
-        }
-      });
-
-      for (let s = 0; s < 2; s++) {
-        const stage = await prisma.stage.create({
-          data: {
-            code: `STG-2026-${String(1000 + i)}-${m + 1}-${s + 1}`,
-            milestoneId: milestone.id,
-            name: `Stage ${s + 1}: Sub-task Execution & Inspection Package`,
-            estimatedValue: milestone.estimatedValue / 2,
-            actualCost: (milestone.estimatedCost / 2) * 0.9,
-            progress: milestone.progress,
-            weight: 50,
-            approvedProgress: milestone.approvedProgress,
-            invoiceRequestStatus: milestone.invoiceStatus === "INVOICED" ? "APPROVED" : "UNINVOICED",
-            estMaterials: 50000,
-            estManpower: 80000,
-            estEquipment: 30000,
-            actMaterials: 48000,
-            actManpower: 76000,
-            actEquipment: 29000
-          }
-        });
-        stages.push(stage);
-
-        if (m === 0 && s === 0) {
-          await prisma.stageCostLineItem.createMany({
-            data: [
-              { stageId: stage.id, category: "MATERIALS", isActual: false, itemName: "Structural Rebar & Fasteners", unit: "TON", quantity: 18, unitPrice: 2800 },
-              { stageId: stage.id, category: "MANPOWER", isActual: true, itemName: "Certified Site Welding & Rigging Crew", unit: "HRS", quantity: 1200, unitPrice: 63.33 },
-              { stageId: stage.id, category: "EQUIPMENT", isActual: true, itemName: "Mobile Crane & Generator Deployment", unit: "DAYS", quantity: 10, unitPrice: 2900 }
-            ]
-          });
-
-          await prisma.projectCost.create({
-            data: {
-              code: `PCOST-2026-${String(1000 + i).padStart(6, '0')}`,
-              projectId: project.id,
-              stageId: stage.id,
-              category: "Manpower & Materials",
-              description: `Stage 1 baseline execution cost ledger for ${project.code}`,
-              quantity: 1,
-              unit: "LOT",
-              unitCost: 153000,
-              estimatedCost: 160000,
-              actualCost: 153000,
-              supplier: "GCM Internal Operations",
-              sourceModule: "PROJECTS"
-            }
-          });
-        }
-      }
-    }
   }
-
+  const {projects,stages}=await prisma.$transaction(tx=>seedProjectPortfolio(tx,contracts,users),{timeout:120000});
   // 7. SEED ENTERPRISE TRANSACTIONS (55+ HEADERS, PARTIES, LINE ITEMS, FINANCIAL SUMMARIES, TERMS, RESPONSIBILITIES, VERSIONS)
   console.log("\n[7/12] Seeding Enterprise Transactions (55+ Headers & Complete Quotation Breakdown)...");
   const TXN_TOTAL = 55;
@@ -945,7 +816,7 @@ async function main() {
         client_id: client.id,
         contract_id: contract.id,
         project_id: project.id,
-        site_location: randEl(["Ras Tanura Refinery", "NEOM Bay Phase 2", "Jubail Industrial Plant", "Yanbu Petrochemical Complex", "Riyadh Metro Line 3", "Jafurah Gas Field", "Diriyah Gate Sector 4"]),
+        site_location: project.site,
         request_title: `${randEl(trades)} Squad Deployment #${i + 1}`,
         request_date: faker.date.recent({ days: 30 }),
         required_start_date: faker.date.recent({ days: 15 }),
@@ -1547,7 +1418,7 @@ async function main() {
   for (let i = 0; i < INVOICE_TOTAL; i++) {
     const prj = projects[i % projects.length];
     const cl = directClients[i % directClients.length];
-    const invAmount = randInt(85000, 950000);
+    const invAmount = Math.min(randInt(85000, 950000), Math.floor(prj.contractValue * 0.75));
     const isIssued = i < 40;
     let invStatus = "DRAFT";
     if (isIssued) {
@@ -2420,28 +2291,7 @@ async function main() {
   console.log("\n================================================================");
   await seedRoleWorkflows(prisma, companyEmployee, users);
   await prisma.$transaction(tx=>seedEnterpriseWaves(tx,companyEmployee,users),{timeout:30000});
-  const controlProject=await prisma.project.findFirst();
-  const controlOwner=await prisma.user.findFirst({where:{role:'Project Manager'}});
-  if(controlProject&&controlOwner)await prisma.projectControlRecord.create({data:{projectId:controlProject.id,kind:'RISK',title:'Demo site readiness review',description:'Synthetic fixture: review site readiness before mobilization.',createdById:controlOwner.id,ownerId:controlOwner.id}});
-  // Planning examples have no delivered quantities, postings or fabricated approvals.
-  if (controlOwner) {
-    for (const [index, title] of ["Substation cable upgrade","Cooling water pump renewal","Warehouse extension"].entries()) {
-      const source=projects[index];
-      await prisma.project.create({data:{
-        code:"PRJ-PLAN-00"+(index+1), title, clientId:source.clientId, site:source.site,
-        projectManager:controlOwner.name, projectManagerId:controlOwner.id, status:"PLANNED",
-        priority:index===0?"HIGH":"NORMAL", billingModel:"LUMP_SUM_IPC",
-        description:"Demo planning package awaiting scope, schedule and independent baseline review."
-      }});
-    }
-    for (const p of projects.filter(p=>p.status==="ON_HOLD" || p.status==="CLOSING")) {
-      const paused=p.status==="ON_HOLD";
-      await prisma.projectControlRecord.create({data:{projectId:p.id,kind:paused?"QUALITY_ISSUE":"RISK",
-        title:paused?"Confirm site access before remobilization":"Check handover evidence and outstanding inspections",
-        ownerId:controlOwner.id, createdById:controlOwner.id, targetDate:p.targetEndDate,
-        description:"Synthetic project follow-up. Review site evidence before closing this item."}});
-    }
-  }
+  await prisma.$transaction(tx=>sealPortfolio(tx),{timeout:120000});
   console.log("📊 MODEL RECORD SUMMARY COUNTS (ALL PRISMA MODELS)");
   console.log("================================================================");
   const models = Prisma.dmmf.datamodel.models.map(m => m.name);
@@ -2458,10 +2308,6 @@ async function main() {
   }
 
   console.log("\n================================================================");
-  // Explicit grants for disposable/demo fixtures only; production migrations infer no membership.
-  for (const user of await prisma.user.findMany({ where: { role: { in: ['Project Manager', 'Supervisor'] } } })) {
-    for (const project of await prisma.project.findMany({ select: { id: true } })) await prisma.projectMembership.upsert({ where: { userId_projectId: { userId: user.id, projectId: project.id } }, create: { userId: user.id, projectId: project.id, assignedBy: 'DEMO_FIXTURE' }, update: {} });
-  }
   console.log("🔐 VERIFIED SYSTEM USER LOGINS & ROLES (PASSWORD: Password123!)");
   console.log("================================================================");
   const allUsers = await prisma.user.findMany({ orderBy: { createdAt: "asc" } });

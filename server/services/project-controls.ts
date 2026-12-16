@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { stageBudget } from './project-plan-signature';
+export { projectPlanSignature } from './project-plan-signature';
 import { prisma, withSerializableTransaction, hasPermission, logAudit } from '../utils';
 
 export const projectFault = (message: string, httpStatus = 400, code = 'PROJECT_VALIDATION') => Object.assign(new Error(message), { httpStatus, statusCode:httpStatus, code });
@@ -39,7 +40,6 @@ export async function recalculateProgress(db: any, projectId: string, milestoneI
   const milestones = await db.milestone.findMany({ where: { projectId } });
   await db.project.update({ where: { id: projectId }, data: { progress: rollupProgress(milestones) } });
 }
-const stageBudget = ['estMaterials', 'estManpower', 'estEquipment', 'estSubcontractor', 'estTransportation', 'estOverhead', 'estOtherCosts'];
 const categories = ['MATERIALS', 'MANPOWER', 'EQUIPMENT', 'SUBCONTRACTOR', 'TRANSPORTATION', 'OVERHEAD', 'OTHER'];
 export async function recalculateCosts(db: any, projectId: string) {
   const [stages, costs, lines] = await Promise.all([
@@ -211,13 +211,6 @@ export async function mutateProjectScope(projectId: string, id: string | undefin
     const row = id ? await db.projectScope.update({ where: { id }, data }) : await db.projectScope.create({ data: { projectId, ...data } });
     await logAudit(id ? 'UPDATE' : 'CREATE', 'ProjectScope', row.id, 'Updated draft project scope.', actor, db); return row;
   });
-}
-
-/** Planning identity excludes live actuals/progress so ordinary execution cannot invalidate a submitted budget. */
-export function projectPlanSignature(milestones: any[], scopes: any[]) {
-  const fields = ['id', 'name', 'description', 'estimatedValue', 'estimatedCost', 'weight', 'billingMethod', 'plannedStartDate', 'plannedEndDate', 'approvalRequirement', ...stageBudget];
-  const pick = (row: any) => Object.fromEntries(fields.filter(k => k in row).map(k => [k, row[k]]));
-  return createHash('sha256').update(JSON.stringify({ milestones: [...milestones].sort((a, b) => a.id.localeCompare(b.id)).map(m => ({ ...pick(m), stages: [...(m.stages || [])].sort((a, b) => a.id.localeCompare(b.id)).map(pick) })), scopes: [...scopes].sort((a, b) => a.id.localeCompare(b.id)).map(s => ({ id: s.id, title: s.title, description: s.description, quantity: s.quantity, unit: s.unit, contractValue: s.contractValue, notes: s.notes })) })).digest('hex');
 }
 
 export async function assertProjectDependencies(db: any, projectId: string, stageId: string, progress: number) {

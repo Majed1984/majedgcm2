@@ -1,0 +1,8 @@
+SITE INSPECTION CHECKLIST | Training example only
+Record the project, work area, shift and responsible supervisor.
+[ ] Verify the permit and confirm access before starting.
+[ ] Check approved drawings, tools, materials and safe working conditions.
+[ ] Record installed quantities against the BOQ and location.
+[ ] Attach inspection evidence to the daily report.
+[ ] Assign outstanding defects and record their due dates.
+Reviewer ____________________    Date __________
