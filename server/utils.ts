@@ -745,7 +745,10 @@ export const ai = new GoogleGenAI({
     // projects financial costs & contract values
     if (shouldMask(role, "projects")) {
       const projectFields = [
-        "contractValue", "actualCost", "estimatedCost", "costVariance", "totalBilled"
+        "contractValue", "actualCost", "estimatedCost", "costVariance", "totalBilled",
+        "estManpower", "actManpower", "estEquipment", "actEquipment", "estSubcontractor", "actSubcontractor",
+        "estTransportation", "actTransportation", "estOverhead", "actOverhead", "estOtherCosts", "actOtherCosts",
+        "unitRate", "contractAmount", "measuredAmount", "valueChange", "budgetChange", "reservedAmount"
       ];
       for (const f of projectFields) {
         if (f in copy) {

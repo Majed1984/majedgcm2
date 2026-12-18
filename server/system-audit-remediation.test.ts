@@ -424,11 +424,11 @@ describe("System Architecture & QA Audit Remediation (Sprints 1-3)", () => {
     expect(overPayBody.code).toBe("OVERPAYMENT_REJECTED");
 
     // Incremental IFRS 15 WIP Recognition: Month 1 at 50% (100k) -> Month 2 at 60% (120k) posts ONLY +20k delta!
-    const wip1 = await runProjectWipRecognition(project.id, { periodMonth: "2028-01", overrideProgressPct: 50 }, financeUser);
+    const wip1 = await runProjectWipRecognition(project.id, { periodMonth: "2025-01", overrideProgressPct: 50, overrideReason: "Audit test progress override" }, financeUser);
     expect(wip1.run.wipAmount).toBe(100000);
     expect(wip1.journalEntry?.totalDebit).toBe(100000);
 
-    const wip2 = await runProjectWipRecognition(project.id, { periodMonth: "2028-02", overrideProgressPct: 60 }, financeUser);
+    const wip2 = await runProjectWipRecognition(project.id, { periodMonth: "2025-02", overrideProgressPct: 60, overrideReason: "Audit test progress override" }, financeUser);
     expect(wip2.run.wipAmount).toBe(120000);
     expect(wip2.journalEntry?.totalDebit).toBe(20000); // Incremental delta, NOT 120000!
 
@@ -464,8 +464,8 @@ describe("System Architecture & QA Audit Remediation (Sprints 1-3)", () => {
     expect(repBody.record.items[0].estimatedCost).toBe(50);
 
     // PAC cannot be overwritten/downgraded after issuance
-    await issuePacCertificate(project.id, { pacDate: "2028-06-01", dlpMonths: 12 }, adminUser);
-    await expect(issuePacCertificate(project.id, { pacDate: "2028-07-01", dlpMonths: 12 }, adminUser)).rejects.toMatchObject({
+    await issuePacCertificate(project.id, { pacDate: "2025-06-01", dlpMonths: 12 }, adminUser);
+    await expect(issuePacCertificate(project.id, { pacDate: "2025-07-01", dlpMonths: 12 }, adminUser)).rejects.toMatchObject({
       httpStatus: 409,
       code: "PAC_ALREADY_ISSUED",
     });

@@ -235,6 +235,7 @@ it('keeps retained and advance balances open while allowing capped retention set
  await prisma.invoiceReadyRecord.create({data:{code:'CLOSE-UNISSUED-SOURCE',projectId:p.id,amount:25,status:'PENDING'}});
  const response=await fetch(url+`/projects/${p.id}/workflow`,{headers:{Authorization:tokens['Finance Manager']}});const ready:any=await response.json();expect(response.status).toBe(200);
  for(const key of ['retention','advance','unissuedSources'])expect(ready.financialItems.find((i:any)=>i.key===key).count).toBe(1);
+ await prisma.projectCloseoutChecklist.upsert({where:{projectId:p.id},update:{},create:{projectId:p.id,finalAcceptanceStatus:'APPROVED',contractVerified:true,punchListClosed:true,asBuiltDocsApproved:true}});
  const release=await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:10,description:'Contract retention release'},'POST','retention-close-001');expect(release.status).toBe(201);
  expect((await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:1},'POST','retention-close-002')).status).toBe(400);
  expect((await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'MANUAL',amount:1},'POST')).status).toBe(409);
@@ -263,6 +264,7 @@ it('transfers only eligible balances with independent Finance approval and retai
  expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:invoice.id}})).status).toBe('PARTIAL');expect((await prisma.invoiceRequest.findUniqueOrThrow({where:{id:claim.id}})).retentionDeducted).toBe(10);
  expect((await asRole('Finance Manager',`/projects/${p.id}`,{status:'ARCHIVED'},'PUT')).status).toBe(200);
  expect((await asRole('Finance Manager',`/projects/${p.id}/controls/${register.id}/review`,{decision:'RESOLVED',note:'Evidence alone is not settlement',version:0})).status).toBe(409);
+ await prisma.projectCloseoutChecklist.upsert({where:{projectId:p.id},update:{},create:{projectId:p.id,finalAcceptanceStatus:'APPROVED',contractVerified:true,punchListClosed:true,asBuiltDocsApproved:true}});
  const release=await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'RETENTION_RELEASE',amount:10,description:'Transferred retained balance'},'POST','transfer-release-001');expect(release.status).toBe(201);
  expect((await asRole('Project Manager',`/projects/${p.id}/billing`,{requestType:'MANUAL',amount:1},'POST')).status).toBe(409);
  // Fixture-only settlement represents completed source-module transactions, not a register writeoff.

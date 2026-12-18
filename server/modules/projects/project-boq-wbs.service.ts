@@ -8,9 +8,11 @@ import {
   isSameActor,
   withSerializableTransaction,
   shouldMask,
+  hasPermission,
 } from "../../utils";
 import { lockProject, projectFault, finiteNumber, recalculateCosts } from "../../services/project-controls";
 import { createProjectClaimInTransaction } from "../../services/project-claims";
+import { AccountingAutomationService } from "../../services/accounting-automation.service";
 import { normalizeProjectCostCategory, PROJECT_COST_CATEGORIES } from "./project-cost-control.service";
 
 /**
@@ -27,6 +29,27 @@ const STAGE_EST_COLUMN_MAP: Record<string, string> = {
   OTHER: "estOtherCosts",
 };
 
+const ACTIVE_RESERVATION_STATUSES = ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"];
+
+/**
+ * Single source of truth for BoqItem.certifiedQty: approved daily-progress entries plus
+ * direct BoQ measurements that are certified (CERTIFIED, or INVOICED once linked to an IPC).
+ * DRAFT measurements never contribute.
+ */
+export async function computeBoqCertifiedQty(tx: any, projectId: string, boqItemId: string): Promise<number> {
+  const [approvedEntries, directMeasuredAgg] = await Promise.all([
+    tx.progressMeasurementEntry.findMany({
+      where: { projectId, boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
+    }),
+    tx.boqMeasurement.aggregate({
+      where: { projectId, boqItemId, status: { in: ["CERTIFIED", "INVOICED"] } },
+      _sum: { currentQty: true },
+    }),
+  ]);
+  const entryCum = approvedEntries.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0);
+  return roundHalala(Math.max(0, entryCum + Number(directMeasuredAgg._sum?.currentQty || 0)));
+}
+
 export async function listProjectBoq(db: any, projectId: string) {
   const items = await db.boqItem.findMany({
     where: { projectId },
@@ -40,6 +63,15 @@ export async function listProjectBoq(db: any, projectId: string) {
     orderBy: [{ section: "asc" }, { itemNo: "asc" }, { createdAt: "asc" }],
   });
 
+  const pending = await db.boqMeasurement.findMany({
+    where:{projectId,status:"DRAFT"},orderBy:{measurementDate:"asc"},
+    select:{id:true,code:true,boqItemId:true,currentQty:true}
+  });
+  const drafts = new Map<string,any[]>();
+  for (const row of pending) {
+    if (!drafts.has(row.boqItemId)) drafts.set(row.boqItemId,[]);
+    drafts.get(row.boqItemId)!.push(row);
+  }
   let totalContractAmount = 0;
   let totalMeasuredValue = 0;
   let totalCertifiedValue = 0;
@@ -61,6 +93,7 @@ export async function listProjectBoq(db: any, projectId: string) {
 
     return {
       ...item,
+      pendingMeasurements:drafts.get(item.id) || [],
       measuredValue,
       certifiedValue,
       estimatedCostTotal: estCost,
@@ -167,6 +200,23 @@ export async function updateBoqItem(projectId: string, itemId: string, body: any
         ? finiteNumber(body.estimatedUnitCost, "estimatedUnitCost")
         : existing.estimatedUnitCost;
 
+    const reservedAgg = await tx.claimQuantityReservation.aggregate({
+      where: { boqItemId: existing.id, status: { in: ACTIVE_RESERVATION_STATUSES } },
+      _sum: { reservedQty: true },
+    });
+    const reservedQty = roundHalala(Number(reservedAgg._sum?.reservedQty || 0));
+    const certifiedQty = Number(existing.certifiedQty || 0);
+    if (body.unitRate !== undefined && Math.abs(nextRate - Number(existing.unitRate || 0)) > 1e-9 && (certifiedQty > 0 || reservedQty > 0)) {
+      throw projectFault("Rate is locked once quantity is certified or reserved; use an approved variation order.", 409);
+    }
+    const qtyFloor = Math.max(certifiedQty, reservedQty);
+    if (nextQty < qtyFloor - 1e-6) {
+      throw projectFault(
+        `contractQty (${nextQty}) cannot be below the certified or reserved quantity (${qtyFloor}).`,
+        409
+      );
+    }
+
     let stageId = existing.stageId;
     if (body.stageId !== undefined) {
       if (!body.stageId) {
@@ -229,6 +279,36 @@ export async function recordBoqMeasurement(projectId: string, boqItemId: string,
     const item = await tx.boqItem.findFirst({ where: { id: boqItemId, projectId } });
     if (!item) throw projectFault("BOQ item not found on this project.", 404);
 
+    // Certify an existing DRAFT measurement (maker-checker): no new quantity is recorded.
+    if (body.certifyMeasurementId) {
+      if (!hasPermission(actor?.role, "projects", "approve")) {
+        throw projectFault("Project approval permission required to certify BOQ measurements.", 403);
+      }
+      const draft = await tx.boqMeasurement.findFirst({
+        where: { id: String(body.certifyMeasurementId), projectId, boqItemId: item.id },
+      });
+      if (!draft) throw projectFault("BOQ measurement not found on this item.", 404);
+      if (draft.status !== "DRAFT") throw projectFault(`Measurement ${draft.code} is already ${draft.status}.`, 409);
+      if (isSameActor(draft.measuredBy, actor, String(actor?.role || ""))) {
+        throw projectFault("Segregation of Duties: the measurer cannot certify their own BOQ measurement.", 403);
+      }
+      const claimedDraft = await tx.boqMeasurement.updateMany({
+        where: { id: draft.id, status: "DRAFT" },
+        data: { status: "CERTIFIED" },
+      });
+      if (claimedDraft.count !== 1) throw projectFault("Measurement was certified concurrently.", 409);
+      const certifiedAfter = await computeBoqCertifiedQty(tx, projectId, item.id);
+      if (certifiedAfter > Number(item.contractQty || 0) + 1e-6) {
+        throw projectFault(
+          `Certified quantity (${certifiedAfter}) would exceed BOQ contract quantity (${item.contractQty}).`,
+          409
+        );
+      }
+      const certifiedItem = await tx.boqItem.update({ where: { id: item.id }, data: { certifiedQty: certifiedAfter } });
+      await logAudit("APPROVE", "BoqMeasurement", draft.id, `Certified BOQ measurement ${draft.code} on ${item.itemNo}.`, actor, tx);
+      return { measurement: { ...draft, status: "CERTIFIED" }, boqItem: certifiedItem };
+    }
+
     const prevQty = Number(item.measuredQty || 0);
     let currentQty = 0;
     let cumulativeQty = prevQty;
@@ -257,6 +337,9 @@ export async function recordBoqMeasurement(projectId: string, boqItemId: string,
     if (!["DRAFT", "CERTIFIED"].includes(status)) {
       throw projectFault("Measurement status must be DRAFT or CERTIFIED.", 400);
     }
+    if (status === "CERTIFIED" && !hasPermission(actor?.role, "projects", "approve")) {
+      throw projectFault("Project approval permission required to certify BOQ measurements directly; record a DRAFT instead.", 403);
+    }
 
     const measuredAmount = roundHalala(currentQty * Number(item.unitRate || 0));
     const code = await generateCode("BOQM", "projects", undefined, tx);
@@ -281,11 +364,18 @@ export async function recordBoqMeasurement(projectId: string, boqItemId: string,
       },
     });
 
+    const certifiedAfter = await computeBoqCertifiedQty(tx, projectId, item.id);
+    if (status === "CERTIFIED" && certifiedAfter > Number(item.contractQty || 0) + 1e-6) {
+      throw projectFault(
+        `Certified quantity (${certifiedAfter}) would exceed BOQ contract quantity (${item.contractQty}).`,
+        409
+      );
+    }
     const updatedItem = await tx.boqItem.update({
       where: { id: item.id },
       data: {
         measuredQty: cumulativeQty,
-        ...(status === "CERTIFIED" ? { certifiedQty: Math.max(Number(item.certifiedQty || 0), cumulativeQty) } : {}),
+        ...(status === "CERTIFIED" ? { certifiedQty: certifiedAfter } : {}),
       },
     });
 
@@ -322,6 +412,12 @@ export async function generateIpcFromBoq(
       throw projectFault("Record and certify BOQ measured quantities before generating a BOQ-valued IPC.", 400);
     }
 
+    // Snapshot existing claims so an idempotent replay (claim already existed) can be detected exactly,
+    // without relying on clocks.
+    const preexistingClaimIds = new Set<string>(
+      (await tx.invoiceRequest.findMany({ where: { projectId }, select: { id: true } })).map((r: any) => r.id)
+    );
+
     const claim = await createProjectClaimInTransaction(
       tx,
       projectId,
@@ -340,6 +436,11 @@ export async function generateIpcFromBoq(
     );
 
     if (claim.status !== "PENDING") throw projectFault("This IPC has already been reviewed.",409);
+    if (preexistingClaimIds.has(claim.id)) {
+      // Idempotent replay: the claim was fixed at its original creation. Measurements certified since then
+      // belong to a later IPC, so nothing is linked here.
+      return { claim, certifiedCumulative: roundHalala(Number(claim.cumulativeWorkVal ?? certifiedCumulative)), replayed: true };
+    }
     // Link certified uninvoiced BOQ measurements to this newly generated IPC
     await tx.boqMeasurement.updateMany({
       where: { projectId, status: "CERTIFIED", invoiceRequestId: null },
@@ -369,7 +470,11 @@ export async function approveVariationOrder3D(projectId: string, amdId: string, 
       where: { entity: "ProjectAmendment", entityId: amendment.id, action: "CREATE" },
       orderBy: { createdAt: "asc" },
     });
-    if (creationAudit && isSameActor(creationAudit.details, actor, typeof actor === "string" ? actor : String(actor?.role || ""))) {
+    const creatorMarker = creationAudit?.details ? String(creationAudit.details).match(/\[User: (.*?)\]/) : null;
+    if (!creationAudit || !creatorMarker || !creatorMarker[1].trim()) {
+      throw projectFault("Cannot verify who raised this variation order.", 409);
+    }
+    if (isSameActor(creationAudit.details, actor, typeof actor === "string" ? actor : String(actor?.role || ""))) {
       throw projectFault(
         "Segregation of Duties violation: The submitter of a Variation Order cannot self-approve it.",
         403
@@ -386,6 +491,8 @@ export async function approveVariationOrder3D(projectId: string, amdId: string, 
     if (claimed.count !== 1) {
       throw projectFault("Variation Order was reviewed concurrently.", 409);
     }
+
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
 
     // Dimension 1: Commercial Contract Value
     const valueDelta = roundHalala(Number(amendment.valueChange || 0));
@@ -425,16 +532,25 @@ export async function approveVariationOrder3D(projectId: string, amdId: string, 
       throw projectFault("Budget revision cannot reduce Project estimatedCost below zero.", 400);
     }
 
-    if (budgetDelta !== 0 && amendment.targetStageId) {
+    if (amendment.targetStageId) {
       const targetStage = await tx.stage.findUnique({
         where: { id: amendment.targetStageId },
         include: { milestone: true },
       });
-      if (targetStage && targetStage.milestone?.projectId === projectId) {
-        const cat = normalizeProjectCostCategory(amendment.budgetCategory || "OTHER");
-        const col = STAGE_EST_COLUMN_MAP[cat] || "estOtherCosts";
-        const currentBucketVal = Number((targetStage as any)[col] || 0);
-        const nextBucketVal = roundHalala(Math.max(0, currentBucketVal + budgetDelta));
+      if (!targetStage || targetStage.milestone?.projectId !== projectId) {
+        throw projectFault("Variation Order target stage was not found on this project.", 404);
+      }
+      const cat = normalizeProjectCostCategory(amendment.budgetCategory || "OTHER");
+      const col = STAGE_EST_COLUMN_MAP[cat] || "estOtherCosts";
+      const currentBucketVal = Number((targetStage as any)[col] || 0);
+      const nextBucketVal = roundHalala(currentBucketVal + budgetDelta);
+      if (budgetDelta !== 0 && nextBucketVal < 0) {
+        throw projectFault(
+          `Budget change would make stage ${cat} budget negative (${currentBucketVal} ${budgetDelta >= 0 ? "+" : ""}${budgetDelta}).`,
+          409
+        );
+      }
+      if (budgetDelta !== 0) {
         await tx.stage.update({
           where: { id: targetStage.id },
           data: { [col]: nextBucketVal },

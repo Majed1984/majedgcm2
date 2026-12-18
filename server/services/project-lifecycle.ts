@@ -108,7 +108,7 @@ export async function computeProjectLifecycleSummary(
   const gate1Checks: LifecycleCheckItem[] = [
     { key: "lead", labelEn: "Project Manager assigned", labelAr: "تعيين مدير المشروع", passed: hasLead },
     { key: "commercial", labelEn: "Contract / commercial model defined", labelAr: "تحديد العقد والنموذج التجاري", passed: hasCommercialBasis },
-    { key: "charter", labelEn: "Charter / stakeholder governance logged", labelAr: "توثيق ميثاق المشروع وأصحاب المصلحة", passed: charterCount + stakeholderCount > 0 || isActivated },
+    { key: "charter", labelEn: "Charter / stakeholder governance logged", labelAr: "توثيق ميثاق المشروع وأصحاب المصلحة", passed: charterCount + stakeholderCount > 0 },
   ];
 
   const gate2Checks: LifecycleCheckItem[] = [
@@ -117,7 +117,7 @@ export async function computeProjectLifecycleSummary(
     { key: "baseline", labelEn: "Dual-control BASELINE approved", labelAr: "اعتماد خط الأساس المرجعي", passed: opts.hasBaseline },
   ];
 
-  const hasMobilizationActivity = reqCount > 0 || subcontractCount > 0 || opts.physicalProgress > 0 || isActivated;
+  const hasMobilizationActivity = reqCount > 0 || subcontractCount > 0 || opts.physicalProgress > 0;
   const gate3Checks: LifecycleCheckItem[] = [
     { key: "activated", labelEn: "Execution plan activated", labelAr: "تفعيل خطة التنفيذ", passed: isActivated },
     { key: "mobilized", labelEn: "Resources / subcontracts mobilized", labelAr: "تعبئة الموارد أو مقاولي الباطن", passed: hasMobilizationActivity },
@@ -169,7 +169,7 @@ export async function computeProjectLifecycleSummary(
       titleAr: "التأسيس والميثاق",
       targetTab: "overview",
       checks: gate1Checks,
-      done: hasLead && hasCommercialBasis && (charterCount + stakeholderCount > 0 || isActivated),
+      done: hasLead && hasCommercialBasis && charterCount + stakeholderCount > 0,
       blocked: !hasLead || !hasCommercialBasis,
     },
     {

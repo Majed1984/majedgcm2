@@ -48,8 +48,15 @@ describe('reseeded role fixtures', () => {
     expect(await db.contract.findMany({orderBy:{id:'asc'}})).toEqual(before);
     expect(await db.project.findUnique({where:{id:shared.id}})).toEqual(shared);
     expect(await db.project.count()).toBe(72);
-    expect(await db.projectActivity.count()).toBe(426);
-    expect(await db.activityDependency.count()).toBe(355);
+    expect(await db.projectActivity.count()).toBe(1070);
+    expect(await db.projectActivity.count({where:{activityType:"GROUP"}})).toBe(214);
+    expect(await db.projectActivity.count({where:{activityType:"MILESTONE",durationDays:0}})).toBe(214);
+    expect(await db.projectActivity.count({where:{totalFloatDays:{gt:0}}})).toBeGreaterThan(0);
+    expect(await db.activityDependency.count()).toBe(998);
+    expect(await db.projectActivity.count({where:{actualFinishDate:{not:null},OR:[{freeFloatDays:{not:0}},{totalFloatDays:{not:0}}]}})).toBe(0);
+    const held=await db.scheduleBaseline.findMany({where:{project:{status:"ON_HOLD"}}});
+    expect(held).toHaveLength(4);
+    for (const b of held) expect(Date.parse(b.forecastFinishDate!)-Date.parse(b.plannedFinishDate!)).toBe(14*86400000);
     expect(await db.$queryRawUnsafe('SELECT r.id FROM SiteMaterialRequisition r JOIN Stage s ON r.stageId=s.id JOIN Milestone m ON m.id=s.milestoneId WHERE m.projectId<>r.projectId')).toEqual([]);
     const claim=await db.invoiceRequest.findUniqueOrThrow({where:{code:'PM-QTY-001'}});
     const reserved=await db.claimQuantityReservation.aggregate({where:{invoiceRequestId:claim.id},_sum:{reservedQty:true,reservedAmount:true}});

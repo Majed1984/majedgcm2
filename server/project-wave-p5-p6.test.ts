@@ -222,7 +222,7 @@ describe("Projects Waves P5 & P6 (Migrations M32-M33): Subcontracts, Backcharges
     const wipRes = await fetch(`${baseUrl}/projects/${project.id}/wip-runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: financeToken },
-      body: JSON.stringify({ periodMonth: "2026-03", overrideProgressPct: 50 }),
+      body: JSON.stringify({ periodMonth: "2026-03", overrideProgressPct: 50, overrideReason: "Test override per engineer certificate" }),
     });
     expect(wipRes.status).toBe(201);
     const wip = await wipRes.json();
@@ -238,34 +238,34 @@ describe("Projects Waves P5 & P6 (Migrations M32-M33): Subcontracts, Backcharges
     const dupWip = await fetch(`${baseUrl}/projects/${project.id}/wip-runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: financeToken },
-      body: JSON.stringify({ periodMonth: "2026-03", overrideProgressPct: 50 }),
+      body: JSON.stringify({ periodMonth: "2026-03", overrideProgressPct: 50, overrideReason: "Test override per engineer certificate" }),
     });
     expect(dupWip.status).toBe(409);
 
-    // Create a LOCKED accounting period for 2029-04 and assert WIP run returns HTTP 423
+    // Create a LOCKED accounting period for 2026-04 and assert WIP run returns HTTP 423
     fiscalYear = await prisma.fiscalYear.create({
       data: {
         code: `FY-${suffix}`,
         name: `FY-${suffix}`,
-        startDate: new Date("2029-01-01T00:00:00Z"),
-        endDate: new Date("2029-12-31T23:59:59Z"),
+        startDate: new Date("2026-01-01T00:00:00Z"),
+        endDate: new Date("2026-12-31T23:59:59Z"),
         status: "OPEN",
       },
     });
     lockedPeriod = await prisma.accountingPeriod.create({
       data: {
         fiscalYearId: fiscalYear.id,
-        name: "2029-04",
+        name: "2026-04",
         periodNumber: 4,
-        startDate: new Date("2029-04-01T00:00:00Z"),
-        endDate: new Date("2029-04-30T23:59:59Z"),
+        startDate: new Date("2026-04-01T00:00:00Z"),
+        endDate: new Date("2026-04-30T23:59:59Z"),
         isLocked: true,
       },
     });
     const lockedRes = await fetch(`${baseUrl}/projects/${project.id}/wip-runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: financeToken },
-      body: JSON.stringify({ periodMonth: "2029-04", overrideProgressPct: 60 }),
+      body: JSON.stringify({ periodMonth: "2026-04", overrideProgressPct: 60, overrideReason: "Test override per engineer certificate" }),
     });
     expect(lockedRes.status).toBe(423);
   });
@@ -314,11 +314,17 @@ describe("Projects Waves P5 & P6 (Migrations M32-M33): Subcontracts, Backcharges
     const pacBlocked = await fetch(`${baseUrl}/projects/${project.id}/dlp/pac`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminToken },
-      body: JSON.stringify({ pacDate: "2026-10-01", dlpMonths: 12 }),
+      body: JSON.stringify({ pacDate: "2025-10-01", dlpMonths: 12 }),
     });
     expect(pacBlocked.status).toBe(409);
 
     // Verify & close snag -> PAC succeeds -> FAC succeeds -> Both PDFs valid %PDF-
+    const snagRectify = await fetch(`${baseUrl}/projects/${project.id}/snags/${snag.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: adminToken },
+      body: JSON.stringify({ status: "RECTIFIED" }),
+    });
+    expect(snagRectify.status).toBe(200);
     const snagClose = await fetch(`${baseUrl}/projects/${project.id}/snags/${snag.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: adminToken },
@@ -329,12 +335,12 @@ describe("Projects Waves P5 & P6 (Migrations M32-M33): Subcontracts, Backcharges
     const pacOk = await fetch(`${baseUrl}/projects/${project.id}/dlp/pac`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminToken },
-      body: JSON.stringify({ pacDate: "2026-10-01", dlpMonths: 12, pacRetentionPct: 50 }),
+      body: JSON.stringify({ pacDate: "2025-10-01", dlpMonths: 12, pacRetentionPct: 50 }),
     });
     expect(pacOk.status).toBe(201);
     const dlp = await pacOk.json();
     expect(dlp.status).toBe("IN_DLP");
-    expect(dlp.dlpEndDate).toBe("2027-10-01");
+    expect(dlp.dlpEndDate).toBe("2026-10-01");
 
     const pacPdf = await fetch(`${baseUrl}/projects/${project.id}/dlp/print-pdf?type=PAC`, { headers: { Authorization: adminToken } });
     expect(pacPdf.status).toBe(200);
@@ -343,7 +349,7 @@ describe("Projects Waves P5 & P6 (Migrations M32-M33): Subcontracts, Backcharges
     const facOk = await fetch(`${baseUrl}/projects/${project.id}/dlp/fac`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminToken },
-      body: JSON.stringify({ facDate: "2027-10-05" }),
+      body: JSON.stringify({ facDate: "2026-10-05" }),
     });
     expect(facOk.status).toBe(201);
     expect((await facOk.json()).status).toBe("FAC_ISSUED");

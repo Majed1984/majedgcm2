@@ -9,6 +9,19 @@ import {
   withSerializableTransaction,
 } from "../../utils";
 import { lockProject, projectFault, finiteNumber, validDate } from "../../services/project-controls";
+import { releaseRejectedClaim } from "../../services/project-claims";
+import { computeBoqCertifiedQty } from "./project-boq-wbs.service";
+
+const DEFAULT_RETENTION_RATE = 10;
+
+/** Default retention rate: closeout checklist retentionPct when set, otherwise 10. */
+async function resolveDefaultRetentionRate(db: any, projectId: string): Promise<number> {
+  const checklist = await db.projectCloseoutChecklist.findUnique({ where: { projectId } });
+  const pct = checklist?.retentionPct;
+  return pct !== null && pct !== undefined && Number.isFinite(Number(pct)) && Number(pct) >= 0 && Number(pct) <= 100
+    ? Number(pct)
+    : DEFAULT_RETENTION_RATE;
+}
 
 export async function createLocation(projectId: string, body: any, actor: any) {
   const code = String(body.code || "").trim().toUpperCase();
@@ -454,10 +467,15 @@ export async function reviewProgressEntry(
 
     // Sync approved certified quantities onto BoqItem if linked
     if (decision === "APPROVED" && entry.boqItemId) {
-      const allApprovedForBoq = await tx.progressMeasurementEntry.findMany({
-        where: { projectId, boqItemId: entry.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
-      });
-      const cumApproved = roundHalala(allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0));
+      const cumApproved = await computeBoqCertifiedQty(tx, projectId, entry.boqItemId);
+      const boqContractQty = Number(entry.boqItem?.contractQty || 0);
+      if (boqContractQty > 0 && cumApproved > boqContractQty + 0.0001) {
+        throw projectFault(
+          `Approving ${approvedQty} ${entry.unit} would bring certified quantity on BOQ ${entry.boqItem?.itemNo || entry.boqItemId} to ${cumApproved}, above its contract quantity (${boqContractQty}).`,
+          409,
+          "BOQ_CONTRACT_QTY_EXCEEDED"
+        );
+      }
       await tx.boqItem.update({
         where: { id: entry.boqItemId },
         data: {
@@ -527,6 +545,22 @@ export async function createMeasurementAdjustment(
       );
     }
 
+    // Positive adjustments raise certified quantity: they must not be self-approved. They are left SUBMITTED
+    // so a second approver can approve them through the normal measurement review (reviewProgressEntry enforces
+    // submitter != approver and the BOQ contract-quantity cap). Reductions stay immediately effective.
+    const needsSecondApprover = deltaQty > 0;
+    if (needsSecondApprover && parent.boqItemId && parent.boqItem) {
+      const contractQty = Number(parent.boqItem.contractQty || 0);
+      const cumNow = await computeBoqCertifiedQty(tx, projectId, parent.boqItemId);
+      if (contractQty > 0 && cumNow + deltaQty > contractQty + 0.0001) {
+        throw projectFault(
+          `Adjustment would bring certified quantity to ${roundHalala(cumNow + deltaQty)}, above BOQ contract quantity (${contractQty}).`,
+          409,
+          "BOQ_CONTRACT_QTY_EXCEEDED"
+        );
+      }
+    }
+
     const code = await generateCode("PMA", "projects", undefined, tx);
     const adj = await tx.progressMeasurementEntry.create({
       data: {
@@ -538,26 +572,23 @@ export async function createMeasurementAdjustment(
         sectorId: parent.sectorId,
         entryDate: new Date().toISOString().slice(0, 10),
         reportedQty: deltaQty,
-        approvedQty: roundHalala(deltaQty),
+        approvedQty: needsSecondApprover ? null : roundHalala(deltaQty),
         unit: parent.unit,
-        status: "APPROVED",
+        status: needsSecondApprover ? "SUBMITTED" : "APPROVED",
         isAdjustment: true,
         parentEntryId: parent.id,
         submittedById: actor?.id || null,
         submittedByName: actor?.name || actor?.email || actor?.role,
-        approvedById: actor?.id || null,
-        approvedByName: actor?.name || actor?.email || actor?.role,
-        approvedAt: new Date(),
+        approvedById: needsSecondApprover ? null : actor?.id || null,
+        approvedByName: needsSecondApprover ? null : actor?.name || actor?.email || actor?.role,
+        approvedAt: needsSecondApprover ? null : new Date(),
         eligibleForClaim: false,
         notes: reason,
       },
     });
 
-    if (parent.boqItemId) {
-      const allApprovedForBoq = await tx.progressMeasurementEntry.findMany({
-        where: { projectId, boqItemId: parent.boqItemId, status: { in: ["APPROVED", "ADJUSTMENT"] } },
-      });
-      const cumApproved = roundHalala(Math.max(0, allApprovedForBoq.reduce((s: number, e: any) => s + Number(e.approvedQty || 0), 0)));
+    if (parent.boqItemId && !needsSecondApprover) {
+      const cumApproved = await computeBoqCertifiedQty(tx,projectId,parent.boqItemId);
       await tx.boqItem.update({
         where: { id: parent.boqItemId },
         data: {
@@ -567,7 +598,7 @@ export async function createMeasurementAdjustment(
       });
     }
 
-    await logAudit("UPDATE", "ProgressMeasurementEntry", adj.id, `Adjustment ${adj.code} against ${parent.code}: ${deltaQty > 0 ? "+" : ""}${deltaQty} ${parent.unit} (${reason})`, actor, tx);
+    await logAudit("UPDATE", "ProgressMeasurementEntry", adj.id, `Adjustment ${adj.code} against ${parent.code}: ${deltaQty > 0 ? "+" : ""}${deltaQty} ${parent.unit} (${reason})${needsSecondApprover ? " [pending second approver]" : ""}`, actor, tx);
     return adj;
   });
 }
@@ -930,6 +961,8 @@ export async function createClaimFromMeasurementQueue(
 
   return withSerializableTransaction(async (tx) => {
     const project = await lockProject(tx, projectId);
+    const defaultRetentionRate = await resolveDefaultRetentionRate(tx, projectId);
+    const boqReservedInClaim = new Map<string, number>();
     let replayCode: string | undefined;
     let requestFingerprint: string | undefined;
     if (body.submissionKey !== undefined) {
@@ -937,7 +970,7 @@ export async function createClaimFromMeasurementQueue(
         throw projectFault("Invalid submission key.");
       const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
       replayCode = "BREQ-Q-" + digest([projectId,actor.id,body.submissionKey]).slice(0,32);
-      requestFingerprint = digest([allocations.map(l=>[l.measurementEntryId,l.claimQty]),body.retentionRate ?? 10,
+      requestFingerprint = digest([allocations.map(l=>[l.measurementEntryId,l.claimQty]),body.retentionRate ?? defaultRetentionRate,
         body.advanceDeducted ?? 0,body.description ?? ""]);
       const claim = await tx.invoiceRequest.findUnique({where:{code:replayCode}});
       if (claim) {
@@ -1003,6 +1036,25 @@ export async function createClaimFromMeasurementQueue(
         );
       }
 
+      const boqContractQty = Number(entry.boqItem?.contractQty || 0);
+      if (boqContractQty > 0) {
+        const boqReservedAgg = await tx.claimQuantityReservation.aggregate({
+          where: { boqItemId: entry.boqItemId, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
+          _sum: { reservedQty: true },
+        });
+        const boqClaimed = roundHalala(
+          Number(boqReservedAgg._sum?.reservedQty || 0) + (boqReservedInClaim.get(entry.boqItemId) || 0) + claimQty
+        );
+        if (boqClaimed > boqContractQty + 0.0001) {
+          throw projectFault(
+            `Cannot claim ${claimQty} ${entry.unit} on ${entry.code}: total claimed quantity on BOQ ${entry.boqItem?.itemNo || entry.boqItemId} (${boqClaimed}) would exceed its contract quantity (${boqContractQty}).`,
+            409,
+            "BOQ_CONTRACT_QTY_EXCEEDED"
+          );
+        }
+        boqReservedInClaim.set(entry.boqItemId, roundHalala((boqReservedInClaim.get(entry.boqItemId) || 0) + claimQty));
+      }
+
       const unitRate = Number(entry.boqItem?.unitRate || 0);
       if (unitRate <= 0) {
         throw projectFault(
@@ -1021,7 +1073,7 @@ export async function createClaimFromMeasurementQueue(
 
     const grossAmount = roundHalala(resolvedLines.reduce((s, l) => s + l.amount, 0));
     const totalQtyReserved = roundHalala(resolvedLines.reduce((s, l) => s + l.claimQty, 0));
-    const retentionRate = body.retentionRate !== undefined ? finiteNumber(body.retentionRate, "retentionRate", 100) : 10;
+    const retentionRate = body.retentionRate !== undefined ? finiteNumber(body.retentionRate, "retentionRate", 100) : defaultRetentionRate;
     const advanceDeducted = body.advanceDeducted !== undefined ? roundHalala(finiteNumber(body.advanceDeducted, "advanceDeducted")) : 0;
     const retentionDeducted = roundHalala((grossAmount * retentionRate) / 100);
     if (retentionDeducted + advanceDeducted > grossAmount + 0.001) {
@@ -1038,7 +1090,14 @@ export async function createClaimFromMeasurementQueue(
       - row.advanceDeducted, 0);
     if (advanceDeducted > Math.max(0,roundHalala(advanceBalance)) + 0.001)
       throw projectFault("Advance recovery exceeds the remaining approved advance.");
-    if (project.contractValue > 0) {
+    if (!(project.contractValue > 0)) {
+      throw projectFault(
+        "Project has no authorized contract value. Approve a contract value or variation before claiming measured quantities.",
+        400,
+        "IPC_EXCEEDS_CONTRACT_VALUE"
+      );
+    }
+    {
       const priorGross = grossWorkTotal(prior);
       if (priorGross + grossAmount > project.contractValue + 0.001) {
         throw projectFault(
@@ -1120,6 +1179,15 @@ export async function releaseClaimReservations(projectId: string, invoiceRequest
     if (claim.status === "INVOICED" || (claim.invoices && claim.invoices.length > 0)) {
       throw projectFault("Cannot release quantities from a claim that has already been invoiced.", 409);
     }
+    if (claim.status === "APPROVED") {
+      const actorId = actor?.id ? String(actor.id) : null;
+      if (!actorId || actorId === claim.requestedById || actorId === claim.approvedById) {
+        throw projectFault(
+          "Segregation of Duties: an approved claim must be released by someone other than its requester and approver.",
+          403
+        );
+      }
+    }
 
     const active = await tx.claimQuantityReservation.findMany({
       where: { projectId, invoiceRequestId, status: { in: ["DRAFT_RESERVED", "SUBMITTED", "CERTIFIED"] } },
@@ -1143,10 +1211,27 @@ export async function releaseClaimReservations(projectId: string, invoiceRequest
           description: `${claim.description ? `${claim.description} | ` : ""}[Released: ${cleanReason}]`,
         },
       });
-      await tx.invoiceReadyRecord.updateMany({
-        where: { source_key: claim.id, status: { in: ["PENDING", "READY"] } },
-        data: { status: "CANCELLED" },
-      });
+      // Cancels the invoice-ready record, unlinks BOQ measurements and releases reservations (shared with rejection).
+      await releaseRejectedClaim(tx, claim, actor);
+      // Reset the milestone/stage billing flags that approval set, unless another live claim still holds them.
+      if (claim.status === "APPROVED") {
+        const others = await tx.invoiceRequest.findMany({
+          where: { projectId, id: { not: claim.id }, status: { in: ["APPROVED", "INVOICED"] } },
+          select: { milestoneId: true, stageId: true },
+        });
+        if (claim.milestoneId && !others.some((o: any) => o.milestoneId === claim.milestoneId)) {
+          await tx.milestone.updateMany({
+            where: { id: claim.milestoneId, projectId, invoiceStatus: "INVOICE_READY" },
+            data: { invoiceStatus: "UNINVOICED" },
+          });
+        }
+        if (claim.stageId && !others.some((o: any) => o.stageId === claim.stageId)) {
+          await tx.stage.updateMany({
+            where: { id: claim.stageId, milestone: { projectId }, invoiceRequestStatus: "APPROVED" },
+            data: { invoiceRequestStatus: "UNINVOICED" },
+          });
+        }
+      }
     }
 
     await logAudit(
@@ -1178,6 +1263,12 @@ export async function updateCloseoutChecklist(projectId: string, body: any, acto
     const retentionReleaseStatus = body.retentionReleaseStatus === undefined ? existing?.retentionReleaseStatus ?? "LOCKED" : body.retentionReleaseStatus;
     if (!["PENDING","APPROVED"].includes(finalAcceptanceStatus) || !["LOCKED","ELIGIBLE","APPROVED","COLLECTED"].includes(retentionReleaseStatus))
       throw projectFault("Invalid acceptance or retention status.");
+    if (!canApprove) {
+      for (const key of ["contractVerified","punchListClosed","asBuiltDocsApproved"] as const) {
+        if (body[key] !== undefined && body[key] !== Boolean((existing as any)?.[key] ?? false))
+          throw projectFault("Project or finance approval required to change "+key+".",403);
+      }
+    }
     if (!canApprove && (body.finalAcceptanceStatus !== undefined || body.finalAcceptanceDate !== undefined || body.retentionReleaseStatus !== undefined))
       throw projectFault("Project or finance approval required.",403);
     if (existing?.retentionReleaseStatus === "COLLECTED" && retentionReleaseStatus !== "COLLECTED")
@@ -1203,6 +1294,30 @@ export async function updateCloseoutChecklist(projectId: string, body: any, acto
           "Retention release requires: (1) Contract terms verified, (2) Final Acceptance approved, (3) Punch-list closed, and (4) As-built documents approved.",
           409,
           "RETENTION_PREREQUISITES_INCOMPLETE"
+        );
+      }
+    }
+
+    if (body.retentionReleaseAmount !== undefined) {
+      const requestedRelease = finiteNumber(body.retentionReleaseAmount, "retentionReleaseAmount");
+      const linkedClaimId = body.retentionClaimId !== undefined ? body.retentionClaimId : existing?.retentionClaimId;
+      const claimRows = await tx.invoiceRequest.findMany({
+        where: { projectId, status: { not: "REJECTED" } },
+        select: { id: true, requestType: true, status: true, retentionDeducted: true, amount: true },
+      });
+      const held = claimRows
+        .filter((c: any) => ["APPROVED", "INVOICED"].includes(c.status))
+        .reduce((n: number, c: any) => n + Number(c.retentionDeducted || 0), 0);
+      // Releases already booked, excluding the claim this checklist entry is itself describing.
+      const priorReleased = claimRows
+        .filter((c: any) => c.requestType === "RETENTION_RELEASE" && c.id !== linkedClaimId)
+        .reduce((n: number, c: any) => n + Number(c.amount || 0), 0);
+      const available = roundHalala(Math.max(0, held - priorReleased));
+      if (requestedRelease > available + 0.001) {
+        throw projectFault(
+          `Retention release (SAR ${requestedRelease.toFixed(2)}) exceeds retention actually held (SAR ${available.toFixed(2)}).`,
+          409,
+          "RETENTION_RELEASE_EXCEEDS_HELD"
         );
       }
     }

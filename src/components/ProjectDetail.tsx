@@ -100,6 +100,7 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const [loading, setLoading] = useState(true);
   const [tabRefreshing, setTabRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const fetchGenRef = useRef(0);
   const loadedProjectIdRef = useRef<string | null>(null);
 
@@ -164,8 +165,10 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
       setLoadedWorkspace(workspaceKey);
       setProject(res.data);
       setError(null);
+      setErrorStatus(null);
     } catch (err: any) {
       if (axios.isCancel(err) || err?.name === "CanceledError" || gen !== fetchGenRef.current) return;
+      setErrorStatus(err.response?.status ?? null);
       setError(err.response?.data?.error || "Failed to load project details.");
     } finally {
       if (gen === fetchGenRef.current) {
@@ -191,24 +194,44 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
     );
   }
 
-  if (error || !project) {
+  const hasProject = !!project && project.id === id;
+  if (!hasProject) {
+    const notFound = errorStatus === 404 || (!error && !project);
     return (
       <div className="w-full space-y-6 animate-fade-in">
-        <PageBreadcrumb items={[{ label: "Operations & Projects" }, { label: "Projects Control", href: "/projects" }, { label: "Not Found" }]} />
-        <EmptyState
-          title="Project Not Found"
-          description={error || "The requested project record could not be found or has been archived."}
-          icon={HardHat}
-          action={
-            <ActionButton
-              icon={ArrowLeft}
-              variant="primary"
-              onClick={() => navigate("/projects")}
-            >
-              Back to Projects
-            </ActionButton>
-          }
-        />
+        <PageBreadcrumb items={[{ label: "Operations & Projects" }, { label: "Projects Control", href: "/projects" }, { label: notFound ? "Not Found" : "Error" }]} />
+        {notFound ? (
+          <EmptyState
+            title="Project Not Found"
+            description={error || "The requested project record could not be found or has been archived."}
+            icon={HardHat}
+            action={
+              <ActionButton
+                icon={ArrowLeft}
+                variant="primary"
+                onClick={() => navigate("/projects")}
+              >
+                Back to Projects
+              </ActionButton>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="Unable to load project"
+            description={error || "Something went wrong while loading this project."}
+            icon={HardHat}
+            action={
+              <div className="flex flex-wrap gap-2 justify-center">
+                <ActionButton icon={RefreshCw} variant="primary" onClick={() => fetchProject()}>
+                  Retry
+                </ActionButton>
+                <ActionButton icon={ArrowLeft} onClick={() => navigate("/projects")}>
+                  Back to Projects
+                </ActionButton>
+              </div>
+            }
+          />
+        )}
       </div>
     );
   }
@@ -268,6 +291,12 @@ export default function ProjectDetail({ role: propRole }: { role?: string } = {}
   const back = from && /^\/projects(?:\/list)?(?:\?|$)/.test(from) ? from : "/projects";
   return (
     <div dir={isRtl ? "rtl" : "ltr"} className="pm-project w-full min-w-0 space-y-4">
+      {error && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label={tr("Dismiss", "إغلاق")} className="cursor-pointer text-rose-700 hover:text-rose-900">×</button>
+        </div>
+      )}
       <header className="pm-split">
         <div className="min-w-0 flex-1 basis-80">
           <button type="button" onClick={()=>navigate(back)} className="flex items-center gap-2 text-xs font-semibold text-brand-purple cursor-pointer">

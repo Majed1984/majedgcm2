@@ -129,7 +129,7 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
         holidaysKey: parsedHolidays.join(","),
       });
       setDraftSim(res.data?.simulation || null);
-      setError(null);
+      setError(res.data?.simulationError || null);
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to load planning & schedule.");
     } finally {
@@ -262,7 +262,7 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
       await axios.post(`/api/projects/${project.id}/planning/baselines`, {
         action,
         label: baselineLabel || undefined,
-        reason: baselineReason || "Approved schedule baseline",
+        reason: baselineReason.trim(),
         statusDate,
       });
       setShowBaselineForm(false);
@@ -286,6 +286,7 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
     try {
       await axios.post(`/api/projects/${project.id}/planning/baselines`, {
         action: "APPROVE",
+        baselineId: baseline.id,
         label: baseline.label || undefined,
         reason: baseline.reason || `Approved ${baseline.label}`,
         statusDate: baseline.statusDate || statusDate,
@@ -753,10 +754,7 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
             <label className="block font-semibold text-slate-600 mb-1">{tr("Change Reason (Required for Audit)", "سبب الاعتماد / التعديل")}</label>
             <input type="text" value={baselineReason} onChange={(e) => setBaselineReason(e.target.value)} placeholder="Initial contractual baseline review" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300" />
           </div>
-          <ActionButton variant="outline" onClick={() => handleBaselineAction("SUBMIT")}>{tr("Submit Revision", "إرسال للاعتماد")}</ActionButton>
-          {canApprove && (
-            <ActionButton variant="primary" onClick={() => handleBaselineAction("APPROVE")}>{tr("Approve & Lock Baseline", "اعتماد وتثبيت خط الأساس")}</ActionButton>
-          )}
+          <ActionButton variant="outline" disabled={!baselineReason.trim()} onClick={() => handleBaselineAction("SUBMIT")}>{tr("Submit Revision", "إرسال للاعتماد")}</ActionButton>
         </div>
       )}
 
@@ -1119,7 +1117,7 @@ export default function PlanningGanttTab({ project, onUpdate }: { project: any; 
                     <p className="text-[11px] text-slate-500">{b.reason}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {b.status === "SUBMITTED" && canApprove && (
+                    {b.status === "SUBMITTED" && canApprove && b.id === planning.baselines.find((row:any)=>row.status==="SUBMITTED")?.id && (
                       <button
                         type="button"
                         onClick={() => handleApproveBaselineRevision(b)}

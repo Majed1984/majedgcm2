@@ -14,22 +14,32 @@ projectMembershipsRouter.get('/:projectId/access', async (req, res) => {
   ]);
   res.json({ members, candidates, candidatesMayHaveMore: candidates.length===100 });
 });
+const memberFail = (res: express.Response, e: any) => res.status(e?.httpStatus || 500).json({ error: e?.httpStatus ? e.message : 'Unable to process project access.' });
+const memberFault = (message: string, httpStatus: number) => Object.assign(new Error(message), { httpStatus });
 projectMembershipsRouter.put('/:projectId/access/:userId', async (req, res) => {
-  const note = String(req.body.note || '').trim().slice(0, 1000);
-  if (!note) return res.status(400).json({ error: 'An assignment reason is required.' });
-  const user = await prisma.user.findFirst({ where: { id: req.params.userId, isActive: true, role: { in: ['Project Manager','Supervisor'] } } });
-  if (!user) return res.status(400).json({ error: 'Choose an active project manager or supervisor.' });
-  const member = await withSerializableTransaction(async tx => {
-    const result = await tx.projectMembership.upsert({ where: { userId_projectId: { userId: user.id, projectId: req.params.projectId } }, create: { userId: user.id, projectId: req.params.projectId, assignedBy: (req as any).user.id }, update: {} });
-    await logAudit('GRANT_PROJECT_ACCESS', 'Project', req.params.projectId, `Granted assigned-project access to user ${user.id}: ${note}`, (req as any).user, tx);
-    return result;
-  }); res.json(member);
+  try {
+    const note = String(req.body?.note || '').trim().slice(0, 1000);
+    if (!note) return res.status(400).json({ error: 'An assignment reason is required.' });
+    if (!await prisma.project.findUnique({ where: { id: req.params.projectId }, select: { id: true } })) return res.status(404).json({ error: 'Project not found.' });
+    const user = await prisma.user.findFirst({ where: { id: req.params.userId, isActive: true, role: { in: ['Project Manager','Supervisor'] } } });
+    if (!user) return res.status(400).json({ error: 'Choose an active project manager or supervisor.' });
+    const member = await withSerializableTransaction(async tx => {
+      const result = await tx.projectMembership.upsert({ where: { userId_projectId: { userId: user.id, projectId: req.params.projectId } }, create: { userId: user.id, projectId: req.params.projectId, assignedBy: (req as any).user.id }, update: {} });
+      await logAudit('GRANT_PROJECT_ACCESS', 'Project', req.params.projectId, `Granted assigned-project access to user ${user.id}: ${note}`, (req as any).user, tx);
+      return result;
+    }); res.json(member);
+  } catch (e) { memberFail(res, e); }
 });
 projectMembershipsRouter.delete('/:projectId/access/:userId', async (req, res) => {
-  const note = String(req.body.note || '').trim().slice(0, 1000);
-  if (!note) return res.status(400).json({ error: 'A revocation reason is required.' });
-  await withSerializableTransaction(async tx => {
-    await tx.projectMembership.deleteMany({ where: { userId: req.params.userId, projectId: req.params.projectId } });
-    await logAudit('REVOKE_PROJECT_ACCESS', 'Project', req.params.projectId, `Revoked assigned-project access from user ${req.params.userId}: ${note}`, (req as any).user, tx);
-  }); res.json({ revoked: true });
+  try {
+    const note = String(req.body?.note || '').trim().slice(0, 1000);
+    if (!note) return res.status(400).json({ error: 'A revocation reason is required.' });
+    if (!await prisma.project.findUnique({ where: { id: req.params.projectId }, select: { id: true } })) return res.status(404).json({ error: 'Project not found.' });
+    const target = await prisma.user.findUnique({ where: { id: req.params.userId }, select: { id: true, role: true } });
+    await withSerializableTransaction(async tx => {
+      const removed = await tx.projectMembership.deleteMany({ where: { userId: req.params.userId, projectId: req.params.projectId } });
+      if (!removed.count) throw memberFault('Project access assignment not found.', 404);
+      await logAudit('REVOKE_PROJECT_ACCESS', 'Project', req.params.projectId, `Revoked assigned-project access from user ${target?.id || req.params.userId}${target?.role ? ` (role ${target.role})` : ''}: ${note}`, (req as any).user, tx);
+    }); res.json({ revoked: true });
+  } catch (e) { memberFail(res, e); }
 });

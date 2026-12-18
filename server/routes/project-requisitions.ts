@@ -12,6 +12,10 @@ export const fleetRequisitionsRouter = express.Router();
 const err = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
 const fail = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "Request or asset was claimed concurrently; refresh and retry." : "Unable to process project requisition" });
 const include = { manpower: { include: { lines: true } }, material: { include: { items: true, purchaseOrders: { select: { id: true, code: true, status: true, items: { select: { requisitionItemId: true, receivedQuantity: true } } } } } }, dispatches: { include: { assignment: { include: { equipment: true, usages: { select: { id: true, status: true, cost: true, hoursUsed: true, date: true } } } }, commitment: true } } };
+function parseDetails(raw: unknown) {
+  try { const parsed = JSON.parse(String(raw)); if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) throw new Error('bad'); return parsed; }
+  catch { throw err('Request data is corrupt and needs administrative review.', 409); }
+}
 function display(record: any, role: string) {
   let details:any;
   try{details=JSON.parse(record.details);if(!Array.isArray(details.items))throw Error();}catch{return maskEntity({...record,details:{items:[],notes:'Request data needs administrative review.'},requiresDataReview:true,workflow:{phase:'DATA_REVIEW_REQUIRED',owner:'System Admin',nextAction:'Ask an administrator to review this request before further actions.',overdue:false,lines:[]}},role);}
@@ -57,6 +61,7 @@ function input(body: any) {
   if (endDate && (endDate < startDate || endDate.getTime() - startDate.getTime() > 3660 * 86400000)) throw err("Invalid request date range.");
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) throw err("Provide 1–50 request lines.");
   const items = body.items.map((line: any) => {
+    if (!line || typeof line !== "object" || Array.isArray(line)) throw err("Each request line must be an object.");
     const description = String(line.description || "").trim(); const quantity = Number(line.quantity); const estimatedCost = line.estimatedCost === undefined || line.estimatedCost === "" ? 0 : Number(line.estimatedCost);
     const clientRate = line.clientRate === undefined || line.clientRate === "" || line.clientRate === null ? undefined : Number(line.clientRate);
     if (!description || description.length > 500 || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100000 || (kind !== "MATERIAL" && !Number.isInteger(quantity)) || !Number.isFinite(estimatedCost) || estimatedCost < 0 || !Number.isSafeInteger(Math.round(quantity * estimatedCost * 100)) || (clientRate !== undefined && (!Number.isFinite(clientRate) || clientRate < 0))) throw err("Each line needs a description, valid positive quantity and non-negative estimate. Worker/equipment quantities are whole numbers.");
@@ -122,10 +127,13 @@ projectRequisitionsRouter.post('/:projectId/requisitions/:id/review', async (req
       const current = await tx.projectRequisition.findFirst({ where: { id: req.params.id, projectId: req.params.projectId, fulfilmentMode: 'PROJECT' }, include: { project: true } });
       if (!current) throw err('Independent project requisition not found', 404);
       if (['CLOSED', 'COMPLETED', 'CANCELLED', 'ARCHIVED'].includes(current.project.status)) throw err('Closed projects cannot change requisitions.', 409);
+      // Business decision 2026-12-18: a Project Manager may approve their own project-fulfilled requisition; every other role may not. Self-review is recorded in the audit text.
+      const isSelfReview = (current.requesterId && current.requesterId === actor.id) || (!current.requesterId && isSameActor(current.requestedBy, actor, String(actor.role || '')));
+      if (isSelfReview && actor.role !== 'Project Manager') throw err('A requester cannot review their own project request.', 403);
       if (current.status === decision) return tx.projectRequisition.findUniqueOrThrow({ where: { id: current.id }, include });
       if (!(current.status === 'SUBMITTED' || (current.status === 'APPROVED' && decision === 'CANCELLED'))) throw err('This request cannot make that transition.', 409);
       const result = await tx.projectRequisition.update({ where: { id: current.id }, data: { status: decision, reviewedBy: formatAuditUser(actor), reviewedAt: new Date(), reviewNote: note }, include });
-      await logAudit('UPDATE', 'ProjectRequisition', current.id, `${decision} independent request ${current.code}: ${note}`, actor, tx);
+      await logAudit('UPDATE', 'ProjectRequisition', current.id, `${decision} independent request ${current.code}${isSelfReview ? ' (self-review by Project Manager)' : ''}: ${note}`, actor, tx);
       return result;
     });
     res.json(display(record, actor.role));
@@ -144,7 +152,7 @@ projectRequisitionsRouter.post('/:projectId/requisitions/:id/fulfil', async (req
       await tx.projectRequisition.updateMany({ where: { id: req.params.id, projectId: req.params.projectId, fulfilmentMode: 'PROJECT' }, data: { updatedAt: new Date() } });
       const current = await tx.projectRequisition.findFirst({ where: { id: req.params.id, projectId: req.params.projectId, fulfilmentMode: 'PROJECT' }, include: { project: true } });
       if (!current) throw err('Independent project requisition not found', 404);
-      const details = JSON.parse(current.details); const history = details.fulfilments || [];
+      const details = parseDetails(current.details); const history = details.fulfilments || [];
       const prior = history.find((item: any) => item.key === key);
       if (prior) { if (prior.hash !== hash) throw err('Submission key already used with different fulfilment details.', 409); return tx.projectRequisition.findUniqueOrThrow({ where: { id: current.id }, include }); }
       if (['CLOSED', 'COMPLETED', 'CANCELLED', 'ARCHIVED'].includes(current.project.status)) throw err('Closed projects cannot fulfil requisitions.', 409);
@@ -207,13 +215,14 @@ fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
       if (!["ACCEPTED", "PARTIALLY_DISPATCHED"].includes(request.status)) throw err("Fleet must accept the request before dispatch.", 409);
       const project = await tx.project.findUniqueOrThrow({ where: { id: request.projectId } });
       if (["COMPLETED", "CLOSED", "CANCELLED", "ARCHIVED"].includes(project.status)) throw err("The project is closed.", 409);
-      const line = JSON.parse(request.details).items[itemIndex];
+      const line = parseDetails(request.details).items[itemIndex];
       if (!line || request.dispatches.filter(d => d.itemIndex === itemIndex).length >= line.quantity) throw err("Request line is already fulfilled or invalid.", 409);
       const equipment = await tx.equipment.findUnique({ where: { id: equipmentId } });
       if (!equipment || !["AVAILABLE", "READY", "STANDBY"].includes(equipment.status)) throw err("Equipment is not available for dispatch.", 409);
-      const allowOverride =
-        (req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || "").trim())) &&
-        hasPermission(actor.role, "fleet", "approve");
+      const overrideRequested = req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || req.body?.complianceReason || "").trim());
+      const overrideReason = String(req.body?.complianceReason || req.body?.complianceOverrideReason || "").trim();
+      if (overrideRequested && overrideReason.length < 10) throw err("A compliance override requires complianceReason of at least 10 characters.");
+      const allowOverride = overrideRequested && hasPermission(actor.role, "fleet", "approve");
       if (!allowOverride) {
         const complianceGate = evaluateDispatchComplianceGate(equipment);
         if (!complianceGate.allowed) {
@@ -228,10 +237,10 @@ fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
       if (!Number.isSafeInteger(Math.round(days * roundHalala(dailyRate) * 100))) throw err("Commitment is outside the supported currency range.");
       const commitment = await projectOperation(tx,'projectCost','create',{ data: { code: await generateCode("EquipmentCommitment", "projects", undefined, tx), projectId: request.projectId, stageId: request.stageId, category: "Equipment", description: `Equipment commitment: ${equipment.name} (${equipment.code}) — ${request.code}`, quantity: days, unit: "day", unitCost: roundHalala(dailyRate), estimatedCost: roundHalala(days * roundHalala(dailyRate)), actualCost: 0, sourceModule: "FLEET_COMMITMENT", sourceKey: `REQ-${request.id}-${equipment.id}`, reference: assignment.code, notes: "Estimate only. Actual expense is posted from approved equipment usage; do not add this estimate to actual expenses." } });
       await tx.projectEquipmentDispatch.create({ data: { requisitionId: request.id, itemIndex, assignmentId: assignment.id, commitmentCostId: commitment.id } });
-      const required = JSON.parse(request.details).items.reduce((sum: number, item: any) => sum + item.quantity, 0);
+      const required = parseDetails(request.details).items.reduce((sum: number, item: any) => sum + item.quantity, 0);
       await tx.projectRequisition.update({ where: { id: request.id }, data: { status: request.dispatches.length + 1 >= required ? "DISPATCHED" : "PARTIALLY_DISPATCHED" } });
       await notification(tx, { userId: request.requesterId, projectId: request.projectId, title: "Equipment dispatched to project", message: `${request.code}: ${equipment.code} dispatched at SAR ${roundHalala(dailyRate)}/day. Commitment recorded; actual cost follows approved usage.` });
-      await logAudit("CREATE", "EquipmentAssignment", assignment.id, `Project requisition ${request.code}: dispatched ${equipment.code} at ${dailyRate}/day; estimated commitment ${commitment.estimatedCost}`, actor, tx);
+      await logAudit("CREATE", "EquipmentAssignment", assignment.id, `Project requisition ${request.code}: dispatched ${equipment.code} at ${dailyRate}/day; estimated commitment ${commitment.estimatedCost}${allowOverride ? ` [COMPLIANCE OVERRIDE: true; reason: ${overrideReason}]` : ""}`, actor, tx);
       return tx.projectRequisition.findUniqueOrThrow({ where: { id: request.id }, include });
     }); res.json(display(record, actor.role));
   } catch (e) { fail(res, e); }

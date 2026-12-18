@@ -10,6 +10,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
   const role = getRole();
   const isFinancialMasked = shouldMask(role, "projects");
   const canEdit = hasPermission(role, "projects", "edit");
+  const canCertify = hasPermission(role,"projects","approve") && !isFinancialMasked;
   const canApprove = hasPermission(role, "projects", "approve") || hasPermission(role, "finance", "approve");
 
   const [showForm, setShowForm] = useState(false);
@@ -199,24 +200,24 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
     }
   };
 
-  const handleMeasureBoq = async (itemId: string) => {
+  const handleMeasureBoq = async (itemId: string, certifyMeasurementId?:string) => {
     const qty = parseFloat(measureQtyInput);
-    if (!Number.isFinite(qty) || qty <= 0) {
-      setError("Enter a positive measured quantity to certify.");
+    if (!certifyMeasurementId && (!Number.isFinite(qty) || qty <= 0)) {
+      setError("Enter a positive measured quantity.");
       return;
     }
     setError(null);
     setSuccessMsg(null);
     try {
-      await axios.post(`/api/projects/${project.id}/boq/${itemId}/measure`, {
+      await axios.post(`/api/projects/${project.id}/boq/${itemId}/measure`, certifyMeasurementId ? {certifyMeasurementId} : {
         currentQty: qty,
-        status: "CERTIFIED",
+        status: "DRAFT",
         notes: measureNotes.trim() || undefined,
       });
       setMeasuringItemId(null);
       setMeasureQtyInput("");
       setMeasureNotes("");
-      setSuccessMsg("BOQ quantity certified and updated.");
+      setSuccessMsg(certifyMeasurementId ? "BOQ quantity certified." : "Measurement submitted for independent certification.");
       await loadBoq();
       onUpdate();
     } catch (err: any) {
@@ -753,7 +754,11 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                               <MapPin size={12} /> Allocate
                             </button>
                           )}
-                          {canEdit && (
+                          {canCertify && (it.pendingMeasurements || []).map((m:any)=>(
+                            <button type="button" key={m.id} className="rounded border border-emerald-300 px-2 py-1 text-xs text-emerald-800"
+                              onClick={()=>handleMeasureBoq(it.id,m.id)}>Certify {m.code} · {m.currentQty} {it.unit}</button>
+                          ))}
+                          {canEdit && !isFinancialMasked && (
                             <button
                               type="button"
                               onClick={() => setMeasuringItemId(measuringItemId === it.id ? null : it.id)}
@@ -779,7 +784,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                         <td colSpan={7} className="px-4 py-3">
                           <div className="flex flex-wrap items-end gap-3">
                             <div>
-                              <label className="block text-[11px] font-bold text-slate-600 mb-1">Add Certified Qty ({it.unit})</label>
+                              <label className="block text-[11px] font-bold text-slate-600 mb-1">Add measured quantity ({it.unit})</label>
                               <input
                                 type="number"
                                 step="any"
@@ -801,7 +806,7 @@ export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate
                               />
                             </div>
                             <ActionButton type="button" variant="primary" onClick={() => handleMeasureBoq(it.id)}>
-                              Certify Measurement
+                              Submit for certification
                             </ActionButton>
                             <ActionButton type="button" variant="outline" onClick={() => setMeasuringItemId(null)}>
                               Cancel

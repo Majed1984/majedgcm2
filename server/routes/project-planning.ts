@@ -7,7 +7,7 @@ import {
   logAudit,
   withSerializableTransaction,
 } from "../utils";
-import { projectError, lockProject, projectFault } from "../services/project-controls";
+import { projectError, lockProject, projectFault, validDate } from "../services/project-controls";
 import {
   getPlanningWorkspace,
   previewScheduleImport,
@@ -77,25 +77,48 @@ projectPlanningRouter.post("/:id/calendars", async (req, res) => {
     const name = String(req.body.name || "").trim();
     if (!name) throw projectFault("Calendar name is required.", 400);
     const durationBasis: DurationBasis = req.body.durationBasis === "CALENDAR_DAYS" ? "CALENDAR_DAYS" : "WORKING_DAYS";
-    const workingDays = JSON.stringify(
-      Array.isArray(req.body.workingDays)
-        ? req.body.workingDays
-        : durationBasis === "CALENDAR_DAYS"
-          ? ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]
-          : ["SUN", "MON", "TUE", "WED", "THU"]
-    );
-    const holidays = JSON.stringify(Array.isArray(req.body.holidays) ? req.body.holidays : []);
-    const isDefault = Boolean(req.body.isDefault);
+    const VALID_DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    let workingDaysList: string[];
+    if (req.body.workingDays === undefined || req.body.workingDays === null) {
+      workingDaysList = durationBasis === "CALENDAR_DAYS" ? VALID_DAYS : ["SUN", "MON", "TUE", "WED", "THU"];
+    } else {
+      if (!Array.isArray(req.body.workingDays) || req.body.workingDays.length === 0) {
+        throw projectFault("workingDays must be a non-empty array of day codes.", 400);
+      }
+      workingDaysList = req.body.workingDays.map((d: any) => String(d ?? "").trim().toUpperCase());
+      if (workingDaysList.some((d: string) => !VALID_DAYS.includes(d))) {
+        throw projectFault("workingDays may only contain SUN, MON, TUE, WED, THU, FRI, SAT.", 400);
+      }
+      workingDaysList = Array.from(new Set(workingDaysList));
+    }
+    const workingDays = JSON.stringify(workingDaysList);
+    let holidayList: string[] = [];
+    if (req.body.holidays !== undefined && req.body.holidays !== null) {
+      if (!Array.isArray(req.body.holidays) || req.body.holidays.length > 400) {
+        throw projectFault("holidays must be an array of at most 400 YYYY-MM-DD dates.", 400);
+      }
+      holidayList = req.body.holidays.map((h: any) => {
+        if (typeof h !== "string") throw projectFault("Each holiday must be a YYYY-MM-DD date string.", 400);
+        return validDate(h.trim(), "holiday") as string;
+      });
+      if (holidayList.some((h) => !h)) throw projectFault("Each holiday must be a YYYY-MM-DD date string.", 400);
+    }
+    const holidays = JSON.stringify(holidayList);
+    const isDefaultProvided = req.body.isDefault !== undefined && req.body.isDefault !== null;
 
     const cal = await withSerializableTransaction(async (tx) => {
       await lockProject(tx, req.params.id, false);
+      let existingCal: any = null;
+      if (req.body.id) {
+        existingCal = await tx.projectCalendar.findFirst({ where: { id: String(req.body.id), projectId: req.params.id } });
+        if (!existingCal) throw projectFault("Calendar not found on this project.", 404);
+      }
+      const isDefault = isDefaultProvided ? Boolean(req.body.isDefault) : Boolean(existingCal?.isDefault);
       if (isDefault) {
         await tx.projectCalendar.updateMany({ where: { projectId: req.params.id }, data: { isDefault: false } });
       }
       let saved;
-      if (req.body.id) {
-        const existingCal = await tx.projectCalendar.findFirst({ where: { id: String(req.body.id), projectId: req.params.id } });
-        if (!existingCal) throw projectFault("Calendar not found on this project.", 404);
+      if (existingCal) {
         saved = await tx.projectCalendar.update({
           where: { id: existingCal.id },
           data: { name, durationBasis, workingDays, holidays, isDefault },
@@ -138,68 +161,91 @@ projectPlanningRouter.post("/:id/planning/recalculate", async (req, res) => {
   const user = (req as any).user;
   if (!hasPermission(user?.role, "projects", "view")) return res.status(403).json({ error: "Access denied" });
   try {
-    const project = await prisma.project.findUnique({ where: { id: req.params.id } });
-    if (!project) throw projectFault("Project not found.", 404);
+    const publishDraft = req.body?.publishDraft === true;
+    if (publishDraft && !hasPermission(user?.role, "projects", "edit")) {
+      return res.status(403).json({ error: "Project edit permission required to update forecast dates." });
+    }
 
-    const [activities, dependencies, calendars] = await Promise.all([
-      prisma.projectActivity.findMany({ where: { projectId: project.id }, orderBy: { sortOrder: "asc" } }),
-      prisma.activityDependency.findMany({ where: { projectId: project.id } }),
-      prisma.projectCalendar.findMany({ where: { projectId: project.id } }),
-    ]);
-
-    const selectedCal = req.body.calendarId
-      ? calendars.find((c) => c.id === req.body.calendarId)
-      : calendars.find((c) => c.isDefault) || calendars[0];
-    const basisOverride: DurationBasis =
-      req.body.durationBasis === "WORKING_DAYS" || req.body.durationBasis === "CALENDAR_DAYS"
-        ? req.body.durationBasis
-        : selectedCal?.durationBasis === "WORKING_DAYS"
-          ? "WORKING_DAYS"
-          : "CALENDAR_DAYS";
-
-    const calSpec = parseCalendarSpec(
-      {
-        ...(selectedCal || {}),
-        durationBasis: basisOverride,
-        ...(Array.isArray(req.body.holidays) ? { holidays: req.body.holidays } : {}),
-      },
-      basisOverride
-    );
-
-    const simulation = simulateScheduleNetwork({
-      activities,
-      dependencies,
-      calendar: calSpec,
-      projectStartDate: req.body.projectStartDate || project.startDate,
-      statusDate: req.body.statusDate || null,
-    });
-
-    if (req.body.publishDraft === true) {
-      if (!hasPermission(user?.role, "projects", "edit")) {
-        return res.status(403).json({ error: "Project edit permission required to update forecast dates." });
+    const projectStartOverride = req.body?.projectStartDate ? validDate(String(req.body.projectStartDate), "projectStartDate") : null;
+    const statusDateOverride = req.body?.statusDate ? validDate(String(req.body.statusDate), "statusDate") : null;
+    let holidayOverride: string[] | null = null;
+    if (req.body?.holidays !== undefined) {
+      if (!Array.isArray(req.body.holidays) || req.body.holidays.length > 400) {
+        throw projectFault("holidays must be an array of at most 400 YYYY-MM-DD dates.", 400);
       }
-      await withSerializableTransaction(async (tx) => {
-        for (const a of simulation.activities) {
-          await tx.projectActivity.update({
-            where: { id: a.id },
-            data: {
-              forecastStartDate: a.draftStartDate,
-              forecastFinishDate: a.draftFinishDate,
-              earlyStartDay: a.earlyStartIdx,
-              earlyFinishDay: a.earlyFinishIdx,
-              lateStartDay: a.lateStartIdx,
-              lateFinishDay: a.lateFinishIdx,
-              totalFloatDays: a.totalFloatDays,
-              freeFloatDays: a.freeFloatDays,
-              calculatedCritical: a.calculatedCritical,
-              criticalityNote: a.criticalityNote,
-            },
-          });
-        }
-        await logAudit("UPDATE", "ProjectActivity", project.id, `Recalculated schedule forecast under ${calSpec.durationBasis} (${simulation.projectStartDate} -> ${simulation.projectFinishDate}); baseline unchanged.`, user, tx);
+      holidayOverride = req.body.holidays.map((h: any) => {
+        if (typeof h !== "string") throw projectFault("Each holiday must be a YYYY-MM-DD date string.", 400);
+        return validDate(h.trim(), "holiday") as string;
       });
     }
 
+    const compute = async (db: any) => {
+      const project = await db.project.findUnique({ where: { id: req.params.id } });
+      if (!project) throw projectFault("Project not found.", 404);
+
+      const [activities, dependencies, calendars] = await Promise.all([
+        db.projectActivity.findMany({ where: { projectId: project.id }, orderBy: { sortOrder: "asc" } }),
+        db.activityDependency.findMany({ where: { projectId: project.id } }),
+        db.projectCalendar.findMany({ where: { projectId: project.id } }),
+      ]);
+
+      const selectedCal = req.body.calendarId
+        ? calendars.find((c: any) => c.id === req.body.calendarId)
+        : calendars.find((c: any) => c.isDefault) || calendars[0];
+      const basisOverride: DurationBasis =
+        req.body.durationBasis === "WORKING_DAYS" || req.body.durationBasis === "CALENDAR_DAYS"
+          ? req.body.durationBasis
+          : selectedCal?.durationBasis === "WORKING_DAYS"
+            ? "WORKING_DAYS"
+            : "CALENDAR_DAYS";
+
+      const calSpec = parseCalendarSpec(
+        {
+          ...(selectedCal || {}),
+          durationBasis: basisOverride,
+          ...(holidayOverride ? { holidays: holidayOverride } : {}),
+        },
+        basisOverride
+      );
+
+      const simulation = simulateScheduleNetwork({
+        activities,
+        dependencies,
+        calendar: calSpec,
+        projectStartDate: projectStartOverride || project.startDate,
+        statusDate: statusDateOverride,
+      });
+      return { project, calSpec, simulation };
+    };
+
+    if (!publishDraft) {
+      const { simulation } = await compute(prisma);
+      return res.json(simulation);
+    }
+
+    const simulation = await withSerializableTransaction(async (tx) => {
+      await lockProject(tx, req.params.id);
+      const { project, calSpec, simulation } = await compute(tx);
+      for (const a of simulation.activities) {
+        await tx.projectActivity.update({
+          where: { id: a.id },
+          data: {
+            forecastStartDate: a.draftStartDate,
+            forecastFinishDate: a.draftFinishDate,
+            earlyStartDay: a.earlyStartIdx,
+            earlyFinishDay: a.earlyFinishIdx,
+            lateStartDay: a.lateStartIdx,
+            lateFinishDay: a.lateFinishIdx,
+            totalFloatDays: a.totalFloatDays,
+            freeFloatDays: a.freeFloatDays,
+            calculatedCritical: a.calculatedCritical,
+            criticalityNote: a.criticalityNote,
+          },
+        });
+      }
+      await logAudit("UPDATE", "ProjectActivity", project.id, `Recalculated schedule forecast under ${calSpec.durationBasis} (${simulation.projectStartDate} -> ${simulation.projectFinishDate}); baseline unchanged.`, user, tx);
+      return simulation;
+    });
     res.json(simulation);
   } catch (err) {
     projectError(res, err);

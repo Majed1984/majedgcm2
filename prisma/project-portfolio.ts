@@ -1,3 +1,4 @@
+import {seedSchedule} from "./project-schedules";
 import type { Prisma, Contract, User } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { projectPlanSignature } from "../server/services/project-plan-signature";
@@ -199,6 +200,7 @@ export async function seedProjectPortfolio(db:Tx, contracts:Contract[], users:Pe
       status:planning?"DRAFT":"APPROVED",statusDate:day(0),plannedStartDate:day(start),plannedFinishDate:day(finish),
       forecastFinishDate:day(finish+(hold?14:0)),snapshotJson:JSON.stringify(activities),createdBy:pm.name,
       approvedBy:planning?null:admin.name,approvedAt:planning?null:new Date(day(start))}});
+    await seedSchedule(db,projectId);
     if(measured)await db.scheduleImportBatch.create({data:{projectId,sourceFileName:"trench-programme.csv",status:"APPLIED",
       summaryJson:JSON.stringify({activities:activities.length}),rawRowsJson:JSON.stringify(activities),importedBy:pm.name,appliedAt:now}});
     await db.projectAudit.create({data:{projectId,code:"AUD-PM-"+key,action:"Demo project setup",description:demo,performedBy:pm.name}});

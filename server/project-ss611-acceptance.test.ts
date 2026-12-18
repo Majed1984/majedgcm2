@@ -168,6 +168,7 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     // Apply import twice (safe re-import by sourceActivityId without duplicates)
     const apply1 = await api("POST", `/api/projects/${projectId}/planning/import-apply/${preview.data.batch.id}`, "pm");
     expect(apply1.status).toBe(200);
+    expect((await api("POST",`/api/projects/${projectId}/planning/import-apply/${preview.data.batch.id}`,"pm")).status).toBe(409);
     const preview2 = await api("POST", `/api/projects/${projectId}/planning/import-preview`, "pm", { csvText: SS611_TEST_CSV, durationBasis: "CALENDAR_DAYS" });
     const apply2 = await api("POST", `/api/projects/${projectId}/planning/import-apply/${preview2.data.batch.id}`, "pm");
     expect(apply2.status).toBe(200);
@@ -197,14 +198,25 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     expect(plan.data.dependencies.some((d: any) => d.predecessorId === a640Id && d.successorId === a710Id && d.reviewFlag)).toBe(true);
     expect(plan.data.simulation.reviewFlags.some((f: any) => f.kind === "CRITICALITY_DISCREPANCY" && f.sourceActivityId === "A330")).toBe(true);
 
-    // Approve baseline v1
+    // Submit baseline (dual control: the approver must differ from the submitter), then approve it
+    const submitRes = await api("POST", `/api/projects/${projectId}/planning/baselines`, "pm", {
+      action: "SUBMIT",
+      label: "Contractual Reference Baseline v1 (submission)",
+      reason: "Initial acceptance baseline submission",
+    });
+    expect(submitRes.status).toBe(201);
+    expect((await api("POST",`/api/projects/${projectId}/planning/baselines`,"admin",{
+      action:"APPROVE",baselineId:"stale-revision",reason:"Wrong revision"
+    })).status).toBe(409);
+
+    // Approve baseline
     const baseRes = await api("POST", `/api/projects/${projectId}/planning/baselines`, "admin", {
       action: "APPROVE",
       label: "Contractual Reference Baseline v1",
       reason: "Initial acceptance baseline",
     });
     expect(baseRes.status).toBe(201);
-    expect(baseRes.data.baseline.versionNo).toBe(1);
+    expect(baseRes.data.baseline.versionNo).toBe(2);
 
     // Recalculate draft under WORKING_DAYS (Sun-Thu + holiday): forecast changes while approved baseline stays intact!
     const draftRecalc = await api("POST", `/api/projects/${projectId}/planning/recalculate`, "pm", {
@@ -225,6 +237,21 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     });
     expect(cycleRes.status).toBe(400);
     expect(cycleRes.data.code).toBe("SCHEDULE_CYCLE_DETECTED");
+
+    const reviewed = plan.data.dependencies.find((d: any) => d.predecessorId === a640Id && d.successorId === a710Id);
+    const resolved = await api("POST", `/api/projects/${projectId}/planning/dependencies/${reviewed.id}/resolve`, "pm",
+      { dependencyType: "SS", lagDays: 2, note: "Approved overlap" });
+    expect(resolved.status).toBe(200);
+    const manual = await api("POST", `/api/projects/${projectId}/planning/dependencies`, "pm",
+      { predecessorId: a420Id, successorId: a710Id, dependencyType: "SS", lagDays: 1 });
+    expect(manual.status).toBe(201);
+    const again = await api("POST", `/api/projects/${projectId}/planning/import-preview`, "pm", { csvText: SS611_TEST_CSV, durationBasis: "CALENDAR_DAYS" });
+    expect((await api("POST", `/api/projects/${projectId}/planning/import-apply/${again.data.batch.id}`, "pm")).status).toBe(200);
+    const refreshed = await api("GET", `/api/projects/${projectId}/planning`, "pm");
+    expect(refreshed.data.dependencies).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: reviewed.id, dependencyType: "SS", lagDays: 2, reviewResolved: true }),
+      expect.objectContaining({ id: manual.data.id, dependencyType: "SS", lagDays: 1 }),
+    ]));
   });
 
   it("Stage 2: keeps contractual BOQ intact across locations, enforces 1030/4120=25% ONLY on approved entries, and shows A610 PVC shortage readiness blocker", async () => {
@@ -424,6 +451,8 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     });
     expect(prematureRet.status).toBe(409);
 
+    // Release amount cannot exceed retention actually held (no approved claims carry retention yet).
+    expect((await api("PUT", `/api/projects/${projectId}/closeout-checklist`, "admin", { retentionReleaseAmount: 150000 })).status).toBe(409);
     const fullClose = await api("PUT", `/api/projects/${projectId}/closeout-checklist`, "admin", {
       contractVerified: true,
       finalAcceptanceStatus: "APPROVED",
@@ -431,7 +460,6 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
       punchListClosed: true,
       asBuiltDocsApproved: true,
       retentionReleaseStatus: "APPROVED",
-      retentionReleaseAmount: 150000,
     });
     expect(fullClose.status).toBe(200);
     expect(fullClose.data.retentionReleaseStatus).toBe("APPROVED");

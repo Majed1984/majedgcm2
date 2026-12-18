@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
+import React, { useState, useEffect, useRef } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { 
   ArrowLeft, 
   Save, 
@@ -9,9 +9,7 @@ import {
   Calendar, 
   DollarSign, 
   MapPin, 
-  User, 
-  FileText,
-  AlertCircle
+  User
 } from "lucide-react";
 import axios from "axios";
 import {
@@ -56,6 +54,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const submitLock = useRef(false);
 
   useEffect(() => {
     const loadContracts = async () => {
@@ -76,7 +75,8 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
         ]);
         setContracts(contractList);
         const available=Array.isArray(managersRes.data) ? managersRes.data : [];
-        const me=JSON.parse(localStorage.getItem("gcm_user")||"{}");
+        let me:any={};
+        try{me=JSON.parse(localStorage.getItem("gcm_user")||"{}")||{};}catch{me={};}
         setManagers(!isEdit && role==="Project Manager" ? available.filter((m:any)=>m.id===me.id) : available);
 
         if (isEdit && id) {
@@ -155,6 +155,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLock.current) return;
     setFormError(null);
 
     if (!formData.title.trim()) {
@@ -166,6 +167,16 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
       setFormError("Target finish must be on or after the project start date.");
       return;
     }
+    const negativeAmount = (value: string | number) => value !== "" && value !== "Restricted" && Number(value) < 0;
+    if (negativeAmount(formData.contractValue)) {
+      setFormError("Contract value cannot be negative.");
+      return;
+    }
+    if (negativeAmount(formData.estimatedCost)) {
+      setFormError("Estimated cost cannot be negative.");
+      return;
+    }
+    submitLock.current = true;
     setSaving(true);
     try {
       const payload: any = {
@@ -207,6 +218,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
       console.error("Error saving project:", err);
       setFormError(err.response?.data?.error || "Failed to save project record.");
     } finally {
+      submitLock.current = false;
       setSaving(false);
     }
   };
@@ -268,10 +280,11 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-contractId" className="block text-xs font-bold text-slate-700 mb-1">
                 Source Commercial Contract
               </label>
               <select
+                id="pf-contractId"
                 name="contractId"
                 value={formData.contractId}
                 onChange={handleContractChange}
@@ -291,13 +304,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-clientName" className="block text-xs font-bold text-slate-700 mb-1">
                 Linked Client Partner
               </label>
               <div className="relative">
                 <Building2 className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="text"
+                  id="pf-clientName"
                   readOnly
                   placeholder="Auto-populated from Contract"
                   value={formData.clientName}
@@ -307,11 +321,12 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-title" className="block text-xs font-bold text-slate-700 mb-1">
                 Project Title / Delivery Scope Name <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
+                id="pf-title"
                 name="title"
                 required
                 placeholder="e.g., SABIC Yanbu Petrochemical Plant Turnaround - Phase 2"
@@ -334,11 +349,12 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-location" className="block text-xs font-bold text-slate-700 mb-1">
                 Industrial Region / City
               </label>
               <input
                 type="text"
+                id="pf-location"
                 name="location"
                 placeholder="e.g., Jubail Industrial City / Yanbu / Riyadh"
                 value={formData.location}
@@ -348,11 +364,12 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-site" className="block text-xs font-bold text-slate-700 mb-1">
                 Site / Plot / Refinery Area
               </label>
               <input
                 type="text"
+                id="pf-site"
                 name="site"
                 placeholder="e.g., Area 4B - Cracker Unit"
                 value={formData.site}
@@ -362,13 +379,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-projectManagerId" className="block text-xs font-bold text-slate-700 mb-1">
                 Project manager account
               </label>
               <div className="relative">
                 <User className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <select
                   aria-label="Project manager account"
+                  id="pf-projectManagerId"
                   name="projectManagerId"
                   value={formData.projectManagerId}
                   onChange={(e) => {
@@ -404,10 +422,11 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-billingModel" className="block text-xs font-bold text-slate-700 mb-1">
                 Commercial Billing Model
               </label>
               <select
+                id="pf-billingModel"
                 name="billingModel"
                 value={formData.billingModel}
                 onChange={handleChange}
@@ -421,10 +440,11 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-priority" className="block text-xs font-bold text-slate-700 mb-1">
                 Delivery Priority
               </label>
               <select
+                id="pf-priority"
                 name="priority"
                 value={formData.priority}
                 onChange={handleChange}
@@ -439,10 +459,11 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-status" className="block text-xs font-bold text-slate-700 mb-1">
                 Lifecycle Status
               </label>
               <select
+                id="pf-status"
                 name="status"
                 value={formData.status}
                 onChange={handleChange}
@@ -468,13 +489,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-startDate" className="block text-xs font-bold text-slate-700 mb-1">
                 Planned Start Date
               </label>
               <div className="relative">
                 <Calendar className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="date"
+                  id="pf-startDate"
                   name="startDate"
                   value={formData.startDate}
                   onChange={handleChange}
@@ -484,13 +506,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-targetEndDate" className="block text-xs font-bold text-slate-700 mb-1">
                 Target Handover Date
               </label>
               <div className="relative">
                 <Calendar className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="date"
+                  id="pf-targetEndDate"
                   name="targetEndDate"
                   min={formData.startDate||undefined}
                   value={formData.targetEndDate}
@@ -503,12 +526,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             {!isFinancialMasked && (
               <>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="pf-contractValue" className="block text-xs font-bold text-slate-700 mb-1">
                     Contract Commitment Value (SAR)
                   </label>
                   <input
                     type="number"
                     step="any"
+                    min="0"
+                    id="pf-contractValue"
                     name="contractValue"
                     placeholder="0.00"
                     value={formData.contractValue === "Restricted" ? "" : formData.contractValue}
@@ -518,12 +543,14 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="pf-estimatedCost" className="block text-xs font-bold text-slate-700 mb-1">
                     Internal Estimated Cost Budget (SAR)
                   </label>
                   <input
                     type="number"
                     step="any"
+                    min="0"
+                    id="pf-estimatedCost"
                     name="estimatedCost"
                     placeholder="0.00"
                     value={formData.estimatedCost === "Restricted" ? "" : formData.estimatedCost}
@@ -535,10 +562,11 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
             )}
 
             <div className="md:col-span-2 lg:col-span-4">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="pf-description" className="block text-xs font-bold text-slate-700 mb-1">
                 Description & SOW Scope Notes
               </label>
               <textarea
+                id="pf-description"
                 name="description"
                 rows={3}
                 placeholder="Brief summary of works, scope deliverables, and HSE considerations..."

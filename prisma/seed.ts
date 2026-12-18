@@ -1,3 +1,4 @@
+import {seedRoleSchedule} from "./project-schedules";
 import {seedEnterpriseWaves} from './seed-enterprise-waves';
 import {gosiFixture,seedPayrollPolicyFixtures} from "../server/lib/test-payroll-policy";
 import { seedRoleWorkflows } from "./seed-role-workflows";
@@ -2291,6 +2292,7 @@ async function main() {
   console.log("\n================================================================");
   await seedRoleWorkflows(prisma, companyEmployee, users);
   await prisma.$transaction(tx=>seedEnterpriseWaves(tx,companyEmployee,users),{timeout:30000});
+  await prisma.$transaction(tx=>seedRoleSchedule(tx));
   await prisma.$transaction(tx=>sealPortfolio(tx),{timeout:120000});
   console.log("📊 MODEL RECORD SUMMARY COUNTS (ALL PRISMA MODELS)");
   console.log("================================================================");

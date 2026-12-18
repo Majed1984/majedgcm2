@@ -399,12 +399,13 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                     step="0.5"
                     min="0"
                     max="100"
+                    readOnly={!hasPermission(role,"projects","approve")}
                     placeholder="10.0"
                     value={formData.retentionRate}
                     onChange={(e) => setFormData({ ...formData, retentionRate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
                   />
-                  <span className="text-[11px] text-slate-400 mt-0.5 block">Contract-specific retention; confirm with Finance</span>
+                  <span className="text-[11px] text-slate-400 mt-0.5 block">{hasPermission(role,"projects","approve") ? "Confirm the contractual rate with Finance" : "Changing the 10% rate requires a project approver."}</span>
                 </div>
 
                 <div>

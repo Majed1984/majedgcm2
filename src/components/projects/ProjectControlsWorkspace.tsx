@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import axios from "axios";
 import { ShieldCheck, AlertTriangle, CheckCircle2, FileCheck2, Lock, Compass, BookOpen, Users } from "lucide-react";
 import { hasPermission, shouldMask } from "../../lib/erp-engines";
 import { useLanguage } from "../../lib/i18n";
+import { formatSar } from "../../lib/money";
 import { ActionButton, FormError, StatusBadge } from "../SharedComponents";
 
 const budgetFields = [
@@ -74,6 +76,41 @@ const FINANCIAL_LABELS_AR: Record<string, string> = {
   invoices: "فواتير العملاء بانتظار التحصيل",
 };
 
+const payloadCache = new WeakMap<object, any>();
+
+/** Parse a record payload once per record object; returns null when the payload is not valid JSON. */
+function recordPayload(record: any): any {
+  if (!record || typeof record !== "object") return null;
+  if (payloadCache.has(record)) return payloadCache.get(record);
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(record.payload || "{}");
+  } catch {
+    parsed = null;
+  }
+  payloadCache.set(record, parsed);
+  return parsed;
+}
+
+const buildAllocations = (project: any) =>
+  (project.milestones || [])
+    .flatMap((m: any) => m.stages || [])
+    .map((s: any) => ({
+      stageId: s.id,
+      ...Object.fromEntries(budgetFields.map((k) => [k, Number(s[k] || 0)])),
+    }));
+
+const buildScopePlan = (project: any) =>
+  (project.scopes || []).map((s: any) => ({
+    id: s.id,
+    title: s.title,
+    description: s.description,
+    quantity: s.quantity,
+    unit: s.unit,
+    contractValue: s.contractValue,
+    notes: s.notes,
+  }));
+
 export default function ProjectControlsWorkspace({
   project,
   role,
@@ -85,6 +122,12 @@ export default function ProjectControlsWorkspace({
 }) {
   const { language, isRtl } = useLanguage();
   const tr = (en: string, ar: string) => (language === "ar" ? ar : en);
+  const location = useLocation();
+  const money = (value: any) =>
+    value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+      ? formatSar(value, language)
+      : String(value ?? "—");
+  const confirmAction = (en: string, ar: string) => window.confirm(tr(en, ar));
 
   const [ready, setReady] = useState<any>(null);
   const [records, setRecords] = useState<any[]>([]);
@@ -112,26 +155,18 @@ export default function ProjectControlsWorkspace({
   const [note, setNote] = useState("");
   const [selected, setSelected] = useState("");
 
-  const [allocations, setAllocations] = useState<any[]>(() =>
-    (project.milestones || [])
-      .flatMap((m: any) => m.stages || [])
-      .map((s: any) => ({
-        stageId: s.id,
-        ...Object.fromEntries(budgetFields.map((k) => [k, Number(s[k] || 0)])),
-      }))
-  );
+  const [allocations, setAllocations] = useState<any[]>(() => buildAllocations(project));
 
-  const [scopePlan, setScopePlan] = useState<any[]>(() =>
-    (project.scopes || []).map((s: any) => ({
-      id: s.id,
-      title: s.title,
-      description: s.description,
-      quantity: s.quantity,
-      unit: s.unit,
-      contractValue: s.contractValue,
-      notes: s.notes,
-    }))
-  );
+  const [scopePlan, setScopePlan] = useState<any[]>(() => buildScopePlan(project));
+
+  const syncedVersion = useRef(`${project.id}|${project.updatedAt}`);
+  useEffect(() => {
+    const version = `${project.id}|${project.updatedAt}`;
+    if (syncedVersion.current === version) return;
+    syncedVersion.current = version;
+    setAllocations(buildAllocations(project));
+    setScopePlan(buildScopePlan(project));
+  }, [project.id, project.updatedAt]);
 
   const key = useRef(crypto.randomUUID());
   const canEdit = hasPermission(role, "projects", "edit");
@@ -210,26 +245,57 @@ export default function ProjectControlsWorkspace({
   ]);
 
   const run = async (action: () => Promise<any>) => {
+    if (busy) return;
     setBusy(true);
     setError(null);
+    let actionSucceeded = false;
     try {
-      await action();
-      await load();
-    } catch (e: any) {
-      setError(
-        e.response?.data?.error ||
-          tr(
-            "Unable to confirm this action. Refresh and retry.",
-            "تعذر تأكيد الإجراء. يرجى التحديث والمحاولة."
-          )
-      );
+      try {
+        await action();
+        actionSucceeded = true;
+      } catch (e: any) {
+        setError(
+          e.response?.data?.error ||
+            tr(
+              "Unable to confirm this action. Refresh and retry.",
+              "تعذر تأكيد الإجراء. يرجى التحديث والمحاولة."
+            )
+        );
+        if (e.response?.status === 409) {
+          // A stale record version: refresh so the next attempt uses the latest version.
+          try {
+            await load();
+          } catch {
+            /* the action error above is already shown */
+          }
+        }
+      }
+      if (actionSucceeded) {
+        try {
+          await load();
+        } catch {
+          setError(
+            tr(
+              "Saved, but the list could not be refreshed. Reload to see the latest data.",
+              "تم الحفظ، لكن تعذر تحديث القائمة. أعد تحميل الصفحة لعرض أحدث البيانات."
+            )
+          );
+        }
+      }
     } finally {
       setBusy(false);
     }
   };
 
-  const review = (record: any, decision: string) =>
-    run(async () => {
+  const review = (record: any, decision: string) => {
+    if (
+      !confirmAction(
+        decision === "APPROVED" ? "Approve this record? This cannot be undone." : "Reject this record? This cannot be undone.",
+        decision === "APPROVED" ? "اعتماد هذا السجل؟ لا يمكن التراجع عن ذلك." : "رفض هذا السجل؟ لا يمكن التراجع عن ذلك."
+      )
+    )
+      return;
+    return run(async () => {
       await axios.post(`/api/projects/${project.id}/controls/${record.id}/review`, {
         decision,
         note,
@@ -239,6 +305,7 @@ export default function ProjectControlsWorkspace({
       setNote("");
       onUpdate();
     });
+  };
 
   const handleSubmitRecord = (e: React.FormEvent) => {
     e.preventDefault();
@@ -312,6 +379,7 @@ export default function ProjectControlsWorkspace({
             <ActionButton
               disabled={busy || !ready?.hasBaseline}
               onClick={() =>
+                confirmAction("Activate the approved plan?", "تفعيل الخطة المعتمدة؟") &&
                 run(async () => {
                   await axios.put(`/api/projects/${project.id}`, { status: "ACTIVE" });
                   onUpdate();
@@ -325,6 +393,7 @@ export default function ProjectControlsWorkspace({
             <ActionButton
               disabled={busy || !ready?.canComplete}
               onClick={() =>
+                confirmAction("Approve physical completion? This cannot be undone.", "اعتماد الإكمال الميداني؟ لا يمكن التراجع عن ذلك.") &&
                 run(async () => {
                   await axios.put(`/api/projects/${project.id}`, { status: "COMPLETED" });
                   onUpdate();
@@ -338,6 +407,7 @@ export default function ProjectControlsWorkspace({
             <ActionButton
               disabled={busy}
               onClick={() =>
+                confirmAction("Archive this project? This cannot be undone.", "أرشفة هذا المشروع؟ لا يمكن التراجع عن ذلك.") &&
                 run(async () => {
                   await axios.put(`/api/projects/${project.id}`, { status: "ARCHIVED" });
                   onUpdate();
@@ -385,9 +455,10 @@ export default function ProjectControlsWorkspace({
             {ready.items.map((i: any) => {
               const clear = Number(i.count || 0) === 0;
               return (
-                <a
+                <Link
                   key={i.key}
-                  href={`?tab=${READINESS_TABS[i.key] || "controls"}`}
+                  to={{ search: `?tab=${READINESS_TABS[i.key] || "controls"}` }}
+                  state={location.state}
                   className={`border rounded-xl p-3 text-xs transition-colors flex items-center justify-between gap-2 focus-visible:outline-indigo-600 ${
                     clear
                       ? "border-slate-200 bg-slate-50/40 text-slate-600 hover:border-slate-300"
@@ -404,7 +475,7 @@ export default function ProjectControlsWorkspace({
                   >
                     {i.count}
                   </span>
-                </a>
+                </Link>
               );
             })}
           </div>
@@ -925,9 +996,8 @@ export default function ProjectControlsWorkspace({
             {(r.estimatedCost ?? r.amount) !== null && (r.estimatedCost ?? r.amount) !== undefined && (
               <p className="text-xs sm:text-sm font-mono font-semibold text-slate-900">
                 {Number.isFinite(Number(r.estimatedCost ?? r.amount))
-                  ? Number(r.estimatedCost ?? r.amount).toLocaleString()
-                  : tr("Restricted", "محظور")}{" "}
-                {tr("SAR", "ريال")}
+                  ? formatSar(r.estimatedCost ?? r.amount, language)
+                  : tr("Restricted", "محظور")}
               </p>
             )}
 
@@ -939,12 +1009,8 @@ export default function ProjectControlsWorkspace({
 
             {r.kind === "FINANCIAL_CLOSE" &&
               (() => {
-                let data: any = {};
-                try {
-                  data = JSON.parse(r.payload || "{}");
-                } catch {
-                  return null;
-                }
+                const data = recordPayload(r);
+                if (!data) return null;
                 const f = data.financialSummary;
                 return f ? (
                   <div className="border border-brand-border rounded-lg p-3 bg-slate-50/70 text-xs sm:text-sm">
@@ -952,9 +1018,9 @@ export default function ProjectControlsWorkspace({
                       {tr("Captured financial reconciliation", "التسوية المالية المحفوظة")}
                     </strong>
                     <p className="text-slate-700 mt-1">
-                      {tr("Budget", "الميزانية")}: {f.estimatedCost} ·{" "}
-                      {tr("Actual cost", "التكلفة الفعلية")}: {f.actualCost} ·{" "}
-                      {tr("Project value", "قيمة المشروع")}: {f.contractValue}
+                      {tr("Budget", "الميزانية")}: {money(f.estimatedCost)} ·{" "}
+                      {tr("Actual cost", "التكلفة الفعلية")}: {money(f.actualCost)} ·{" "}
+                      {tr("Project value", "قيمة المشروع")}: {money(f.contractValue)}
                     </p>
                   </div>
                 ) : null;
@@ -962,12 +1028,8 @@ export default function ProjectControlsWorkspace({
 
             {["FINANCIAL_CLOSE", "SETTLEMENT"].includes(r.kind) &&
               (() => {
-                let d: any = {};
-                try {
-                  d = JSON.parse(r.payload || "{}");
-                } catch {
-                  return null;
-                }
+                const d = recordPayload(r);
+                if (!d) return null;
                 const snapshot = d.settlement || d.snapshot;
                 return snapshot ? (
                   <div className="border border-brand-border rounded-lg p-3 bg-slate-50/70 text-xs sm:text-sm">
@@ -980,13 +1042,13 @@ export default function ProjectControlsWorkspace({
                       {tr("Due date", "تاريخ الاستحقاق")}: {r.targetDate || "—"}
                     </p>
                     <p className="text-slate-700">
-                      {tr("Retained balance", "رصيد الضمان")}: {snapshot.retainedBalance} ·{" "}
-                      {tr("Advance balance", "رصيد الدفعات المقدمة")}: {snapshot.advanceBalance}
+                      {tr("Retained balance", "رصيد الضمان")}: {money(snapshot.retainedBalance)} ·{" "}
+                      {tr("Advance balance", "رصيد الدفعات المقدمة")}: {money(snapshot.advanceBalance)}
                     </p>
                     {snapshot.invoices?.map((i: any) => (
                       <p key={i.id} className="text-slate-700">
                         {i.code} · {tr("Remaining", "المتبقي")}:{" "}
-                        {i.remainingAmount ?? i.grossAmount ?? i.amount} · {i.status}
+                        {money(i.remainingAmount ?? i.grossAmount ?? i.amount)} · {i.status}
                       </p>
                     ))}
                   </div>
@@ -995,13 +1057,8 @@ export default function ProjectControlsWorkspace({
 
             {r.kind === "BASELINE" &&
               (() => {
-                let snapshot: any = {};
-                try {
-                  snapshot = JSON.parse(r.payload || "{}");
-                } catch {
-                  return null;
-                }
-                if (!snapshot.project) return null;
+                const snapshot = recordPayload(r);
+                if (!snapshot?.project) return null;
                 const scopes = snapshot.scopePlan ?? snapshot.scopes ?? [];
                 return (
                   <details className="border border-brand-border rounded-lg p-3 bg-slate-50/60">

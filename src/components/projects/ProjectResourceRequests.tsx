@@ -6,6 +6,7 @@ import axios from 'axios';
 import { ActionButton, FormError, FormSuccess, StatusBadge } from '../SharedComponents';
 import { hasPermission } from '../../lib/erp-engines';
 import { formatSafe } from '../../lib/dateUtils';
+import { formatSar } from '../../lib/money';
 type Item = { description: string; quantity: string; unit: string; estimatedCost: string };
 const newItem = (): Item => ({ description: '', quantity: '1', unit: '', estimatedCost: '' });
 export default function ProjectResourceRequests({ project, role }: { project: any; role: string }) {
@@ -29,7 +30,7 @@ export default function ProjectResourceRequests({ project, role }: { project: an
       setSuccess(fulfilmentMode === "PROJECT" ? `${response.data.code} created for project manager approval and project fulfilment.` : `${response.data.code} sent to ${response.data.destination}. Track acceptance and fulfilment below; no department sign-in is needed.`); setTitle(''); setNotes(''); setItems([newItem()]); await load();
     } catch (e: any) { setError(e.response?.data?.error || 'Submission could not be confirmed. Refresh the request list before retrying; retries use the same submission key.'); } finally { setBusy(false); }
   };
-  const money = (value: any) => typeof value === 'number' ? `SAR ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Restricted';
+  const money = (value: any) => typeof value === 'number' ? formatSar(value) : 'Restricted';
   return <section className="space-y-5 min-w-0" data-testid="project-resource-requisitions"><div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs"><h2 className="font-semibold text-base sm:text-lg text-slate-900">Project resource requisitions</h2><p className="text-xs sm:text-sm text-slate-500 mt-1">Request manpower, heavy equipment or site materials here. Choose department-linked fulfilment or manage the request independently within this project. The project retains the decision and fulfilment trail.</p></div><FormError message={error} /><FormSuccess message={success} />
     {hasPermission(role, 'projects', 'edit') && <form onSubmit={submit} className="p-5 bg-white border border-brand-border rounded-xl shadow-xs space-y-4"><fieldset disabled={busy} className="space-y-4">
       <label className="block text-xs font-semibold text-slate-700">Fulfilment workflow<select aria-label="Requisition fulfilment workflow" value={fulfilmentMode} onChange={e => setFulfilmentMode(e.target.value)} className="mt-1 block w-full border border-brand-border rounded-lg px-3 py-2 text-xs sm:text-sm bg-white"><option value="DEPARTMENT">Department-linked — send to responsible module</option><option value="PROJECT">Independent — project manager approves and fulfils</option></select></label>

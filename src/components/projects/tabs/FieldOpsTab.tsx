@@ -87,16 +87,16 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
     }
   };
 
-  const handleAnswerRfi = async (rfiId: string) => {
+  const handleAnswerRfi = async (rfiId: string, close=false) => {
     const response = rfiReplyText.trim();
-    if (!response) return;
+    if (!response && !close) return;
     setError(null);
     setSuccess(null);
     try {
-      await axios.post(`/api/projects/${project.id}/rfis/${rfiId}/answer`, { response, status: "ANSWERED" });
+      await axios.post(`/api/projects/${project.id}/rfis/${rfiId}/answer`, { response:close?undefined:response, status:close?"CLOSED":"ANSWERED" });
       setAnsweringRfiId(null);
       setRfiReplyText("");
-      setSuccess("Engineering RFI response recorded.");
+      setSuccess(close?"RFI closed.":"Engineering RFI response recorded.");
       await loadFieldOps();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to answer RFI.");
@@ -117,10 +117,10 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
     }
   };
 
-  const handleCloseSnag = async (snagId: string) => {
+  const handleCloseSnag = async (snagId: string, status: "RECTIFIED" | "VERIFIED_CLOSED") => {
     setError(null);
     try {
-      await axios.put(`/api/projects/${project.id}/snags/${snagId}`, { status: "VERIFIED_CLOSED", rectificationNotes: "Verified rectified on site." });
+      await axios.put(`/api/projects/${project.id}/snags/${snagId}`, { status });
       await loadFieldOps();
     } catch (err: any) {
       setError(err.response?.data?.error || "Failed to update snag status.");
@@ -140,11 +140,14 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
     }
   };
 
+  const [earlyAcceptanceReason,setEarlyAcceptanceReason] = useState("");
+  const facDate = new Date(Date.now()+10800000).toISOString().slice(0,10);
+  const earlyAcceptance = data.dlpRecord?.dlpEndDate && facDate < data.dlpRecord.dlpEndDate;
   const handleIssueFac = async () => {
     setError(null);
     setSuccess(null);
     try {
-      await axios.post(`/api/projects/${project.id}/dlp/fac`, {});
+      await axios.post(`/api/projects/${project.id}/dlp/fac`, {facDate,earlyAcceptanceReason:earlyAcceptanceReason.trim()});
       setSuccess("Final Acceptance Certificate (FAC) issued.");
       await loadFieldOps();
       onUpdate();
@@ -225,9 +228,13 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
               </>
             )}
             {canApprove && data.dlpRecord?.status === "IN_DLP" && (
-              <ActionButton type="button" variant="primary" onClick={handleIssueFac}>
+              <>
+              {earlyAcceptance && <label className="grid gap-1 text-xs">Reason for early acceptance (10+ characters)
+                <input className="rounded border p-2" value={earlyAcceptanceReason} onChange={e=>setEarlyAcceptanceReason(e.target.value)}/>
+              </label>}
+              <ActionButton type="button" disabled={!!earlyAcceptance && earlyAcceptanceReason.trim().length<10} variant="primary" onClick={handleIssueFac}>
                 Issue FAC Certificate
-              </ActionButton>
+              </ActionButton></>
             )}
           </div>
         </div>
@@ -307,7 +314,8 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
                 <div className="font-bold text-slate-800">{r.subject}</div>
                 <p className="text-slate-600">{r.question}</p>
                 {r.response && <p className="text-emerald-700 bg-emerald-50 p-1.5 rounded">Ans: {r.response}</p>}
-                {r.status === "OPEN" && canEdit && (
+                {r.status === "ANSWERED" && (canEdit || canApprove) && <button type="button" className="font-semibold text-indigo-700" onClick={()=>handleAnswerRfi(r.id,true)}>Close RFI</button>}
+                {r.status === "OPEN" && (canEdit || canApprove) && (
                   answeringRfiId === r.id ? (
                     <div className="space-y-2 pt-2 border-t border-slate-100">
                       <textarea
@@ -385,8 +393,8 @@ export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpd
                 <div className="font-bold text-slate-800">{s.title}</div>
                 {s.location && <div className="text-[11px] text-slate-500">Zone: {s.location}</div>}
                 {s.status !== "VERIFIED_CLOSED" && (canEdit || canApprove) && (
-                  <button type="button" onClick={() => handleCloseSnag(s.id)} className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer">
-                    Verify &amp; Close Snag
+                  <button type="button" onClick={() => handleCloseSnag(s.id,s.status==="RECTIFIED"?"VERIFIED_CLOSED":"RECTIFIED")} className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer">
+                    {s.status==="RECTIFIED"?"Verify and close":"Mark rectified"}
                   </button>
                 )}
               </div>

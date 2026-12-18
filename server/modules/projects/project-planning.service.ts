@@ -1,568 +1,16 @@
+import type { ActivityDependency } from "@prisma/client";
+import { createHash } from "node:crypto";
 import {
   generateCode,
   logAudit,
   hasPermission,
+  isSameActor,
   withSerializableTransaction,
 } from "../../utils";
 import { lockProject, projectFault, validDate } from "../../services/project-controls";
 
-export type DurationBasis = "CALENDAR_DAYS" | "WORKING_DAYS";
-export type DependencyType = "FS" | "SS" | "UNSPECIFIED";
-
-const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"] as const;
-
-export interface CalendarSpec {
-  id?: string | null;
-  name?: string;
-  durationBasis: DurationBasis;
-  workingDays: string[];
-  holidays: Set<string>;
-}
-
-export function parseCalendarSpec(cal: any, fallbackBasis: DurationBasis = "CALENDAR_DAYS"): CalendarSpec {
-  let workingDays: string[] = ["SUN", "MON", "TUE", "WED", "THU"];
-  let holidays = new Set<string>();
-  const basis: DurationBasis =
-    cal?.durationBasis === "WORKING_DAYS" || cal?.durationBasis === "CALENDAR_DAYS"
-      ? cal.durationBasis
-      : fallbackBasis;
-
-  if (cal?.workingDays) {
-    try {
-      const parsed = typeof cal.workingDays === "string" ? JSON.parse(cal.workingDays) : cal.workingDays;
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        workingDays = parsed.map((d: any) => String(d).trim().toUpperCase());
-      }
-    } catch {
-      // keep default Sun-Thu
-    }
-  }
-  if (basis === "CALENDAR_DAYS" && !cal?.workingDays) {
-    workingDays = [...DAY_NAMES];
-  }
-  if (cal?.holidays) {
-    try {
-      const parsedH = typeof cal.holidays === "string" ? JSON.parse(cal.holidays) : cal.holidays;
-      if (Array.isArray(parsedH)) {
-        holidays = new Set(parsedH.map((h: any) => String(h).trim()).filter((s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s)));
-      }
-    } catch {
-      // ignore invalid holiday list
-    }
-  }
-
-  return {
-    id: cal?.id || null,
-    name: cal?.name || (basis === "CALENDAR_DAYS" ? "Inclusive Calendar (7d/wk)" : "Saudi Workweek (Sun–Thu)"),
-    durationBasis: basis,
-    workingDays: basis === "CALENDAR_DAYS" ? [...DAY_NAMES] : workingDays,
-    holidays,
-  };
-}
-
-export function isoToUtcDayIndex(dateStr: string): number {
-  const ms = Date.parse(`${dateStr}T00:00:00Z`);
-  if (!Number.isFinite(ms)) throw projectFault(`Invalid calendar date '${dateStr}'.`, 400);
-  return Math.floor(ms / 86_400_000);
-}
-
-export function utcDayIndexToIso(dayIdx: number): string {
-  return new Date(dayIdx * 86_400_000).toISOString().slice(0, 10);
-}
-
-export function isWorkingDayIndex(dayIdx: number, cal: CalendarSpec): boolean {
-  const iso = utcDayIndexToIso(dayIdx);
-  if (cal.holidays.has(iso)) return false;
-  if (cal.durationBasis === "CALENDAR_DAYS") return true;
-  const dow = new Date(dayIdx * 86_400_000).getUTCDay();
-  return cal.workingDays.includes(DAY_NAMES[dow]);
-}
-
-export function alignDayIndex(dayIdx: number, cal: CalendarSpec, direction: 1 | -1 = 1): number {
-  let cur = dayIdx;
-  for (let guard = 0; guard < 3660; guard++) {
-    if (isWorkingDayIndex(cur, cal)) return cur;
-    cur += direction;
-  }
-  return dayIdx;
-}
-
-export function addWorkingDaysIndex(startDayIdx: number, offsetWorkingDays: number, cal: CalendarSpec): number {
-  let cur = alignDayIndex(startDayIdx, cal, offsetWorkingDays >= 0 ? 1 : -1);
-  if (offsetWorkingDays === 0) return cur;
-  const step: 1 | -1 = offsetWorkingDays > 0 ? 1 : -1;
-  let remaining = Math.abs(offsetWorkingDays);
-  for (let guard = 0; guard < 20000 && remaining > 0; guard++) {
-    cur += step;
-    if (isWorkingDayIndex(cur, cal)) {
-      remaining--;
-    }
-  }
-  return cur;
-}
-
-export function countWorkingDaysInclusive(startStr: string, finishStr: string, cal: CalendarSpec): number {
-  const startIdx = isoToUtcDayIndex(startStr);
-  const finishIdx = isoToUtcDayIndex(finishStr);
-  if (finishIdx < startIdx) return 0;
-  let count = 0;
-  for (let d = startIdx; d <= finishIdx; d++) {
-    if (isWorkingDayIndex(d, cal)) count++;
-  }
-  return count;
-}
-
-export function finishFromStartAndDuration(startIdx: number, durationDays: number, cal: CalendarSpec): number {
-  const alignedStart = alignDayIndex(startIdx, cal, 1);
-  if (durationDays <= 0) return alignedStart; // zero-duration milestone
-  return addWorkingDaysIndex(alignedStart, durationDays - 1, cal);
-}
-
-export function startFromFinishAndDuration(finishIdx: number, durationDays: number, cal: CalendarSpec): number {
-  const alignedFinish = alignDayIndex(finishIdx, cal, -1);
-  if (durationDays <= 0) return alignedFinish;
-  return addWorkingDaysIndex(alignedFinish, -(durationDays - 1), cal);
-}
-
-export function workingOffsetBetween(fromIdx: number, toIdx: number, cal: CalendarSpec): number {
-  if (toIdx === fromIdx) return 0;
-  const step = toIdx > fromIdx ? 1 : -1;
-  let count = 0;
-  for (let d = fromIdx; d !== toIdx; d += step) {
-    if (isWorkingDayIndex(d + step, cal)) count += step;
-  }
-  return count;
-}
-
-export function detectDependencyCycle(
-  activities: Array<{ id: string; sourceActivityId: string }>,
-  dependencies: Array<{ predecessorId: string; successorId: string }>
-): { hasCycle: boolean; cycleSourceIds: string[] } {
-  const byId = new Map(activities.map((a) => [a.id, a.sourceActivityId]));
-  const adj = new Map<string, string[]>();
-  for (const dep of dependencies) {
-    if (dep.predecessorId === dep.successorId) {
-      const code = byId.get(dep.predecessorId) || dep.predecessorId;
-      return { hasCycle: true, cycleSourceIds: [code, code] };
-    }
-    const list = adj.get(dep.predecessorId) || [];
-    list.push(dep.successorId);
-    adj.set(dep.predecessorId, list);
-  }
-
-  const state = new Map<string, number>(); // 0=unvisited, 1=visiting, 2=done
-  const stack: string[] = [];
-
-  function dfs(node: string): string[] | null {
-    state.set(node, 1);
-    stack.push(node);
-    for (const next of adj.get(node) || []) {
-      const st = state.get(next) || 0;
-      if (st === 1) {
-        const idx = stack.indexOf(next);
-        return [...stack.slice(idx), next].map((id) => byId.get(id) || id);
-      }
-      if (st === 0) {
-        const found = dfs(next);
-        if (found) return found;
-      }
-    }
-    stack.pop();
-    state.set(node, 2);
-    return null;
-  }
-
-  for (const act of activities) {
-    if ((state.get(act.id) || 0) === 0) {
-      const cycle = dfs(act.id);
-      if (cycle) return { hasCycle: true, cycleSourceIds: cycle };
-    }
-  }
-  return { hasCycle: false, cycleSourceIds: [] };
-}
-
-export function parsePredecessorSpec(raw: string): Array<{
-  sourceId: string;
-  type: DependencyType;
-  lagDays: number;
-  unspecified: boolean;
-}> {
-  const txt = String(raw || "").trim();
-  if (!txt) return [];
-  const tokens = txt.split(/[;,]+/).map((t) => t.trim()).filter(Boolean);
-  const parsed: Array<{ sourceId: string; type: DependencyType; lagDays: number; unspecified: boolean }> = [];
-  for (const token of tokens) {
-    // Examples: "A420 SS+32", "A420(SS+32)", "A640 (Unspecified)", "A640?", "A230 FS+0", "A420"
-    const m = token.match(/^([A-Za-z0-9_-]+)\s*(?:\(?\s*(FS|SS|UNSPECIFIED|\?)?\s*([+-]\s*\d+)?\s*\)?)?$/i);
-    if (!m) continue;
-    const sourceId = m[1].toUpperCase();
-    const rawType = (m[2] || "").toUpperCase();
-    const lagStr = (m[3] || "").replace(/\s+/g, "");
-    const lagDays = lagStr ? Number.parseInt(lagStr, 10) || 0 : 0;
-    const unspecified = !rawType || rawType === "?" || rawType === "UNSPECIFIED";
-    const type: DependencyType = rawType === "SS" ? "SS" : rawType === "FS" ? "FS" : "UNSPECIFIED";
-    parsed.push({ sourceId, type, lagDays, unspecified });
-  }
-  return parsed;
-}
-
-export interface SimulatedActivityResult {
-  id: string;
-  sourceActivityId: string;
-  name: string;
-  wbsCode: string;
-  wbsGroup: string;
-  activityType: string;
-  durationDays: number;
-  remainingDurationDays: number;
-  baselineStartDate: string | null;
-  baselineFinishDate: string | null;
-  draftStartDate: string | null;
-  draftFinishDate: string | null;
-  deltaFinishDays: number;
-  earlyStartIdx: number;
-  earlyFinishIdx: number;
-  lateStartIdx: number;
-  lateFinishIdx: number;
-  totalFloatDays: number;
-  freeFloatDays: number;
-  sourceCriticalFlag: boolean;
-  calculatedCritical: boolean;
-  criticalityNote: string | null;
-}
-
-export function simulateScheduleNetwork(input: {
-  activities: any[];
-  dependencies: any[];
-  calendar: CalendarSpec;
-  projectStartDate?: string | null;
-  statusDate?: string | null;
-}) {
-  const { activities, dependencies, calendar, projectStartDate, statusDate } = input;
-  const leafActivities = activities.filter((a) => a.activityType !== "GROUP");
-  const cycleCheck = detectDependencyCycle(leafActivities, dependencies);
-  if (cycleCheck.hasCycle) {
-    throw projectFault(
-      `Dependency cycle detected: ${cycleCheck.cycleSourceIds.join(" -> ")}. Resolve circular links before recalculating.`,
-      400,
-      "SCHEDULE_CYCLE_DETECTED"
-    );
-  }
-
-  const allStarts = leafActivities
-    .map((a) => a.plannedStartDate || a.forecastStartDate || a.baselineStartDate)
-    .filter((d): d is string => Boolean(d && /^\d{4}-\d{2}-\d{2}$/.test(d)))
-    .sort();
-  const anchorIso = projectStartDate && /^\d{4}-\d{2}-\d{2}$/.test(projectStartDate)
-    ? projectStartDate
-    : allStarts[0] || "2027-01-03";
-  const anchorIdx = alignDayIndex(isoToUtcDayIndex(anchorIso), calendar, 1);
-
-  const actMap = new Map(leafActivities.map((a) => [a.id, a]));
-  const predsBySucc = new Map<string, any[]>();
-  const succsByPred = new Map<string, any[]>();
-  for (const dep of dependencies) {
-    if (!actMap.has(dep.predecessorId) || !actMap.has(dep.successorId)) continue;
-    predsBySucc.set(dep.successorId, [...(predsBySucc.get(dep.successorId) || []), dep]);
-    succsByPred.set(dep.predecessorId, [...(succsByPred.get(dep.predecessorId) || []), dep]);
-  }
-
-  // Kahn topological order
-  const inDegree = new Map<string, number>();
-  for (const a of leafActivities) inDegree.set(a.id, (predsBySucc.get(a.id) || []).length);
-  const queue = leafActivities.filter((a) => (inDegree.get(a.id) || 0) === 0).map((a) => a.id);
-  const topo: string[] = [];
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    topo.push(id);
-    for (const dep of succsByPred.get(id) || []) {
-      const nextDeg = (inDegree.get(dep.successorId) || 0) - 1;
-      inDegree.set(dep.successorId, nextDeg);
-      if (nextDeg === 0) queue.push(dep.successorId);
-    }
-  }
-
-  const es = new Map<string, number>();
-  const ef = new Map<string, number>();
-
-  // Forward pass
-  for (const id of topo) {
-    const act = actMap.get(id)!;
-    const dur = Math.max(0, Number(act.durationDays || 0));
-    const plannedStartStr = act.actualStartDate || act.plannedStartDate || act.forecastStartDate;
-    let earlyStart = plannedStartStr && /^\d{4}-\d{2}-\d{2}$/.test(plannedStartStr)
-      ? alignDayIndex(isoToUtcDayIndex(plannedStartStr), calendar, 1)
-      : anchorIdx;
-
-    // When statusDate & remainingDurationDays exist for in-progress / forecast recalculation
-    const preds = predsBySucc.get(id) || [];
-    if (preds.length > 0 && !act.actualStartDate) {
-      let constrainedStart = -Infinity;
-      for (const dep of preds) {
-        const pEs = es.get(dep.predecessorId)!;
-        const pEf = ef.get(dep.predecessorId)!;
-        const lagCal: CalendarSpec =
-          dep.lagCalendarBasis === "WORKING_DAYS"
-            ? { ...calendar, durationBasis: "WORKING_DAYS" }
-            : dep.lagCalendarBasis === "CALENDAR_DAYS"
-              ? { ...calendar, durationBasis: "CALENDAR_DAYS" }
-              : calendar;
-        const lag = Number(dep.lagDays || 0);
-        let candidateStart: number;
-        if (dep.dependencyType === "SS") {
-          candidateStart = alignDayIndex(addWorkingDaysIndex(pEs, lag, lagCal), calendar, 1);
-        } else if (dep.dependencyType === "UNSPECIFIED") {
-          // Flagged review link: preserve same-day if lag==0 unless explicit FS selected
-          const predAct = actMap.get(dep.predecessorId)!;
-          candidateStart = lag === 0
-            ? alignDayIndex(predAct.durationDays > 0 ? pEf : pEf, calendar, 1)
-            : alignDayIndex(addWorkingDaysIndex(pEf, lag, lagCal), calendar, 1);
-        } else {
-          // FS standard: if predecessor is zero-duration milestone, starts on milestone date + lag working days;
-          // if predecessor has duration >= 1 and lag == 0, successor starts next working day after predFinish.
-          const predAct = actMap.get(dep.predecessorId)!;
-          if (predAct.durationDays <= 0 && lag === 0) {
-            candidateStart = alignDayIndex(pEf, calendar, 1);
-          } else {
-            candidateStart = alignDayIndex(addWorkingDaysIndex(pEf, 1 + lag, lagCal), calendar, 1);
-          }
-        }
-        if (candidateStart > constrainedStart) constrainedStart = candidateStart;
-      }
-      if (Number.isFinite(constrainedStart)) {
-        // Respect explicit start constraint if later than network logic (e.g. A420 SNET 2027-01-31)
-        const snetStr = act.constraintType === "SNET" || act.constraintType === "MSO" ? act.constraintDate : null;
-        if (snetStr && /^\d{4}-\d{2}-\d{2}$/.test(snetStr)) {
-          const snetIdx = alignDayIndex(isoToUtcDayIndex(snetStr), calendar, 1);
-          earlyStart = Math.max(constrainedStart, snetIdx);
-        } else {
-          earlyStart = constrainedStart;
-        }
-      }
-    } else if (!act.actualStartDate && (act.constraintType === "SNET" || act.constraintType === "MSO") && act.constraintDate && /^\d{4}-\d{2}-\d{2}$/.test(act.constraintDate)) {
-      const snetIdx = alignDayIndex(isoToUtcDayIndex(act.constraintDate), calendar, 1);
-      earlyStart = Math.max(earlyStart, snetIdx);
-    }
-
-    const effDuration = act.actualFinishDate
-      ? 0
-      : act.actualStartDate && Number(act.remainingDurationDays) >= 0 && statusDate
-        ? Math.max(0, Number(act.remainingDurationDays))
-        : dur;
-
-    let earlyFinish = finishFromStartAndDuration(earlyStart, dur, calendar);
-    if (act.actualFinishDate && /^\d{4}-\d{2}-\d{2}$/.test(act.actualFinishDate)) {
-      earlyFinish = isoToUtcDayIndex(act.actualFinishDate);
-    } else if (act.actualStartDate && statusDate && /^\d{4}-\d{2}-\d{2}$/.test(statusDate)) {
-      const statIdx = alignDayIndex(isoToUtcDayIndex(statusDate), calendar, 1);
-      earlyFinish = effDuration > 0 ? finishFromStartAndDuration(Math.max(earlyStart, statIdx), effDuration, calendar) : statIdx;
-    }
-
-    es.set(id, earlyStart);
-    ef.set(id, earlyFinish);
-  }
-
-  const projectMaxFinish = Math.max(...leafActivities.map((a) => ef.get(a.id) ?? anchorIdx), anchorIdx);
-  const projectMinStart = Math.min(...leafActivities.map((a) => es.get(a.id) ?? anchorIdx), anchorIdx);
-
-  // Backward pass
-  const ls = new Map<string, number>();
-  const lf = new Map<string, number>();
-  for (let i = topo.length - 1; i >= 0; i--) {
-    const id = topo[i];
-    const act = actMap.get(id)!;
-    const actEs = es.get(id) ?? anchorIdx;
-    const actEf = ef.get(id) ?? actEs;
-    const isZeroDur = Number(act.durationDays || 0) <= 0 || Boolean(act.actualFinishDate);
-    const dur = isZeroDur ? 0 : Math.max(1, workingOffsetBetween(actEs, actEf, calendar) + 1);
-    const succs = succsByPred.get(id) || [];
-    let lateFinish = act.actualFinishDate ? actEf : projectMaxFinish;
-    let lateStart = act.actualFinishDate ? actEs : startFromFinishAndDuration(lateFinish, dur, calendar);
-
-    if (succs.length > 0) {
-      let minRequiredFinish = Infinity;
-      let minRequiredStart = Infinity;
-      for (const dep of succs) {
-        const sLs = ls.get(dep.successorId)!;
-        const lagCal: CalendarSpec =
-          dep.lagCalendarBasis === "WORKING_DAYS"
-            ? { ...calendar, durationBasis: "WORKING_DAYS" }
-            : dep.lagCalendarBasis === "CALENDAR_DAYS"
-              ? { ...calendar, durationBasis: "CALENDAR_DAYS" }
-              : calendar;
-        const lag = Number(dep.lagDays || 0);
-        if (dep.dependencyType === "SS") {
-          const reqStart = alignDayIndex(addWorkingDaysIndex(sLs, -lag, lagCal), calendar, -1);
-          if (reqStart < minRequiredStart) minRequiredStart = reqStart;
-        } else if (dep.dependencyType === "UNSPECIFIED") {
-          const reqFin = alignDayIndex(addWorkingDaysIndex(sLs, -lag, lagCal), calendar, -1);
-          if (reqFin < minRequiredFinish) minRequiredFinish = reqFin;
-        } else {
-          const offset = dur <= 0 && lag === 0 ? 0 : -(1 + lag);
-          const reqFin = alignDayIndex(addWorkingDaysIndex(sLs, offset, lagCal), calendar, -1);
-          if (reqFin < minRequiredFinish) minRequiredFinish = reqFin;
-        }
-      }
-      if (Number.isFinite(minRequiredFinish)) {
-        lateFinish = minRequiredFinish;
-        lateStart = startFromFinishAndDuration(lateFinish, dur, calendar);
-      }
-      if (Number.isFinite(minRequiredStart) && minRequiredStart < lateStart) {
-        lateStart = minRequiredStart;
-        lateFinish = finishFromStartAndDuration(lateStart, dur, calendar);
-      }
-    }
-
-    ls.set(id, lateStart);
-    lf.set(id, lateFinish);
-  }
-
-  const simulatedLeafs: SimulatedActivityResult[] = leafActivities.map((act) => {
-    const earlyStartIdx = es.get(act.id) ?? anchorIdx;
-    const earlyFinishIdx = ef.get(act.id) ?? earlyStartIdx;
-    const lateStartIdx = ls.get(act.id) ?? earlyStartIdx;
-    const lateFinishIdx = lf.get(act.id) ?? earlyFinishIdx;
-    const totalFloatDays = workingOffsetBetween(earlyStartIdx, lateStartIdx, calendar);
-
-    const succs = succsByPred.get(act.id) || [];
-    let freeFloatDays = totalFloatDays;
-    if (succs.length > 0) {
-      freeFloatDays = Math.min(
-        ...succs.map((dep) => {
-          const sEs = es.get(dep.successorId) ?? earlyFinishIdx;
-          const lagCal: CalendarSpec =
-            dep.lagCalendarBasis === "WORKING_DAYS"
-              ? { ...calendar, durationBasis: "WORKING_DAYS" }
-              : dep.lagCalendarBasis === "CALENDAR_DAYS"
-                ? { ...calendar, durationBasis: "CALENDAR_DAYS" }
-                : calendar;
-          const lag = Number(dep.lagDays || 0);
-          if (dep.dependencyType === "SS") {
-            return Math.max(0, workingOffsetBetween(addWorkingDaysIndex(earlyStartIdx, lag, lagCal), sEs, calendar));
-          }
-          if (dep.dependencyType === "UNSPECIFIED") {
-            return Math.max(0, workingOffsetBetween(earlyFinishIdx, sEs, calendar));
-          }
-          const offset = Number(act.durationDays || 0) <= 0 && lag === 0 ? 0 : 1 + lag;
-          return Math.max(0, workingOffsetBetween(addWorkingDaysIndex(earlyFinishIdx, offset, lagCal), sEs, calendar));
-        })
-      );
-    }
-
-    const calculatedCritical = totalFloatDays <= 0;
-    const draftStartDate = utcDayIndexToIso(earlyStartIdx);
-    const draftFinishDate = utcDayIndexToIso(earlyFinishIdx);
-    const baseFin = act.baselineFinishDate || act.plannedFinishDate;
-    const deltaFinishDays =
-      baseFin && /^\d{4}-\d{2}-\d{2}$/.test(baseFin)
-        ? workingOffsetBetween(isoToUtcDayIndex(baseFin), earlyFinishIdx, calendar)
-        : 0;
-
-    let criticalityNote: string | null = null;
-    if (Boolean(act.sourceCriticalFlag) !== calculatedCritical) {
-      criticalityNote = act.sourceCriticalFlag && !calculatedCritical
-        ? `Source schedule marked RED/critical, but network CPM calculates +${totalFloatDays} working days of total float.`
-        : `CPM network calculates zero float (critical), though source PDF did not mark it critical.`;
-    }
-
-    return {
-      id: act.id,
-      sourceActivityId: act.sourceActivityId,
-      name: act.name,
-      wbsCode: act.wbsCode,
-      wbsGroup: act.wbsGroup,
-      activityType: act.activityType,
-      durationDays: Number(act.durationDays || 0),
-      remainingDurationDays: Number(act.remainingDurationDays ?? act.durationDays ?? 0),
-      baselineStartDate: act.baselineStartDate || null,
-      baselineFinishDate: act.baselineFinishDate || null,
-      draftStartDate,
-      draftFinishDate,
-      deltaFinishDays,
-      earlyStartIdx,
-      earlyFinishIdx,
-      lateStartIdx,
-      lateFinishIdx,
-      totalFloatDays,
-      freeFloatDays,
-      sourceCriticalFlag: Boolean(act.sourceCriticalFlag),
-      calculatedCritical,
-      criticalityNote,
-    };
-  });
-
-  // WBS Summary groups roll up from child activities
-  const groups = activities
-    .filter((a) => a.activityType === "GROUP")
-    .map((grp) => {
-      const children = simulatedLeafs.filter(
-        (child) => child.wbsCode === grp.wbsCode || child.wbsCode.startsWith(`${grp.wbsCode}.`)
-      );
-      const starts = children.map((c) => c.draftStartDate).filter(Boolean).sort() as string[];
-      const finishes = children.map((c) => c.draftFinishDate).filter(Boolean).sort() as string[];
-      const draftStartDate = starts[0] || grp.plannedStartDate || null;
-      const draftFinishDate = finishes[finishes.length - 1] || grp.plannedFinishDate || null;
-      const dur = draftStartDate && draftFinishDate ? countWorkingDaysInclusive(draftStartDate, draftFinishDate, calendar) : 0;
-      return {
-        id: grp.id,
-        sourceActivityId: grp.sourceActivityId,
-        name: grp.name,
-        wbsCode: grp.wbsCode,
-        wbsGroup: grp.wbsGroup,
-        activityType: "GROUP",
-        durationDays: dur,
-        remainingDurationDays: dur,
-        baselineStartDate: grp.baselineStartDate || null,
-        baselineFinishDate: grp.baselineFinishDate || null,
-        draftStartDate,
-        draftFinishDate,
-        deltaFinishDays: 0,
-        earlyStartIdx: draftStartDate ? isoToUtcDayIndex(draftStartDate) : anchorIdx,
-        earlyFinishIdx: draftFinishDate ? isoToUtcDayIndex(draftFinishDate) : anchorIdx,
-        lateStartIdx: anchorIdx,
-        lateFinishIdx: anchorIdx,
-        totalFloatDays: 0,
-        freeFloatDays: 0,
-        sourceCriticalFlag: Boolean(grp.sourceCriticalFlag),
-        calculatedCritical: children.some((c) => c.calculatedCritical),
-        criticalityNote: null,
-      };
-    });
-
-  const allResults = [...groups, ...simulatedLeafs];
-  const projectStartIso = utcDayIndexToIso(projectMinStart);
-  const projectFinishIso = utcDayIndexToIso(projectMaxFinish);
-
-  const reviewFlags = [
-    ...dependencies
-      .filter((d) => d.reviewFlag && !d.reviewResolved)
-      .map((d) => ({
-        kind: "DEPENDENCY_REVIEW",
-        dependencyId: d.id,
-        predecessorSourceId: actMap.get(d.predecessorId)?.sourceActivityId || d.predecessorId,
-        successorSourceId: actMap.get(d.successorId)?.sourceActivityId || d.successorId,
-        reason: d.reviewReason || "Unspecified dependency requires engineering confirmation.",
-      })),
-    ...simulatedLeafs
-      .filter((r) => Boolean(r.criticalityNote))
-      .map((r) => ({
-        kind: "CRITICALITY_DISCREPANCY",
-        sourceActivityId: r.sourceActivityId,
-        name: r.name,
-        reason: r.criticalityNote!,
-      })),
-  ];
-
-  return {
-    calendar,
-    projectStartDate: projectStartIso,
-    projectFinishDate: projectFinishIso,
-    totalDurationInBasis: countWorkingDaysInclusive(projectStartIso, projectFinishIso, calendar),
-    activities: allResults,
-    affectedCount: simulatedLeafs.filter((a) => a.deltaFinishDays !== 0).length,
-    reviewFlags,
-  };
-}
+import { DAY_NAMES, type DurationBasis, detectDependencyCycle, parseCalendarSpec, parsePredecessorSpecDetailed, parsePredecessorSpec, simulateScheduleNetwork } from "./project-network";
+export * from "./project-network";
 
 export function splitDelimitedLine(line: string, delimiter: "," | "\t"): string[] {
   if (delimiter === "\t") return line.split("\t").map((c) => c.trim());
@@ -705,7 +153,10 @@ export function parseScheduleCsvText(rawText: string): {
       });
     }
 
-    const parsedPreds = parsePredecessorSpec(predecessorsRaw);
+    const { parsed: parsedPreds, invalidTokens } = parsePredecessorSpecDetailed(predecessorsRaw);
+    for (const token of invalidTokens) {
+      errors.push({ rowNumber, sourceId, message: `Unparseable predecessor token '${token}'.` });
+    }
     for (const p of parsedPreds) {
       if (p.sourceId === sourceId) {
         errors.push({ rowNumber, sourceId, message: `Self-dependency detected on '${sourceId}'.` });
@@ -763,6 +214,19 @@ export function parseScheduleCsvText(rawText: string): {
   return { rows, errors, warnings };
 }
 
+const MAX_IMPORT_ROWS = 5000;
+const MAX_IMPORT_CSV_CHARS = 2_000_000;
+
+function safeParseStored(raw: unknown, fallback: any): any {
+  try {
+    const parsed = JSON.parse(String(raw || "") || JSON.stringify(fallback));
+    if (parsed === null || typeof parsed !== "object") throw new Error("bad shape");
+    return parsed;
+  } catch {
+    throw projectFault("Import batch data is corrupt.", 409);
+  }
+}
+
 export async function previewScheduleImport(db: any, projectId: string, body: any, actor: any) {
   await lockProject(db, projectId, false);
   const format = String(body.format || "CSV").toUpperCase();
@@ -770,6 +234,12 @@ export async function previewScheduleImport(db: any, projectId: string, body: an
   const durationBasis: DurationBasis = body.durationBasis === "WORKING_DAYS" ? "WORKING_DAYS" : "CALENDAR_DAYS";
 
   let parsed: { rows: any[]; errors: any[]; warnings: any[] };
+  if (Array.isArray(body.rows) && body.rows.length > MAX_IMPORT_ROWS) {
+    throw projectFault(`Import is limited to ${MAX_IMPORT_ROWS} rows.`, 400);
+  }
+  if (!Array.isArray(body.rows) && String(body.csvText || "").length > MAX_IMPORT_CSV_CHARS) {
+    throw projectFault(`Import text is limited to ${MAX_IMPORT_CSV_CHARS} characters.`, 400);
+  }
   if (Array.isArray(body.rows)) {
     const q = (val: unknown) => `"${String(val ?? "").replace(/"/g, '""')}"`;
     const csvLines = [
@@ -797,6 +267,9 @@ export async function previewScheduleImport(db: any, projectId: string, body: an
     parsed = parseScheduleCsvText(csvLines);
   } else {
     parsed = parseScheduleCsvText(String(body.csvText || ""));
+  }
+  if (parsed.rows.length > MAX_IMPORT_ROWS) {
+    throw projectFault(`Import is limited to ${MAX_IMPORT_ROWS} rows.`, 400);
   }
 
   const groupCount = parsed.rows.filter((r) => r.activityType === "GROUP").length;
@@ -844,12 +317,17 @@ export async function applyScheduleImportBatch(projectId: string, batchId: strin
     const batch = await tx.scheduleImportBatch.findFirst({ where: { id: batchId, projectId } });
     if (!batch) throw projectFault("Import preview batch not found.", 404);
 
-    const parsedIssues = JSON.parse(batch.warningsJson || "{}");
+    if (batch.status !== "PREVIEW") {
+      throw projectFault(`Import batch has already been ${String(batch.status || "processed").toLowerCase()} and cannot be applied again.`, 409);
+    }
+
+    const parsedIssues = safeParseStored(batch.warningsJson, {});
     if ((parsedIssues.errors || []).length > 0) {
       throw projectFault("Resolve row-level validation errors in the import preview before applying.", 400);
     }
 
-    const rows: any[] = JSON.parse(batch.rawRowsJson || "[]");
+    const rows: any[] = safeParseStored(batch.rawRowsJson, []);
+    if (!Array.isArray(rows) || rows.length > MAX_IMPORT_ROWS) throw projectFault("Import batch data is corrupt.", 409);
     const basis: DurationBasis = batch.durationBasis === "WORKING_DAYS" ? "WORKING_DAYS" : "CALENDAR_DAYS";
 
     // Ensure calendar for chosen durationBasis exists
@@ -936,23 +414,47 @@ export async function applyScheduleImportBatch(projectId: string, batchId: strin
       activityIdBySourceId.set(r.sourceActivityId, saved.id);
     }
 
-    // Refresh dependencies cleanly for imported rows
-    const importedIds = Array.from(activityIdBySourceId.values());
-    await tx.activityDependency.deleteMany({
-      where: { projectId, successorId: { in: importedIds } },
+    // Carry forward only links written by the importer. Legacy links and
+    // engineer edits have no matching fingerprint and are preserved.
+    const lastImport = await tx.scheduleImportBatch.findFirst({
+      where: { projectId, status: "APPLIED" }, orderBy: [{ appliedAt: "desc" }, { createdAt: "desc" }],
+      select: { summaryJson: true },
     });
+    const managed = new Set<string>(safeParseStored(lastImport?.summaryJson || "{}", {}).managedLinks || []);
+    const signature = (link: ActivityDependency) => createHash("sha256").update(JSON.stringify([
+      link.id, link.predecessorId, link.successorId, link.dependencyType, link.lagDays,
+      link.lagCalendarBasis, link.reviewFlag, link.reviewReason, link.reviewResolved, link.updatedAt,
+    ])).digest("hex");
+    const importedIds = new Set(activityIdBySourceId.values());
+    const existingLinks = await tx.activityDependency.findMany({ where: { projectId } });
+    const retained = new Set<string>();
+    const nextManaged = new Set<string>();
+    for (let offset = 0; offset < existingLinks.length; offset += 400) {
+      const chunk = existingLinks.slice(offset, offset + 400);
+      const replaceable: string[] = [];
+      for (const link of chunk) {
+        const key = signature(link);
+        if (!importedIds.has(link.predecessorId) || !importedIds.has(link.successorId)) {
+          if (managed.has(key)) nextManaged.add(key);
+          continue;
+        }
+        if (!managed.has(key)) retained.add(JSON.stringify([link.predecessorId, link.successorId]));
+        else replaceable.push(link.id);
+      }
+      if (replaceable.length) await tx.activityDependency.deleteMany({ where: { projectId, id: { in: replaceable } } });
+    }
 
     for (const r of rows) {
       const succId = activityIdBySourceId.get(r.sourceActivityId);
       if (!succId) continue;
       for (const p of r.predecessors || []) {
         const predId = activityIdBySourceId.get(p.sourceId);
-        if (!predId || predId === succId) continue;
+        if (!predId || predId === succId || retained.has(JSON.stringify([predId, succId]))) continue;
         const reviewFlag = Boolean(p.unspecified);
         const reviewReason = reviewFlag
           ? `${p.sourceId} -> ${r.sourceActivityId} relationship type is unspecified in source schedule (same-day start/finish review required: confirm FS+0 next working day vs sector overlap).`
           : null;
-        await tx.activityDependency.upsert({
+        const importedLink = await tx.activityDependency.upsert({
           where: { projectId_predecessorId_successorId: { projectId, predecessorId: predId, successorId: succId } },
           update: {
             dependencyType: p.type,
@@ -974,11 +476,12 @@ export async function applyScheduleImportBatch(projectId: string, batchId: strin
             reviewResolved: !reviewFlag,
           },
         });
+        nextManaged.add(signature(importedLink));
       }
     }
 
     // Recalculate CPM dates & float on imported schedule
-    const allActivities = await tx.projectActivity.findMany({ where: { projectId }, orderBy: { sortOrder: "asc" } });
+    const allActivities = await tx.projectActivity.findMany({ where: { projectId }, orderBy: [{sortOrder:"asc"},{code:"asc"}] });
     const allDeps = await tx.activityDependency.findMany({ where: { projectId } });
     const calSpec = parseCalendarSpec({ ...calendar, durationBasis: basis }, basis);
     const sim = simulateScheduleNetwork({ activities: allActivities, dependencies: allDeps, calendar: calSpec });
@@ -1005,7 +508,9 @@ export async function applyScheduleImportBatch(projectId: string, batchId: strin
 
     await tx.scheduleImportBatch.update({
       where: { id: batch.id },
-      data: { status: "APPLIED", appliedAt: new Date() },
+      data: { status: "APPLIED", appliedAt: new Date(),
+        summaryJson: JSON.stringify({ ...safeParseStored(batch.summaryJson, {}), managedLinks: [...nextManaged] }),
+      },
     });
 
     await logAudit(
@@ -1049,10 +554,16 @@ export async function getPlanningWorkspace(db: any, projectId: string) {
 
   const defaultCal = calendars.find((c: any) => c.isDefault) || calendars[0] || null;
   const calSpec = parseCalendarSpec(defaultCal, "CALENDAR_DAYS");
-  const simulation = activities.length > 0
-    ? simulateScheduleNetwork({ activities, dependencies, calendar: calSpec, projectStartDate: project.startDate })
-    : null;
-
+  let simulation: ReturnType<typeof simulateScheduleNetwork> | null = null;
+  let simulationError: string | null = null;
+  if (activities.length) {
+    try {
+      simulation=simulateScheduleNetwork({activities,dependencies,calendar:calSpec,projectStartDate:project.startDate});
+    } catch (err:any) {
+      if (err?.code !== "SCHEDULE_CYCLE_DETECTED") throw err;
+      simulationError=err.message;
+    }
+  }
   const activeBaseline = baselines.find((b: any) => b.status === "APPROVED") || null;
 
   return {
@@ -1067,6 +578,7 @@ export async function getPlanningWorkspace(db: any, projectId: string) {
     activeBaseline,
     imports,
     simulation,
+    simulationError,
     summary: {
       groupCount: activities.filter((a: any) => a.activityType === "GROUP").length,
       activityCount: activities.filter((a: any) => a.activityType === "ACTIVITY").length,
@@ -1079,7 +591,7 @@ export async function getPlanningWorkspace(db: any, projectId: string) {
 
 export async function createOrApproveBaseline(
   projectId: string,
-  body: { action: "SUBMIT" | "APPROVE"; label?: string; reason: string; statusDate?: string; calendarId?: string },
+  body: { baselineId?: string; action: "SUBMIT" | "APPROVE"; label?: string; reason: string; statusDate?: string; calendarId?: string },
   actor: any
 ) {
   const reason = String(body.reason || "").trim();
@@ -1091,25 +603,40 @@ export async function createOrApproveBaseline(
   return withSerializableTransaction(async (tx) => {
     const project = await lockProject(tx, projectId, false);
     const [activities, dependencies, calendars, existingBaselines] = await Promise.all([
-      tx.projectActivity.findMany({ where: { projectId }, orderBy: { sortOrder: "asc" } }),
+      tx.projectActivity.findMany({ where: { projectId }, orderBy: [{sortOrder:"asc"},{code:"asc"}] }),
       tx.activityDependency.findMany({ where: { projectId } }),
       tx.projectCalendar.findMany({ where: { projectId } }),
       tx.scheduleBaseline.findMany({ where: { projectId }, orderBy: { versionNo: "desc" } }),
     ]);
     if (!activities.length) throw projectFault("Import or create schedule activities before saving a baseline.", 400);
 
-    const cal = body.calendarId
-      ? calendars.find((c: any) => c.id === body.calendarId)
-      : calendars.find((c: any) => c.isDefault) || calendars[0];
+    const pending = body.action === "APPROVE" ? existingBaselines.find((b:any)=>b.status==="SUBMITTED") : null;
+    if (body.action==="APPROVE" && (!pending || (body.baselineId && body.baselineId!==pending.id)))
+      throw projectFault("Select the latest submitted schedule baseline for approval.",409);
+    if (pending && isSameActor(pending.createdBy,actor,actor?.role || ""))
+      throw projectFault("Baseline must be approved by someone other than its submitter.",403);
+    const calendarId = pending ? pending.calendarId : body.calendarId;
+    const cal = calendarId ? calendars.find((c:any)=>c.id===calendarId) : calendars.find((c:any)=>c.isDefault) || calendars[0];
+    if (calendarId && !cal) throw projectFault("Calendar not found on this project.",404);
+    const statusDate = pending?.statusDate || validDate(body.statusDate || null,"statusDate") || new Date(Date.now()+10800000).toISOString().slice(0,10);
     const calSpec = parseCalendarSpec(cal, "CALENDAR_DAYS");
-    const sim = simulateScheduleNetwork({ activities, dependencies, calendar: calSpec, projectStartDate: project.startDate, statusDate: body.statusDate });
+    const sim = simulateScheduleNetwork({ activities, dependencies, calendar: calSpec, projectStartDate: project.startDate, statusDate });
+    // Include network edits that leave the projected finish unchanged. Timestamp precision
+    // differs between SQLite and PostgreSQL, so a wall-clock comparison is insufficient.
+    const networkHash = createHash("sha256").update(JSON.stringify({
+      calendar:cal,activities,dependencies:[...dependencies].sort((a,b)=>a.id.localeCompare(b.id))
+    })).digest("hex");
+    const snapshotJson = JSON.stringify(sim.activities.map((row,index)=>index===0 ? {...row,networkHash} : row));
+    if (pending && pending.snapshotJson !== snapshotJson) {
+      throw projectFault("Schedule changed after submission. Submit a new revision for approval.",409);
+    }
 
     const nextVer = existingBaselines.length ? existingBaselines[0].versionNo + 1 : 1;
     const label = String(body.label || `Baseline v${nextVer}`).trim();
 
     if (body.action === "APPROVE") {
       await tx.scheduleBaseline.updateMany({
-        where: { projectId, status: "APPROVED" },
+        where: { projectId, status: { in: ["APPROVED", "SUBMITTED"] } },
         data: { status: "SUPERSEDED" },
       });
     }
@@ -1120,15 +647,15 @@ export async function createOrApproveBaseline(
         versionNo: nextVer,
         label,
         status: body.action === "APPROVE" ? "APPROVED" : "SUBMITTED",
-        statusDate: body.statusDate || new Date().toISOString().slice(0, 10),
+        statusDate,
         calendarId: cal?.id || null,
         durationBasis: calSpec.durationBasis,
         plannedStartDate: sim.projectStartDate,
         plannedFinishDate: sim.projectFinishDate,
         forecastFinishDate: sim.projectFinishDate,
         reason,
-        snapshotJson: JSON.stringify(sim.activities),
-        createdBy: actor?.name || actor?.email || actor?.role || "Planner",
+        snapshotJson,
+        createdBy: actor?.id || actor?.name || actor?.email || actor?.role || "Planner",
         approvedBy: body.action === "APPROVE" ? (actor?.name || actor?.email || actor?.role) : null,
         approvedAt: body.action === "APPROVE" ? new Date() : null,
       },

@@ -89,7 +89,7 @@ projectPersonnelRouter.post('/:projectId/timesheets', async (req, res) => {
   const actor = (req as any).user;
   try {
     const workDate = day(req.body.workDate);
-    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    const today = new Date(Date.now() + 3 * 3600000); today.setUTCHours(0, 0, 0, 0); // Saudi calendar date (UTC+3)
     if (workDate > today) throw fault("Future work cannot be submitted as completed project time.");
     if (!Array.isArray(req.body.entries) || !req.body.entries.length || req.body.entries.length > 100) throw fault('Provide 1–100 assigned personnel time entries.');
     const entries = req.body.entries.map((item: any) => {
@@ -125,11 +125,11 @@ projectPersonnelRouter.post('/:projectId/timesheets', async (req, res) => {
         const otherTime = await tx.projectTimeEntry.aggregate({ where: { workerId: worker.id, workDate, ...effectiveProjectTimeWhere }, _sum: { regularHours: true, overtimeHours: true } });
         if (Number(otherTime._sum.regularHours || 0) + Number(otherTime._sum.overtimeHours || 0) + input.regularHours + input.overtimeHours > 24) throw fault('Total project hours for this person exceed 24 on the work date.', 409);
         let nativeTimesheetId: string | null = null;
+        if (worker.personnelDomain === 'MANPOWER_WORKER') await assertUnclaimedManpowerWork(tx,{id:'',workers:[{worker_id:worker.id}],period_start:workDate,period_end:lastDay});
         if (worker.personnelDomain === 'MANPOWER_WORKER' && assignment.manpower_requirement_id) {
           const requirement = assignment.manpower_requirement;
           if (!requirement || requirement.status !== 'ACTIVE') throw fault('The manpower requirement must be active before submitting time.', 409);
           if ((currentProject.contractId && currentProject.contractId !== requirement.contract_id) || (currentProject.clientId && currentProject.clientId !== requirement.client_id)) throw fault('The manpower requirement contract/client does not match this project.', 409);
-          await assertUnclaimedManpowerWork(tx,{id:'',workers:[{worker_id:worker.id}],period_start:workDate,period_end:lastDay});
           const member = await tx.deploymentGroupWorker.findFirst({ where: { worker_assignment_id: assignment.id, worker_id: worker.id, status: 'ACTIVE' } });
           if (!member) throw fault('Complete department mobilization before submitting this assigned worker time.', 409);
           const deployment = member ? await tx.deploymentGroup.findUnique({ where: { id: member.deployment_group_id } }) : null;
