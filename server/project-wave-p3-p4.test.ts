@@ -422,7 +422,7 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
 
     const usageApprove = await fetch(`${baseUrl}/fleet/usage/${usage.id}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: adminToken },
+      headers: { "Content-Type": "application/json", Authorization: financeToken },
       body: JSON.stringify({ status: "APPROVED" }),
     });
     expect(usageApprove.status).toBe(200);

@@ -760,10 +760,18 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       expect(contract.value).toBe(400000);
 
       // Activate Contract by a distinct executive/admin (SoD enforced against contract creator salesMgrUser)
+      for (const [status, auth] of [["PENDING_APPROVAL", salesMgrAuth], ["APPROVED", adminAuth]]) {
+        const review = await fetch(`${baseUrl}/contracts/${contract.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({status}),
+        });
+        expect(review.status).toBe(200);
+      }
       const activateContractRes = await fetch(`${baseUrl}/contracts/${contract.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: adminAuth },
-        body: JSON.stringify({ status: "ACTIVE" }),
+        body: JSON.stringify({ status: "ACTIVE", startDate:"2026-01-01", endDate:"2027-01-01" }),
       });
       expect(activateContractRes.status).toBe(200);
       const activeContract = await activateContractRes.json();
@@ -1537,7 +1545,8 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       });
       contractId = new URL(page.url()).pathname.split("/").pop()!;
       await waitForText(client.name);
-      await waitForText("Direct Activate (Admin)");
+      await clickButtonByText("Submit for Approval");
+      await waitForText("Review & Approve");
 
       // Switch browser session to System Admin (distinct from contract creator adminUser for SoD) to activate contract through the browser UI
       await clickButtonByText("Sign Out");
@@ -1547,12 +1556,14 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       await clickButtonByText("Sign In to ERP");
       await page.waitForSelector('[data-testid="authenticated-role-badge"]', { timeout: 15000 });
       await page.goto(`${appOrigin}/contracts/${contractId}`, { waitUntil: "networkidle0" });
-      await waitForText("Direct Activate (Admin)");
-      await clickButtonByText("Direct Activate (Admin)");
-      await page.waitForFunction(
-        () => !document.body.innerText.includes("Direct Activate (Admin)"),
-        { timeout: 15000 }
-      );
+      await page.goto(`${appOrigin}/contracts/${contractId}/approval`, { waitUntil:"networkidle0" });
+      await clickButtonByText("Approve & Authorize Contract");
+      await waitForText("Activate Contract");
+      await page.goto(`${appOrigin}/contracts/${contractId}/activate`, { waitUntil:"networkidle0" });
+      await setReactInputValue('input[name="startDate"]', "2026-01-01");
+      await setReactInputValue('input[name="endDate"]', "2027-01-01");
+      await clickButtonByText("Confirm & Activate Contract");
+      await waitForText("Launch Project");
       const dbContract = await prisma.contract.findUnique({ where: { id: contractId } });
       expect(dbContract?.status).toBe("ACTIVE");
 
@@ -2794,3 +2805,32 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
 
 
 
+
+it("initializes an explicitly selected SQLite database without copying or changing development records", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const {tmpdir} = await import("node:os");
+  const {execFileSync} = await import("node:child_process");
+  const dir = fs.mkdtempSync(path.join(tmpdir(), "erp-isolation-"));
+  try {
+    fs.symlinkSync(path.resolve("node_modules"), path.join(dir,"node_modules"), "dir");
+    fs.mkdirSync(path.join(dir,"prisma"));
+    fs.copyFileSync("prisma/schema.prisma", path.join(dir,"prisma/schema.prisma"));
+    const dev = path.join(dir,"prisma/dev.db");
+    const target = path.join(dir,"isolated.db");
+    fs.writeFileSync(dev,"private development sentinel");
+    const before = fs.statSync(dev).mtimeMs;
+    execFileSync(process.execPath, ["--import","tsx",path.resolve("server/init-env.ts")], {
+      cwd:dir, env:{...process.env, NODE_ENV:"test", VITEST:"true", DATABASE_URL:"file:"+target},
+      timeout:20000,
+    });
+    expect(fs.statSync(dev).mtimeMs).toBe(before);
+    expect(fs.readFileSync(dev,"utf8")).toBe("private development sentinel");
+    const {DatabaseSync} = await import("node:sqlite");
+    const db = new DatabaseSync(target,{readOnly:true});
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM "User"').get()?.n).toBe(0);
+      expect(db.prepare('SELECT count(*) AS n FROM "Project"').get()?.n).toBe(0);
+    } finally { db.close(); }
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+},30000);

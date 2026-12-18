@@ -425,9 +425,11 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
     expect(accrualJv.lines.some((l: any) => l.account.code === "2080" && l.credit > 0)).toBe(true);
 
     // Stage 2: Disbursement (PAID) must settle Dr 2060 Accrued Salaries / Cr 1010 Cash & Bank!
+    const payer = await prisma.user.create({data:{name:"Separate payer",role:"Finance Manager",email:"payer-"+suffix+"@fixture.invalid",passwordHash:"test"}});
+    const payerToken = `Bearer ${jwt.sign({id:payer.id,role:payer.role,email:payer.email},secret)}`;
     const payRes = await fetch(`${baseUrl}/payroll/batches/${batch.id}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: payerToken },
       body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
     });
     expect(payRes.status).toBe(200);

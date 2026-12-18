@@ -1050,7 +1050,13 @@ export default function App() {
         <Login onLogin={handleLogin} />
       ) : (
         <BrowserRouter>
-          <Layout role={role} user={user} onLogout={handleLogout}>
+          <Layout role={role} user={user} onLogout={() => {
+            const current = activeTokenRef.current;
+            if (current) void fetch("/api/auth/logout", {method:"POST", keepalive:true, headers:{Authorization:"Bearer "+current}})
+              .then(response => { if (!response.ok) throw new Error(); })
+              .catch(() => window.alert("Signed out locally. Server session revocation could not be confirmed."));
+            handleLogout();
+          }}>
           <Suspense fallback={<div className="flex items-center justify-center min-h-[320px] gap-2"><Loader2 size={18} className="animate-spin text-brand-purple" /><span className="text-sm text-slate-500">Loading...</span></div>}>
             <Routes>
             <Route path="account/security" element={<AccountSecurity />} />

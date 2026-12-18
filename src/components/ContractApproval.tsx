@@ -113,9 +113,9 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
   const currentUser = getLoggedInUser();
   const isSameCreator = isSameActorAsTag(creatorRole, currentUser, role);
 
-  const handleAction = async (action: "APPROVED" | "REJECTED" | "ACTIVE") => {
+  const handleAction = async (action: "APPROVED" | "REJECTED") => {
     setError(null);
-    if ((action === "APPROVED" || action === "ACTIVE") && isSameCreator) {
+    if (action === "APPROVED" && isSameCreator) {
       setError("Compliance Rule Blocked: Requesters are strictly forbidden from approving their own contracts (Segregation of Duties).");
       return;
     }
@@ -352,7 +352,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
                 <span>Reject & Return Draft</span>
               </button>
 
-              {contract.status !== "APPROVED" && (
+              {contract.status === "PENDING_APPROVAL" && (
                 <button
                   type="button"
                   disabled={saving || isRequester}
@@ -365,15 +365,7 @@ export default function ContractApproval({ role: propRole }: { role?: string } =
                 </button>
               )}
 
-              <button
-                type="button"
-                disabled={saving || isRequester}
-                onClick={() => handleAction("ACTIVE")}
-                className="inline-flex items-center justify-center gap-1.5 px-5 py-2 bg-brand-purple hover:bg-indigo-700 text-white rounded-lg font-semibold cursor-pointer transition-all disabled:opacity-50 shadow-xs text-xs"
-              >
-                <CheckCircle2 size={15} />
-                <span>Approve & Activate Contract</span>
-              </button>
+
             </div>
           </div>
         )}

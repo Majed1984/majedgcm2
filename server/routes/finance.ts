@@ -1739,14 +1739,17 @@ router.post("/invoices/:id/cancel", async (req, res) => {
     }
 
     const updated = await withSerializableTransaction(async (tx) => {
-      const cancelled = await tx.financeInvoice.update({
-        where: { id: inv.id },
+      const unchanged = await tx.financeInvoice.updateMany({
+        where: {id:inv.id,updatedAt:inv.updatedAt,status:inv.status,isIssued:false,
+          issuanceStatus:inv.issuanceStatus,zatcaClearanceStatus:inv.zatcaClearanceStatus,payments:{none:{}}},
         data: {
           status: "CANCELLED",
           cancelReason: cancelReason,
         },
       });
 
+      if (!unchanged.count) throw Object.assign(new Error("Invoice changed before cancellation."),{httpStatus:409});
+      const cancelled = await tx.financeInvoice.findUniqueOrThrow({where:{id:inv.id}});
       await tx.invoiceReadyRecord.updateMany({
         where: {
           OR: [
@@ -1791,7 +1794,8 @@ router.post("/invoices/:id/cancel", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to cancel invoice", details: e.message });
+    if (e.httpStatus === 409) return res.status(409).json({ error: "Invoice changed before cancellation. Refresh and retry." });
+    res.status(500).json({ error: "Failed to cancel invoice" });
   }
 });
 
@@ -1872,14 +1876,18 @@ async function handleCreateAdjustmentNote(
         noteLines = rawLines.map((rl: any, idx: number) => {
           const qty = Number(rl.quantity);
           const unitPrice = roundHalala(Number(rl.unitPrice));
-          const rawCat = String(rl.taxCategoryCode || "S").toUpperCase();
-          const taxCategoryCode = ["S", "Z", "E", "O"].includes(rawCat) ? rawCat : "S";
-          const vatRate = taxCategoryCode !== "S" ? 0 : Number(rl.vatRate ?? 0.15);
+          if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0)
+            throw Object.assign(new Error("Invalid adjustment quantity or price."),{httpStatus:400});
+          const source = original.lines.find(l => rl.originalLineId ? l.id === rl.originalLineId :
+            rl.materialId ? l.materialId === rl.materialId : l.lineNumber === idx + 1);
+          if (!source) throw Object.assign(new Error("Adjustment line must identify an original invoice line."),{httpStatus:400});
+          const taxCategoryCode = source.taxCategoryCode;
+          const vatRate = taxCategoryCode === "S" ? source.vatRate : 0;
           const lineExt = roundHalala(qty * unitPrice);
           const lineTax = roundHalala(lineExt * vatRate);
           return {
             lineNumber: idx + 1,
-            materialId: rl.materialId || null,
+            materialId: source.materialId,
             name: String(rl.name || rl.description || `Adjustment Line ${idx + 1}`).trim(),
             description: String(rl.description || rl.name || reason).trim(),
             quantity: qty,
@@ -1951,7 +1959,9 @@ async function handleCreateAdjustmentNote(
 
       if (noteTypeCode === "381") {
         const alreadyCredited = roundHalala(original.adjustmentNotes.reduce((s, n) => s + Number(n.amount || 0), 0));
-        if (roundHalala(alreadyCredited + netAmount) > roundHalala(original.amount) + 0.01) {
+        const creditedVat = original.adjustmentNotes.reduce((sum,n)=>sum+Number(n.vatAmount || 0),0);
+        if (roundHalala(alreadyCredited + netAmount) > roundHalala(original.amount) ||
+            roundHalala(creditedVat + vatAmount) > roundHalala(original.vatAmount ?? original.lines.reduce((sum,l)=>sum+l.taxAmount,0))) {
           const err: any = new Error(
             `Total Credit Notes (SAR ${roundHalala(alreadyCredited + netAmount).toFixed(2)}) cannot exceed original invoice net amount (SAR ${original.amount.toFixed(2)}).`
           );
@@ -2815,7 +2825,7 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
         err.httpStatus = 409;
         throw err;
       }
-      if (["REVERSAL", "FISCAL_CLOSE"].includes(String(original.referenceType || "").toUpperCase())) {
+      if (String(original.referenceType || "").toUpperCase() !== "MANUAL") {
         const err: any = new Error(`Journal Entry ${original.code} (${original.referenceType}) cannot be reversed directly.`);
         err.httpStatus = 400;
         throw err;

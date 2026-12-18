@@ -110,7 +110,7 @@ describe(process.env.NATIVE_TEST_POSTGRES_URL ? "Native PostgreSQL salary and pr
     expect(replacement.status).toBe(201); const next: any = await replacement.json();
     expect((await request("Finance Manager", `/batches/${next.id}`, { status: "APPROVED" }, "PUT")).status).toBe(200);
     expect((await request("Finance Manager", `/batches/${next.id}/accrue`, {})).status).toBe(201);
-    expect((await request("Finance Manager", `/batches/${next.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(200);
+    expect((await request("Admin", `/batches/${next.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(200);
     expect((await db.payrollBatch.findUnique({ where: { id: next.id } })).paymentJournalEntryId).toBeTruthy();
     expect(await db.companyPayrollSource.count({ where: { workerId: worker.id } })).toBe(2);
     // Prove HR salary never created operational time for this company employee;

@@ -84,7 +84,7 @@ export default function PosModule() {
         { key: "activeSession", label: "active cashier session", url: "/api/pos/sessions/active" },
         { key: "sessions", label: "cashier sessions", url: "/api/pos/sessions" },
         { key: "warehouses", label: "warehouses", url: "/api/inventory/warehouses" },
-        { key: "catalogue", label: "POS catalogue", url: "/api/sales/catalogue" },
+        { key: "catalogue", label: "POS catalogue", url: "/api/sales/catalogue?channel=pos" },
         { key: "sales", label: "sales history", url: "/api/pos/sales" },
         { key: "b2cQueue", label: "ZATCA B2C queue", url: "/api/pos/b2c-queue" },
         { key: "reports", label: "POS daily reports", url: "/api/pos/reports/daily" },
@@ -283,9 +283,19 @@ export default function PosModule() {
       const res = await axios.get(`/api/pos/sales/${saleId}/receipt`, { responseType: "text" });
       const win = window.open("", "_blank", "width=380,height=680");
       if (win) {
-        win.document.open();
-        win.document.write(res.data);
-        win.document.close();
+        win.opener = null;
+        const frame = win.document.createElement("iframe");
+        frame.title = "POS receipt";
+        frame.setAttribute("sandbox", "allow-modals");
+        frame.style.cssText = "width:100%;height:100vh;border:0";
+        frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">${String(res.data)}`;
+        const print = win.document.createElement("button");
+        print.textContent = "Print receipt";
+        print.onclick = () => win.print();
+        const style = win.document.createElement("style");
+        style.textContent = "@media print { button { display: none } }";
+        win.document.head.append(style);
+        win.document.body.replaceChildren(print, frame);
         win.focus();
       }
     } catch (err: any) {

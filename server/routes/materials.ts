@@ -6,6 +6,10 @@ import { prisma, hasPermission, shouldMask, maskEntity, logAudit, withSerializab
 
 const router = express.Router();
 
+const receiptRequired = {
+  code: "GOODS_RECEIPT_REQUIRED",
+  error: "Receive purchased stock against an approved purchase order in Procurement. Use an inventory adjustment for count corrections.",
+};
 const VALID_MOVEMENT_TYPES = new Set(["RECEIVE", "ISSUE"]);
 
 async function ensureDefaultWarehouse(tx: any) {
@@ -384,81 +388,8 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
     if (!hasPermission(role, "materials", "edit")) {
       return res.status(403).json({ error: "Access denied." });
     }
-    try {
-      const matId = req.params.id;
-      const qty = parseFloat(req.body.quantity);
-      if (isNaN(qty) || qty <= 0) {
-        return res.status(400).json({ error: "Invalid quantity specified." });
-      }
-
-      const result = await withSerializableTransaction(async (tx) => {
-        await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
-        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
-        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
-          await tx.$executeRaw`SELECT "id" FROM "Material" WHERE "id" = ${matId} FOR UPDATE`;
-        }
-        const mat = await tx.material.findUnique({ where: { id: matId } });
-        if (!mat) {
-          const err: any = new Error("Material not found");
-          err.httpStatus = 404;
-          throw err;
-        }
-
-        const safeUnitCost = await resolveSafeUnitCost(tx, mat, req.body.warehouseId || null);
-        const year = new Date().getFullYear();
-        const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-        const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
-
-        const wh = await syncWarehouseStock(
-          tx,
-          matId,
-          qty,
-          safeUnitCost,
-          mat.quantity,
-          req.body.warehouseId || null
-        );
-
-        const mvt = await projectOperation(tx,'materialMovement','create',{
-          data: {
-            code,
-            materialId: matId,
-            warehouseId: wh?.id || null,
-            type: "RECEIVE",
-            quantity: qty,
-            unitCost: safeUnitCost,
-            reference: req.body.reference || null,
-            notes: req.body.notes || "Stock Intake",
-            createdBy: user?.name || user?.email || role || "Storekeeper"
-          }
-        });
-
-        await tx.material.update({
-          where: { id: matId },
-          data: { quantity: { increment: qty } }
-        });
-
-        await logAudit(
-          "CREATE",
-          "MaterialMovement",
-          mvt.id,
-          `Received ${qty} units of material ${mat.name} (${mat.code})`,
-          user || role,
-          tx
-        );
-
-        return mvt;
-      });
-
-      res.json(result);
-    } catch (e: any) {
-      if (e?.statusCode || e?.httpStatus) {
-        return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
-      }
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to record stock receipt." });
-    }
+    return res.status(409).json(receiptRequired);
   });
-
 
   router.post("/:id/issue", async (req, res) => {
     const user = (req as any).user;
@@ -637,7 +568,8 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
           code: "INVALID_MOVEMENT_TYPE"
         });
       }
-      const type = rawType as "RECEIVE" | "ISSUE";
+      if (rawType === "RECEIVE") return res.status(409).json(receiptRequired);
+      const type = "ISSUE";
 
       const result = await withSerializableTransaction(async (tx) => {
         await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
@@ -654,7 +586,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
 
         const safeUnitCost = await resolveSafeUnitCost(tx, mat, req.body.warehouseId || null);
         let wh: any = null;
-        if (type === "ISSUE") {
+        {
           const allStocks = await tx.warehouseStock.findMany({ where: { materialId: matId } });
           const totalReserved = allStocks.reduce((sum, s) => sum + Number(s.reservedQuantity || 0), 0);
           const unreservedAvailable = Math.max(0, Number(mat.quantity || 0) - totalReserved);
@@ -686,14 +618,6 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
             throw err;
           }
           wh = await syncWarehouseStock(tx, matId, -qty, safeUnitCost, mat.quantity, req.body.warehouseId || null);
-        } else {
-          await tx.material.update({
-            where: { id: matId },
-            data: {
-              quantity: { increment: qty }
-            }
-          });
-          wh = await syncWarehouseStock(tx, matId, qty, safeUnitCost, mat.quantity, req.body.warehouseId || null);
         }
 
         const year = new Date().getFullYear();

@@ -16,7 +16,7 @@ beforeAll(async () => {
   pg = await createDisposablePostgresServer();
   expect((await runPrismaMigrateDeploy(pg.databaseUrl)).stdout).toContain("All migrations have been successfully applied");
   const require = createRequire(import.meta.url); const { PrismaClient } = require(path.join(process.cwd(), "server/generated/prisma-postgres")); db = new PrismaClient({ datasources: { db: { url: pg.databaseUrl } } });
-  for (const role of ["Project Manager", "Fleet Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@resourcepg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
+  for (const role of ["Project Manager", "Fleet Manager", "Finance Manager"]) users[role] = await db.user.create({ data: { role, email: `${role.replace(/\W/g, "")}@resourcepg.invalid`, name: role, passwordHash: "not-a-login-password", isActive: true } });
   const script = `import express from 'express';
     const {authenticateToken}=await import('./server/utils.ts');
     const {default:projects}=await import('./server/routes/projects.ts');
@@ -58,9 +58,9 @@ describe("Project requisitions on embedded PostgreSQL TCP (not native production
     expect(await db.equipmentAssignment.count({ where: { equipmentId: asset.id } })).toBe(1); expect(await db.projectEquipmentDispatch.count()).toBe(1);
     expect((await db.project.findUnique({ where: { id: project.id } })).actualCost).toBe(0);
     const logged = await request("Fleet Manager", "/fleet/usage", { equipmentId: asset.id, date: "2026-12-02", hoursUsed: 8 }); expect(logged.status).toBe(201); const usage: any = await logged.json(); expect(usage.cost).toBe(160);
-    const approval = await request("Fleet Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT"); expect(approval.status, await approval.clone().text()).toBe(200);
+    const approval = await request("Finance Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT"); expect(approval.status, await approval.clone().text()).toBe(200);
     expect((await db.project.findUnique({ where: { id: project.id } })).actualCost).toBe(160);
-    expect((await request("Fleet Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(200);
+    expect((await request("Finance Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(200);
     expect(await db.projectCost.count({ where: { sourceKey: `FLEET-USAGE-${usage.id}` } })).toBe(1);
     const tracked: any[] = await (await request("Project Manager", `/projects/${project.id}/requisitions`, undefined, "GET")).json(); const fulfilled = tracked.find(r => r.status === "DISPATCHED");
     expect(fulfilled.dispatches[0].projectDailyRate).toBe(160); expect(fulfilled.dispatches[0].estimatedCommitment).toBe(480); expect(fulfilled.dispatches[0].approvedActualCost).toBe(160);

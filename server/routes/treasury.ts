@@ -439,7 +439,7 @@ router.post("/pdcs", async (req, res) => {
     const { direction, chequeNumber, bankName, bankAccountId, clientId, partyName, amount, issueDate, maturityDate, notes } = req.body;
     const dir = String(direction || "RECEIVABLE").toUpperCase();
     const amt = roundHalala(Number(amount || 0));
-    if (!["RECEIVABLE", "PAYABLE"].includes(dir) || !chequeNumber || !bankName || !partyName || amt <= 0 || !maturityDate) {
+    if (!["RECEIVABLE", "PAYABLE"].includes(dir) || !chequeNumber || !bankName || !partyName || !Number.isSafeInteger(Math.round(amt*100)) || amt <= 0 || !maturityDate) {
       return res.status(400).json({ error: "direction (RECEIVABLE/PAYABLE), chequeNumber, bankName, partyName, positive amount, and maturityDate are required." });
     }
 
@@ -801,6 +801,57 @@ router.get("/adjustments", async (req, res) => {
   }
 });
 
+async function checkRefund(tx: any, invoiceId: string, amount: number, bankId: string, currentId?: string) {
+  const fail = (message:string) => Object.assign(new Error(message), {httpStatus:409});
+  const invoice = await tx.financeInvoice.findUnique({where:{id:invoiceId},include:{
+    client:{select:{name:true}},payments:{select:{amount:true}},
+    adjustmentNotes:{where:{isIssued:true,status:{not:"CANCELLED"}}},
+  }});
+  if (!invoice?.isIssued || invoice.invoiceTypeCode !== "388" || invoice.status === "CANCELLED")
+    throw fail("Select an issued, active customer invoice.");
+  const gross = (row:any) => roundHalala(row.grossAmount ?? (row.amount + (row.vatAmount ?? 0)));
+  const due = invoice.adjustmentNotes.reduce((total:number, note:any) =>
+    total + (note.invoiceTypeCode === "381" ? -gross(note) : gross(note)),gross(invoice));
+  const paid = invoice.payments.reduce((n:number,p:any)=>n+p.amount,0);
+  const posted = await tx.financialAdjustment.aggregate({where:{invoiceId,...(currentId?{id:{not:currentId}}:{}),adjustmentType:"CUSTOMER_REFUND",status:"POSTED"},_sum:{amount:true}});
+  const available = roundHalala(paid - Math.max(0,due) - (posted._sum.amount || 0));
+  if (!Number.isFinite(available) || amount <= 0 || amount > available) throw fail("Refund exceeds available invoice credit.");
+  const bank = await validateActiveBankAccount(tx,bankId);
+  if (!bank || bank.currentBalance < amount || bank.currency !== "SAR") throw fail("An active SAR bank with sufficient funds is required.");
+  return {invoice,bank};
+}
+
+router.post("/adjustments/:id/:decision",async(req,res)=>{
+  const actor=(req as any).user;
+  if (!actor?.id || !hasPermission(actor.role,"finance","approve")) return res.status(403).json({error:"Finance approval required."});
+  const decision=req.params.decision;
+  if (!["approve","reject"].includes(decision)) return res.sendStatus(404);
+  try {
+    const result=await withSerializableTransaction(async tx=>{
+      const adj=await tx.financialAdjustment.findUnique({where:{id:req.params.id}});
+      if (!adj || adj.adjustmentType!=="CUSTOMER_REFUND" || adj.status!=="PENDING" || !adj.invoiceId || !adj.bankAccountId)
+        throw Object.assign(new Error("No pending refund found."),{httpStatus:409});
+      if (adj.createdBy===actor.id) throw Object.assign(new Error("A different approver is required."),{httpStatus:403});
+      const claimed=await tx.financialAdjustment.updateMany({where:{id:adj.id,status:"PENDING"},data:{status:decision==="approve"?"POSTED":"REJECTED"}});
+      if (!claimed.count) throw Object.assign(new Error("Already reviewed."),{httpStatus:409});
+      await logAudit(decision.toUpperCase(),"FinancialAdjustment",adj.id,adj.code,actor,tx);
+      if (decision==="reject") return {adjustment:{...adj,status:"REJECTED"},journalEntry:null};
+      // The credit query counts posted refunds, so exclude this reservation until posting.
+      const {bank,invoice}=await checkRefund(tx,adj.invoiceId,adj.amount,adj.bankAccountId,adj.id);
+      if (invoice.clientId!==adj.clientId) throw Object.assign(new Error("Customer changed."),{httpStatus:409});
+      const debit=await tx.bankAccount.updateMany({where:{id:bank.id,isActive:true,currentBalance:{gte:adj.amount}},data:{currentBalance:{decrement:adj.amount}}});
+      if (!debit.count) throw Object.assign(new Error("Insufficient funds."),{httpStatus:409});
+      const journalEntry=await postBalancedGlInTx({tx,jvPrefix:"JV-CRF",referenceType:"CUSTOMER_REFUND",referenceId:adj.id,
+        description:`Customer refund ${adj.code} for ${invoice.code}: ${adj.reason}`,actor,
+        lines:[{accountCode:"1200",debit:adj.amount,credit:0,description:adj.code},
+          {accountCode:resolveBankGlCode(bank),debit:0,credit:adj.amount,description:adj.code}]});
+      const adjustment=await tx.financialAdjustment.update({where:{id:adj.id},data:{journalEntryId:journalEntry.id}});
+      return {adjustment,journalEntry};
+    });
+    res.json(maskEntity(result,actor.role));
+  } catch(e:any){res.status(e.httpStatus||500).json({error:e.httpStatus?e.message:"Refund review failed."});}
+});
+
 router.post("/adjustments", async (req, res) => {
   try {
     const actor = (req as any).user;
@@ -810,7 +861,7 @@ router.post("/adjustments", async (req, res) => {
     const { adjustmentType, clientId, partyName, invoiceId, vendorBillId, bankAccountId, amount, reason } = req.body;
     const type = String(adjustmentType || "").toUpperCase();
     const amt = roundHalala(Number(amount || 0));
-    if (!["CUSTOMER_REFUND", "VENDOR_ADJUSTMENT"].includes(type) || !partyName || amt <= 0 || !String(reason || "").trim()) {
+    if (!["CUSTOMER_REFUND", "VENDOR_ADJUSTMENT"].includes(type) || (type==="VENDOR_ADJUSTMENT" && !partyName) || !Number.isSafeInteger(Math.round(amt*100)) || amt <= 0 || !String(reason || "").trim()) {
       return res.status(400).json({ error: "adjustmentType (CUSTOMER_REFUND/VENDOR_ADJUSTMENT), partyName, positive amount, and reason are required." });
     }
 
@@ -818,33 +869,20 @@ router.post("/adjustments", async (req, res) => {
     const result = await withSerializableTransaction(async (tx) => {
       const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
       const adjBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
-      const bankGlCode = resolveBankGlCode(adjBank);
-
-      if (invoiceId) {
-        if (type !== "CUSTOMER_REFUND") {
-          const err: any = new Error("invoiceId is only valid for CUSTOMER_REFUND adjustments.");
-          err.httpStatus = 400;
-          throw err;
-        }
-        const inv = await tx.financeInvoice.findUnique({ where: { id: String(invoiceId) } });
-        if (!inv) {
-          const err: any = new Error("Referenced invoice not found.");
-          err.httpStatus = 404;
-          throw err;
-        }
-        if (inv.status === "CANCELLED" || !inv.isIssued) {
-          const err: any = new Error(`Cannot post customer refund against ${inv.status === "CANCELLED" ? "a CANCELLED" : "an unissued"} invoice.`);
-          err.httpStatus = 409;
-          err.code = "INVALID_INVOICE_STATUS";
-          throw err;
-        }
-        if (clientId && inv.clientId !== String(clientId)) {
-          const err: any = new Error("Invoice does not belong to the specified client.");
-          err.httpStatus = 400;
-          err.code = "INVOICE_CLIENT_MISMATCH";
-          throw err;
-        }
+      if (type === "CUSTOMER_REFUND") {
+        if (!actor?.id || !adjBank || !resolvedBankAccountId || vendorBillId || (!invoiceId && !req.body.invoiceCode))
+          throw Object.assign(new Error("Select a bank and enter an invoice reference."),{httpStatus:400});
+        const id=invoiceId || (await tx.financeInvoice.findUnique({where:{code:String(req.body.invoiceCode).trim()}}))?.id;
+        if (!id) throw Object.assign(new Error("Invoice not found."),{httpStatus:404});
+        const {invoice}=await checkRefund(tx,String(id),amt,resolvedBankAccountId);
+        if (clientId && clientId!==invoice.clientId) throw Object.assign(new Error("Customer mismatch."),{httpStatus:400});
+        const adjustment=await tx.financialAdjustment.create({data:{code,adjustmentType:type,clientId:invoice.clientId,
+          partyName:invoice.client.name,invoiceId:invoice.id,bankAccountId:resolvedBankAccountId,amount:amt,
+          reason:String(reason).trim(),status:"PENDING",createdBy:actor.id}});
+        await logAudit("CREATE","FinancialAdjustment",adjustment.id,`Refund submitted against ${invoice.code}`,actor,tx);
+        return {adjustment,journalEntry:null};
       }
+      if (invoiceId) throw Object.assign(new Error("Unexpected customer invoice."),{httpStatus:400});
 
       if (vendorBillId) {
         if (type !== "VENDOR_ADJUSTMENT") {
@@ -888,33 +926,12 @@ router.post("/adjustments", async (req, res) => {
         },
       });
 
-      // CUSTOMER_REFUND:   Dr 1200 AR / Cr Bank GL (or 1010) (refunds credit balance/overpayment to customer)
-      // VENDOR_ADJUSTMENT: Dr 2010 AP / Cr 5010 Direct Costs (vendor rebate / debit memo reducing payable)
       const jv = await postBalancedGlInTx({
-        tx,
-        jvPrefix: type === "CUSTOMER_REFUND" ? "JV-CRF" : "JV-VAD",
-        description: `${type === "CUSTOMER_REFUND" ? "Customer Refund" : "Vendor Adjustment"} ${adj.code} (${adj.partyName}): ${adj.reason}`,
-        referenceType: type,
-        referenceId: adj.id,
-        lines:
-          type === "CUSTOMER_REFUND"
-            ? [
-                { accountCode: "1200", debit: amt, credit: 0, description: `Customer Refund Debit AR (${adj.code})` },
-                { accountCode: bankGlCode, debit: 0, credit: amt, description: `Bank Refund Disbursement (${adj.code})` },
-              ]
-            : [
-                { accountCode: "2010", debit: amt, credit: 0, description: `Vendor AP Debit Adjustment (${adj.code})` },
-                { accountCode: "5010", debit: 0, credit: amt, description: `Vendor Rebate / Cost Reduction (${adj.code})` },
-              ],
-        actor: actor || role,
+        tx, jvPrefix:"JV-VAD", description:`Vendor Adjustment ${adj.code} (${adj.partyName}): ${adj.reason}`,
+        referenceType:type, referenceId:adj.id, actor,
+        lines:[{accountCode:"2010",debit:amt,credit:0,description:`Vendor AP Debit Adjustment (${adj.code})`},
+          {accountCode:"5010",debit:0,credit:amt,description:`Vendor Rebate / Cost Reduction (${adj.code})`}]
       });
-
-      if (type === "CUSTOMER_REFUND" && adjBank && resolvedBankAccountId) {
-        await tx.bankAccount.update({
-          where: { id: resolvedBankAccountId },
-          data: { currentBalance: { decrement: amt } },
-        });
-      }
 
       const updated = await tx.financialAdjustment.update({
         where: { id: adj.id },

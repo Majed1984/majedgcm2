@@ -468,9 +468,7 @@ export async function createSalesOrderFromQuote(transactionId: string, body: any
       throw httpError("Cannot create Sales Order from a quotation with zero BoQ line items.", 400);
     }
 
-    const allowedStatuses = body?.allowDraft
-      ? ["Draft", "Pending Approval", "Approved", "Sent", "Accepted", "Converted"]
-      : ["Approved", "Sent", "Accepted", "Converted"];
+    const allowedStatuses = ["Approved", "Sent", "Accepted", "Converted"];
     if (!allowedStatuses.includes(quote.status)) {
       throw httpError(
         `Quotation ${quote.code} must be Approved or Sent before converting to a Sales Order (current: ${quote.status}).`,
@@ -479,7 +477,7 @@ export async function createSalesOrderFromQuote(transactionId: string, body: any
       );
     }
 
-    if (!body?.allowAdditionalOrder) {
+    {
       const existingSo = await tx.salesOrder.findFirst({
         where: { transactionId: quote.id, status: { not: "CANCELLED" } },
       });

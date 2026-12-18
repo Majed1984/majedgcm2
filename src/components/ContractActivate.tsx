@@ -41,8 +41,8 @@ export default function ContractActivate({ role: propRole }: { role?: string } =
     try {
       const res = await axios.get(`/api/contracts/${id}`);
       setContract(res.data);
-      if (res.data.startDate) setStartDate(res.data.startDate);
-      if (res.data.endDate) setEndDate(res.data.endDate);
+      if (res.data.startDate) setStartDate(res.data.startDate.slice(0,10));
+      if (res.data.endDate) setEndDate(res.data.endDate.slice(0,10));
     } catch (err: any) {
       console.error(err);
       setError("Failed to load contract details for activation.");
@@ -125,7 +125,7 @@ export default function ContractActivate({ role: propRole }: { role?: string } =
 
   const isApproved = contract.status === "APPROVED";
   const isActive = contract.status === "ACTIVE";
-  const canOverride = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
@@ -205,7 +205,7 @@ export default function ContractActivate({ role: propRole }: { role?: string } =
         </div>
 
         {/* Conditional States */}
-        {!isApproved && !isActive && !canOverride ? (
+        {!isApproved && !isActive ? (
           <div className="p-5 bg-amber-50/90 border border-amber-200 rounded-xl space-y-3 text-amber-900 text-xs">
             <div className="flex items-center gap-2 text-amber-700">
               <AlertTriangle size={18} />
@@ -249,18 +249,6 @@ export default function ContractActivate({ role: propRole }: { role?: string } =
           </div>
         ) : (
           <form onSubmit={handleActivate} className="space-y-5 text-xs">
-            {!isApproved && canOverride && (
-              <div className="p-4 bg-amber-50/90 border border-amber-200 text-amber-900 rounded-xl flex items-start gap-2.5">
-                <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={16} />
-                <div className="space-y-0.5">
-                  <span className="font-semibold block text-slate-900">Administrative Override Authorized</span>
-                  <p className="text-slate-600">
-                    This contract is currently in status <strong>{contract.status}</strong>. As an authorized Executive/Admin, you can bypass the preliminary legal queue and activate directly.
-                  </p>
-                </div>
-              </div>
-            )}
-
             {/* Term Dates */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
@@ -271,6 +259,7 @@ export default function ContractActivate({ role: propRole }: { role?: string } =
                   <input
                     type="date"
                     required
+                    name="startDate"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
                     className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple font-mono text-xs sm:text-sm text-slate-900"
@@ -286,6 +275,7 @@ export default function ContractActivate({ role: propRole }: { role?: string } =
                   <input
                     type="date"
                     required
+                    name="endDate"
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
                     className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple font-mono text-xs sm:text-sm text-slate-900"

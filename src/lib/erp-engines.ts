@@ -198,6 +198,7 @@ export const PERMISSIONS: Record<string, Record<string, Role[]>> = {
     approve: ["MD / Executive Director", "Admin", "System Admin", "Manpower Manager"]
   },
   payroll: {
+    pay: ["MD / Executive Director", "Admin", "System Admin", "Finance Manager"],
     view: ["MD / Executive Director", "Admin", "System Admin", "HR / Payroll", "Finance Manager", "Reports User", "Viewer"],
     create: ["MD / Executive Director", "Admin", "System Admin", "HR / Payroll"],
     edit: ["MD / Executive Director", "Admin", "System Admin", "HR / Payroll"],
@@ -449,6 +450,7 @@ export async function logAudit(
         action,
         entity,
         entityId: String(entityId),
+        actorId: typeof user === "object" && user?.id ? String(user.id) : null,
         details: fullDetails
       }
     });

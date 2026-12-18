@@ -549,11 +549,16 @@ describe("Task 1: Payroll Action-Specific Authorization (Create / Edit / Approve
     });
     expect(fmApprove.status).toBe(200);
 
+    const selfPay = await fetch(`${baseUrl}/batches/${fmBatch.id}`,{
+      method:"PUT",headers:{"Content-Type":"application/json",Authorization:signAuthHeader(financeUser)},
+      body:JSON.stringify({status:"PAID",paymentMethod:"WPS"}),
+    });
+    expect(selfPay.status).toBe(403);
     const fmPay = await fetch(`${baseUrl}/batches/${fmBatch.id}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        Authorization: signAuthHeader(financeUser),
+        Authorization: signAuthHeader(adminUser),
       },
       body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
     });
@@ -588,7 +593,7 @@ describe("Task 1: Payroll Action-Specific Authorization (Create / Edit / Approve
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: signAuthHeader(user),
+          Authorization: signAuthHeader(financeUser),
         },
         body: JSON.stringify({ status: "PAID", paymentMethod: "CASH" }),
       });

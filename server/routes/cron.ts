@@ -198,7 +198,7 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
       success: false,
       timestamp: new Date().toISOString(),
       task: "daily-backup",
-      error: err.message || "Failed to execute daily database backup",
+      error: "Failed to execute daily database backup",
     });
   }
 });
@@ -305,7 +305,7 @@ router.post("/fleet-maintenance-check", async (req: Request, res: Response) => {
       success: false,
       timestamp: new Date().toISOString(),
       task: "fleet-maintenance-check",
-      error: err.message || "Failed to execute fleet maintenance check",
+      error: "Failed to execute fleet maintenance check",
     });
   }
 });
@@ -346,7 +346,7 @@ router.post("/reconcile-dry-run", async (_req: Request, res: Response) => {
       success: false,
       timestamp: new Date().toISOString(),
       task: "reconcile-dry-run",
-      error: err.message || "Failed to execute read-only ledger reconciliation check",
+      error: "Failed to execute read-only ledger reconciliation check",
     });
   }
 });
@@ -373,7 +373,7 @@ router.post("/cleanup-consumed-tokens", async (_req: Request, res: Response) => 
       success: false,
       timestamp: new Date().toISOString(),
       task: "cleanup-consumed-tokens",
-      error: err.message || "Failed to clean up expired download tokens",
+      error: "Failed to clean up expired download tokens",
     });
   }
 });

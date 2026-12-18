@@ -165,13 +165,12 @@ const router = express.Router();
         });
         if (vByName) resolvedVendorId = vByName.id;
       }
-      const totalAmount = req.body.totalAmount !== undefined
-        ? parseFloat(req.body.totalAmount)
-        : (items || []).reduce((sum: number, it: any) => sum + (parseFloat(it.quantity) * parseFloat(it.unitPrice)), 0);
-
-      if (Number.isNaN(totalAmount) || totalAmount < 0) {
-        return res.status(400).json({ error: "Purchase order totalAmount must be a non-negative number." });
-      }
+      if (!Array.isArray(items) || !items.length || items.some(it => !it || !String(it.description || "").trim()
+        || !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0
+        || it.unitPrice == null || !String(it.unitPrice).trim() || !Number.isFinite(Number(it.unitPrice)) || Number(it.unitPrice) < 0))
+        return res.status(400).json({error:"Purchase orders require valid quantities and non-negative prices."});
+      const totalAmount = roundHalala(items.reduce((sum, it) => sum + roundHalala(Number(it.quantity)*Number(it.unitPrice)),0));
+      if (!Number.isSafeInteger(Math.round(totalAmount*100))) return res.status(400).json({error:"Invalid order amount."});
 
       // Validate SMR status BEFORE creating PO so unapproved SMRs never leave orphan PO records
       if (requisitionId) {
@@ -196,7 +195,25 @@ const router = express.Router();
         ? rawDeliveryMode
         : "WAREHOUSE_STOCK";
 
-      const po = await prisma.$transaction(async (tx) => {
+      const po = await withSerializableTransaction(async (tx) => {
+        if (requisitionId) {
+          const conflict = (message:string) => Object.assign(new Error(message),{httpStatus:409});
+          const claimed = await tx.siteMaterialRequisition.updateMany({
+            where:{id:requisitionId, status:"APPROVED",projectId:projectId || "",purchaseOrders:{none:{}}},
+            data:{status:"PO_CREATED"},
+          });
+          if (claimed.count !== 1) throw conflict("Requisition no longer available for this project.");
+          const remaining = await tx.siteMaterialRequisitionItem.findMany({where:{requisitionId}});
+          for (const it of items) {
+            const i = remaining.findIndex(row => row.quantity === Number(it.quantity)
+              && (it.materialId && row.materialId ? it.materialId === row.materialId : row.description.trim() === it.description.trim()));
+            if (i < 0) throw conflict("PO lines must match the approved requisition.");
+            const [row] = remaining.splice(i,1);
+            it.materialId = row.materialId || it.materialId;
+            it.description = row.description;
+          }
+          if (remaining.length) throw conflict("All approved requisition lines are required.");
+        }
         const created = await projectOperation(tx,'purchaseOrder','create',{
           data: {
             code,
@@ -220,19 +237,12 @@ const router = express.Router();
                 salesOrderItemId: it.salesOrderItemId || null,
                 materialId: it.materialId || null,
                 description: it.description,
-                quantity: parseFloat(it.quantity),
-                unitPrice: parseFloat(it.unitPrice),
+                quantity: Number(it.quantity),
+                unitPrice: Number(it.unitPrice),
                 receivedQuantity: 0
               }
             });
           }
-        }
-
-        if (requisitionId) {
-          await tx.siteMaterialRequisition.update({
-            where: { id: requisitionId },
-            data: { status: "PO_CREATED" }
-          });
         }
 
         await logAudit(
@@ -256,7 +266,7 @@ const router = express.Router();
       res.status(201).json(maskEntity(po, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to issue purchase order", details: e.message });
+      res.status(e.httpStatus || 500).json({error:e.httpStatus ? e.message : "Failed to issue purchase order"});
     }
   });
 
@@ -338,7 +348,7 @@ const router = express.Router();
       if (validation.data.supplierName !== undefined) safeUpdate.supplierName = validation.data.supplierName;
       if (validation.data.status !== undefined) safeUpdate.status = validation.data.status;
       if (validation.data.totalAmount !== undefined && ["DRAFT", "PENDING_APPROVAL"].includes(current.status)) {
-        safeUpdate.totalAmount = validation.data.totalAmount;
+        if (validation.data.totalAmount !== current.totalAmount) return res.status(400).json({error:"PO totals are derived from order lines."});
       }
 
       const po = await projectOperation(prisma,'purchaseOrder','update',{

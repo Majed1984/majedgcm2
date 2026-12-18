@@ -22,6 +22,7 @@ export async function handleZatcaQueueSync(req: Request, res: Response) {
       },
       include: {
         client: true,
+        originalInvoice: {select:{code:true}},
         lines: { orderBy: { lineNumber: "asc" } },
       },
       take: 25,
@@ -75,7 +76,9 @@ export async function handleZatcaQueueSync(req: Request, res: Response) {
         const rawTypeCode = String(inv.invoiceTypeCode || "388");
         const safeTypeCode: "388" | "381" | "383" = rawTypeCode === "381" ? "381" : rawTypeCode === "383" ? "383" : "388";
         const safeSubtype: "0100000" | "0200000" = isB2cSimplified ? "0200000" : "0100000";
+        if (safeTypeCode !== "388" && !inv.originalInvoice?.code) throw new Error("Adjustment requires the original invoice reference.");
         const commonPayload = {
+          billingReferenceId: inv.originalInvoice?.code,
           id: inv.id,
           code: inv.code,
           uuid: inv.zatcaUuid || undefined,

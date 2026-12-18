@@ -193,6 +193,29 @@ async function runCoreIdentitySuite(
 ) {
   const passwordHash = await bcrypt.hash(TEST_PW, 10);
 
+  const recovery = new Map<string, string[]>();
+  async function completeLogin(response: Response, account: string) {
+    const step = await response.json();
+    if (!step.mfaRequired) return step;
+    expect(step.token).toBeUndefined();
+    const post = async (route: string, data: object) => {
+      const result = await fetch(`${baseUrl}/api/auth/mfa/${route}`, {
+        method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+step.mfaToken},
+        body:JSON.stringify(data),
+      });
+      expect(result.status).toBe(200);
+      return result.json();
+    };
+    if (step.enrollmentRequired) {
+      const setup = await post("enroll", {});
+      const { totp } = await import("./services/mfa");
+      const verified = await post("confirm", {code:totp(setup.secret)});
+      recovery.set(account,verified.recoveryCodes);
+      return verified;
+    }
+    return post("verify",{code:recovery.get(account)?.pop()});
+  }
+
   // Seed existing mixed-case account + inactive mixed-case account + operator admin
   await opts.seedUser({
     id: "usr-legacy-mixed-001",
@@ -228,7 +251,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "Legacy.Admin@Acme.test", password: TEST_PW }),
   });
   expect(exactRes.status).toBe(200);
-  const exactBody = await exactRes.json();
+  const exactBody = await completeLogin(exactRes, "legacy");
   expect(exactBody.user.id).toBe("usr-legacy-mixed-001");
   expect(exactBody.user.email).toBe("Legacy.Admin@Acme.test");
   expect(exactBody.user.role).toBe("System Admin");
@@ -251,7 +274,7 @@ async function runCoreIdentitySuite(
       body: JSON.stringify({ email: variant, password: TEST_PW }),
     });
     expect(varRes.status).toBe(200);
-    const varBody = await varRes.json();
+    const varBody = await completeLogin(varRes, "legacy");
     expect(varBody.user.id).toBe("usr-legacy-mixed-001");
     expect(varBody.user.role).toBe("System Admin");
   }
@@ -263,7 +286,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "   Legacy.Admin@Acme.test \t ", password: TEST_PW }),
   });
   expect(wsRes.status).toBe(200);
-  expect((await wsRes.json()).user.id).toBe("usr-legacy-mixed-001");
+  expect((await completeLogin(wsRes, "legacy")).user.id).toBe("usr-legacy-mixed-001");
 
   // 4. Incorrect password -> 401 (non-disclosing)
   const wrongPwRes = await fetch(`${baseUrl}/api/auth/login`, {
@@ -381,7 +404,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "operator.admin@acme.test", password: TEST_PW }),
   });
   expect(opLoginRes.status).toBe(200);
-  const { token: opToken } = await opLoginRes.json();
+  const { token: opToken } = await completeLogin(opLoginRes, "op");
 
   const conflictsRes = await fetch(`${baseUrl}/api/admin/users/email-conflicts`, {
     headers: { Authorization: `Bearer ${opToken}` },
@@ -436,7 +459,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "conflict.user@acme.test", password: TEST_PW }),
   });
   expect(loginUpperAfterRes.status).toBe(200);
-  expect((await loginUpperAfterRes.json()).user.id).toBe("usr-dup-upper-004");
+  expect((await completeLogin(loginUpperAfterRes, "upper")).user.id).toBe("usr-dup-upper-004");
 
   const loginResolvedAfterRes = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
@@ -444,7 +467,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "CONFLICT.RESOLVED@ACME.TEST", password: TEST_PW }),
   });
   expect(loginResolvedAfterRes.status).toBe(200);
-  expect((await loginResolvedAfterRes.json()).user.id).toBe("usr-dup-lower-005");
+  expect((await completeLogin(loginResolvedAfterRes, "lower")).user.id).toBe("usr-dup-lower-005");
 
   // 8. New-account creation stores canonical lowercase & blocks case-variant collisions (including against legacy mixed-case)
   const createAgainstLegacyRes = await fetch(`${baseUrl}/api/admin/users`, {
@@ -555,7 +578,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "Üser@Acme.test", password: TEST_PW }),
   });
   expect(uniExactRes.status).toBe(200);
-  const uniExactBody = await uniExactRes.json();
+  const uniExactBody = await completeLogin(uniExactRes, "uni");
   expect(uniExactBody.user.id).toBe("usr-unicode-legacy-006");
   // Stored legacy email remains unchanged during login
   expect(uniExactBody.user.email).toBe("Üser@Acme.test");
@@ -580,7 +603,7 @@ async function runCoreIdentitySuite(
       body: JSON.stringify({ email: variant, password: TEST_PW }),
     });
     expect(uniVarRes.status).toBe(200);
-    const uniVarBody = await uniVarRes.json();
+    const uniVarBody = await completeLogin(uniVarRes, "uni");
     expect(uniVarBody.user.id).toBe("usr-unicode-legacy-006");
     expect(uniVarBody.user.email).toBe("Üser@Acme.test");
     expect(uniVarBody.user.role).toBe("Finance Manager");
@@ -593,7 +616,7 @@ async function runCoreIdentitySuite(
     body: JSON.stringify({ email: "   Üser@Acme.test \t ", password: TEST_PW }),
   });
   expect(uniWsRes.status).toBe(200);
-  expect((await uniWsRes.json()).user.id).toBe("usr-unicode-legacy-006");
+  expect((await completeLogin(uniWsRes, "uni")).user.id).toBe("usr-unicode-legacy-006");
 
   // U4. Incorrect password against Üser@Acme.test -> 401 (non-disclosing)
   const uniWrongPwRes = await fetch(`${baseUrl}/api/auth/login`, {
@@ -974,6 +997,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           {
             NODE_ENV: "production",
             DATABASE_URL: pgServer.databaseUrl,
+            MFA_ENCRYPTION_KEY: (await import("node:crypto")).randomBytes(32).toString("hex"),
             JWT_SECRET: STRONG_JWT,
             CRON_SECRET: STRONG_CRON,
           },

@@ -480,7 +480,7 @@ router.post("/adjustments", async (req, res) => {
     const type = String(adjustmentType || "CORRECTION").trim().toUpperCase();
     const delta = Number(quantityDelta || 0);
 
-    if (!materialId || !allowedTypes.includes(type) || delta === 0 || !String(reason || "").trim()) {
+    if (!materialId || !allowedTypes.includes(type) || !Number.isFinite(delta) || delta === 0 || !String(reason || "").trim()) {
       return res.status(400).json({
         error: `materialId, valid adjustmentType (${allowedTypes.join(", ")}), non-zero quantityDelta, and reason are required.`,
       });
@@ -521,27 +521,31 @@ router.post("/adjustments", async (req, res) => {
       });
       const otherStocksCount = existingWs ? 1 : await tx.warehouseStock.count({ where: { materialId } });
       const currentWhQty = existingWs ? existingWs.quantity : (otherStocksCount === 0 ? material.quantity : 0);
-      if (currentWhQty + delta < 0) {
+      if (currentWhQty + delta < (existingWs?.reservedQuantity ?? 0)) {
         const err: any = new Error(`Adjustment would make stock negative (current: ${currentWhQty}, delta: ${delta}).`);
         err.httpStatus = 409;
         throw err;
       }
 
-      const effectiveUnitCost = roundHalala(Number(customUnitCost ?? existingWs?.avgUnitCost ?? material.unitCost));
+      const oldCost = existingWs?.avgUnitCost ?? material.unitCost;
+      if (customUnitCost != null && (!Number.isFinite(Number(customUnitCost)) || Number(customUnitCost)<0))
+        throw Object.assign(new Error("Invalid unit cost."),{httpStatus:400});
+      const effectiveUnitCost = roundHalala(Number(delta>0 ? (customUnitCost ?? oldCost) : oldCost));
+      const blendedCost = delta>0 ? roundHalala((currentWhQty*oldCost + delta*effectiveUnitCost)/(currentWhQty+delta)) : oldCost;
       const totalValue = roundHalala(Math.abs(delta) * effectiveUnitCost);
 
       await tx.warehouseStock.upsert({
         where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
         update: {
           quantity: roundHalala(currentWhQty + delta),
-          avgUnitCost: effectiveUnitCost,
+          avgUnitCost: blendedCost,
         },
         create: {
           warehouseId: wh.id,
           materialId,
           quantity: roundHalala(currentWhQty + delta),
           reservedQuantity: 0,
-          avgUnitCost: effectiveUnitCost,
+          avgUnitCost: blendedCost,
         },
       });
 
@@ -691,7 +695,8 @@ router.post("/cycle-counts", async (req, res) => {
         });
         const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: mat.id } });
         const systemQty = ws ? ws.quantity : (otherStocksCount === 0 ? mat.quantity : 0);
-        const countedQty = Number(raw.countedQty ?? 0);
+        const countedQty = Number(raw.countedQty);
+        if (raw.countedQty == null || !Number.isFinite(countedQty) || countedQty<0) throw Object.assign(new Error("Invalid counted quantity."),{httpStatus:400});
         const varianceQty = roundHalala(countedQty - systemQty);
         const unitCost = roundHalala(ws?.avgUnitCost || mat.unitCost);
         prepared.push({

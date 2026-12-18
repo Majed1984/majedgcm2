@@ -299,16 +299,6 @@ export default function ContractDetail({ role: propRole }: { role?: string } = {
             </Link>
           )}
 
-          {["Admin", "System Admin", "MD / Executive Director"].includes(role) && contract.status !== "ACTIVE" && (
-            <button
-              type="button"
-              disabled={actionLoading}
-              onClick={() => updateStatus("ACTIVE")}
-              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Play size={14} /> Direct Activate (Admin)
-            </button>
-          )}
 
           <button
             type="button"

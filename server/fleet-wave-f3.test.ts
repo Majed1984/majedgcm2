@@ -485,7 +485,7 @@ describe("Fleet Wave F3 — Dual Rates, KSA Compliance & Operator Gates, Site Tr
     expect(capRes.data.code).toBe("DAILY_CAPACITY_EXCEEDED");
 
     // 4e. Approving shift posts ProjectCost = internalCostAmount (3125) & InvoiceReadyRecord = billableAmount (4800)
-    const approveRes = await api("PUT", `/fleet/usage/${ids.usageId}`, fleetMgrAuth, {
+    const approveRes = await api("PUT", `/fleet/usage/${ids.usageId}`, adminAuth, {
       status: "INVOICE_READY",
     });
     expect(approveRes.status).toBe(200);

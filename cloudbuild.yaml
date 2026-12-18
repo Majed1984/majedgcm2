@@ -34,8 +34,6 @@ steps:
       - 'Dockerfile.prod'
       - '-t'
       - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA'
-      - '-t'
-      - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:latest'
       - '.'
 
   # Step 3: Push Docker Image to Saudi Artifact Registry (me-central2)
@@ -43,8 +41,7 @@ steps:
     id: 'push-image'
     args:
       - 'push'
-      - '--all-tags'
-      - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app'
+      - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA'
 
   # Step 4: Run Prisma Database Migrations against Cloud SQL (me-central2:gcm-postgres)
   # Uses bash entrypoint so $$DATABASE_URL from secretEnv is expanded before invoking exec-wrapper
@@ -84,8 +81,8 @@ steps:
           --min-instances=1 \
           --max-instances=10 \
           --add-cloudsql-instances="$PROJECT_ID:me-central2:gcm-postgres" \
-          --set-secrets="DATABASE_URL=gcm-erp-db-url:latest,JWT_SECRET=gcm-erp-jwt-secret:latest,CRON_SECRET=gcm-erp-cron-secret:latest,GEMINI_API_KEY=gcm-erp-gemini-key:latest,ZATCA_SECRET=gcm-erp-zatca-secret:latest" \
-          --set-env-vars="NODE_ENV=production,TZ=Asia/Riyadh,APP_URL=https://erp.gcm.com.sa,ZATCA_SIMULATION_MODE=false" \
+          --set-secrets="DATABASE_URL=gcm-erp-db-url:latest,JWT_SECRET=gcm-erp-jwt-secret:latest,CRON_SECRET=gcm-erp-cron-secret:latest,GEMINI_API_KEY=gcm-erp-gemini-key:latest,MFA_ENCRYPTION_KEY=gcm-erp-mfa-key:latest,METRICS_BEARER_TOKEN=gcm-erp-metrics-token:latest,GCS_BUCKET_NAME=gcm-erp-gcs-bucket:latest,ZATCA_SECRET=gcm-erp-zatca-secret:latest" \
+          --set-env-vars="NODE_ENV=production,TZ=Asia/Riyadh,DOCUMENT_STORAGE_PROVIDER=gcs,APP_URL=https://erp.gcm.com.sa,ZATCA_SIMULATION_MODE=false" \
           --startup-probe="httpGet.path=/ready,httpGet.port=3000,initialDelaySeconds=3,periodSeconds=5,timeoutSeconds=5,failureThreshold=12" \
           --liveness-probe="httpGet.path=/health,httpGet.port=3000,initialDelaySeconds=15,periodSeconds=30,timeoutSeconds=5,failureThreshold=3"
         SERVICE_URL=$$(gcloud run services describe gcm-erp-production --region=me-central2 --format='value(status.url)')
@@ -107,7 +104,6 @@ steps:
 
 images:
   - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA'
-  - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:latest'
 
 availableSecrets:
   secretManager:

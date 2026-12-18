@@ -1,3 +1,4 @@
+import { validatePasswordComplexity } from "../lib/admin-provisioning";
 import { reconcileFiscalDocument } from "../services/fiscal-documents";
 import { handleZatcaQueueSync } from "../services/zatca-queue";
 import express from "express";
@@ -90,8 +91,10 @@ router.post("/users", async (req, res) => {
     if (!ROLES.includes(newUserRole as any)) {
       return res.status(400).json({ error: `Invalid role: ${newUserRole}` });
     }
-    if (newUserRole === "System Admin" && role !== "System Admin") {
-      return res.status(403).json({ error: "Only System Admin may provision a System Admin account." });
+    const strength = validatePasswordComplexity(rawPassword);
+    if (!strength.valid) return res.status(400).json({error:strength.errors.join(" ")});
+    if (["System Admin","Admin"].includes(newUserRole) && role !== "System Admin") {
+      return res.status(403).json({ error: "Only System Admin may provision administrator accounts." });
     }
 
     const canonicalEmail = emailCheck.normalizedEmail;
@@ -176,6 +179,8 @@ router.put("/users/:id", async (req, res) => {
         throw new EmailIdentityError(404, "USER_NOT_FOUND", "User not found");
       }
 
+      if (updatePayload.role === "Admin" && existing.role !== "Admin" && role !== "System Admin")
+        throw new EmailIdentityError(403,"FORBIDDEN_ADMIN_GRANT","Only System Admin can grant Admin.");
       if ((existing.role === "System Admin" || updatePayload.role === "System Admin") && role !== "System Admin") {
         throw new EmailIdentityError(403, "FORBIDDEN_SYSTEM_ADMIN", "Only System Admin may modify or assign System Admin authority.");
       }
@@ -206,7 +211,9 @@ router.put("/users/:id", async (req, res) => {
 
       const updated = await tx.user.update({
         where: { id: targetId },
-        data: updatePayload,
+        data: { ...updatePayload, ...((updatePayload.role && updatePayload.role !== existing.role) ||
+          (updatePayload.email && updatePayload.email !== existing.email) || updatePayload.isActive === false
+          ? {sessionVersion:{increment:1}} : {}) },
         select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
       });
 

@@ -71,7 +71,7 @@ export default function TreasuryGovernanceModule() {
   const [reconForm, setReconForm] = useState({ bankAccountId: "", statementDate: new Date().toISOString().slice(0, 10), statementBalance: "249750", notes: "Monthly Bank Statement" });
   const [pdcForm, setPdcForm] = useState({ direction: "RECEIVABLE", chequeNumber: "", bankName: "SNB", bankAccountId: "", partyName: "", amount: "25000", maturityDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) });
   const [codForm, setCodForm] = useState({ customerName: "", courierName: "SMSA Express", trackingNumber: "", codAmount: "1500" });
-  const [adjForm, setAdjForm] = useState({ adjustmentType: "CUSTOMER_REFUND", partyName: "", bankAccountId: "", amount: "500", reason: "" });
+  const [adjForm, setAdjForm] = useState({ adjustmentType: "CUSTOMER_REFUND", invoiceCode:"", partyName: "", bankAccountId: "", amount: "500", reason: "" });
   const [rateForm, setRateForm] = useState({ currencyCode: "USD", currencyName: "US Dollar", rateToSar: "3.75" });
   const [fxForm, setFxForm] = useState({ direction: "RECEIVABLE", partyName: "", currencyCode: "USD", foreignAmount: "10000", bookingRate: "3.75", settlementRate: "3.77" });
   const [fyYearInput, setFyYearInput] = useState(String(new Date().getFullYear() + 1));
@@ -611,8 +611,9 @@ export default function TreasuryGovernanceModule() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     handleAction(async () => {
-                      const res = await axios.post("/api/treasury/adjustments", { ...adjForm, amount: Number(adjForm.amount) });
+                      const res = await axios.post("/api/treasury/adjustments", { ...adjForm, bankAccountId:adjForm.adjustmentType==="CUSTOMER_REFUND"?adjForm.bankAccountId:undefined,amount: Number(adjForm.amount) });
                       setAdjForm((f) => ({ ...f, partyName: "", reason: "" }));
+                      if (res.data.adjustment.status==="PENDING") return "Refund submitted for independent approval.";
                       return `Posted ${res.data.adjustment.adjustmentType} ${res.data.adjustment.code} (GL: ${res.data.journalEntry?.code}).`;
                     });
                   }}
@@ -622,10 +623,14 @@ export default function TreasuryGovernanceModule() {
                     <option value="CUSTOMER_REFUND">Customer Refund (Dr 1200 AR / Cr 1010 Cash)</option>
                     <option value="VENDOR_ADJUSTMENT">Vendor Debit Adjustment / Rebate (Dr 2010 AP / Cr 5010 COGS)</option>
                   </select>
-                  <input placeholder="Customer / Vendor Name" value={adjForm.partyName} onChange={(e) => setAdjForm({ ...adjForm, partyName: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
+                  {adjForm.adjustmentType==="CUSTOMER_REFUND" ? <>
+                    <input aria-label="Issued invoice code" placeholder="Issued invoice code" required value={adjForm.invoiceCode} onChange={e=>setAdjForm({...adjForm,invoiceCode:e.target.value})} className="border rounded-lg p-2" />
+                    <select aria-label="Refund bank" required value={adjForm.bankAccountId} onChange={e=>setAdjForm({...adjForm,bankAccountId:e.target.value})} className="border rounded-lg p-2">
+                      <option value="">Select refund bank</option>{banks.filter(b=>b.isActive).map(b=><option key={b.id} value={b.id}>{b.code} · {b.bankName}</option>)}
+                    </select></> : <input placeholder="Vendor Name" value={adjForm.partyName} onChange={(e) => setAdjForm({ ...adjForm, partyName: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />}
                   <input type="number" step="0.01" placeholder="Amount SAR" value={adjForm.amount} onChange={(e) => setAdjForm({ ...adjForm, amount: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
                   <input placeholder="Reason / Memo" value={adjForm.reason} onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })} className="col-span-2 px-3 py-2 border rounded-lg bg-white" required />
-                  <div className="col-span-2"><ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">Post Voucher & GL Entry</ActionButton></div>
+                  <div className="col-span-2"><ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">{adjForm.adjustmentType==="CUSTOMER_REFUND" ? "Submit refund for review" : "Post Voucher & GL Entry"}</ActionButton></div>
                 </form>
 
                 <div className="space-y-2 max-h-72 overflow-y-auto">
@@ -633,7 +638,12 @@ export default function TreasuryGovernanceModule() {
                     <div key={a.id} className="p-3 bg-slate-50 rounded-xl border text-xs flex justify-between items-center">
                       <div>
                         <div className="font-bold"><span className="font-mono text-brand-purple">{a.code}</span> • {a.partyName}</div>
-                        <div className="text-[11px] text-slate-600">{a.adjustmentType} — {a.reason}</div>
+                        <div className="text-[11px] text-slate-600">{a.adjustmentType} · {a.status} — {a.reason}</div>
+                        {a.status==="PENDING" && canApproveReconciliation && ["approve","reject"].map(decision=>
+                          <button type="button" key={decision} className="border rounded px-2 py-1 capitalize me-2" onClick={()=>handleAction(async()=>{
+                            await axios.post(`/api/treasury/adjustments/${a.id}/${decision}`);
+                            return "Refund decision recorded.";
+                          })}>{decision}</button>)}
                       </div>
                       <div className="font-mono font-bold text-slate-900">{formatSAR(a.amount)}</div>
                     </div>

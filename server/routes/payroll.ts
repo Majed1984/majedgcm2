@@ -1,3 +1,4 @@
+import {paymentIdentity,validSaudiIban} from "../services/payroll-identity";
 import { postingBank } from "../services/posting-bank";
 import companyPayrollRouter from "./company-payroll";
 import { format } from "date-fns";
@@ -100,6 +101,10 @@ router.use(companyPayrollRouter);
     }
   });
 
+  function reviewVersion(slips: {id:string; worker:{updatedAt:Date}}[]) {
+    return slips.map(p => p.id + ":" + p.worker.updatedAt.toISOString()).sort().join("|");
+  }
+
   router.get("/batches", async (req, res) => {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "payroll", "view")) {
@@ -132,6 +137,10 @@ router.use(companyPayrollRouter);
       const masked = maskEntity(batch, role);
       // PayrollBatch.totalAmount is governed by payroll_salaries clearance (not finance_totals)
       masked.totalAmount = isRestricted ? "Restricted" : batch.totalAmount;
+      if (!isRestricted && hasPermission(role,"payroll","approve") && batch.status === "APPROVED" &&
+          (!batch.approvedByUserId || batch.payslips.some(p => p.paymentIdentityHash !== paymentIdentity(p.worker)))) {
+        masked.paymentReviewVersion = reviewVersion(batch.payslips);
+      }
       return masked;
     });
     res.json(processedItems);
@@ -1181,7 +1190,9 @@ router.use(companyPayrollRouter);
 
         const batch = await tx.payrollBatch.findUnique({
           where: { id: batchId },
-          include: { payslips: true, companySources: true }
+          include: { payslips: {include:{worker:{select:{
+            id:true,iban:true,iqama_number:true,full_name:true,first_name:true,last_name:true,updatedAt:true,
+          }}}}, companySources: true }
         });
         if (!batch) {
           const err: any = new Error("Payroll batch not found.");
@@ -1278,11 +1289,28 @@ router.use(companyPayrollRouter);
           throw err;
         }
 
+        if (isDisbursement) {
+          if (!actor?.id || !hasPermission(role,"payroll","pay") || actor.id === batch.approvedByUserId ||
+              actor.id === batch.createdByUserId || (!batch.createdByUserId && isSameActor(batch.createdBy,actor,role)))
+            throw Object.assign(new Error("A separate authorized payer must release payroll."),{httpStatus:403,code:"PAYROLL_INDEPENDENT_PAYER"});
+          if (!batch.approvedByUserId || batch.payslips.some(p=>p.paymentIdentityHash !== paymentIdentity(p.worker)))
+            throw Object.assign(new Error("Payment details changed after approval. Re-review payroll."),{httpStatus:409,code:"PAYMENT_DETAILS_CHANGED"});
+        }
         const bank = isDisbursement ? await postingBank(tx, req.body.bankAccountId) : null;
-        const updateData: { paymentBankAccountId?: string; status?: string; name?: string; approvedByUserId?: string | null; approvedAt?: Date } = {};
+        const updateData: { paidByUserId?:string; paymentBankAccountId?: string; status?: string; name?: string; approvedByUserId?: string | null; approvedAt?: Date } = {};
+        if (isDisbursement) updateData.paidByUserId=actor.id;
         if (bank && roundHalala(batch.totalAmount) > 0) updateData.paymentBankAccountId = bank.id;
         if (requestedStatus) updateData.status = requestedStatus;
-        if (requestedStatus === "APPROVED" && batch.status !== "APPROVED") {
+        const recheck = requestedStatus === "APPROVED" && batch.status === "APPROVED" && req.body.paymentReviewVersion !== undefined;
+        if (recheck && (shouldMask(role,"payroll_salaries") ||
+            req.body.paymentReviewVersion !== reviewVersion(batch.payslips) ||
+            (batch.approvedByUserId && batch.payslips.every(p=>p.paymentIdentityHash === paymentIdentity(p.worker))))) {
+          throw Object.assign(new Error("Review is no longer current. Refresh the batch."), {httpStatus:409});
+        }
+        if (requestedStatus === "APPROVED" && (batch.status !== "APPROVED" || recheck)) {
+          for (const slip of batch.payslips) {
+            await tx.payslip.update({where:{id:slip.id},data:{paymentIdentityHash:paymentIdentity(slip.worker)}});
+          }
           updateData.approvedByUserId = actor?.id || null;
           updateData.approvedAt = new Date();
         }
@@ -1321,7 +1349,7 @@ router.use(companyPayrollRouter);
           }
         }
 
-        if (requestedStatus === "APPROVED" || isDisbursement) {
+        if ((requestedStatus === "APPROVED" && batch.status !== "APPROVED") || isDisbursement) {
           await tx.payslip.updateMany({
             where: { batchId: batch.id },
             data: {
@@ -1487,7 +1515,9 @@ router.use(companyPayrollRouter);
             ? await tx.payrollBatch.findUnique({ where: { id: batch.id } })
             : batch;
 
-        const auditDetails = isDisbursement
+        const auditDetails = recheck
+          ? `Reapproved employee payment details for ${batch.code}. Prior approver: ${batch.approvedByUserId || "unrecorded"}`
+          : isDisbursement
           ? `Disbursed payroll batch ${batch.code} (status: PAID, method: ${normalizedPaymentMethod}${bank ? ", bank: " + bank.code : ""}${journalEntry ? `, GL Journal: ${journalEntry.code}, amount: SAR ${roundHalala(batch.totalAmount).toFixed(2)}` : ""})`
           : requestedStatus
             ? `Updated payroll batch ${batch.code} status to ${requestedStatus}`
@@ -1706,7 +1736,7 @@ router.use(companyPayrollRouter);
 
       // Helper to detect Saudi bank routing codes from IBAN
       const detectBankCode = (iban?: string | null): string => {
-        if (!iban) return "RIBL";
+        if (!iban) return "";
         const cleanIban = iban.toUpperCase().replace(/\s+/g, "");
         if (cleanIban.length >= 6) {
           const bankId = cleanIban.substring(4, 6);
@@ -1724,7 +1754,7 @@ router.use(companyPayrollRouter);
             case "30": return "ARNB"; // Arab National Bank
           }
         }
-        return "RIBL";
+        return "";
       };
 
       // Strict Saudi WPS bank validation (no fabricated dummy IBAN or Iqama values)
@@ -1743,11 +1773,14 @@ router.use(companyPayrollRouter);
         if (!/^[12]\d{9}$/.test(rawId)) {
           validationErrors.push(`${empName} (${worker?.code || ps.workerId}): invalid or missing 10-digit Saudi Iqama/National ID.`);
         }
-        if (!/^SA\d{22}$/.test(rawIban)) {
+        if (!ps.paymentIdentityHash || ps.paymentIdentityHash!==paymentIdentity(worker))
+          validationErrors.push("Missing or changed approved payment identity for "+ps.code+".");
+        if (!validSaudiIban(rawIban)) {
           validationErrors.push(`${empName} (${worker?.code || ps.workerId}): invalid or missing 24-character Saudi IBAN (must match SA + 22 digits).`);
         }
 
         const empBankCode = detectBankCode(rawIban);
+        if (!empBankCode) validationErrors.push("Unrecognized bank for "+ps.code+".");
         const basicNum = roundHalala(Number(ps.basicSalary || 0));
         const totalAllowancesNum = roundHalala(Number(ps.allowances || 0));
         // Housing allowance is already included inside payslip.allowances during compilation; never double-count!

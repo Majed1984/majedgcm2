@@ -468,15 +468,12 @@ export class ThreeWayMatchingService {
       const normalizedInput: BillItemMatchInput[] =
         rawInputItems && rawInputItems.length > 0
           ? rawInputItems.map((it) => {
-              const matchedPoItem =
-                po.items.find(
-                  (pi: any) =>
-                    (it.poItemId && pi.id === it.poItemId) ||
-                    (it.description &&
-                      pi.description &&
-                      pi.description.toLowerCase().trim() === it.description.toLowerCase().trim())
-                ) || (rawInputItems.length === 1 && po.items.length === 1 ? po.items[0] : null);
-
+              const candidates = po.items.filter((line: any) => it.poItemId
+                ? line.id === it.poItemId
+                : it.description ? line.description.trim().toLowerCase() === String(it.description).trim().toLowerCase()
+                : rawInputItems.length === 1 && po.items.length === 1);
+              if (candidates.length !== 1) throw Object.assign(new Error("Bill line must identify a unique item on this PO."), {statusCode:400, httpStatus:400});
+              const matchedPoItem = candidates[0];
               const qtyVal = it.quantityBilled !== undefined ? Number(it.quantityBilled) : Number(it.quantity);
               const priceVal = Number(it.unitPrice);
               return {
@@ -493,6 +490,8 @@ export class ThreeWayMatchingService {
               description: pi.description,
             }));
 
+      if (!normalizedInput.length || new Set(normalizedInput.map(it=>it.poItemId)).size !== normalizedInput.length)
+        throw Object.assign(new Error("One bill line per PO item is required."), {statusCode:400, httpStatus:400});
       for (const it of normalizedInput) {
         const q = Number(it.quantityBilled);
         const p = Number(it.unitPrice);
@@ -539,7 +538,7 @@ export class ThreeWayMatchingService {
 
       const subtotal = roundHalala(
         normalizedInput.reduce(
-          (sum: number, it: BillItemMatchInput) => sum + Number(it.quantityBilled) * Number(it.unitPrice),
+          (sum: number, it: BillItemMatchInput) => sum + roundHalala(Number(it.quantityBilled) * Number(it.unitPrice)),
           0
         )
       );
@@ -553,6 +552,7 @@ export class ThreeWayMatchingService {
         data: {
           code,
           vendorBillNo: cleanBillNo,
+          submittedById: user?.id || null,
           supplierName: supplierName || po.supplierName,
           poId: po.id,
           projectId: po.projectId || null,
@@ -566,7 +566,6 @@ export class ThreeWayMatchingService {
             : `Discrepancies found (${evalResult.discrepancies.length}): ${evalResult.discrepancies.map((d: any) => d.message).join("; ")}`,
           billItems: {
             create: normalizedInput
-              .filter((it) => po.items.some((pi: any) => pi.id === it.poItemId))
               .map((it) => ({
                 poItemId: it.poItemId,
                 quantityBilled: Number(it.quantityBilled),
@@ -893,7 +892,8 @@ export class ThreeWayMatchingService {
     role: string;
   }): Promise<{ vendorBill: any; journalEntry: any }> {
     const { billId, reason, user, role } = params;
-    const cleanReason = reason ? String(reason).trim() : "";
+    const cleanReason = typeof reason === "string" ? reason.trim() : "";
+    if (!cleanReason) throw Object.assign(new Error("A finance override reason is required."), {statusCode:400});
 
     return await withSerializableTransaction(async (tx) => {
       const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
@@ -929,6 +929,8 @@ export class ThreeWayMatchingService {
         throw err;
       }
 
+      if (bill.status !== "DISCREPANCY" || !bill.submittedById || !user?.id || bill.submittedById === user.id)
+        throw Object.assign(new Error("Only a different finance approver can override a discrepancy with a known submitter."), {statusCode:403});
       const po = bill.po;
       if (!po) {
         const err: any = new Error("Parent Purchase Order not found for vendor bill.");
@@ -961,6 +963,12 @@ export class ThreeWayMatchingService {
         unitPrice: Number(it.unitPrice),
       }));
 
+      const subtotal = roundHalala(bill.billItems.reduce((sum, line) => sum + roundHalala(line.quantityBilled * line.unitPrice), 0));
+      if (!bill.billItems.length || bill.billItems.some(line => !po.items.some(row=>row.id===line.poItemId)
+        || line.quantityBilled <= 0 || line.unitPrice < 0 || line.totalExVat !== roundHalala(line.quantityBilled * line.unitPrice))
+        || !Number.isFinite(subtotal) || subtotal !== bill.subtotal || bill.vatAmount < 0
+        || roundHalala(subtotal + bill.vatAmount) !== bill.totalAmount)
+        throw Object.assign(new Error("Stored bill lines do not reconcile with the PO or payable. Cancel and re-enter the bill."), {statusCode:409});
       const journalEntry = await ThreeWayMatchingService.postApprovedVendorBillAccounting({
         tx,
         po,

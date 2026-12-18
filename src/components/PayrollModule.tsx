@@ -43,7 +43,7 @@ const formatSAR = (amount: unknown) => {
 
 // Detect Saudi bank routing codes from IBAN
 const detectBankCode = (iban?: string | null): string => {
-  if (!iban) return "RIBL";
+  if (!iban) return "Unknown";
   const cleanIban = iban.toUpperCase().replace(/\s+/g, "");
   if (cleanIban.length >= 6) {
     const bankId = cleanIban.substring(4, 6);
@@ -61,12 +61,12 @@ const detectBankCode = (iban?: string | null): string => {
         case "30": return "ARNB"; // Arab National Bank
       }
   }
-  return "RIBL";
+  return "Unknown";
 };
 
 // Mask IBAN for privacy while displaying branch/account identification
 const maskIban = (iban?: string | null): string => {
-  if (!iban || iban.trim().length < 10) return "SA0380...167519";
+  if (!iban || iban.trim().length < 10) return "Missing or incomplete";
   const clean = iban.trim().replace(/\s+/g, "");
   return `${clean.slice(0, 6)}...${clean.slice(-6)}`;
 };
@@ -1083,7 +1083,8 @@ function BatchDetails({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      await axios.put(`/api/payroll/batches/${id}`, { status: "APPROVED" });
+      if (batch.paymentReviewVersion && !window.confirm("Have you independently verified the current employee IDs and bank details against the authorized records?")) return;
+      await axios.put(`/api/payroll/batches/${id}`, { status: "APPROVED", paymentReviewVersion: batch.paymentReviewVersion });
       setSuccessMsg("Payroll batch was successfully approved by executive delegation of authority (DOA).");
       fetchBatch();
     } catch (err: any) {
@@ -1298,6 +1299,12 @@ function BatchDetails({
 
           {batch.status === "APPROVED" && hasPermission(localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "", "payroll", "approve") && (
             <>
+              {batch.paymentReviewVersion && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                  Payment is on hold. Review current employee IDs and bank details before releasing funds.
+                  <button className="ml-2 font-bold underline" onClick={handleApproveBatch}>Reapprove details</button>
+                </div>
+              )}
               {!batch.accrualJournalEntryId ? (
                 <ActionButton
                   variant="outline"
@@ -1332,6 +1339,7 @@ function BatchDetails({
               </div>
               <ActionButton
                 variant="primary"
+                disabled={Boolean(batch.paymentReviewVersion)}
                 onClick={() => handleDisburseBatch("WPS")}
                 className="bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200"
               >
@@ -1339,6 +1347,7 @@ function BatchDetails({
               </ActionButton>
               <ActionButton
                 variant="outline"
+                disabled={Boolean(batch.paymentReviewVersion)}
                 onClick={() => handleDisburseBatch("CASH")}
               >
                 Release Cash Payroll

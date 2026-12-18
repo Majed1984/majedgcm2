@@ -72,10 +72,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261223000000_contract_metadata_workflow_recorrection",
     "20261224000000_project_planning_execution_claims",
     "20261225000000_payroll_payment_bank",
-    "20261226000000_project_integrity_backstops"
+    "20261226000000_project_integrity_backstops",
+    "20261227000000_erp_review_integrity"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 43 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 44 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -999,6 +1000,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20261222000000_material_supply_trading_chain": "2a3e0823f691d1dd5ffa29dcac25f5acb4a3e63604c3bdbe0668853edad3be31",
       "20261223000000_contract_metadata_workflow_recorrection": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b",
       "20261226000000_project_integrity_backstops": "e5f3042f27cef329a9a9b4a5f4d4e39fb874a48b2dd75dbf1310842f78ba87ed",
+      "20261227000000_erp_review_integrity": "19d15ffdc258760f053b67a15bc5a29870b11df6fbcd3cfe945b21bce8ad6fdd",
       "20261225000000_payroll_payment_bank": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f",
       "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
 
@@ -1478,7 +1480,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
 
       const prodJwtSecret = "K9#vM2$pQ8!xL5@zR3&wN7*tB4^yF6%hJ1_dG0+cS8";
       const prodCronSecret = "X4!qW9#eR2$tY7%uI1^oP6&aS3*dF8_gH5+jK0-lZ2";
-      const authToken = jwt.sign(smokeUser, prodJwtSecret, { expiresIn: "10m" });
+      const authToken = jwt.sign({...smokeUser,amr:["pwd","otp"]}, prodJwtSecret, { expiresIn: "10m" });
 
       const verifyBundleLayout = async (layoutCwd: string, layoutLabel: string) => {
         // Start with Migration 10 pending in _prisma_migrations to verify pending-migration readiness (503)
@@ -2118,7 +2120,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
            ON CONFLICT ("id") DO NOTHING;`
         );
         const adminToken = jwt.sign(
-          { id: "m8-recovery-admin", email: "admin@amoagc.com", name: "Admin", role: "Admin" },
+          { amr:["pwd","otp"], id: "m8-recovery-admin", email: "admin@amoagc.com", name: "Admin", role: "Admin" },
           prodJwtSecret,
           { expiresIn: "10m" }
         );
