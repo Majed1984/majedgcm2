@@ -1005,20 +1005,34 @@ if (process.env.NODE_ENV !== "production" || explicitEphemeralPreview) {
 
     const prismaClientPath = path.join(process.cwd(), "node_modules", ".prisma", "client", "default.js");
     const prismaClientIndexPath = path.join(process.cwd(), "node_modules", ".prisma", "client", "index.js");
+    const prismaClientHashPath = path.join(process.cwd(), "node_modules", ".prisma", "client", ".schema-hash");
     const schemaPath = path.join(process.cwd(), "prisma", "schema.prisma");
+    const schemaHash = fs.existsSync(schemaPath)
+      ? crypto.createHash("sha256").update(fs.readFileSync(schemaPath)).digest("hex")
+      : null;
+    const storedClientHash = fs.existsSync(prismaClientHashPath)
+      ? fs.readFileSync(prismaClientHashPath, "utf8").trim()
+      : null;
     const prismaClientNeedsGenerate =
       !fs.existsSync(prismaClientPath) ||
       !fs.existsSync(prismaClientIndexPath) ||
       fs.readFileSync(prismaClientPath, "utf8").includes("did not initialize yet") ||
       (!process.env.VITEST &&
-        fs.existsSync(schemaPath) &&
-        fs.statSync(schemaPath).mtimeMs > fs.statSync(prismaClientIndexPath).mtimeMs);
+        Boolean(schemaHash) &&
+        (storedClientHash
+          ? storedClientHash !== schemaHash
+          : fs.statSync(schemaPath).mtimeMs > fs.statSync(prismaClientIndexPath).mtimeMs));
     if (prismaClientNeedsGenerate) {
       runPrismaCli(["generate"]);
       if (fs.existsSync(prismaClientIndexPath)) {
         const now = new Date();
         fs.utimesSync(prismaClientIndexPath, now, now);
       }
+      if (schemaHash && fs.existsSync(path.dirname(prismaClientHashPath))) {
+        fs.writeFileSync(prismaClientHashPath, schemaHash, "utf8");
+      }
+    } else if (!process.env.VITEST && schemaHash && !storedClientHash && fs.existsSync(path.dirname(prismaClientHashPath))) {
+      fs.writeFileSync(prismaClientHashPath, schemaHash, "utf8");
     }
     const rawDbUrl = (process.env.DATABASE_URL || "file:./dev.db").trim();
     const isPg = rawDbUrl.startsWith("postgres://") || rawDbUrl.startsWith("postgresql://");
@@ -1035,10 +1049,21 @@ if (process.env.NODE_ENV !== "production" || explicitEphemeralPreview) {
         const devDbPath = path.resolve("prisma", "dev.db");
         const target = resolveSqliteDbFilePath(rawDbUrl);
         if (target === devDbPath) {
+          const schemaHashStampPath = `${target}.schema-hash`;
+          const storedDbHash = fs.existsSync(schemaHashStampPath)
+            ? fs.readFileSync(schemaHashStampPath, "utf8").trim()
+            : null;
           const missing = !fs.existsSync(target) || fs.statSync(target).size === 0;
-          if (missing || (!process.env.VITEST && fs.existsSync(schemaPath) &&
-              fs.statSync(schemaPath).mtimeMs > fs.statSync(target).mtimeMs)) {
+          const schemaChanged =
+            !process.env.VITEST &&
+            Boolean(schemaHash) &&
+            (storedDbHash !== schemaHash ||
+              (!missing && fs.statSync(schemaPath).mtimeMs > fs.statSync(target).mtimeMs));
+          if (missing || schemaChanged) {
             runPrismaCli(["db", "push", "--skip-generate"]);
+            if (schemaHash) {
+              fs.writeFileSync(schemaHashStampPath, schemaHash, "utf8");
+            }
           }
         } else if (target && (!fs.existsSync(target) || fs.statSync(target).size === 0)) {
           const result = recoverPreviewSqliteDatabase(target);
