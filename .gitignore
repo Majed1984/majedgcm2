@@ -12,4 +12,6 @@ backups/
 prisma/dev.db*
 .antigravity/
 prisma/schema.pg-deploy-*.prisma
+prisma/.schema.pg-client-*.prisma
+server/generated/.prisma-postgres-gen.lock
 verification-artifacts/
