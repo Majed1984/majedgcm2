@@ -1475,7 +1475,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           body: JSON.stringify({ email: "Legacy.Admin@Acme.test", password: TEST_PW }),
         });
         expect(loginA.status).toBe(200);
-        const sessionA = await loginA.json();
+        let sessionA = await loginA.json();
 
         const loginB = await fetch(`${worker.baseUrl}/api/auth/login`, {
           method: "POST",
@@ -1661,6 +1661,13 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         });
 
         const seedSessionAAndReload = async () => {
+          const freshLoginA = await fetch(`${worker!.baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "Legacy.Admin@Acme.test", password: TEST_PW }),
+          });
+          expect(freshLoginA.status).toBe(200);
+          sessionA = await freshLoginA.json();
           await page.goto(worker!.baseUrl, { waitUntil: "domcontentloaded" });
           await page.evaluate((sA: any) => {
             localStorage.setItem("gcm_token", sA.token);

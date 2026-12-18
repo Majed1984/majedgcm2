@@ -94,7 +94,7 @@ describe('Project workspace browser acceptance', () => {
   it('proposes and independently approves a baseline, activates it, finds an older portfolio record and displays Arabic mobile controls',async()=>{
     const browser=await puppeteer.launch({headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
     try{
-      const page=await browser.newPage();page.setDefaultTimeout(15000);const errors:string[]=[];page.on('pageerror',e=>errors.push(String(e)));
+      const page=await browser.newPage();page.setDefaultTimeout(15000);const errors:string[]=[];page.on('pageerror',e=>errors.push(String(e)));page.on('dialog',d=>d.accept());
       await page.goto(`${base}/projects/${plannedProject.id}?tab=personnel`);await login(page,'pm@browser.invalid');
       await page.goto(`${base}/projects/${plannedProject.id}?tab=controls`);await page.waitForSelector('[data-testid="project-controls-workspace"]');
       await page.select('[data-testid="project-control-kind"]','BASELINE');

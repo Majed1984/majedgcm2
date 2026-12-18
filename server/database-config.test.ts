@@ -1562,6 +1562,8 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       await page.goto(`${appOrigin}/contracts/${contractId}/activate`, { waitUntil:"networkidle0" });
       await setReactInputValue('input[name="startDate"]', "2026-01-01");
       await setReactInputValue('input[name="endDate"]', "2027-01-01");
+      await page.waitForSelector('input[type="checkbox"]', { timeout: 10000 });
+      await page.click('input[type="checkbox"]');
       await clickButtonByText("Confirm & Activate Contract");
       await waitForText("Launch Project");
       const dbContract = await prisma.contract.findUnique({ where: { id: contractId } });
