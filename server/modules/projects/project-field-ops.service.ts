@@ -2,13 +2,28 @@ import { format } from "date-fns";
 import { generateCode, logAudit, escapeHtml, withSerializableTransaction, roundHalala } from "../../utils";
 import { lockProject, projectFault, validDate } from "../../services/project-controls";
 
+/** Today's calendar date (YYYY-MM-DD) in Saudi time (UTC+3). */
+function saudiToday(): string {
+  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/** Add whole months to a YYYY-MM-DD date, clamping to the last day of the target month. */
+function addMonthsClamped(dateStr: string, months: number): string {
+  const [y, m, d] = dateStr.split("-").map((n) => parseInt(n, 10));
+  const targetIndex = m - 1 + months;
+  const ty = y + Math.floor(targetIndex / 12);
+  const tm = ((targetIndex % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(ty, tm, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+
 /**
  * Wave P6: Field Execution (Daily Site Reports, Engineering RFIs, Quality Snag/Punch List)
  * & Defects Liability Period (DLP) + Provisional/Final Acceptance Certificates (PAC / FAC).
  */
 
 export async function getProjectFieldOpsOverview(db: any, projectId: string) {
-  const [dailyReports, rfis, snags, dlpRecord] = await Promise.all([
+  const [dailyReports, rfis, snags, dlpRecord, openSnagCount, openBlockingSnagCount] = await Promise.all([
     db.dailySiteReport.findMany({ where: { projectId }, orderBy: { reportDate: "desc" }, take: 50 }),
     db.projectRfi.findMany({
       where: { projectId },
@@ -23,13 +38,16 @@ export async function getProjectFieldOpsOverview(db: any, projectId: string) {
       take: 200,
     }),
     db.projectDlpRecord.findUnique({ where: { projectId } }),
+    // Gate counts come from the database, not the (truncated) display lists above.
+    db.projectSnagItem.count({ where: { projectId, status: { not: "VERIFIED_CLOSED" } } }),
+    db.projectSnagItem.count({
+      where: { projectId, severity: { in: ["CRITICAL", "MAJOR"] }, status: { not: "VERIFIED_CLOSED" } },
+    }),
   ]);
 
   const openRfis = rfis.filter((r: any) => r.status === "OPEN").length;
-  const openSnags = snags.filter((s: any) => s.status !== "VERIFIED_CLOSED").length;
-  const openBlockingSnags = snags.filter(
-    (s: any) => s.status !== "VERIFIED_CLOSED" && ["CRITICAL", "MAJOR"].includes(String(s.severity).toUpperCase())
-  ).length;
+  const openSnags = Number(openSnagCount || 0);
+  const openBlockingSnags = Number(openBlockingSnagCount || 0);
 
   // Wave M6: Reconcile DailySiteReport.manpowerCount against live Attendance + ProjectTimeEntry headcount
   const enrichedDailyReports = await Promise.all(
@@ -85,16 +103,22 @@ export async function getProjectFieldOpsOverview(db: any, projectId: string) {
 }
 
 export async function createDailySiteReport(projectId: string, body: any, actor: any) {
-  const reportDate = validDate(body.reportDate || new Date().toISOString().slice(0, 10), "reportDate")!;
+  const reportDate = validDate(body.reportDate || saudiToday(), "reportDate")!;
+  if (reportDate > saudiToday()) throw projectFault("reportDate cannot be in the future.", 400);
   const workSummary = String(body.workSummary || "").trim();
   if (!workSummary) throw projectFault("workSummary is required for Daily Site Report.", 400);
 
   const manpowerCount = Math.max(0, parseInt(String(body.manpowerCount ?? 0), 10) || 0);
+  if (manpowerCount > 20000) throw projectFault("manpowerCount must be between 0 and 20000.", 400);
   const equipmentCount = Math.max(0, parseInt(String(body.equipmentCount ?? 0), 10) || 0);
   const tempHighC =
     body.tempHighC !== undefined && body.tempHighC !== "" && body.tempHighC !== null
       ? Number(body.tempHighC)
       : null;
+
+  if (tempHighC !== null && (!Number.isFinite(tempHighC) || tempHighC < -30 || tempHighC > 70)) {
+    throw projectFault("tempHighC must be a number between -30 and 70.", 400);
+  }
 
   return withSerializableTransaction(async (tx) => {
     await lockProject(tx, projectId);
@@ -169,22 +193,28 @@ export async function answerProjectRfi(projectId: string, rfiId: string, body: a
   if (!["ANSWERED", "CLOSED"].includes(nextStatus)) {
     throw projectFault("RFI decision status must be ANSWERED or CLOSED.", 400);
   }
-  if (nextStatus === "ANSWERED" && !response) {
-    throw projectFault("An engineering response is required to answer an RFI.", 400);
-  }
 
   return withSerializableTransaction(async (tx) => {
     await lockProject(tx, projectId);
     const existing = await tx.projectRfi.findFirst({ where: { id: rfiId, projectId } });
     if (!existing) throw projectFault("RFI not found on this project.", 404);
+    if (existing.status === "CLOSED") {
+      throw projectFault(`RFI ${existing.code} is already CLOSED and cannot be modified.`, 409);
+    }
+    if (existing.status === "ANSWERED" && nextStatus === "ANSWERED") {
+      throw projectFault(`RFI ${existing.code} has already been answered.`, 409);
+    }
+    if (existing.status === "OPEN" && !response) {
+      throw projectFault("An engineering response is required to answer or close an open RFI.", 400);
+    }
 
     const updated = await tx.projectRfi.update({
       where: { id: existing.id },
       data: {
         status: nextStatus,
-        response: response || existing.response,
-        answeredBy: actor?.name || actor?.email || actor?.role || "Consultant",
-        answeredAt: new Date(),
+        ...(existing.status === "OPEN" ? {
+          response, answeredBy: actor?.name || actor?.email || actor?.role || "Consultant", answeredAt: new Date()
+        } : {}),
       },
     });
     await logAudit("UPDATE", "ProjectRfi", updated.id, `Updated RFI ${updated.code} to ${nextStatus}`, actor, tx);
@@ -207,6 +237,11 @@ export async function createProjectSnag(projectId: string, body: any, actor: any
       const stg = await tx.stage.findUnique({ where: { id: String(body.stageId) }, include: { milestone: true } });
       if (!stg || stg.milestone?.projectId !== projectId) throw projectFault("Target stage does not belong to this project.", 400);
       stageId = stg.id;
+    }
+
+    const dlpForSnag = await tx.projectDlpRecord.findUnique({ where: { projectId } });
+    if (dlpForSnag?.status === "FAC_ISSUED") {
+      throw projectFault("Cannot log new snags after Final Acceptance (FAC) has been issued.", 409);
     }
 
     const code = await generateCode("SNG", "projects", undefined, tx);
@@ -241,6 +276,18 @@ export async function updateProjectSnagStatus(projectId: string, snagId: string,
     await lockProject(tx, projectId, false);
     const existing = await tx.projectSnagItem.findFirst({ where: { id: snagId, projectId } });
     if (!existing) throw projectFault("Snag item not found on this project.", 404);
+    const SNAG_TRANSITIONS: Record<string, string[]> = {
+      OPEN: ["IN_PROGRESS", "RECTIFIED"],
+      IN_PROGRESS: ["OPEN", "RECTIFIED"],
+      RECTIFIED: ["OPEN", "IN_PROGRESS", "VERIFIED_CLOSED"],
+      VERIFIED_CLOSED: [],
+    };
+    if (existing.status === "VERIFIED_CLOSED") {
+      throw projectFault(`Snag ${existing.code} is VERIFIED_CLOSED and cannot be reopened or modified.`, 409);
+    }
+    if (nextStatus !== existing.status && !(SNAG_TRANSITIONS[existing.status] || []).includes(nextStatus)) {
+      throw projectFault(`Invalid snag transition ${existing.status} -> ${nextStatus}.`, 409);
+    }
 
     const updated = await tx.projectSnagItem.update({
       where: { id: existing.id },
@@ -253,7 +300,7 @@ export async function updateProjectSnagStatus(projectId: string, snagId: string,
               verifiedBy: actor?.name || actor?.email || actor?.role || "QA/QC",
               verifiedAt: new Date(),
             }
-          : {}),
+          : { verifiedBy: null, verifiedAt: null }),
       },
     });
     await logAudit("UPDATE", "ProjectSnagItem", updated.id, `Updated Snag ${updated.code} -> ${nextStatus}`, actor, tx);
@@ -265,14 +312,19 @@ export async function updateProjectSnagStatus(projectId: string, snagId: string,
  * Issue Provisional Acceptance Certificate (PAC) — starts DLP & gates on 0 open CRITICAL/MAJOR snags
  */
 export async function issuePacCertificate(projectId: string, body: any, actor: any) {
-  const pacDate = validDate(body.pacDate || new Date().toISOString().slice(0, 10), "pacDate")!;
-  const dlpMonths = Math.max(1, Math.min(60, parseInt(String(body.dlpMonths ?? 12), 10) || 12));
-  const pacRetentionPct = Math.max(0, Math.min(100, Number(body.pacRetentionPct ?? 50)));
+  const pacDate = validDate(body.pacDate || saudiToday(), "pacDate")!;
+  if (pacDate > saudiToday()) throw projectFault("pacDate cannot be in the future.", 400);
+  const blank = (v: any) => v === undefined || v === null || v === "";
+  const dlpMonths = blank(body.dlpMonths) ? 12 : Number(body.dlpMonths);
+  if (!Number.isInteger(dlpMonths) || dlpMonths < 1 || dlpMonths > 60) {
+    throw projectFault("dlpMonths must be an integer between 1 and 60.", 400);
+  }
+  const pacRetentionPct = blank(body.pacRetentionPct) ? 50 : Number(body.pacRetentionPct);
+  if (!Number.isFinite(pacRetentionPct) || pacRetentionPct < 0 || pacRetentionPct > 100) {
+    throw projectFault("pacRetentionPct must be a number between 0 and 100.", 400);
+  }
   const facRetentionPct = roundHalala(100 - pacRetentionPct);
-
-  const pacDt = new Date(`${pacDate}T00:00:00Z`);
-  pacDt.setUTCMonth(pacDt.getUTCMonth() + dlpMonths);
-  const dlpEndDate = pacDt.toISOString().slice(0, 10);
+  const dlpEndDate = addMonthsClamped(pacDate, dlpMonths);
 
   return withSerializableTransaction(async (tx) => {
     await lockProject(tx, projectId, false);
@@ -342,7 +394,13 @@ export async function issuePacCertificate(projectId: string, body: any, actor: a
  * Issue Final Acceptance Certificate (FAC) — requires PAC issued & 0 open snags of ANY severity
  */
 export async function issueFacCertificate(projectId: string, body: any, actor: any) {
-  const facDate = validDate(body.facDate || new Date().toISOString().slice(0, 10), "facDate")!;
+  const facDate = validDate(body.facDate || saudiToday(), "facDate")!;
+  if (facDate > saudiToday()) throw projectFault("facDate cannot be in the future.", 400);
+  const earlyReasonRaw = body.earlyAcceptanceReason;
+  const earlyReason = typeof earlyReasonRaw === "string" ? earlyReasonRaw.trim() : "";
+  if (earlyReasonRaw !== undefined && earlyReasonRaw !== null && earlyReasonRaw !== "" && earlyReason.length < 10) {
+    throw projectFault("earlyAcceptanceReason must be a string of at least 10 characters.", 400);
+  }
 
   return withSerializableTransaction(async (tx) => {
     await lockProject(tx, projectId, false);
@@ -355,6 +413,14 @@ export async function issueFacCertificate(projectId: string, body: any, actor: a
     }
     if (existing.pacDate && facDate < existing.pacDate) {
       throw projectFault("FAC date cannot precede the PAC date.", 400);
+    }
+    const early = !!existing.dlpEndDate && facDate < existing.dlpEndDate;
+    if (early && !earlyReason) {
+      throw projectFault(
+        `FAC date ${facDate} precedes the DLP end date ${existing.dlpEndDate}; supply earlyAcceptanceReason (min 10 chars) to accept early.`,
+        400,
+        "FAC_BEFORE_DLP_END"
+      );
     }
     const openSnags = await tx.projectSnagItem.count({
       where: { projectId, status: { not: "VERIFIED_CLOSED" } },
@@ -377,7 +443,7 @@ export async function issueFacCertificate(projectId: string, body: any, actor: a
       },
     });
 
-    await logAudit("APPROVE", "ProjectDlpRecord", updated.id, `Issued Final Acceptance Certificate (FAC) ${updated.code} effective ${facDate}`, actor, tx);
+    await logAudit("APPROVE", "ProjectDlpRecord", updated.id, `Issued Final Acceptance Certificate (FAC) ${updated.code} effective ${facDate}${early ? ` (early acceptance before DLP end ${existing.dlpEndDate}: ${earlyReason})` : ""}`, actor, tx);
     return updated;
   });
 }

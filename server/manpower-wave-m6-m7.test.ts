@@ -246,6 +246,7 @@ describe("Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOS
   });
 
   it("1. Accrues Outsourced/Vendor-Supplied Labor AP (Dr 5010 / Dr 1050 / Cr 2010), excludes from WPS, and reconciles DSR headcount with live Attendance", async () => {
+    const workDay = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
     const crRes = await fetch(`${baseUrl}/manpower/requirements`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: mpMgr1Auth },
@@ -255,7 +256,7 @@ describe("Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOS
         project_id: project.id,
         request_title: `Vendor Crew ${suffix}`,
         site_location: "Yanbu Refinery",
-        required_start_date: "2028-01-01",
+        required_start_date: workDay,
         status: "PENDING_APPROVAL",
         lines: [{ trade: "Instrument Tech", required_quantity: 2, client_regular_rate: 120, client_overtime_rate: 180 }],
       }),
@@ -273,7 +274,7 @@ describe("Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOS
     const dgRes = await fetch(`${baseUrl}/manpower/deployment-groups`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: mpMgr1Auth },
-      body: JSON.stringify({ manpower_requirement_id: reqRec.id, name: `Vendor Crew ${suffix}`, start_date: "2028-01-01" }),
+      body: JSON.stringify({ manpower_requirement_id: reqRec.id, name: `Vendor Crew ${suffix}`, start_date: workDay }),
     });
     expect(dgRes.status).toBe(201);
     groupRec = await dgRes.json();
@@ -290,16 +291,16 @@ describe("Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOS
       headers: { "Content-Type": "application/json", Authorization: mpMgr1Auth },
       body: JSON.stringify({
         deployment_group_id: groupRec.id,
-        work_date: "2028-01-12",
+        work_date: workDay,
         records: [{ worker_id: vendorWorker.id, attendance_status: "PRESENT", regular_hours: 8, overtime_hours: 2 }],
       }),
     });
-    expect(attRes.status).toBe(201);
+    expect(attRes.status, await attRes.clone().text()).toBe(201);
 
     const tsRes = await fetch(`${baseUrl}/manpower/group-timesheets`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: mpMgr1Auth },
-      body: JSON.stringify({ deployment_group_id: groupRec.id, start_date: "2028-01-01", end_date: "2028-01-31" }),
+      body: JSON.stringify({ deployment_group_id: groupRec.id, start_date: workDay, end_date: workDay }),
     });
     expect(tsRes.status).toBe(201);
     const ts = await tsRes.json();
@@ -343,11 +344,18 @@ describe("Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOS
     expect(dupAcc.status).toBe(409);
 
     // DSR <-> Attendance headcount reconciliation
+    const futureReport = await fetch(`${baseUrl}/projects/${project.id}/daily-reports`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({ reportDate: "2099-01-12", weather: "CLEAR", manpowerCount: 3, workSummary: "Instrument calibration shift" }),
+    });
+    expect(futureReport.status).toBe(400);
+    expect(await futureReport.text()).toContain("cannot be in the future");
     const dsrRes = await fetch(`${baseUrl}/projects/${project.id}/daily-reports`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
       body: JSON.stringify({
-        reportDate: "2028-01-12",
+        reportDate: workDay,
         weather: "CLEAR",
         manpowerCount: 3,
         workSummary: "Instrument calibration shift",
@@ -360,7 +368,7 @@ describe("Manpower Waves M6 & M7 (Migrations M36-M37): Outsourced Vendor AP, GOS
     });
     expect(fopsRes.status).toBe(200);
     const fops = await fopsRes.json();
-    const dsr = fops.dailyReports.find((r: any) => String(r.reportDate).startsWith("2028-01-12"));
+    const dsr = fops.dailyReports.find((r: any) => String(r.reportDate).startsWith(workDay));
     expect(dsr.systemAttendanceCount).toBe(1);
     expect(dsr.headcountVariance).toBe(2);
   });

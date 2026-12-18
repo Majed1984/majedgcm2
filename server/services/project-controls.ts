@@ -2,7 +2,9 @@ import { stageBudget } from './project-plan-signature';
 export { projectPlanSignature } from './project-plan-signature';
 import { prisma, withSerializableTransaction, hasPermission, logAudit } from '../utils';
 
-export const projectFault = (message: string, httpStatus = 400, code = 'PROJECT_VALIDATION') => Object.assign(new Error(message), { httpStatus, statusCode:httpStatus, code });
+import { projectFault } from './project-fault';
+export { projectFault } from './project-fault';
+
 export function projectError(res: any, error: any) {
   return res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : 'Unable to update project controls.', code: error.httpStatus ? (error.code || 'PROJECT_VALIDATION') : 'PROJECT_CONTROL_FAILURE' });
 }
@@ -40,6 +42,16 @@ export async function recalculateProgress(db: any, projectId: string, milestoneI
   const milestones = await db.milestone.findMany({ where: { projectId } });
   await db.project.update({ where: { id: projectId }, data: { progress: rollupProgress(milestones) } });
 }
+export function normalizeCostCategory(category: any): string {
+  const upper = String(category || "OTHER").trim().toUpperCase();
+  if (["MATERIALS", "MATERIAL"].includes(upper)) return "MATERIALS";
+  if (["MANPOWER", "LABOR", "LABOUR"].includes(upper)) return "MANPOWER";
+  if (["EQUIPMENT", "FLEET", "FUEL", "PLANT"].includes(upper)) return "EQUIPMENT";
+  if (["SUBCONTRACTOR", "SUBCONTRACT"].includes(upper)) return "SUBCONTRACTOR";
+  if (["TRANSPORTATION", "TRANSPORT", "LOGISTICS"].includes(upper)) return "TRANSPORTATION";
+  if (["OVERHEAD", "ADMIN"].includes(upper)) return "OVERHEAD";
+  return "OTHER";
+}
 const categories = ['MATERIALS', 'MANPOWER', 'EQUIPMENT', 'SUBCONTRACTOR', 'TRANSPORTATION', 'OVERHEAD', 'OTHER'];
 export async function recalculateCosts(db: any, projectId: string) {
   const [stages, costs, lines] = await Promise.all([
@@ -50,16 +62,19 @@ export async function recalculateCosts(db: any, projectId: string) {
   for(const stage of stages) {
     const buckets = Object.fromEntries(categories.map(c => [c, 0]));
     for(const cost of costs.filter((c: any) => c.stageId === stage.id)) {
-      const raw = cost.category.toUpperCase(); const cat = ['MATERIAL', 'MATERIALS'].includes(raw) ? 'MATERIALS' : ['LABOR', 'LABOUR'].includes(raw) ? 'MANPOWER' : ['FLEET', 'FUEL', 'PLANT'].includes(raw) ? 'EQUIPMENT' : categories.includes(raw) ? raw : 'OTHER';
-      buckets[cat] += Number(cost.actualCost || 0);
+      buckets[normalizeCostCategory(cost.category)] += Number(cost.actualCost || 0);
     }
     for(const line of lines.filter((l: any) => l.stageId === stage.id && l.isActual)) buckets[categories.includes(line.category) ? line.category : 'OTHER'] += line.quantity * line.unitPrice;
     const actualCost = roundMoney(Object.values(buckets).reduce((s, n) => s + n, 0));
     stageActual.set(stage.id, actualCost);
-    await db.stage.update({ where: { id: stage.id }, data: { actualCost, ...Object.fromEntries(stageBudget.map((key, i) => [key.replace(/^est/, 'act'), roundMoney(buckets[categories[i]])])) } });
+    const stageData = { actualCost, ...Object.fromEntries(stageBudget.map((key, i) => [key.replace(/^est/, 'act'), roundMoney(buckets[categories[i]])])) };
+    if(Object.entries(stageData).some(([key, value]) => Number(stage[key] || 0) !== value)) await db.stage.update({ where: { id: stage.id }, data: stageData });
   }
   const milestones = await db.milestone.findMany({ where: { projectId } });
-  for(const m of milestones) await db.milestone.update({ where: { id: m.id }, data: { actualCost: roundMoney(stages.filter((s: any) => s.milestoneId === m.id).reduce((sum: number, s: any) => sum + (stageActual.get(s.id) || 0), 0)) } });
+  for(const m of milestones) {
+    const milestoneActual = roundMoney(stages.filter((s: any) => s.milestoneId === m.id).reduce((sum: number, s: any) => sum + (stageActual.get(s.id) || 0), 0));
+    if(Number(m.actualCost || 0) !== milestoneActual) await db.milestone.update({ where: { id: m.id }, data: { actualCost: milestoneActual } });
+  }
   const actualCost = roundMoney(costs.reduce((s: number, c: any) => s + c.actualCost, 0) + lines.filter((l: any) => l.isActual).reduce((s: number, l: any) => s + l.quantity * l.unitPrice, 0));
   await db.project.update({ where: { id: projectId }, data: { actualCost } });
 }
@@ -117,8 +132,10 @@ export async function createWork(kind: 'stage' | 'milestone', parentId: string, 
   const { code: requestedCode, projectId: _project, milestoneId: _milestone, ...fields } = body;
   if(fields.actualCost === 0) delete fields.actualCost;
   const data = updatePayload(kind, fields, actor.role);
+  if(requestedCode !== undefined && requestedCode !== null && requestedCode !== '' && (typeof requestedCode !== 'string' || !/^[A-Za-z0-9._-]{1,40}$/.test(requestedCode))) throw projectFault('Work code must be 1-40 letters, digits, dots, dashes or underscores.');
   for(const [a, b] of [['plannedStartDate', 'plannedEndDate'], ['actualStartDate', 'actualEndDate']]) if(data[a] && data[b] && data[a] > data[b]) throw projectFault('Work end must not precede start.');
   if(!String(data.name || '').trim()) throw projectFault('Work name is required.');
+  if(data.status === 'COMPLETED' && Number(data.progress ?? 0) < 100) throw projectFault('Complete the reported work before marking it complete.', 409);
   const { generateCode } = await import('../utils');
   return withSerializableTransaction(async db => {
     const parent = kind === 'stage' ? await db.milestone.findUnique({ where: { id: parentId } }) : null;
@@ -126,6 +143,7 @@ export async function createWork(kind: 'stage' | 'milestone', parentId: string, 
     const projectId = kind === 'stage' ? parent.projectId : parentId;
     if(expectedProject && projectId !== expectedProject) throw projectFault('Milestone does not belong to this project.');
     await lockProject(db, projectId);
+    if(Object.keys(data).some(k => k === 'estimatedCost' || stageBudget.includes(k)) && await db.projectControlRecord.findFirst({ where: { projectId, kind: 'BASELINE', status: 'APPROVED' } })) throw projectFault('Approved budget allocations require a baseline revision.', 409);
     const siblings = await db[kind].findMany({ where: kind === 'stage' ? { milestoneId: parentId } : { projectId } });
     if(siblings.reduce((s: number, r: any) => s + r.weight, 0) + Number(data.weight || 0) > 100.000001) throw projectFault('Total sibling weights cannot exceed 100%.');
     const row = await db[kind].create({ data: { ...data, code: requestedCode || await generateCode(kind === 'stage' ? 'STG' : 'MS', kind, undefined, db), ...(kind === 'stage' ? { milestoneId: parentId } : { projectId }) } });
@@ -133,6 +151,16 @@ export async function createWork(kind: 'stage' | 'milestone', parentId: string, 
     await logAudit('CREATE', kind === 'stage' ? 'Stage' : 'Milestone', row.id, `Created ${kind} ${row.code}.`, actor, db);
     return row;
   });
+}
+
+export async function assertWithinContractValue(db: any, contractId: string, value: number, excludeProjectId?: string) {
+  const contract = await db.contract.findUnique({ where: { id: contractId }, select: { value: true } });
+  const max = Number(contract?.value || 0);
+  if(max <= 0) return;
+  if(value > max) throw projectFault(`Project contract value (${value}) exceeds linked contract value (${max}).`);
+  const siblings = await db.project.aggregate({ where: { contractId, status: { not: 'CANCELLED' }, ...(excludeProjectId ? { NOT: { id: excludeProjectId } } : {}) }, _sum: { contractValue: true } });
+  const allocated = Number(siblings._sum?.contractValue || 0);
+  if(allocated + value > max + 0.01) throw projectFault(`Cumulative project contract values (${allocated + value}) exceed linked contract value (${max}).`);
 }
 
 export async function updateProjectDetails(id: string, body: any, actor: any) {
@@ -147,10 +175,12 @@ export async function updateProjectDetails(id: string, body: any, actor: any) {
       if(!['LUMP_SUM_IPC', 'UNIT_RATE_BOQ', 'TIME_AND_MATERIAL', 'COST_PLUS'].includes(normBilling)) throw projectFault('Invalid billingModel. Must be LUMP_SUM_IPC, UNIT_RATE_BOQ, TIME_AND_MATERIAL, or COST_PLUS.');
       data.billingModel = normBilling;
     }
+    if('title' in data && !String(data.title ?? '').trim()) throw projectFault('Title is required.');
     if('projectManagerId' in data) {
       if(data.projectManagerId) {
-        const pmUser = await db.user.findUnique({ where: { id: data.projectManagerId }, select: { id: true, name: true, isActive: true } });
-        if(!pmUser || !pmUser.isActive) throw projectFault('Selected Project Manager user not found or inactive.', 400);
+        if(actor.role === 'Project Manager' && data.projectManagerId !== actor.id) throw projectFault('Only project access administrators can assign another account as project manager.', 403);
+        const pmUser = await db.user.findUnique({ where: { id: data.projectManagerId }, select: { id: true, name: true, role: true, isActive: true } });
+        if(!pmUser || !pmUser.isActive || !['Project Manager', 'MD / Executive Director', 'Admin', 'System Admin', 'Supervisor', 'Team Lead'].includes(pmUser.role)) throw projectFault('Select an active project manager account.', 400);
         if(!data.projectManager) data.projectManager = pmUser.name;
       } else {
         data.projectManagerId = null;
@@ -171,6 +201,7 @@ export async function updateProjectDetails(id: string, body: any, actor: any) {
         if(key === 'contractValue' && ['ACTIVE', 'IN_PROGRESS', 'CLOSING', 'COMPLETED', 'ON_HOLD'].includes(p.status)) throw projectFault('Use an approved amendment to change project value.', 400);
       } data[key] = value;
     }
+    if(data.contractValue !== undefined && p.contractId && Math.abs(data.contractValue - p.contractValue) > 0.001) await assertWithinContractValue(db, p.contractId, data.contractValue, id);
     if(data.status && data.status !== p.status) {
       const target = data.status;
       if(terminalProject(p.status) && target !== 'ARCHIVED') throw projectFault('Closed projects cannot be reopened through the general edit endpoint.', 409);
@@ -183,7 +214,7 @@ export async function updateProjectDetails(id: string, body: any, actor: any) {
         if(closurePayload.closeoutPolicy==='TRANSFER_TO_SETTLEMENT'&&!await db.projectControlRecord.findFirst({where:{id:closurePayload.settlementRecordId,projectId:id,kind:'SETTLEMENT',status:{in:['OPEN','RESOLVED']}}}))throw projectFault('Approved settlement register is required.',409);
         if(ready.items.some((i:any)=>i.count)||blocksProjectFinancialClose(ready.financialItems,closurePayload)||closurePayload.financialSignature!==await projectFinancialSignature(db,id))throw projectFault('Financial facts changed after closeout approval. Reconcile and approve a new closeout before archive.',409);
       } else if(!checkTransition('Project', p.status, target)) throw projectFault(`Invalid project transition from ${p.status} to ${target}.`);
-      if(['ACTIVE', 'IN_PROGRESS'].includes(target)) { const { projectReadiness } = await import('../routes/project-controls'); if(!(await projectReadiness(db, id)).hasBaseline) throw projectFault('Approve the current project plan baseline before activation.', 409); }
+      if(['ACTIVE', 'IN_PROGRESS'].includes(target)) { const { projectReadiness } = await import('../routes/project-controls'); if(!(await projectReadiness(db, id)).hasBaseline) throw projectFault('Approve the current project plan baseline before activation.', 409); if(p.contractId) await assertWithinContractValue(db, p.contractId, data.contractValue ?? p.contractValue, id); }
       if(['COMPLETED', 'CANCELLED'].includes(target)) {
         const { projectReadiness } = await import('../routes/project-controls'); const ready = await projectReadiness(db, id);
         if(ready.items.some((i: any) => i.count)) throw projectFault('Resolve project closeout blockers before completing or cancelling.', 409);
@@ -216,6 +247,9 @@ export async function mutateProjectScope(projectId: string, id: string | undefin
 export async function assertProjectDependencies(db: any, projectId: string, stageId: string, progress: number) {
   if(progress <= 0) return;
   const dependencies = await db.projectControlRecord.findMany({ where: { projectId, kind: 'DEPENDENCY', status: 'OPEN', stageId } });
-  const predecessors = dependencies.map((r: any) => JSON.parse(r.payload).dependency?.from).filter(Boolean);
+  const predecessors = dependencies.map((r: any) => safePayload(r.payload)?.dependency?.from).filter(Boolean);
   if(predecessors.length && await db.stage.count({ where: { id: { in: predecessors }, milestone: { projectId }, progress: { lt: 100 } } })) throw projectFault('Finish the predecessor work before reporting progress on this stage.', 409);
+}
+function safePayload(payload: any) {
+  try { return JSON.parse(payload); } catch { return undefined; }
 }

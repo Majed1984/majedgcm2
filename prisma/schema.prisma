@@ -306,6 +306,7 @@ model Milestone {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   stages  Stage[]
+  @@index([projectId])
 }
 
 model Stage {
@@ -405,6 +406,8 @@ model InvoiceRequest {
   invoices FinanceInvoice[]
   boqMeasurements BoqMeasurement[]
   claimReservations ClaimQuantityReservation[]
+  @@index([projectId, status])
+  @@index([projectId, createdAt])
 }
 
 model FinanceInvoice {
@@ -2024,6 +2027,7 @@ model ProjectAmendment {
   updatedAt         DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@index([projectId, status])
 }
 
 model BoqItem {
@@ -2112,6 +2116,7 @@ model Subcontract {
   @@index([projectId])
   @@index([vendorId])
   @@index([stageId])
+  @@index([projectId, status])
 }
 
 model SubcontractIpc {
@@ -2143,6 +2148,7 @@ model SubcontractIpc {
 
   @@index([subcontractId])
   @@index([projectId])
+  @@index([projectId, status])
 }
 
 model SubcontractBackcharge {
@@ -2162,6 +2168,7 @@ model SubcontractBackcharge {
 
   @@index([subcontractId])
   @@index([projectId])
+  @@index([subcontractId, status])
 }
 
 model ProjectWipRun {
@@ -3102,6 +3109,7 @@ model ProjectRequisition {
   dispatches ProjectEquipmentDispatch[]
   @@index([projectId, createdAt])
   @@index([kind, status])
+  @@index([projectId, status])
 }
 model ProjectEquipmentDispatch {
   id String @id @default(uuid())

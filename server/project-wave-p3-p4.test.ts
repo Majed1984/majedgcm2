@@ -348,6 +348,8 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
     expect(ledgerRow!.journalEntryId).toBe(ipcJv!.id);
     expect(ledgerRow!.retentionHeld).toBe(20000);
 
+    // FAC must be approved (close-out gate) before retention can be claimed.
+    await prisma.projectCloseoutChecklist.upsert({where:{projectId:project.id},update:{},create:{projectId:project.id,finalAcceptanceStatus:'APPROVED',contractVerified:true,punchListClosed:true,asBuiltDocsApproved:true}});
     // C. Retention Release: SAR 10,000 -> Dr 1200 AR / Cr 1260 Retention (zero 4010 double revenue!)
     const retRelRes = await fetch(`${baseUrl}/projects/${project.id}/billing`, {
       method: "POST",
@@ -506,11 +508,16 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
     expect(boq1.contractAmount).toBe(300000);
 
     // Certify 450 m3 = SAR 270,000 (> previous IPC cumulative 200,000)
-    const mRes = await fetch(`${baseUrl}/projects/${project.id}/boq/${boq1.id}/measure`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: pmToken },
-      body: JSON.stringify({ currentQty: 450, status: "CERTIFIED", notes: "Joint Sheet #1" }),
+    const measureUrl = `${baseUrl}/projects/${project.id}/boq/${boq1.id}/measure`;
+    const measure = (authorization:string,body:object) => fetch(measureUrl,{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:authorization},body:JSON.stringify(body)
     });
+    expect((await measure(pmToken,{currentQty:450,status:"CERTIFIED"})).status).toBe(403);
+    const draftResponse = await measure(pmToken,{currentQty:450,status:"DRAFT",notes:"Joint Sheet #1"});
+    expect(draftResponse.status).toBe(201);
+    const draft = await draftResponse.json();
+    expect(draft.boqItem.certifiedQty).toBe(0);
+    const mRes = await measure(adminToken,{certifyMeasurementId:draft.measurement.id});
     expect(mRes.status).toBe(201);
     const measured = await mRes.json();
     expect(measured.boqItem.certifiedQty).toBe(450);
@@ -545,13 +552,19 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
     expect(rejected.status).toBe(200);
     const ids=linked.map(row=>row.id);
     expect(await prisma.boqMeasurement.count({where:{id:{in:ids},status:"CERTIFIED",invoiceRequestId:null}})).toBe(ids.length);
-    const corrected = await fetch(`${baseUrl}/projects/${project.id}/boq/generate-ipc`,{
+    const unauthorizedRate = await fetch(`${baseUrl}/projects/${project.id}/boq/generate-ipc`,{
       method:"POST",headers:{"Content-Type":"application/json",Authorization:pmToken,"Idempotency-Key":`corrected-${suffix}`},
+      body:JSON.stringify({retentionRate:0})
+    });
+    expect(unauthorizedRate.status).toBe(403);
+    const corrected = await fetch(`${baseUrl}/projects/${project.id}/boq/generate-ipc`,{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:adminToken,"Idempotency-Key":`authorized-${suffix}`},
       body:JSON.stringify({retentionRate:0})
     });
     expect(corrected.status).toBe(201);
     const replacement=await corrected.json();
-    expect(replacement.claim.netPayable).toBe("Restricted");
+    expect(replacement.claim.netPayable).toBe(70000);
+    expect(genIpc.claim.netPayable).toBe("Restricted");
     const rebilled = await prisma.invoiceRequest.findUniqueOrThrow({where:{id:replacement.claim.id}});
     expect(rebilled.retentionRate).toBe(0);
     expect(rebilled.netPayable).toBe(70000);

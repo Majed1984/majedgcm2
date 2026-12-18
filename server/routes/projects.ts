@@ -7,10 +7,11 @@ import { projectControlsRouter } from './project-controls';
 import { projectPlanningRouter } from './project-planning';
 import { sanitizeAuditLogsForRole } from './audit';
 import { assertProjectClaimApproval, createProjectClaim } from '../services/project-claims';
-import { mutateProjectScope, updateProjectDetails, createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber, validDate } from '../services/project-controls';
+import { mutateProjectScope, updateProjectDetails, createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber, validDate, normalizeCostCategory, assertWithinContractValue, projectFault } from '../services/project-controls';
 import { projectMembershipsRouter } from "./project-memberships";
 import { enrichMaterialBudgets } from "../services/material-budget";
 import { projectPersonnelRouter } from "./project-personnel";
+import { projectSubcontractActionsRouter } from './project-subcontract-actions';
 import { projectRequisitionsRouter } from "./project-requisitions";
 import express from "express";
 import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml } from "../utils";
@@ -46,12 +47,26 @@ import {
   renderHandoverCertificatePdfHtml,
 } from "../modules/projects/project-field-ops.service";
 
+const stageCostBuckets = ["Materials", "Manpower", "Equipment", "Subcontractor", "Transportation", "Overhead", "OtherCosts"].flatMap(b => ["est" + b, "act" + b]);
 function maskProject(obj: any, mask: boolean) {
   if (!mask || !obj) return obj;
   const c = { ...obj };
   if (c.estimatedCost !== undefined) c.estimatedCost = null;
   if (c.actualCost !== undefined) c.actualCost = null;
   if (c.contractValue !== undefined) c.contractValue = null;
+  if (c.contract && typeof c.contract === "object" && c.contract.value !== undefined) c.contract = { ...c.contract, value: null };
+  if (Array.isArray(c.milestones)) {
+    c.milestones = c.milestones.map((m: any) => {
+      const ms = { ...m };
+      for (const f of ["estimatedValue", "estimatedCost", "actualCost"]) if (ms[f] !== undefined) ms[f] = null;
+      if (Array.isArray(ms.stages)) ms.stages = ms.stages.map((st: any) => {
+        const stage = { ...st };
+        for (const f of ["estimatedValue", "actualCost", ...stageCostBuckets]) if (stage[f] !== undefined) stage[f] = null;
+        return stage;
+      });
+      return ms;
+    });
+  }
   return c;
 }
 
@@ -59,17 +74,6 @@ function normalizeProjectStatus(status: any): string {
   const s = String(status || "").trim().toUpperCase();
   if (s === "PLANNING") return "PLANNED";
   return s;
-}
-
-function normalizeCostCategory(category: any): string {
-  const upper = String(category || "OTHER").trim().toUpperCase();
-  if (["MATERIALS", "MATERIAL"].includes(upper)) return "MATERIALS";
-  if (["MANPOWER", "LABOR", "LABOUR"].includes(upper)) return "MANPOWER";
-  if (["EQUIPMENT", "FLEET", "FUEL", "PLANT"].includes(upper)) return "EQUIPMENT";
-  if (["SUBCONTRACTOR", "SUBCONTRACT"].includes(upper)) return "SUBCONTRACTOR";
-  if (["TRANSPORTATION", "TRANSPORT", "LOGISTICS"].includes(upper)) return "TRANSPORTATION";
-  if (["OVERHEAD", "ADMIN"].includes(upper)) return "OVERHEAD";
-  return "OTHER";
 }
 
 async function recalculateProjectCostRollups(projectId: string, _stageId: string | null, db: any) { await recalculateCosts(db, projectId); }
@@ -89,6 +93,7 @@ router.use(projectPlanningRouter);
 router.use(projectMembershipsRouter);
 router.use(projectRequisitionsRouter);
 router.use(projectPersonnelRouter);
+router.use(projectSubcontractActionsRouter);
 
 // Eligible Project Managers directory (for ProjectForm User FK selector)
 router.get("/managers", async (req, res) => {
@@ -102,7 +107,7 @@ router.get("/managers", async (req, res) => {
         isActive: true,
         role: { in: ["Project Manager", "MD / Executive Director", "Admin", "System Admin", "Supervisor", "Team Lead"] },
       },
-      select: { id: true, name: true, email: true, role: true },
+      select: { id: true, name: true, role: true },
       orderBy: { name: "asc" },
     });
     res.json(users);
@@ -260,20 +265,7 @@ router.post("/", async (req, res) => {
 
     const code = req.body.code || await generateCode("PRJ", "Project");
     const project = await withSerializableTransaction(async tx=>{
-      if (contractId) {
-        const linkedInTx = await tx.contract.findUnique({ where: { id: contractId }, select: { value: true } });
-        const maxContractVal = Number(linkedInTx?.value || 0);
-        if (maxContractVal > 0 && parsedValue > 0) {
-          const siblingSumAgg = await tx.project.aggregate({
-            where: { contractId, status: { not: "CANCELLED" } },
-            _sum: { contractValue: true },
-          });
-          const allocated = Number(siblingSumAgg._sum?.contractValue || 0);
-          if (allocated + parsedValue > maxContractVal + 0.01) {
-            throw Object.assign(new Error(`Cumulative project contract values (${allocated + parsedValue}) exceed linked contract value (${maxContractVal}).`), { httpStatus: 400 });
-          }
-        }
-      }
+      if (contractId && parsedValue > 0) await assertWithinContractValue(tx, contractId, parsedValue);
       const manager = resolvedPmId ? await tx.user.findUnique({
         where:{id:resolvedPmId}, select:{id:true,name:true,role:true,isActive:true}
       }) : null;
@@ -710,7 +702,7 @@ router.post("/:id/costs", async (req, res) => {
           projectId: req.params.id,
           code: await generateCode("PCOST", "ProjectCost", undefined, tx),
           stageId: stageId || null,
-          category: category || "Other", description: description || "Cost item",
+          category: normalizeCostCategory(category), description: description || "Cost item",
           quantity: qty, unit, unitCost: roundHalala(uCost),
           estimatedCost: roundHalala(finalEstimatedCost), actualCost: roundHalala(finalActualCost),
           supplier: req.body.supplier || null, reference: req.body.reference || null,
@@ -804,7 +796,8 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
     }
 
     // Unconditional Separation of Duties: requester cannot approve own billing request (even if executive)
-    const firstAudit = await prisma.auditLog.findFirst({
+    // The authoritative check is requestedById in assertProjectClaimApproval; audit text is a fallback for legacy rows.
+    const firstAudit = reqRecord.requestedById ? null : await prisma.auditLog.findFirst({
       where: {
         OR: [
           { entity: "InvoiceRequest", entityId: reqRecord.id, action: { in: ["create", "CREATE"] } },
@@ -822,29 +815,32 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
 
     const settings = await getSystemSettings();
     const configuredVatRate = Number(settings.vatRate ?? 0.15);
-    const baseAmount = roundHalala(Number(reqRecord.amount) || 0);
-    const vatAmount = roundHalala(baseAmount * configuredVatRate);
-    const totalAmount = roundHalala(baseAmount + vatAmount);
     const resolvedClientId = project.client?.id || project.contract?.client?.id || null;
     const resolvedContractId = project.contract?.id || null;
 
     // Atomic transaction with conditional status claim
     const { updatedRecord, ir, idempotent } = await withSerializableTransaction(async (tx) => {
       await assertProjectClaimApproval(tx,req.params.reqId,user);
+      const fresh = await tx.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
+      if (!fresh) throw projectFault("Invoice request not found", 404);
+      const baseAmount = roundHalala(Number(fresh.amount) || 0);
+      const vatAmount = roundHalala(baseAmount * configuredVatRate);
+      const totalAmount = roundHalala(baseAmount + vatAmount);
       const claim = await tx.invoiceRequest.updateMany({
         where: { id: req.params.reqId, projectId: req.params.id, status: "PENDING" },
         data: { status: "APPROVED", approvedById: user.id }
       });
       if (claim.count === 0) {
         const current = await tx.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
-        const existing = await tx.invoiceReadyRecord.findFirst({ where: { source_key: reqRecord.id } });
+        if (current?.status !== "APPROVED") throw projectFault(`Billing request is no longer pending (status ${current?.status}).`, 409);
+        const existing = await tx.invoiceReadyRecord.findFirst({ where: { source_key: fresh.id } });
         return { updatedRecord: current, ir: existing, idempotent: true };
       }
 
       const updated = await tx.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
 
       const existingReady = await tx.invoiceReadyRecord.findFirst({
-        where: { OR: [{ source_key: reqRecord.id }, { source_key: reqRecord.code }] }
+        where: { OR: [{ source_key: fresh.id }, { source_key: fresh.code }] }
       });
 
       let newIr = existingReady;
@@ -874,8 +870,8 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
             code: irCode,
             project_id: req.params.id,
             projectId: req.params.id,
-            milestoneId: reqRecord.milestoneId || null,
-            stageId: reqRecord.stageId || null,
+            milestoneId: fresh.milestoneId || null,
+            stageId: fresh.stageId || null,
             client_id: resolvedClientId,
             clientId: resolvedClientId,
             contract_id: resolvedContractId,
@@ -888,8 +884,8 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
             sourceModule: "PROJECT",
             source_type: "BILLING_REQUEST",
             sourceType: "BILLING_REQUEST",
-            source_key: reqRecord.id,
-            description: reqRecord.description || "Project Billing",
+            source_key: fresh.id,
+            description: fresh.description || "Project Billing",
             total_billing: baseAmount,
             vatAmount,
             totalAmount
@@ -897,25 +893,25 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
         });
       }
 
-      if (reqRecord.milestoneId) {
+      if (fresh.milestoneId) {
         await tx.milestone.updateMany({
-          where: { id: reqRecord.milestoneId },
+          where: { id: fresh.milestoneId },
           data: { invoiceStatus: "INVOICE_READY" }
         });
       }
-      if (reqRecord.stageId) {
+      if (fresh.stageId) {
         await tx.stage.updateMany({
-          where: { id: reqRecord.stageId },
+          where: { id: fresh.stageId },
           data: { invoiceRequestStatus: "APPROVED" }
         });
       }
       await tx.claimQuantityReservation.updateMany({
-        where: { invoiceRequestId: reqRecord.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
+        where: { invoiceRequestId: fresh.id, status: { in: ["DRAFT_RESERVED", "SUBMITTED"] } },
         data: { status: "CERTIFIED" },
       });
 
-      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${reqRecord.code} approved. Invoice Ready ${newIr.code} generated.`, user || role, tx);
-      await logAudit("approve", "InvoiceRequest", reqRecord.id, `Billing request approved by ${role}`, user || role, tx);
+      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${fresh.code} approved. Invoice Ready ${newIr.code} generated.`, user || role, tx);
+      await logAudit("approve", "InvoiceRequest", fresh.id, `Billing request approved by ${role}`, user || role, tx);
 
       return { updatedRecord: updated, ir: newIr, idempotent: false };
     });
@@ -1192,10 +1188,10 @@ router.post("/:id/amendments/:amdId/approve", async (req, res) => {
     }
 
     const approved = await approveVariationOrder3D(req.params.id, req.params.amdId, user || role);
-    res.json({
-      ...maskEntity(approved.amendment, role),
+    res.json(maskEntity({
+      ...approved.amendment,
       appliedImpacts: shouldMask(role, "projects") ? "Restricted" : approved.appliedImpacts,
-    });
+    }, role));
   } catch (error: any) {
     if (error?.httpStatus || error?.statusCode) return projectError(res, error);
     res.status(500).json({ error: "Failed to approve amendment" });
@@ -1333,7 +1329,7 @@ router.delete("/:id/boq/:itemId", async (req, res) => {
 
 router.post("/:id/boq/:itemId/measure", async (req, res) => {
   const actor = (req as any).user;
-  if (!hasPermission(actor?.role, "projects", "edit")) return res.status(403).json({ error: "Access denied" });
+  if (!hasPermission(actor?.role, "projects", "edit") || shouldMask(actor?.role, "projects")) return res.status(403).json({ error: "Access denied" });
   try {
     const result = await recordBoqMeasurement(req.params.id, req.params.itemId, req.body, actor);
     res.status(201).json(maskEntity(result, actor.role));
@@ -1397,7 +1393,7 @@ router.get("/:id/analytics", async (req, res) => {
       },
       evm: {
         forecastBasis:
-          ledger.evm.forecastBasis === "APPROVED_FORECAST_RECORD"
+          String(ledger.evm.forecastBasis || "").endsWith("_FORECAST_RECORD")
             ? "Recorded project forecast"
             : "Committed exposure & CPI forecast",
         originalContractValue: m(ledger.originalContractValue),
@@ -1470,6 +1466,13 @@ router.get("/:id/analytics", async (req, res) => {
 // Wave P5: Subcontractor Management (Agreements, IPCs, Backcharges) & IFRS 15 WIP
 // ============================================================================
 
+// Replace every numeric money field with the placeholder; ids, status, dates and text are kept.
+const subcontractMoneyFields = /amount|value|retention|payable|deduct|total|cost|certified|net|gross|vat/i;
+function maskSubcontractMoney(row: any) {
+  if (!row || typeof row !== "object") return row;
+  return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === "number" && subcontractMoneyFields.test(k) ? "Restricted" : v]));
+}
+
 router.get("/:id/subcontracts", async (req, res) => {
   const role = (req as any).user?.role as string;
   if (!hasPermission(role, "projects", "view") && !hasPermission(role, "finance", "view")) {
@@ -1488,6 +1491,8 @@ router.get("/:id/subcontracts", async (req, res) => {
           retentionHeld: "Restricted",
           openBackcharges: "Restricted",
           remainingCommitment: "Restricted",
+          ...(Array.isArray(s.ipcs) ? { ipcs: s.ipcs.map(maskSubcontractMoney) } : {}),
+          ...(Array.isArray(s.backcharges) ? { backcharges: s.backcharges.map(maskSubcontractMoney) } : {}),
         })),
         summary: {
           count: data.summary.count,

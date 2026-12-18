@@ -247,15 +247,20 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
   const cpi = ac > 0 ? Number((ev / ac).toFixed(3)) : ev > 0 ? 1.0 : 1.0;
   const spi = pv > 0 ? Number((ev / pv).toFixed(3)) : 1.0;
 
+  const eacFloor = roundHalala(ac + totalCommitted);
+  const forecastRecordAmount =
+    latestForecast && Number(latestForecast.amount || 0) > 0 ? roundHalala(Number(latestForecast.amount)) : null;
+  const forecastFlooredToExposure = forecastRecordAmount !== null && forecastRecordAmount < eacFloor;
   const computedEac =
-    latestForecast && Number(latestForecast.amount || 0) > 0
-      ? roundHalala(Number(latestForecast.amount))
+    forecastRecordAmount !== null
+      ? Math.max(forecastRecordAmount, eacFloor)
       : roundHalala(
           Math.max(
             ac + totalCommitted,
             cpi > 0 && ev > 0 ? bac / cpi : Math.max(bac, ac + totalCommitted)
           )
         );
+  const forecastStatus = latestForecast ? String(latestForecast.status || "OPEN").toUpperCase() : null;
   const etc = roundHalala(Math.max(0, computedEac - ac));
   const vac = roundHalala(bac - computedEac);
   const remainingWork = bac - ev;
@@ -383,7 +388,13 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
       certifiedProgress,
       projectedGrossMargin,
       projectedMarginPct,
-      forecastBasis: latestForecast ? "APPROVED_FORECAST_RECORD" : "COMMITTED_AND_CPI",
+      forecastBasis: latestForecast ? `${forecastStatus}_FORECAST_RECORD` : "COMMITTED_AND_CPI",
+      forecastRecordStatus: forecastStatus,
+      forecastRecordAmount,
+      forecastFlooredToExposure,
+      forecastNote: forecastFlooredToExposure
+        ? `Forecast record amount (SAR ${forecastRecordAmount!.toFixed(2)}) is below actual cost plus committed (SAR ${eacFloor.toFixed(2)}); EAC floored to current exposure.`
+        : null,
     },
     costControl: {
       budget: bac,

@@ -1,10 +1,17 @@
 import { grossWorkTotal } from './project-claim-totals';
 import {hasRetentionSettlement} from './project-financial-close';
 import crypto from 'node:crypto';
-import { withSerializableTransaction, generateCode, logAudit } from '../utils';
+import { withSerializableTransaction, generateCode, logAudit, hasPermission } from '../utils';
 import { finiteNumber, lockProject, projectFault, roundMoney, terminalProject } from './project-controls';
 const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])])) : value;
 const ipcFields = ['cumulativeWorkVal', 'previousWorkVal', 'currentWorkVal', 'retentionRate', 'retentionDeducted', 'advanceDeducted', 'netPayable'];
+async function requireRetentionCloseout(db:any,projectId:string) {
+  const record=await db.projectCloseoutChecklist.findUnique({where:{projectId}});
+  if (!record?.contractVerified || record.finalAcceptanceStatus!=="APPROVED" || !record.punchListClosed || !record.asBuiltDocsApproved)
+    throw projectFault("Verify contract, final acceptance, punch list and as-built documents before releasing retention.",409);
+  if (await db.projectSnagItem.count({where:{projectId,status:{not:"VERIFIED_CLOSED"}}}))
+    throw projectFault("Close all outstanding defects before releasing retention.",409);
+}
 async function claimScope(db: any, projectId: string, body: any) {
   if (body.milestoneId && !await db.milestone.findFirst({ where: { id: body.milestoneId, projectId } })) throw projectFault('Milestone does not belong to this project.');
   if (body.stageId) { const stage = await db.stage.findFirst({ where: { id: body.stageId, milestone: { projectId } } }); if (!stage || (body.milestoneId && stage.milestoneId !== body.milestoneId)) throw projectFault('Stage does not belong to the selected project and milestone.'); }
@@ -42,6 +49,7 @@ export async function createProjectClaimInTransaction(db:any,projectId:string,bo
       const mixed = records.filter((r: any) => ['PROGRESS', 'MANUAL', 'MILESTONE_COMPLETION', 'QUANTITY'].includes(r.requestType));
       if (mixed.length) throw projectFault('Reconcile existing non-cumulative work claims before using cumulative billing.', 409);
       const rate = finiteNumber(body.retentionRate ?? 10, 'retentionRate', 100);
+      if (rate !== 10 && !hasPermission(actor.role, 'projects', 'approve')) throw projectFault('Retention rate deviations require project approval authority.', 403);
       const advance = roundMoney(finiteNumber(body.advanceDeducted ?? 0, 'advanceDeducted'));
       const availableAdvance = roundMoney(records.filter((r: any) => r.requestType === 'ADVANCE_PAYMENT' && ['APPROVED', 'INVOICED'].includes(r.status)).reduce((s: number, r: any) => s + r.amount, 0) - records.reduce((s: number, r: any) => s + Number(r.advanceDeducted || 0), 0));
       if (advance > Math.max(0, availableAdvance) + 0.001) throw projectFault('Advance recovery exceeds the remaining approved advance.');
@@ -56,12 +64,7 @@ export async function createProjectClaimInTransaction(db:any,projectId:string,bo
       if (type === 'RETENTION_RELEASE') {
         const held = records.filter((r: any) => ['APPROVED', 'INVOICED'].includes(r.status)).reduce((s: number, r: any) => s + Number(r.retentionDeducted || 0), 0);
         if (amount + used > held + 0.001) throw projectFault('Release exceeds certified retention remaining.');
-        const openSnags = await db.projectSnagItem.count({ where: { projectId, status: { not: 'VERIFIED_CLOSED' } } });
-        if (openSnags > 0) throw projectFault('Close and verify all punch-list snags before releasing retention.', 409);
-        const closeout = await db.projectCloseoutChecklist.findUnique({ where: { projectId } });
-        if (closeout && (!closeout.contractVerified || closeout.finalAcceptanceStatus !== 'APPROVED' || !closeout.punchListClosed || !closeout.asBuiltDocsApproved)) {
-          throw projectFault('Complete Final Acceptance, Punch-list Closure, As-Built documents, and Contract verification in Close-out before claiming retention.', 409);
-        }
+        await requireRetentionCloseout(db,projectId);
       } else if (type === 'ADVANCE_PAYMENT') {
         if (project.contractValue <= 0 || amount + used > project.contractValue + 0.001) throw projectFault('Advance exceeds authorized project value.');
       } else {
@@ -107,7 +110,7 @@ export async function assertProjectClaimApproval(db: any, id: string, actor: any
   const r = await db.invoiceRequest.findUnique({ where: { id } }); if (!r || !r.projectId) return;
   const p = await lockProject(db, r.projectId, false);
   if(p.status === 'ARCHIVED' && !(r.requestType==='RETENTION_RELEASE' && await hasRetentionSettlement(db,p.id))) throw projectFault('Archived project records are read-only.',409);
-  if (r.requestedById && r.requestedById === actor.id) throw projectFault('Requester cannot approve their own billing request.', 403);
+  if (r.requestedById && r.requestedById === actor.id) throw projectFault('Separation of duties: Requester cannot approve their own billing request.', 403);
   if (r.status !== 'PENDING') return;
   const numeric = ['amount', 'cumulativeWorkVal', 'previousWorkVal', 'currentWorkVal', 'retentionRate', 'retentionDeducted', 'advanceDeducted', 'netPayable'];
   for (const k of numeric) if (r[k] !== null && r[k] !== undefined) finiteNumber(r[k], k, k === 'retentionRate' ? 100 : undefined);
@@ -119,12 +122,7 @@ export async function assertProjectClaimApproval(db: any, id: string, actor: any
     const held=related.filter((x:any)=>['APPROVED','INVOICED'].includes(x.status)).reduce((n:number,x:any)=>n+Number(x.retentionDeducted||0),0);
     const released=related.filter((x:any)=>x.requestType==='RETENTION_RELEASE').reduce((n:number,x:any)=>n+x.amount,0);
     if(r.amount+released>held+0.001)throw projectFault('Release no longer matches certified retention remaining.',409);
-    const openSnags = await db.projectSnagItem.count({ where: { projectId: p.id, status: { not: 'VERIFIED_CLOSED' } } });
-    if (openSnags > 0) throw projectFault('Close and verify all punch-list snags before approving retention release.', 409);
-    const closeout = await db.projectCloseoutChecklist.findUnique({ where: { projectId: p.id } });
-    if (closeout && (!closeout.contractVerified || closeout.finalAcceptanceStatus !== 'APPROVED' || !closeout.punchListClosed || !closeout.asBuiltDocsApproved)) {
-      throw projectFault('Close-out prerequisites (Contract, Final Acceptance, Punch-list, As-Builts) must be approved before approving retention release.', 409);
-    }
+    await requireRetentionCloseout(db,p.id);
   }
   if (Number(r.cumulativeWorkVal) > 0) {
     if (r.requestType !== 'PROGRESS_BILLING') throw projectFault('Reconcile this legacy claim before approval.', 409);

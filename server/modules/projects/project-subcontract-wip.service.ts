@@ -16,6 +16,11 @@ import { computeProjectCostControlLedger } from "./project-cost-control.service"
  * & Monthly IFRS 15 / Percentage-of-Completion (PoC) WIP Revenue Recognition (1270 / 2155).
  */
 
+/** Current moment shifted to Saudi time (UTC+3); read it with the UTC getters / toISOString. */
+function saudiNow(): Date {
+  return new Date(Date.now() + 3 * 60 * 60 * 1000);
+}
+
 async function getOrCreateGlAccount(
   tx: any,
   def: { code: string; name: string; nameAr: string; type: string; category: string }
@@ -251,6 +256,18 @@ export async function createSubcontractIpc(
       );
     }
 
+    const advanceIssued = roundHalala(Number(sub.advanceAmount || 0));
+    const advanceAlreadyRecovered = roundHalala(
+      sub.ipcs.reduce((s: number, i: any) => s + Number(i.advanceDeducted || 0), 0)
+    );
+    const remainingAdvance = roundHalala(Math.max(0, advanceIssued - advanceAlreadyRecovered));
+    if (advanceDeducted > remainingAdvance + 0.001) {
+      throw projectFault(
+        `advanceDeducted (SAR ${advanceDeducted}) exceeds the remaining unrecovered advance (SAR ${remainingAdvance}) on subcontract ${sub.code}.`,
+        400
+      );
+    }
+
     const currentWorkVal = roundHalala(cumulativeWorkVal - previousWorkVal);
     const retentionDeducted = roundHalala((currentWorkVal * Number(sub.retentionPct || 0)) / 100);
     const backchargesDeducted = applyOpenBackcharges
@@ -322,10 +339,18 @@ export async function approveSubcontractIpc(projectId: string, ipcId: string, ac
     const entryDate = new Date();
     await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
 
-    // 1. Mark OPEN backcharges deducted if backchargesDeducted > 0
+    // 1. Mark ONLY the OPEN backcharges that existed at submission time as deducted
     if (ipc.backchargesDeducted > 0) {
+      const eligibleBackcharges = await tx.subcontractBackcharge.findMany({
+        where: { subcontractId: ipc.subcontractId, status: "OPEN", createdAt: { lte: ipc.createdAt } },
+        select: { id: true, amount: true },
+      });
+      const eligibleSum = roundHalala(eligibleBackcharges.reduce((s: number, b: any) => s + Number(b.amount || 0), 0));
+      if (Math.abs(eligibleSum - Number(ipc.backchargesDeducted || 0)) > 0.01) {
+        throw projectFault("Open backcharges changed since submission; reject and resubmit this IPC.", 409);
+      }
       await tx.subcontractBackcharge.updateMany({
-        where: { subcontractId: ipc.subcontractId, status: "OPEN" },
+        where: { id: { in: eligibleBackcharges.map((b: any) => b.id) }, status: "OPEN" },
         data: { status: "DEDUCTED", deductedInIpcId: ipc.id },
       });
     }
@@ -505,13 +530,101 @@ export async function approveSubcontractIpc(projectId: string, ipcId: string, ac
   });
 }
 
+export async function rejectSubcontractIpc(projectId: string, ipcId: string, reason: any, actor: any) {
+  const cleanReason = String(reason ?? "").trim();
+  if (cleanReason.length < 5) {
+    throw projectFault("A rejection reason of at least 5 characters is required.", 400);
+  }
+  return withSerializableTransaction(async (tx) => {
+    await lockProject(tx, projectId);
+    const ipc = await tx.subcontractIpc.findFirst({ where: { id: ipcId, projectId } });
+    if (!ipc) throw projectFault("Subcontractor IPC not found on this project.", 404);
+    if (ipc.status !== "PENDING") {
+      throw projectFault(`Subcontractor IPC ${ipc.code} is already ${ipc.status} and cannot be rejected.`, 409);
+    }
+    const rejectedBy = actor?.name || actor?.email || actor?.role || "Approver";
+    const rejected = await tx.subcontractIpc.update({
+      where: { id: ipc.id },
+      data: {
+        status: "REJECTED",
+        notes: [ipc.notes, `[REJECTED by ${rejectedBy}] ${cleanReason}`].filter(Boolean).join("\n"),
+      },
+    });
+    await logAudit(
+      "REJECT",
+      "SubcontractIpc",
+      ipc.id,
+      `Rejected Subcontractor IPC ${ipc.code}: ${cleanReason}`,
+      actor,
+      tx
+    );
+    return rejected;
+  });
+}
+
+export async function waiveSubcontractBackcharge(
+  projectId: string,
+  subcontractId: string,
+  backchargeId: string,
+  reason: any,
+  actor: any
+) {
+  if (shouldMask(actor?.role, "projects")) {
+    throw projectFault("Backcharge waiver is restricted for this role.", 403);
+  }
+  const cleanReason = String(reason ?? "").trim();
+  if (cleanReason.length < 10) {
+    throw projectFault("A waiver reason of at least 10 characters is required.", 400);
+  }
+  return withSerializableTransaction(async (tx) => {
+    await lockProject(tx, projectId);
+    const bc = await tx.subcontractBackcharge.findFirst({
+      where: { id: backchargeId, subcontractId, projectId },
+    });
+    if (!bc) throw projectFault("Backcharge not found on this subcontract.", 404);
+    if (bc.status !== "OPEN") {
+      throw projectFault(`Backcharge ${bc.code} is ${bc.status} and cannot be waived.`, 409);
+    }
+    const pendingIpc = await tx.subcontractIpc.findFirst({
+      where: { subcontractId, status: "PENDING", backchargesDeducted: { gt: 0 }, createdAt: { gte: bc.createdAt } },
+    });
+    if (pendingIpc) {
+      throw projectFault(
+        `Backcharge ${bc.code} is included in PENDING IPC ${pendingIpc.code}; approve or reject that IPC first.`,
+        409
+      );
+    }
+    const waived = await tx.subcontractBackcharge.update({
+      where: { id: bc.id },
+      data: { status: "WAIVED" },
+    });
+    await logAudit(
+      "UPDATE",
+      "SubcontractBackcharge",
+      bc.id,
+      `Waived backcharge ${bc.code} (SAR ${Number(bc.amount).toFixed(2)}): ${cleanReason}`,
+      actor,
+      tx
+    );
+    return waived;
+  });
+}
+
 /**
  * Wave P5: Monthly IFRS 15 / Percentage-of-Completion (PoC) WIP Revenue Recognition
  */
 export async function runProjectWipRecognition(projectId: string, body: any, actor: any) {
-  const periodMonth = String(body.periodMonth || new Date().toISOString().slice(0, 7)).trim();
-  if (!/^\d{4}-\d{2}$/.test(periodMonth)) {
+  const periodMonth = String(body.periodMonth || saudiNow().toISOString().slice(0, 7)).trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodMonth)) {
     throw projectFault("periodMonth must be in YYYY-MM format.", 400);
+  }
+  if (periodMonth > saudiNow().toISOString().slice(0, 7)) {
+    throw projectFault("periodMonth cannot be later than the current month.", 400);
+  }
+  const overrideUsed = body.overrideProgressPct !== undefined && body.overrideProgressPct !== "";
+  const overrideReason = String(body.overrideReason ?? "").trim();
+  if (overrideUsed && (typeof body.overrideReason !== "string" || overrideReason.length < 10)) {
+    throw projectFault("overrideReason (at least 10 characters) is required when overrideProgressPct is used.", 400);
   }
   const entryDate = new Date(`${periodMonth}-28T12:00:00Z`);
 
@@ -528,6 +641,14 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
       );
     }
 
+    const laterRun = await tx.projectWipRun.findFirst({
+      where: { projectId, periodMonth: { gt: periodMonth } },
+      select: { periodMonth: true },
+    });
+    if (laterRun) {
+      throw projectFault("Post WIP runs in chronological order.", 409);
+    }
+
     // Respect Locked Accounting Periods (throws 423 if period is closed!)
     await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
 
@@ -536,7 +657,7 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
 
     const contractValue = ledger.currentContractValue;
     const certifiedProgressPct =
-      body.overrideProgressPct !== undefined && body.overrideProgressPct !== ""
+      overrideUsed
         ? finiteNumber(body.overrideProgressPct, "overrideProgressPct", 100)
         : ledger.evm.certifiedProgress > 0
           ? ledger.evm.certifiedProgress
@@ -645,6 +766,9 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
 
       const totalDebit = roundHalala(jvLines.reduce((s, l) => s + l.debit, 0));
       const totalCredit = roundHalala(jvLines.reduce((s, l) => s + l.credit, 0));
+      if (Math.abs(totalDebit - totalCredit) >= 0.01) {
+        throw new Error(`Unbalanced WIP GL entry: Dr ${totalDebit} !== Cr ${totalCredit}`);
+      }
       const jvCode = await AccountingAutomationService.generateJvCode("JV-WIP", tx);
       journalEntry = await tx.journalEntry.create({
         data: {
@@ -693,7 +817,7 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
       "CREATE",
       "ProjectWipRun",
       run.id,
-      `Posted IFRS 15 WIP Run ${run.code} (${periodMonth}): ${wipPositionType} SAR ${wipAmount.toFixed(2)}`,
+      `Posted IFRS 15 WIP Run ${run.code} (${periodMonth}): ${wipPositionType} SAR ${wipAmount.toFixed(2)}${overrideUsed ? ` [override progress ${certifiedProgressPct}%: ${overrideReason}]` : ""}`,
       actor,
       tx
     );
