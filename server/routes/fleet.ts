@@ -1367,16 +1367,7 @@ router.post("/usage", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot log equipment usage." });
   }
   try {
-    const eq = await prisma.equipment.findUnique({
-      where: { id: req.body.equipmentId },
-      include: {
-        assignments: {
-          where: { status: "ACTIVE" },
-          orderBy: { createdAt: "desc" },
-          take: 1,
-        },
-      },
-    });
+    const eq = await prisma.equipment.findUnique({ where: { id: req.body.equipmentId } });
     if (!eq) return res.status(404).json({ error: "Equipment asset not found" });
 
     const parseStrictNonNeg = (val: unknown, defaultZero = true): number => {
@@ -1409,17 +1400,21 @@ router.post("/usage", async (req, res) => {
       return res.status(400).json({ error: "Invalid usage date." });
     }
 
-    const activeAssig = eq.assignments?.[0] || null;
-    let resolvedAssignment = activeAssig;
-    if (req.body.assignmentId) {
-      const explicitAsg = await prisma.equipmentAssignment.findUnique({
-        where: { id: String(req.body.assignmentId) },
-      });
-      if (!explicitAsg || explicitAsg.equipmentId !== eq.id) {
-        return res.status(400).json({ error: "Specified assignmentId does not belong to this equipment asset." });
-      }
-      resolvedAssignment = explicitAsg;
-    }
+    const assignmentQuery = {
+      where: {
+        equipmentId: eq.id,
+        ...(req.body.assignmentId ? {id: String(req.body.assignmentId)} : {}),
+        status: {in: ["ACTIVE", "RETURNED", "TRANSFERRED"]},
+        startDate: {lte: usageDate},
+        OR: [{endDate:null}, {endDate:{gte:new Date(usageDate.getTime() - 86399999)}}],
+      },
+      take: 2,
+    };
+    const candidates = await prisma.equipmentAssignment.findMany(assignmentQuery);
+    if (candidates.length > 1) return res.status(409).json({error:"Select the assignment for this usage date."});
+    if (req.body.assignmentId && !candidates.length)
+      return res.status(400).json({error:"Assignment must belong to this asset and cover the usage date."});
+    const resolvedAssignment = candidates[0] ?? null;
 
     const dispatch = resolvedAssignment
       ? await prisma.projectEquipmentDispatch.findUnique({ where: { assignmentId: resolvedAssignment.id } })
@@ -1486,18 +1481,15 @@ router.post("/usage", async (req, res) => {
         ? Number(resolvedAssignment.standbyDailyRate)
         : Number(eq.standbyDailyRate || 0);
 
+    const pricingSnapshot = { standardShiftHours:Number(eq.standardShiftHours || 8),
+      billingDailyRate, internalCostDailyRate, overtimeHourlyRate, standbyDailyRate, explicitHourlyRate };
     const pricing = computeShiftFinancials(
       {
         workingHours: hours,
         overtimeHours,
         standbyHours,
         breakdownHours,
-        standardShiftHours: Number(eq.standardShiftHours || 8),
-        billingDailyRate,
-        internalCostDailyRate,
-        overtimeHourlyRate,
-        standbyDailyRate,
-        explicitHourlyRate,
+        ...pricingSnapshot,
       },
       isInternalProject
     );
@@ -1540,15 +1532,10 @@ router.post("/usage", async (req, res) => {
     const usage = await withSerializableTransaction(async (tx) => {
       // All logs for an asset/day share this lock, not only a per-log approval lock.
       await tx.equipment.update({ where: { id: eq.id }, data: { updatedAt: new Date() } });
-      if (!req.body.assignmentId) {
-        const currentAssignment = await tx.equipmentAssignment.findFirst({
-          where: { equipmentId: eq.id, status: "ACTIVE" },
-          orderBy: { createdAt: "desc" },
-          select: { id: true },
-        });
-        if ((currentAssignment?.id || null) !== (activeAssig?.id || null)) {
-          throw Object.assign(new Error("Equipment assignment changed; refresh before recording usage."), { httpStatus: 409 });
-        }
+      const current = await tx.equipmentAssignment.findMany(assignmentQuery);
+      if (current.length !== candidates.length || current[0]?.id !== resolvedAssignment?.id ||
+          current[0]?.updatedAt?.getTime() !== resolvedAssignment?.updatedAt?.getTime()) {
+        throw Object.assign(new Error("Equipment assignment changed; refresh before recording usage."), { httpStatus: 409 });
       }
 
       const { nextEquipmentMeterHours } = await validateUsageCapacityAndMeter(tx, {
@@ -1579,6 +1566,7 @@ router.post("/usage", async (req, res) => {
           breakdownHours,
           meterStart: parsedMeterStart !== null ? roundHalala(parsedMeterStart) : null,
           meterEnd: parsedMeterEnd !== null ? roundHalala(parsedMeterEnd) : null,
+          submittedById:user.id, pricingSnapshot:JSON.stringify(pricingSnapshot),
           cost: pricing.canonicalCost,
           internalCostAmount: pricing.internalCostAmount,
           billableAmount: pricing.billableAmount,
@@ -1663,6 +1651,10 @@ router.put("/usage/:id", async (req, res) => {
     }
 
     // Strict Segregation of Duties: Approval or Rejection requires fleet.approve or finance.approve
+    const approving = ["APPROVED","INVOICE_READY"].includes(nextStatus) && !["APPROVED","INVOICE_READY","INVOICED"].includes(usageBefore.status);
+    if (approving && usageBefore.status === "REJECTED") return res.status(409).json({error:"Resubmit rejected usage before approval."});
+    if (approving && usageBefore.submittedById === user.id)
+      return res.status(403).json({error:"A different reviewer must approve usage."});
     const isApprovalOrRejection = ["INVOICE_READY", "INVOICED", "APPROVED", "REJECTED"].includes(
       nextStatus
     );
@@ -1755,6 +1747,21 @@ router.put("/usage/:id", async (req, res) => {
           include: { requisitionDispatch: { include: { requisition: true } } },
           orderBy: { createdAt: "desc" },
         });
+    const hoursChanged = nextHours!==usageBefore.hoursUsed || nextOvertime!==usageBefore.overtimeHours ||
+      nextStandby!==usageBefore.standbyHours || nextBreakdown!==usageBefore.breakdownHours;
+    if (approving && hoursChanged) return res.status(409).json({error:"Save revised hours before independent approval."});
+    if (hoursChanged && !usageBefore.pricingSnapshot)
+      return res.status(409).json({error:"Missing historical rates. Re-enter usage against a verified assignment."});
+    const repriced = hoursChanged ? computeShiftFinancials({
+      ...JSON.parse(usageBefore.pricingSnapshot!), workingHours:nextHours, overtimeHours:nextOvertime,
+      standbyHours:nextStandby, breakdownHours:nextBreakdown,
+    },Boolean(usageBefore.projectId)) : null;
+    const expectedCost = repriced?.canonicalCost ?? usageBefore.cost;
+    if (!isMasked && req.body.cost != null && req.body.cost !== "" && req.body.cost !== "Restricted" && nextCost!==expectedCost)
+      return res.status(409).json({error:"Cost is calculated from the approved shift rates."});
+    nextCost = expectedCost;
+    if (![nextCost,repriced?.billableAmount ?? 0,repriced?.internalCostAmount ?? 0].every(v=>Number.isSafeInteger(Math.round(v*100))))
+      return res.status(400).json({error:"Invalid usage calculation."});
     if (
       sourceAssignment?.requisitionDispatch &&
       Math.abs(nextCost - roundHalala((nextHours * sourceAssignment.dailyRate) / 8)) > 0.001
@@ -1804,6 +1811,8 @@ router.put("/usage/:id", async (req, res) => {
           standbyHours: nextStandby,
           breakdownHours: nextBreakdown,
           cost: nextCost,
+          ...(repriced ? {internalCostAmount:repriced.internalCostAmount,billableAmount:repriced.billableAmount}:{}),
+          ...(hoursChanged || (nextStatus==="SUBMITTED" && nextStatus!==usageBefore.status) ? {submittedById:user.id}:{}),
           operatorName:
             req.body.operatorName !== undefined ? req.body.operatorName : undefined,
         },
@@ -1923,48 +1932,15 @@ router.put("/usage/:id", async (req, res) => {
           });
           if (!existingIrr) {
             const usageDateVal = new Date(usageBefore.date);
-            const rentalAssignment =
-              (usageBefore.assignmentId
-                ? await tx.equipmentAssignment.findFirst({
-                    where: {
-                      id: usageBefore.assignmentId,
-                      assignmentType: "RENTAL",
-                      clientId: { not: null },
-                    },
-                    include: { client: true },
-                  })
-                : null) ||
-              (await tx.equipmentAssignment.findFirst({
-                where: {
-                  equipmentId: usageBefore.equipmentId,
-                  assignmentType: "RENTAL",
-                  clientId: { not: null },
-                  startDate: { lte: usageDateVal },
-                  OR: [{ endDate: null }, { endDate: { gte: usageDateVal } }],
-                },
-                orderBy: { startDate: "desc" },
-                include: { client: true },
-              })) ||
-              (await tx.equipmentAssignment.findFirst({
-                where: {
-                  equipmentId: usageBefore.equipmentId,
-                  assignmentType: "RENTAL",
-                  status: "ACTIVE",
-                  clientId: { not: null },
-                },
-                orderBy: { startDate: "desc" },
-                include: { client: true },
-              })) ||
-              (await tx.equipmentAssignment.findFirst({
-                where: {
-                  equipmentId: usageBefore.equipmentId,
-                  assignmentType: "RENTAL",
-                  clientId: { not: null },
-                },
-                orderBy: { startDate: "desc" },
-                include: { client: true },
-              }));
-
+            const rentals = await tx.equipmentAssignment.findMany({
+              where:{equipmentId:usageBefore.equipmentId,assignmentType:"RENTAL",clientId:{not:null},
+                ...(usageBefore.assignmentId ? {id:usageBefore.assignmentId}:{}),
+                status:{in:["ACTIVE","RETURNED","TRANSFERRED"]},startDate:{lte:usageDateVal},
+                OR:[{endDate:null},{endDate:{gte:new Date(usageDateVal.getTime() - 86399999)}}]},
+              include:{client:true},take:2,
+            });
+            if (rentals.length !== 1) throw Object.assign(new Error("Select one rental covering the usage date before billing."),{httpStatus:409});
+            const rentalAssignment=rentals[0];
             if (rentalAssignment && rentalAssignment.clientId) {
               const billingAmount = roundHalala(
                 Number((usage as any).billableAmount || 0) > 0
@@ -2630,8 +2606,18 @@ router.put("/assignments/:id", async (req, res) => {
         : null;
 
     const item = await withSerializableTransaction(async (tx) => {
+      if ((normalizedStatus ?? existing.status) === "ACTIVE") {
+        const asset=await tx.equipment.update({where:{id:existing.equipmentId},data:{updatedAt:new Date()}});
+        const from=dataToUpdate.startDate ?? existing.startDate;
+        const end=dataToUpdate.endDate === undefined ? existing.endDate : dataToUpdate.endDate;
+        const gate=evaluateDispatchComplianceGate(asset,new Date(Math.max(Date.now(),from.getTime())));
+        if (!gate.allowed || (end && end<from)) throw Object.assign(new Error("Invalid dispatch dates or expired compliance documents."),{statusCode:409});
+        const conflict=await tx.equipmentAssignment.findFirst({where:{equipmentId:asset.id,id:{not:existing.id},
+          status:{in:["ACTIVE","Active"]},...(end ? {startDate:{lte:end}}:{}),OR:[{endDate:null},{endDate:{gte:from}}]}});
+        if (conflict) throw Object.assign(new Error("Equipment is already assigned in this period."),{statusCode:409});
+      }
       const updated = await projectOperation(tx, "equipmentAssignment", "update", {
-        where: { id: req.params.id },
+        where: { id: req.params.id,updatedAt:existing.updatedAt },
         data: dataToUpdate,
         include: {
           equipment: true,

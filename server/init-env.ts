@@ -1,3 +1,4 @@
+import { resolveSqliteDbFilePath } from "./lib/sqlite-path";
 import "dotenv/config";
 import crypto from "crypto";
 import fs from "fs";
@@ -1029,40 +1030,19 @@ if (process.env.NODE_ENV !== "production" || explicitEphemeralPreview) {
           : path.resolve(process.cwd(), cleanPath);
         previewDbRecoveryState = recoverPreviewSqliteDatabase(previewDbPath);
       } else {
-        const devDbPath = path.join(process.cwd(), "prisma", "dev.db");
-        const devDbMissingOrEmpty =
-          !fs.existsSync(devDbPath) || fs.statSync(devDbPath).size === 0;
-        const schemaNewerThanDevDb =
-          !devDbMissingOrEmpty &&
-          !process.env.VITEST &&
-          fs.existsSync(schemaPath) &&
-          fs.statSync(schemaPath).mtimeMs > fs.statSync(devDbPath).mtimeMs;
-        if (devDbMissingOrEmpty || schemaNewerThanDevDb) {
-          runPrismaCli(["db", "push", "--skip-generate"]);
-          if (fs.existsSync(devDbPath)) {
-            const now = new Date();
-            fs.utimesSync(devDbPath, now, now);
+        // Prisma's local schema hardcodes file:./dev.db. Never push that schema
+        // or copy employee records when the caller chose a different database.
+        const devDbPath = path.resolve("prisma", "dev.db");
+        const target = resolveSqliteDbFilePath(rawDbUrl);
+        if (target === devDbPath) {
+          const missing = !fs.existsSync(target) || fs.statSync(target).size === 0;
+          if (missing || (!process.env.VITEST && fs.existsSync(schemaPath) &&
+              fs.statSync(schemaPath).mtimeMs > fs.statSync(target).mtimeMs)) {
+            runPrismaCli(["db", "push", "--skip-generate"]);
           }
-        }
-        if (
-          cleanPath &&
-          cleanPath !== "./dev.db" &&
-          cleanPath !== "dev.db" &&
-          cleanPath !== "./prisma/dev.db" &&
-          cleanPath !== "prisma/dev.db"
-        ) {
-          const targetSqlitePath = path.isAbsolute(cleanPath)
-            ? cleanPath
-            : path.resolve(process.cwd(), cleanPath);
-          if (
-            targetSqlitePath !== devDbPath &&
-            (!fs.existsSync(targetSqlitePath) || fs.statSync(targetSqlitePath).size === 0) &&
-            fs.existsSync(devDbPath) &&
-            fs.statSync(devDbPath).size > 0
-          ) {
-            fs.mkdirSync(path.dirname(targetSqlitePath), { recursive: true });
-            fs.copyFileSync(devDbPath, targetSqlitePath);
-          }
+        } else if (target && (!fs.existsSync(target) || fs.statSync(target).size === 0)) {
+          const result = recoverPreviewSqliteDatabase(target);
+          if (result.failed) throw new Error(result.message);
         }
       }
     }

@@ -52,5 +52,7 @@ it('requires guided enrollment for a required role and never treats its token as
     const ready=await call('/auth/mfa/confirm',{code:totp(setup.secret)},step.mfaToken);expect(ready.status).toBe(200);const data:any=await ready.json();
     expect((await call('/private',undefined,data.token)).status).toBe(200);
     expect((await call('/auth/mfa/disable',{password,code:data.recoveryCodes[0]},data.token)).status).toBe(409);
+    expect((await call('/auth/logout',{},data.token)).status).toBe(204);
+    expect((await call('/private',undefined,data.token)).status).toBe(401);
   } finally {delete process.env.MFA_REQUIRED_ROLES;}
 });

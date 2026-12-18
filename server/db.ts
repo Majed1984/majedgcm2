@@ -1,3 +1,5 @@
+import { resolveSqliteDbFilePath } from "./lib/sqlite-path";
+export { resolveSqliteDbFilePath };
 import { installProjectAccess } from "./services/project-access";
 import { getPreviewDbRecoveryState } from "./init-env";
 import path from "path";
@@ -9,39 +11,6 @@ import { ensurePlatformNativePostgresClient } from "../scripts/generate-postgres
 declare global {
   // eslint-disable-next-line no-var
   var __prismaClient: PrismaClient | undefined;
-}
-
-export function resolveSqliteDbFilePath(rawUrl?: string): string {
-  const raw = (rawUrl || process.env.DATABASE_URL || "file:./dev.db").trim();
-  const withoutScheme = raw.replace(/^file:/i, "").replace(/^sqlite:\/\//i, "");
-  const cleanPath = withoutScheme.split("?")[0].trim();
-
-  const prismaDevDb = path.resolve(process.cwd(), "prisma", "dev.db");
-  const rootDevDb = path.resolve(process.cwd(), "dev.db");
-
-  if (
-    !cleanPath ||
-    cleanPath === "./dev.db" ||
-    cleanPath === "dev.db" ||
-    cleanPath === "./prisma/dev.db" ||
-    cleanPath === "prisma/dev.db"
-  ) {
-    if (!fs.existsSync(prismaDevDb) && fs.existsSync(rootDevDb)) {
-      return rootDevDb;
-    }
-    return prismaDevDb;
-  }
-
-  if (path.isAbsolute(cleanPath)) {
-    return cleanPath;
-  }
-
-  const cwdCandidate = path.resolve(process.cwd(), cleanPath);
-  const prismaCandidate = path.resolve(process.cwd(), "prisma", cleanPath);
-  if (!fs.existsSync(cwdCandidate) && fs.existsSync(prismaCandidate)) {
-    return prismaCandidate;
-  }
-  return cwdCandidate;
 }
 
 export async function getActiveSqliteFilePath(dbClient: any = prisma): Promise<string> {
@@ -91,6 +60,7 @@ function createPrismaInstance(): PrismaClient {
         datasources: { db: { url: resolvedUrl } },
       });
     }
+    throw new Error("PostgreSQL requested but its generated client is unavailable.");
   }
   return new PrismaClient({
     log: ["error"],
@@ -100,6 +70,13 @@ function createPrismaInstance(): PrismaClient {
 
 export const prisma = globalThis.__prismaClient ?? createPrismaInstance();
 installProjectAccess(prisma);
+prisma.$use(async (params, next) => {
+  if (params.model === "User" && ["update", "updateMany", "upsert"].includes(params.action)) {
+    const data = params.action === "upsert" ? params.args.update : params.args.data;
+    if (data?.passwordHash || data?.isActive === false) data.sessionVersion = { increment: 1 };
+  }
+  return next(params);
+});
 
 if (process.env.NODE_ENV !== "production") {
   globalThis.__prismaClient = prisma;

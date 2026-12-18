@@ -272,6 +272,28 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
     });
     expect(reservedWs?.reservedQuantity).toBe(10);
 
+    const draftDelivery = (items?:unknown[]) => fetch(`${baseUrl}/sales/delivery-notes`,{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},
+      body:JSON.stringify({salesOrderId:so.id,items,autoDispatch:false}),
+    });
+    const dispatch = (id:string) => fetch(`${baseUrl}/sales/delivery-notes/${id}/dispatch`,{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},body:"{}",
+    });
+    expect((await draftDelivery([{materialId:stdMatId,quantity:1}])).status).toBe(400);
+    const duplicateDraft = await draftDelivery();
+    expect(duplicateDraft.status).toBe(201);
+    const draft = await duplicateDraft.json();
+    const orderLine = draft.items.find((i:any)=>i.materialId===stdMatId);
+    expect((await draftDelivery([orderLine,orderLine])).status).toBe(400);
+    expect((await draftDelivery([{...orderLine,materialId:"other"}])).status).toBe(400);
+    // Simulate the remaining stock being committed to another order.
+    await prisma.salesOrderItem.update({where:{id:orderLine.salesOrderItemId},data:{reservedQuantity:0}});
+    await prisma.warehouseStock.update({where:{id:reservedWs!.id},data:{reservedQuantity:reservedWs!.quantity}});
+    expect((await dispatch(draft.id)).status).toBe(409);
+    expect((await prisma.warehouseStock.findUniqueOrThrow({where:{id:reservedWs!.id}})).quantity).toBe(reservedWs!.quantity);
+    await prisma.salesOrderItem.update({where:{id:orderLine.salesOrderItemId},data:{reservedQuantity:10}});
+    await prisma.warehouseStock.update({where:{id:reservedWs!.id},data:{reservedQuantity:10}});
+
     // C. Create & Auto-Dispatch Delivery Note -> Deducts stock & Posts COGS GL (10*100 + 5*200 = SAR 2000)
     const dnRes = await fetch(`${baseUrl}/sales/delivery-notes`, {
       method: "POST",
@@ -282,6 +304,8 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
     const dn = await dnRes.json();
     expect(dn.status).toBe("DELIVERED");
     expect(dn.totalCogs).toBe(2000);
+    expect((await dispatch(draft.id)).status).toBe(409);
+    expect((await prisma.salesOrderItem.findUniqueOrThrow({where:{id:orderLine.salesOrderItemId}})).deliveredQuantity).toBe(10);
     expect(dn.journalEntry?.totalDebit).toBe(2000);
 
     // D. Generate Invoice from Delivery Note

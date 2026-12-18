@@ -415,7 +415,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
       body: JSON.stringify({
         sessionId: shift.id,
         items: [{ materialId: matId, description: "Valve MADA", quantity: 1, unitPrice: 100 }],
-        payments: [{ paymentMethod: "MADA", amount: 115, reference: "MADA-001" }],
+        payments: [{ paymentMethod: "MADA", amount: 172.5, reference: "MADA-001" }],
       }),
     });
     expect(madaSaleRes.status).toBe(201);

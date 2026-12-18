@@ -453,6 +453,26 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
       expect(matchResult.discrepancies[0].expectedQty).toBe(100);
     });
 
+    it("rejects unmapped bills and requires an independent, reasoned override of reconciled lines", async () => {
+      const maker = {id:"maker",role:"Finance Manager"};
+      const checker = {id:"checker",role:"Finance Manager"};
+      const submit = (id:string) => ThreeWayMatchingService.processAndPostVendorBill({
+        poId:matchedPoId,vendorBillNo:"TEST-MISMATCH",role:maker.role,user:maker,
+        billItems:[{poItemId:id,quantityBilled:1,unitPrice:200}],
+      });
+      await expect(submit("missing-line")).rejects.toMatchObject({statusCode:400});
+      const {vendorBill} = await submit(poItemId);
+      const override = (user:typeof maker,reason:string) => ThreeWayMatchingService.approveOverrideVendorBill({
+        billId:vendorBill.id,user,role:user.role,reason,
+      });
+      await expect(override(checker," ")).rejects.toMatchObject({statusCode:400});
+      await expect(override(maker,"reviewed")).rejects.toMatchObject({statusCode:403});
+      await prisma.vendorBill.update({where:{id:vendorBill.id},data:{subtotal:500}});
+      await expect(override(checker,"reviewed")).rejects.toMatchObject({statusCode:409});
+      expect((await prisma.vendorBill.findUniqueOrThrow({where:{id:vendorBill.id}})).status).toBe("DISCREPANCY");
+      await prisma.vendorBill.update({where:{id:vendorBill.id},data:{status:"CANCELLED"}});
+    });
+
     it("approves 3-Way Match via API and creates VendorBill when PO, GRN and Bill align 100%", async () => {
       const res = await fetch(`${baseUrl}/procurement/vendor-bills`, {
         method: "POST",

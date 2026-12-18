@@ -1,25 +1,12 @@
+import { isEphemeralPreviewMode } from '../init-env';
 import {validateProductionSecret} from '../lib/production-secrets';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../db';
 const fail = (message: string, httpStatus = 401) => Object.assign(new Error(message), { httpStatus });
-const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-export function base32(bytes: Buffer) {
-  let bits = 0, value = 0, result = '';
-  for (const byte of bytes) { value = (value << 8) | byte; bits += 8; while (bits >= 5) { result += alphabet[(value >>> (bits - 5)) & 31]; bits -= 5; } }
-  if (bits) result += alphabet[(value << (5 - bits)) & 31]; return result;
-}
-function unbase32(text: string) {
-  let bits = 0, value = 0; const bytes: number[] = [];
-  for (const char of text) { const n = alphabet.indexOf(char); if (n < 0) throw fail('Invalid authenticator secret.'); value = (value << 5) | n; bits += 5; if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 255); bits -= 8; } }
-  return Buffer.from(bytes);
-}
-export function totp(secret: string, counter = BigInt(Math.floor(Date.now() / 30000))) {
-  const buffer = Buffer.alloc(8); buffer.writeBigUInt64BE(counter);
-  const digest = crypto.createHmac('sha1', unbase32(secret)).update(buffer).digest(), offset = digest[19] & 15;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
-}
+import {totp, base32} from './totp';
+export {totp, base32};
 const equal = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 function key() {
   const configured = process.env.MFA_ENCRYPTION_KEY || '';
@@ -29,13 +16,17 @@ function key() {
 }
 function encrypt(secret: string) { const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key(), iv); return Buffer.concat([iv, cipher.update(secret, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64'); }
 function decrypt(encrypted: string) { const bytes = Buffer.from(encrypted, 'base64'), decipher = crypto.createDecipheriv('aes-256-gcm', key(), bytes.subarray(0,12)); decipher.setAuthTag(bytes.subarray(-16)); return Buffer.concat([decipher.update(bytes.subarray(12,-16)), decipher.final()]).toString('utf8'); }
-export const mfaRequired = (role: string) => (process.env.MFA_REQUIRED_ROLES || '').split(',').map(r => r.trim()).includes(role);
+export const mfaRequired = (role: string) =>
+  (process.env.NODE_ENV === 'production' && !isEphemeralPreviewMode() &&
+    ['Admin','System Admin','Finance Manager','MD / Executive Director'].includes(role)) ||
+  (process.env.MFA_REQUIRED_ROLES || '').split(',').map(r => r.trim()).includes(role);
 export function publicUser(user: any) { return { id: user.id, email: user.email, role: user.role, name: user.name }; }
 export function session(user: any, version?: number, verified = false) {
-  const token = jwt.sign({ ...publicUser(user), ...(version === undefined ? {} : { mfaVersion: version }), amr: verified ? ['pwd','otp'] : ['pwd'] }, process.env.JWT_SECRET!, { algorithm: 'HS256', expiresIn: '7d' });
+  const token = jwt.sign({ ...publicUser(user), sessionVersion: user.sessionVersion ?? 0, ...(version === undefined ? {} : { mfaVersion: version }), amr: verified ? ['pwd','otp'] : ['pwd'] }, process.env.JWT_SECRET!, { algorithm: 'HS256', expiresIn: '8h' });
   return { token, user: publicUser(user) };
 }
 export async function validateMfaSession(user: any, claims: any) {
+  if ((claims.sessionVersion ?? 0) !== (user.sessionVersion ?? 0)) throw fail("Session revoked. Sign in again.");
   if (claims.purpose && claims.purpose !== 'download') throw fail('Complete authentication before accessing the application.');
   const credential = await prisma.mfaCredential.findUnique({ where: { userId: user.id }, select: { enabledAt: true, version: true } });
   if ((credential && credential.version > 0 && claims.mfaVersion !== credential.version) || ((credential?.enabledAt || mfaRequired(user.role)) && !(Array.isArray(claims.amr) && claims.amr.includes('otp')))) throw fail('MFA verification is required. Sign in again.');
@@ -47,12 +38,12 @@ export async function loginStep(user: any) {
   await prisma.mfaChallenge.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 86400000) } } });
   await prisma.mfaChallenge.create({ data: { id, userId: user.id, expiresAt: new Date(Date.now() + 300000) } });
   const purpose = credential?.enabledAt ? 'mfa_challenge' : 'mfa_enrollment';
-  return { mfaRequired: true, enrollmentRequired: !credential?.enabledAt, mfaToken: jwt.sign({ id: user.id, jti: id, purpose }, process.env.JWT_SECRET!, { algorithm: 'HS256', expiresIn: '5m' }) };
+  return { mfaRequired: true, enrollmentRequired: !credential?.enabledAt, mfaToken: jwt.sign({ id: user.id, sessionVersion:user.sessionVersion ?? 0, jti: id, purpose }, process.env.JWT_SECRET!, { algorithm: 'HS256', expiresIn: '5m' }) };
 }
 export async function mfaActor(token: string, allowSession = true) {
   let claims: any; try { claims = jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ['HS256'] }); } catch { throw fail('Authentication step expired. Sign in again.'); }
   const user = await prisma.user.findUnique({ where: { id: String(claims.id) } });
-  if (!user?.isActive) throw fail('Account is unavailable.');
+  if (!user?.isActive || (claims.sessionVersion ?? 0) !== user.sessionVersion) throw fail('Account is unavailable.');
   if (!claims.purpose && allowSession) { await validateMfaSession(user, claims); return { user, claims }; }
   if (!['mfa_enrollment','mfa_challenge'].includes(claims.purpose)) throw fail('Invalid authentication step.');
   const challenge = await prisma.mfaChallenge.findFirst({ where: { id: String(claims.jti), userId: user.id, usedAt: null, attempts: { lt: 5 }, expiresAt: { gt: new Date() } } });

@@ -51,7 +51,10 @@ export default function ReportsModule() {
   const isProcurementMasked = shouldMask(activeRole, "procurement_costs");
   const isFleetMasked = shouldMask(activeRole, "fleet_rates");
 
+  const reportGeneration = React.useRef(0);
   const fetchReportData = async () => {
+    const generation = ++reportGeneration.current;
+    setReportData(null);
     setLoading(true);
     setFormError(null);
     try {
@@ -62,14 +65,15 @@ export default function ReportsModule() {
         params,
         headers: { "x-user-role": activeRole }
       });
+      if (generation !== reportGeneration.current) return;
       setReportData(res.data);
       setCurrentPage(1);
     } catch (err: any) {
-      console.warn("Error loading reports data:", err);
+      if (generation !== reportGeneration.current) return;
       setFormError(err?.response?.data?.error || "Failed to load report data.");
       setReportData(null);
     } finally {
-      setLoading(false);
+      if (generation === reportGeneration.current) setLoading(false);
     }
   };
 
@@ -94,6 +98,7 @@ export default function ReportsModule() {
     } else {
       fetchExportHistory();
     }
+    return () => { reportGeneration.current++; };
   }, [selectedDomain, activeTab, activeRole, startDate, endDate]);
 
   const handleExport = async (formatOverride?: "PDF" | "XLSX" | "CSV") => {

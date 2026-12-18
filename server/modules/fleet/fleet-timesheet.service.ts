@@ -103,6 +103,15 @@ export async function generateConsolidatedPlantTimesheet(
 
   const mobFeeAmount = params.includeMobFee ? roundHalala(Number(assignment.mobFee || 0)) : 0;
   const demobFeeAmount = params.includeDemobFee ? roundHalala(Number(assignment.demobFee || 0)) : 0;
+  if (mobFeeAmount>0 || demobFeeAmount>0) {
+    const billed = await tx.equipmentTimesheet.findFirst({where:{
+      assignmentId:assignment.id,status:{not:"REJECTED"},OR:[
+        ...(mobFeeAmount>0 ? [{mobFeeAmount:{gt:0}}]:[]),
+        ...(demobFeeAmount>0 ? [{demobFeeAmount:{gt:0}}]:[]),
+      ],
+    }});
+    if (billed) throw Object.assign(new Error("A selected transport fee is already billed on "+billed.code),{statusCode:409});
+  }
   const finalBillableTotal = roundHalala(billableTotal + mobFeeAmount + demobFeeAmount);
 
   const timesheet = await tx.equipmentTimesheet.create({

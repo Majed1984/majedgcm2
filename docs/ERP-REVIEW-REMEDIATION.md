@@ -1,0 +1,42 @@
+# GCM Smart ERP3 review follow-up
+
+**Release decision — hold production deployment.** This local change set addresses the three critical findings in the 18 December application review and selected other findings. The report was a static assessment. The table identifies code and regression coverage. The remaining decisions and acceptance checks below are still open.
+
+## Changes and regression evidence
+
+| Review IDs | Execution path and behavior | Regression evidence |
+| --- | --- | --- |
+| C1–C2 | `server/routes/sales.ts` validates delivery lines against the source order and rechecks undelivered quantities and stock available after other reservations inside dispatch. | `server/wave2-sales-inventory-billing.test.ts` covers competing drafts, missing or repeated order lines and reserved stock. |
+| C3 | `server/modules/procurement/three-way-matching.service.ts` requires a reason, a recorded submitter and a different approver. Stored lines must belong to the PO and reconcile with the payable before GL posting. | `tests/procurement-zatca-flow.test.ts` covers approval denial and amount integrity. |
+| C4–C6, C9 | Quote conversion checks eligibility. Procurement claims approved requisitions once, checks lines and recalculates totals. Contract creation checks awarded values. Contract updates compare the stored version and commit the audit with the update. Draft → pending → approved → dated activation replaces direct activation. | `server/all-9-approvals-e2e.test.ts`, `server/erp-workflow-recorrection-e2e.test.ts`, `server/project-requisitions.test.ts` |
+| C7–C8 | The Materials receive page directs purchases to Procurement → purchase orders → Log GRN. Both legacy receive APIs reject unlinked receipts. Positive stock adjustments blend unit cost and negative adjustments use existing cost. | `server/production-audit-remediation.test.ts`, `server/wave2-sales-inventory-billing.test.ts` |
+| A1–A4, A9–A12 | Only manual journals can use manual reversal. Refunds start pending. Independent Finance approval rechecks available credit and bank funds in the posting transaction. POS uses catalog price and tax, requires Finance permission for discounts and returns, and bounds change by cash tendered. Invoice cancellation checks current state. ZATCA retries preserve source references. | `server/wave5-treasury-fiscal.test.ts`, `server/wave3-pos-b2c.test.ts`, `server/pass-b-p1-regressions.test.ts`. External clearance remains unverified. |
+| M1–M6 | Fleet resolves dated assignments and stores pricing inputs. Revised hours reprice the usage before a different reviewer approves. Assignment activation checks compliance. Consolidated billing checks transport fees. Manpower review limits approved hours to recorded hours. | `server/erp-workflow-recorrection-e2e.test.ts`, fleet workflow and manpower suites. Gate pass and timesheet PDFs still require Chromium. |
+| P1–P4 | Payroll approval binds the employee identity and account. Payment and WPS check this against current records. Legacy or changed details require review. Finance can reapprove an unpaid batch without reposting accrual. A concurrent employee change invalidates the review. The payer must differ from preparer and approver. Certification routes restrict personnel scope. | `server/company-monthly-payroll.test.ts`, `server/payroll-payment-atomicity.test.ts`, `server/wps-export.test.ts` |
+| S1–S5, F2–F5, F8 | Gemini receives reduced context and per-user limits. Production privileged roles require MFA. Logout revokes the user's sessions. Admin provisioning and credential changes have stronger checks. Reports sanitize project audit data and spreadsheet formulas. Receipt markup runs in a sandbox and billing SVG uses an image. | Authentication, multi-process token, report masking and MFA tests. Browser application acceptance remains outstanding. |
+| D2–D3, D7, O1–O3, O6 | M44 adds approval metadata, audit actor IDs, session versions and indexes. PostgreSQL selection fails if its client is missing. Cloud backup uses the storage SDK. CI includes native PostgreSQL on pull requests. Cloud deployment references the commit image and secret bindings. | Manifest verification, migration reconciliation, disposable database checks and dependency audits. Native server and cloud checks remain outstanding. |
+
+## Deployment and data handling
+
+- Back up and rehearse M44 on a copy before production. Keep M1–M43 unchanged. Regenerate the Prisma clients for the target platform. For rollback retain the added columns and restore the previous application only after checking compatibility with pending refunds and the new review states.
+- Provision a persistent, independent 32-byte random hex MFA encryption key for Admin, System Admin, Finance Manager and MD / Executive Director enrollment. Preserve it with recovery material. The cloud manifests expect Secret Manager entries `gcm-erp-mfa-key`, `gcm-erp-metrics-token` and `gcm-erp-gcs-bucket`. Check bucket access before deployment. Demo accounts require explicit non-production opt-in.
+- Review legacy unpaid payroll through Finance. Do not populate historical approvals automatically. Re-enter disputed bills without a traceable submitter and usage corrections without historical rates after reconciling their existing records.
+- The first load run triggered development schema synchronization through the startup import. A comparison of the original SQLite pages and the updated database including its write-ahead log preserved all 10,275 rows across 154 tables. Integrity and foreign-key checks passed. The startup fix separates custom SQLite targets from the development file and removes automatic copying of development records into new targets.
+
+## Remaining release work
+
+1. Run headless browser and PDF suites in a Chromium-capable runner, including role navigation, RTL layouts, enrollment, session replacement, approvals and receipt printing. Run native PostgreSQL migrations, concurrency, backup restore and historical upgrade rehearsals against approved disposable targets.
+2. Finance must confirm refund, discount and adjustment authority, control-account policy and period unlocking. Complete payment voiding with subledger reconciliation, period dual control, as-of bank reconciliation, cheque allocation and tender-specific GL mapping (A1, A5–A8, A10). Verify live ZATCA and bank acceptance separately.
+3. Complete the browser session storage redesign (F1), persistent document classification, upload validation, sensitive output allowlists and distributed login/AI abuse controls (S1, S5–S12). Establish independent approval of HR bank edits beyond the payroll hold. Validate statutory rules and attendance locking with HR (M7–M8, P2–P6).
+4. Plan reconciled money conversion, audit retention, restrictive deletion rules, remaining indexes, status constraints and schema drift checks (D1–D6). Review duplicate proposals, report scale, accessibility and operational rollback procedures. A listed change does not close every item within a grouped finding.
+
+## Local verification record
+
+| Check | Observed result |
+| --- | --- |
+| Full Vitest run before final fixture and isolation changes | 725 passed and 26 failed across 751 tests. Sixteen browser journeys failed at Chromium launch. Nine PDF endpoints returned HTTP 500. One older contract fixture attempted direct activation. |
+| Follow-up after correcting contract sequencing and adding SQLite isolation coverage | 13 of 15 passed in the database configuration, nine-approval and ERP workflow suites. Both remaining failures were browser launches. The contract journey and the new isolated database test passed. This was a focused rerun. |
+| TypeScript, production build, migration manifest, npm dependency audit | Passed. All 44 SQL checksums verified. No dependency advisories were reported at verification time. |
+| Repeat isolated load test | 250 projects, 2,000 employees, 5,000 costs. All 3,350 requests completed without error. At 1, 8 and 16 concurrent clients, p95 was 16.08, 46.09 and 91.10 ms respectively. The development database and WAL checksums remained unchanged. |
+
+The Mac could not start either Chromium executable. The PDF responses require another run to distinguish renderer failures from any endpoint-specific bugs. Docker was unavailable. Run the enterprise and native PostgreSQL workflows against this commit before considering release. The tracked PostgreSQL client is a platform-specific artifact. Regenerate it from the current schema during the build.

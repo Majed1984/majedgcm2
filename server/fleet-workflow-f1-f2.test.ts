@@ -296,9 +296,13 @@ describe("Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real
     expect(pmApprove.status).toBe(403);
 
     // Fleet Manager approves -> posts ProjectCost AND InvoiceReadyRecord
+    const selfApproval = await fetch(`${baseUrl}/fleet/usage/${usage.id}`, {
+      method:"PUT",headers:{Authorization:fleetMgrAuth,"Content-Type":"application/json"},body:JSON.stringify({status:"APPROVED"}),
+    });
+    expect(selfApproval.status).toBe(403);
     const approveRes = await fetch(`${baseUrl}/fleet/usage/${usage.id}`, {
       method: "PUT",
-      headers: { Authorization: fleetMgrAuth, "Content-Type": "application/json" },
+      headers: { Authorization: adminAuth, "Content-Type": "application/json" },
       body: JSON.stringify({ status: "INVOICE_READY" }),
     });
     expect(approveRes.status).toBe(200);
@@ -382,7 +386,7 @@ describe("Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real
     // Approve external rental usage -> MUST create InvoiceReadyRecord with clientId & sourceType = fleet_rental
     const approveRes = await fetch(`${baseUrl}/fleet/usage/${rentalUsage.id}`, {
       method: "PUT",
-      headers: { Authorization: fleetMgrAuth, "Content-Type": "application/json" },
+      headers: { Authorization: adminAuth, "Content-Type": "application/json" },
       body: JSON.stringify({ status: "INVOICE_READY" }),
     });
     expect(approveRes.status).toBe(200);

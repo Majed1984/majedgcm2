@@ -125,7 +125,7 @@ router.get("/catalogue", async (req, res) => {
 
     const [items, warehouseStocks, priceListItems, clientOverrides] = await Promise.all([
       prisma.material.findMany({
-        where: { status: "ACTIVE" },
+        where: { status: "ACTIVE", ...(req.query.channel === "pos" ? {sellingPrice:{gt:0}} : {}) },
         orderBy: { code: "asc" },
       }),
       prisma.warehouseStock.findMany({ include: { warehouse: true } }),
@@ -911,9 +911,7 @@ router.post("/orders/:id/cancel", async (req, res) => {
               where: { warehouseId_materialId: { warehouseId: order.warehouseId, materialId: item.materialId } },
             });
             if (ws) {
-              const releaseQty = item.reservedQuantity > 0
-                ? roundHalala(item.reservedQuantity)
-                : Math.max(0, roundHalala(item.quantity - item.deliveredQuantity));
+              const releaseQty = item.reservedQuantity;
               const nextReserved = Math.max(0, roundHalala(ws.reservedQuantity - releaseQty));
               await tx.warehouseStock.update({
                 where: { id: ws.id },
@@ -1021,19 +1019,24 @@ router.post("/delivery-notes", async (req, res) => {
           ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
           : await ensureDefaultWarehouse(tx);
 
+      if (!wh || (order.warehouseId && wh.id !== order.warehouseId)) throw new Error("Dispatch must use the confirmed order warehouse.");
+      const seen = new Set<string>();
       const preparedDnItems = dnItemsInput.map((raw: any) => {
         const soItem = raw.salesOrderItemId ? orderItemMap.get(raw.salesOrderItemId) : null;
-        const qty = Number(raw.quantity || 0);
-        if (qty <= 0) {
+        if (!soItem || (raw.materialId && raw.materialId !== soItem.materialId) || seen.has(soItem.id))
+          throw new Error("Each delivery line must match a distinct item on this order.");
+        seen.add(soItem.id);
+        const qty = Number(raw.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) {
           throw new Error("Delivery quantity must be greater than zero.");
         }
-        if (soItem && qty > roundHalala(soItem.quantity - soItem.deliveredQuantity) + 0.0001) {
+        if (soItem.deliveredQuantity + qty > soItem.quantity + 1e-9) {
           throw new Error(`Delivery quantity (${qty}) exceeds remaining undelivered quantity for '${soItem.description}'.`);
         }
         const unitCost = soItem?.material?.unitCost || 0;
         return {
           salesOrderItemId: soItem?.id || null,
-          materialId: raw.materialId || soItem?.materialId || null,
+          materialId: soItem.materialId,
           description: raw.description || soItem?.description || "Delivered Item",
           quantity: qty,
           unitCost: roundHalala(unitCost),
@@ -1100,16 +1103,30 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
     }
 
     const wh = dn.warehouse || (await ensureDefaultWarehouse(tx));
+    const conflict = (message: string) => Object.assign(new Error(message), { httpStatus: 409 });
+    if (!["CONFIRMED","PARTIALLY_DELIVERED"].includes(dn.salesOrder.status) || !dn.items.length ||
+        (dn.salesOrder.warehouseId && wh.id !== dn.salesOrder.warehouseId))
+      throw conflict("Order or warehouse no longer permits dispatch.");
+    const seen = new Set<string>();
     let totalCogs = 0;
 
     for (const item of dn.items) {
+      const line = dn.salesOrder.items.find(row => row.id === item.salesOrderItemId);
+      if (!line || seen.has(line.id) || line.materialId !== item.materialId ||
+          !Number.isFinite(item.quantity) || item.quantity <= 0 ||
+          line.deliveredQuantity + item.quantity > line.quantity + 1e-9)
+        throw conflict("Delivery exceeds the remaining order quantity or references an invalid line.");
+      seen.add(line.id);
+      const release = Math.min(item.quantity, line.reservedQuantity);
+      if (release < 0) throw conflict("The order reservation needs reconciliation.");
       if (item.materialId && item.material?.itemType === "PRODUCT") {
         const ws = await tx.warehouseStock.findUnique({
           where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
         });
         const otherStocksCount = ws ? 1 : await tx.warehouseStock.count({ where: { materialId: item.materialId } });
         const currentQty = ws ? ws.quantity : (otherStocksCount === 0 ? item.material.quantity : 0);
-        if (currentQty < item.quantity) {
+        const reserved = ws?.reservedQuantity ?? 0;
+        if (reserved < line.reservedQuantity || currentQty - reserved + release + 1e-9 < item.quantity) {
           const err: any = new Error(
             `Insufficient warehouse stock to dispatch ${item.material.code}. On hand: ${currentQty}, Dispatching: ${item.quantity}.`
           );
@@ -1121,7 +1138,7 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
         totalCogs = roundHalala(totalCogs + lineCost);
 
         // Decrement WarehouseStock & release reserved qty
-        const newReserved = Math.max(0, (ws?.reservedQuantity || 0) - item.quantity);
+        const newReserved = reserved - release;
         await tx.warehouseStock.upsert({
           where: { warehouseId_materialId: { warehouseId: wh.id, materialId: item.materialId } },
           update: {
@@ -1165,17 +1182,11 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
         });
       }
 
-      if (item.salesOrderItemId) {
-        const soItem = dn.salesOrder.items.find((si) => si.id === item.salesOrderItemId);
-        const nextReserved = soItem ? Math.max(0, roundHalala(Number(soItem.reservedQuantity || 0) - item.quantity)) : 0;
-        await tx.salesOrderItem.update({
-          where: { id: item.salesOrderItemId },
-          data: {
-            deliveredQuantity: { increment: item.quantity },
-            reservedQuantity: nextReserved,
-          },
-        });
-      }
+      const consumed = await tx.salesOrderItem.updateMany({
+        where: { id: line.id, deliveredQuantity: line.deliveredQuantity, reservedQuantity: line.reservedQuantity },
+        data: { deliveredQuantity: { increment: item.quantity }, reservedQuantity: { decrement: release } },
+      });
+      if (consumed.count !== 1) throw conflict("Order changed during dispatch. Refresh and retry.");
     }
 
     // Post COGS GL Journal Entry (Dr 5010 COGS / Cr 1300 Inventory) if physical goods were delivered

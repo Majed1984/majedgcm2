@@ -1,3 +1,4 @@
+import rateLimit from "express-rate-limit";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -112,50 +113,13 @@ export async function buildSanitizedAdvisorContext(role: string): Promise<string
   const maskPayroll = shouldMask(role, "payroll_salaries");
   const maskProcurement = shouldMask(role, "procurement_costs");
 
-  const clientsCount = canViewCrm ? await prisma.client.count() : null;
-  const rfqs = canViewRfqs
-    ? await prisma.rfq.findMany({ select: { title: true, status: true } })
-    : [];
-  const proposals = canViewProposals
-    ? await prisma.proposal.findMany({ select: { title: true, value: true, status: true } })
-    : [];
-  const contracts = canViewContracts
-    ? await prisma.contract.findMany({ select: { title: true, value: true, status: true } })
-    : [];
-  const projects = canViewProjects
-    ? await prisma.project.findMany({ select: { title: true, status: true } })
-    : [];
-
-  const totalContractValue =
-    !canViewContracts || maskFinance
-      ? "Restricted"
-      : `SAR ${contracts.reduce((sum, c) => sum + c.value, 0).toLocaleString()}`;
-
-  const proposalDetails = !canViewProposals
-    ? "Restricted (Role lacks proposals view permission)"
-    : proposals
-        .map((p) => {
-          const valStr = maskFinance ? "Restricted" : `SAR ${p.value.toLocaleString()}`;
-          return `- ${p.title} [Value: ${valStr}, Status: ${p.status}]`;
-        })
-        .join("\n") || "None";
-
-  const contractDetails = !canViewContracts
-    ? "Restricted (Role lacks contracts view permission)"
-    : contracts
-        .map((c) => {
-          const valStr = maskFinance ? "Restricted" : `SAR ${c.value.toLocaleString()}`;
-          return `- ${c.title} [Value: ${valStr}, Status: ${c.status}]`;
-        })
-        .join("\n") || "None";
-
-  const projectDetails = !canViewProjects
-    ? "Restricted (Role lacks projects view permission)"
-    : projects.map((p) => `- ${p.title} [Status: ${p.status}]`).join("\n") || "None";
-
-  const rfqSummary = !canViewRfqs
-    ? "Restricted (Role lacks RFQs view permission)"
-    : `${rfqs.length} (${rfqs.map((r) => `${r.title} [${r.status}]`).join(", ") || "None"})`;
+  const [clientsCount,rfqSummary,proposalDetails,contractCount,projectDetails] = await Promise.all([
+    canViewCrm ? prisma.client.count() : null,
+    canViewRfqs ? prisma.rfq.count() : "Restricted",
+    canViewProposals ? prisma.proposal.count() : "Restricted",
+    canViewContracts ? prisma.contract.count() : "Restricted",
+    canViewProjects ? prisma.project.count() : "Restricted",
+  ]);
 
   return `You are the GCM Enterprise AI Advisor, a highly intelligent virtual management consultant built directly into the ERP of Gulf Contracting & Manpower (AMOAGC).
 You are responding to a user with the security role of "${role}".
@@ -165,8 +129,7 @@ You have real-time access ONLY to the following role-authorized ERP statistics:
 - Active RFQs/Enquiries: ${rfqSummary}
 - Proposals Drafted:
 ${proposalDetails}
-- Contracts Signed: ${canViewContracts ? contracts.length : "Restricted"} with a total gross value of: ${totalContractValue}
-${contractDetails}
+- Contracts: ${contractCount}
 - Active Projects:
 ${projectDetails}
 
@@ -180,11 +143,15 @@ CRITICAL SECURITY DIRECTIVES:
 4. Keep answers concise, scannable, and formatted in clean markdown.`;
 }
 
-  router.post("/advisor", async (req, res) => {
+  const advisorLimit = rateLimit({windowMs:60000,limit:10,standardHeaders:true,legacyHeaders:false,
+    keyGenerator:req=>String((req as any).user?.id || "anonymous")});
+  router.post("/advisor", advisorLimit, async (req, res) => {
     try {
       const { message, history } = req.body;
-      if (!message) {
-        return res.status(400).json({ error: "Message is required" });
+      if (typeof message !== "string" || !message.trim() || message.length > 4000 ||
+          (history !== undefined && (!Array.isArray(history) || history.length > 20 ||
+          history.some(h => typeof h?.text !== "string" || h.text.length > 4000)))) {
+        return res.status(400).json({ error: "Invalid message or excessive history" });
       }
 
       const role = (req as any).user?.role as string;
@@ -194,10 +161,10 @@ CRITICAL SECURITY DIRECTIVES:
 
       const systemInstruction = await buildSanitizedAdvisorContext(role);
 
-      const safeHistory = Array.isArray(history) ? history : [];
+      const safeHistory = Array.isArray(history) ? history.filter(h=>h.role==="user").slice(-5) : [];
       const formattedContents = [
         ...(safeHistory.map((h: any) => ({
-          role: h?.role === "user" ? "user" : "model",
+          role: "user",
           parts: [{ text: String(h?.text || "") }]
         }))),
         { role: "user", parts: [{ text: String(message || "") }] }

@@ -554,9 +554,9 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
             <div className="flex flex-col items-center justify-center p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
               {zatcaModalData.qrSvg ? (
-                <div
-                  className="w-48 h-48 bg-white p-2 border border-slate-300 rounded-xl shadow-xs flex items-center justify-center"
-                  dangerouslySetInnerHTML={{ __html: zatcaModalData.qrSvg }}
+                <img alt="ZATCA QR Code"
+                  className="w-48 h-48 bg-white p-2 border border-slate-300 rounded-xl shadow-xs"
+                  src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(zatcaModalData.qrSvg)}
                 />
               ) : zatcaModalData.qrDataUrl ? (
                 <img

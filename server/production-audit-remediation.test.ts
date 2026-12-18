@@ -976,6 +976,15 @@ describe("GCM Smart ERP3 — Production Release Blocker & Security Audit Remedia
       }),
     });
     expect(badTypeRes.status).toBe(400);
+    for (const path of ["receive", "movements"]) {
+      const receipt = await fetch(`${baseUrl}/materials/${material.id}/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ type: "RECEIVE", quantity: 10 }),
+      });
+      expect(receipt.status).toBe(409);
+      expect((await receipt.json()).code).toBe("GOODS_RECEIPT_REQUIRED");
+    }
 
     const concurrentResponses = await Promise.all(
       Array.from({ length: 5 }).map(() =>

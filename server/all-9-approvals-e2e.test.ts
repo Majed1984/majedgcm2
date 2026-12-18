@@ -175,8 +175,12 @@ describe("End-to-End Verification Across All 9 ERP Approval Workflows", () => {
     const contractId = createCon.body.id;
     expect((await reqJson("salesRep", "PUT", `/api/contracts/${contractId}`, { status: "APPROVED" })).status).toBe(403);
     expect((await reqJson("finMgr", "PUT", `/api/contracts/${contractId}`, { status: "APPROVED" })).status).toBe(403);
+    expect((await reqJson("salesMgr", "PUT", `/api/contracts/${contractId}`, { status: "ACTIVE" })).status).toBe(400);
+    expect((await reqJson("salesMgr", "PUT", `/api/contracts/${contractId}`, { status: "APPROVED", value:450000.01 })).status).toBe(400);
     expect((await reqJson("salesMgr", "PUT", `/api/contracts/${contractId}`, { status: "APPROVED" })).status).toBe(200);
     expect((await prisma.contract.findUniqueOrThrow({ where: { id: contractId } })).status).toBe("APPROVED");
+    expect((await reqJson("salesMgr", "PUT", `/api/contracts/${contractId}`, { value:1 })).status).toBe(400);
+    expect((await reqJson("salesMgr", "PUT", `/api/contracts/${contractId}`, { status:"ACTIVE",startDate:"2026-01-01",endDate:"2027-01-01" })).status).toBe(200);
 
     // ------------------------------------------------------------------
     // 3. PURCHASE ORDER (Sales Rep blocked 403, Finance Manager approves)

@@ -222,19 +222,17 @@ export async function uploadToCloudStorage(
       };
     }
 
-    // Attempt gsutil transfer + independent gsutil hash verification
+    // Use workload credentials. Refuse to overwrite a previous backup.
     try {
-      execFileSync("gsutil", ["-q", "cp", filePath, remotePath], { stdio: "pipe" });
-      const statOutput = execFileSync("gsutil", ["stat", remotePath], { encoding: "utf-8" });
-      const md5Base64Match = statOutput.match(/Hash\s+\(md5\):\s+([A-Za-z0-9+/=]+)/i);
-      const md5HexMatch = statOutput.match(/Hash\s+\(md5\):\s+([a-fA-F0-9]{32})/i);
-      let remoteMd5 = "";
-      if (md5HexMatch && md5HexMatch[1]) {
-        remoteMd5 = md5HexMatch[1].toLowerCase();
-      } else if (md5Base64Match && md5Base64Match[1]) {
-        remoteMd5 = Buffer.from(md5Base64Match[1], "base64").toString("hex").toLowerCase();
-      }
-
+      const { Storage } = await import("@google-cloud/storage");
+      const bucket = new Storage().bucket(gcsBucket);
+      const [object] = await bucket.upload(filePath, {
+        destination: "backups/" + destinationName,
+        validation: "crc32c",
+        preconditionOpts: { ifGenerationMatch: 0 },
+      });
+      const [metadata] = await object.getMetadata();
+      const remoteMd5 = Buffer.from(metadata.md5Hash || "", "base64").toString("hex");
       if (!remoteMd5 || remoteMd5 !== localMd5) {
         throw new Error(
           `GCS remote object verification failed for ${remotePath}: localMd5=${localMd5}, remoteMd5=${remoteMd5 || "missing"}`

@@ -29,6 +29,7 @@ export interface UserIdentityRecord {
   name: string;
   role: string;
   passwordHash: string;
+  sessionVersion?: number;
   isActive: boolean;
   createdAt: Date;
 }
@@ -140,6 +141,7 @@ export async function findUsersByNormalizedEmail(
       name: true,
       role: true,
       passwordHash: true,
+      sessionVersion: true,
       isActive: true,
       createdAt: true,
     },

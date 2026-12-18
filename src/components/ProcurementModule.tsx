@@ -605,9 +605,9 @@ export default function ProcurementModule() {
                               setBillActionMsg(null);
                               setBillActionBusyId(b.id);
                               try {
-                                await axios.post(`/api/procurement/vendor-bills/${b.id}/approve-override`, {
-                                  overrideReason: "Finance executive override approved",
-                                });
+                                const reason = window.prompt("Finance override reason / سبب تجاوز المطابقة")?.trim();
+                                if (!reason) return;
+                                await axios.post(`/api/procurement/vendor-bills/${b.id}/approve-override`, { reason });
                                 setBillActionMsg(`Discrepancy Bill ${b.code} resolved via Finance Override and posted to AP.`);
                                 await fetchData();
                               } catch (err: any) {
@@ -2621,9 +2621,9 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                           setDiscrepancyActionNotice(null);
                           setDiscrepancyActionBusyId(b.id);
                           try {
-                            await axios.post(`/api/procurement/vendor-bills/${b.id}/approve-override`, {
-                              overrideReason: "Finance executive override approved from PO Dossier",
-                            });
+                            const reason = window.prompt("Finance override reason / سبب تجاوز المطابقة")?.trim();
+                            if (!reason) return;
+                            await axios.post(`/api/procurement/vendor-bills/${b.id}/approve-override`, { reason });
                             setDiscrepancyActionNotice(`Vendor Bill ${b.code} approved via Finance Override.`);
                             await fetchPo();
                           } catch (err: any) {

@@ -188,8 +188,13 @@ describe("Authentication Security & Rate Limiting Audit", () => {
         const statusBody = await statusRes.json();
         expect(statusBody.demoAccountsEnabled).toBe(false);
 
+        const passwordOnly = jwt.sign({id:admin!.id,amr:["pwd"]},JWT_SECRET,{expiresIn:"5m"});
+        expect((await fetch(`http://127.0.0.1:${port}/api/auth/download-token`, {
+          method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+passwordOnly},
+          body:JSON.stringify({resourcePath:"/api/finance/export"}),
+        })).status).toBe(401);
         const token = jwt.sign(
-          { id: admin!.id, email: admin!.email, name: admin!.name, role: admin!.role },
+          { amr:["pwd","otp"], id: admin!.id, email: admin!.email, name: admin!.name, role: admin!.role },
           JWT_SECRET,
           { expiresIn: "5m" }
         );

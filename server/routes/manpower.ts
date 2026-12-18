@@ -770,6 +770,15 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
   // --- KSA Worker Certifications (Iqama, Ajeer, Qiwa, Aramco/SABIC Gate Pass, Medical, H2S, TUV) ---
 
+  const validCertificateUrl = (value:unknown) => {
+    if (!value) return true;
+    if (typeof value !== "string" || /[\\\s]/.test(value)) return false;
+    try {
+      const url = new URL(value,"https://local.invalid");
+      return value.startsWith("/") ? !value.startsWith("//") && url.origin==="https://local.invalid"
+        : /^https:\/\//i.test(value) && url.protocol==="https:" && !url.username && !url.password;
+    } catch { return false; }
+  };
   router.get("/workers/:id/certifications", async (req, res) => {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "manpower", "view")) {
@@ -777,7 +786,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     }
     try {
       const certs = await prisma.workerCertification.findMany({
-        where: { workerId: req.params.id },
+        where: { workerId: req.params.id, worker:{personnelDomain:MANPOWER_DOMAIN} },
         orderBy: [{ expiryDate: "asc" }, { createdAt: "desc" }],
       });
       const now = new Date();
@@ -786,7 +795,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         const daysUntilExpiry = c.expiryDate
           ? Math.ceil((new Date(c.expiryDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
           : null;
-        return { ...c, status: computedStatus, daysUntilExpiry };
+        const privileged = hasPermission(role,"manpower","edit");
+        return { ...c,certNumber:privileged?c.certNumber:null,documentUrl:privileged && validCertificateUrl(c.documentUrl)?c.documentUrl:null, status: computedStatus, daysUntilExpiry };
       });
       res.json(formatted);
     } catch (e) {
@@ -805,6 +815,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const worker = await prisma.worker.findUnique({ where: { id: req.params.id, personnelDomain: MANPOWER_DOMAIN } });
       if (!worker) return res.status(404).json({ error: "Worker not found" });
 
+      if (!validCertificateUrl(req.body.documentUrl)) return res.status(400).json({error:"Invalid certification URL."});
       const certType = String(req.body.certType || "").trim().toUpperCase();
       const allowedTypes = [
         "IQAMA", "AJEER", "QIWA", "GATE_PASS", "MEDICAL", "SAFETY_H2S", "TRADE_TUV", "DRIVING_LICENSE"
@@ -857,9 +868,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const existing = await prisma.workerCertification.findUnique({ where: { id: req.params.certId } });
+      const existing = await prisma.workerCertification.findFirst({ where: { id: req.params.certId,worker:{personnelDomain:MANPOWER_DOMAIN} } });
       if (!existing) return res.status(404).json({ error: "Certification not found" });
 
+      if (!validCertificateUrl(req.body.documentUrl)) return res.status(400).json({error:"Invalid certification URL."});
       const nextExpiry = req.body.expiryDate !== undefined
         ? (req.body.expiryDate ? new Date(req.body.expiryDate) : null)
         : existing.expiryDate;
@@ -898,7 +910,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const existing = await prisma.workerCertification.findUnique({ where: { id: req.params.certId } });
+      const existing = await prisma.workerCertification.findFirst({ where: { id: req.params.certId,worker:{personnelDomain:MANPOWER_DOMAIN} } });
       if (!existing) return res.status(404).json({ error: "Certification not found" });
 
       await prisma.workerCertification.delete({ where: { id: existing.id } });
@@ -2543,6 +2555,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         let final_approved_ot = Number(ts.total_approved_overtime_hours || 0);
         let workerHoursExplicitlyAdjusted = false;
 
+        if (Array.isArray(workers) && workers.length && (!hasPermission(role,"manpower","approve") ||
+            ts.submittedByUserId===actor.id || isSameActor(ts.submitted_by,actor,role)))
+          throw makeHttpError(403,"Only an independent reviewer can set approved hours.","TIMESHEET_SELF_REVIEW");
         if (workers !== undefined) {
           if (!Array.isArray(workers)) {
             throw makeHttpError(400, "workers must be an array", "INVALID_TIMESHEET_HOURS");
@@ -2568,6 +2583,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 "INVALID_TIMESHEET_HOURS"
               );
             }
+            const recorded = workerMap.get(w.id);
+            if (updatedHoursById.has(w.id) || regHrs>recorded.regular_hours || otHrs>recorded.overtime_hours || holHrs>Number(recorded.holiday_hours||0))
+              throw makeHttpError(400,"Review each line once and do not exceed recorded hours.","INVALID_TIMESHEET_HOURS");
             updatedHoursById.set(w.id, {
               reg: regHrs,
               ot: otHrs,

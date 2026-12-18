@@ -44,6 +44,23 @@ spec:
                 secretKeyRef:
                   name: gcm-erp-db-url
                   key: latest
+            - name: DOCUMENT_STORAGE_PROVIDER
+              value: gcs
+            - name: MFA_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-mfa-key
+                  key: latest
+            - name: METRICS_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-metrics-token
+                  key: latest
+            - name: GCS_BUCKET_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-gcs-bucket
+                  key: latest
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:

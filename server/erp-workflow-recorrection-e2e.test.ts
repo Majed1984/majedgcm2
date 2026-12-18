@@ -343,6 +343,11 @@ describe("End-to-End ERP Workflow Recorrection (Waves R1-R3 & M40)", () => {
     const contract = convRes.data;
     cleanup.contractIds.push(contract.id);
 
+    const contractPath = `/api/contracts/${contract.id}`;
+    expect((await api("PUT", contractPath, {status:"ACTIVE",startDate:"2026-01-01",endDate:"2026-12-31"}, adminAuth)).status).toBe(400);
+    expect((await api("PUT", contractPath, {value:contract.value+1}, adminAuth)).status).toBe(400);
+    expect((await api("PUT", contractPath, {status:"PENDING_APPROVAL"}, salesAuth)).status).toBe(200);
+    expect((await api("PUT", contractPath, {status:"APPROVED"}, adminAuth)).status).toBe(200);
     const updContract = await api("PUT", `/api/contracts/${contract.id}`, {
       description: "Civil Substation EPC Master Agreement",
       startDate: "2026-01-01",
@@ -550,7 +555,14 @@ describe("End-to-End ERP Workflow Recorrection (Waves R1-R3 & M40)", () => {
     }, adminAuth);
     expect([200, 201]).toContain(usageRes.status);
 
-    const approveUsage = await api("PUT", `/api/fleet/usage/${usageRes.data.id}`, { status: "INVOICE_READY" }, adminAuth);
+    expect(usageRes.data.pricingSnapshot).toBeUndefined();
+    const revised = await api("PUT", `/api/fleet/usage/${usageRes.data.id}`, {hoursUsed:4}, adminAuth);
+    expect(revised.status).toBe(200);
+    const saved = await prisma.equipmentUsage.findUniqueOrThrow({where:{id:usageRes.data.id}});
+    expect(saved.billableAmount).toBe(1000);
+    const selfApproval = await api("PUT", `/api/fleet/usage/${usageRes.data.id}`, { status: "INVOICE_READY" }, adminAuth);
+    expect(selfApproval.status).toBe(403);
+    const approveUsage = await api("PUT", `/api/fleet/usage/${usageRes.data.id}`, { status: "INVOICE_READY" }, financeAuth);
     expect(approveUsage.status).toBe(200);
 
     const fleetIrr = await prisma.invoiceReadyRecord.findFirst({

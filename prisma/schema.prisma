@@ -8,6 +8,7 @@ datasource db {
 }
 
 model User {
+  sessionVersion Int @default(0)
   id           String   @id @default(uuid())
   email        String   @unique
   passwordHash String
@@ -462,6 +463,7 @@ model FinanceInvoice {
   posRefundSales  PosSale[]            @relation("PosRefundCreditNote")
 
   @@index([groupTimesheetId])
+  @@index([clientId])
 }
 
 model FinanceInvoiceLine {
@@ -505,6 +507,7 @@ model Payment {
   bankAccount BankAccount?   @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
 
   @@index([bankAccountId])
+  @@index([invoiceId])
 }
 
 model PaymentIdempotencyRecord {
@@ -544,6 +547,7 @@ model Notification {
 }
 
 model AuditLog {
+  actorId String?
   id        String   @id @default(uuid())
   code      String   @unique
   action    String
@@ -551,6 +555,9 @@ model AuditLog {
   entityId  String
   details   String?
   createdAt DateTime @default(now())
+  @@index([actorId])
+  @@index([createdAt])
+  @@index([entity, entityId])
 }
 
 model Equipment {
@@ -693,6 +700,8 @@ model EquipmentMaintenance {
 }
 
 model EquipmentUsage {
+  submittedById String?
+  pricingSnapshot String?
   id                 String   @id @default(uuid())
   code               String   @unique
   equipmentId        String
@@ -876,6 +885,7 @@ model PoItem {
   billItems       VendorBillItem[]
 
   @@index([salesOrderItemId])
+  @@index([poId])
 }
 
 model Grn {
@@ -924,6 +934,7 @@ model SiteMaterialRequisitionItem {
 }
 
 model VendorBill {
+  submittedById String?
   id             String    @id @default(uuid())
   code           String    @unique
   vendorBillNo   String
@@ -946,6 +957,7 @@ model VendorBill {
   billItems   VendorBillItem[]
 
   @@index([bankAccountId])
+  @@index([poId])
 }
 
 model VendorBillItem {
@@ -958,6 +970,7 @@ model VendorBillItem {
 
   bill   VendorBill @relation(fields: [billId], references: [id], onDelete: Cascade)
   poItem PoItem     @relation(fields: [poItemId], references: [id])
+  @@index([poItemId])
 }
 
 model Document {
@@ -990,6 +1003,7 @@ model NumberingSequence {
 }
 
 model PayrollBatch {
+  paidByUserId String?
   statutoryClaims StatutoryPayrollClaim[]
   id                    String   @id @default(uuid())
   code                  String   @unique
@@ -1035,6 +1049,7 @@ model PayrollBatchSource {
 }
 
 model Payslip {
+  paymentIdentityHash String?
   statutorySnapshot String?
   id               String   @id @default(uuid())
   code             String   @unique
@@ -2350,6 +2365,8 @@ model JournalEntryLine {
   debit          Float        @default(0)
   credit         Float        @default(0)
   description    String?
+  @@index([accountId])
+  @@index([journalEntryId])
 }
 
 model ConsumedDownloadToken {
@@ -2597,6 +2614,7 @@ model SalesOrderItem {
   poItems           PoItem[]
 
   @@index([preferredVendorId])
+  @@index([salesOrderId])
 }
 
 model DeliveryNote {
@@ -2637,6 +2655,8 @@ model DeliveryNoteItem {
   deliveryNote   DeliveryNote    @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
   salesOrderItem SalesOrderItem? @relation(fields: [salesOrderItemId], references: [id])
   material       Material?       @relation(fields: [materialId], references: [id])
+  @@index([deliveryNoteId])
+  @@index([salesOrderItemId])
 }
 
 // ============================================================================

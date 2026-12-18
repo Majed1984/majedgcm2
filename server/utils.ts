@@ -159,7 +159,7 @@ export function isUniqueConstraintViolation(err: any): boolean {
 }
 
 export function createScopedDownloadToken(
-  user: { id: string; email?: string; name?: string; role: string; mfaVersion?: number; amr?: string[] },
+  user: { id: string; email?: string; name?: string; role: string; sessionVersion?: number; mfaVersion?: number; amr?: string[] },
   resourcePath: string,
   expiresInSeconds: number = 60
 ): string {
@@ -171,7 +171,7 @@ export function createScopedDownloadToken(
       email: user.email,
       name: user.name,
       role: user.role,
-      mfaVersion: user.mfaVersion, amr: user.amr,
+      sessionVersion: user.sessionVersion ?? 0, mfaVersion: user.mfaVersion, amr: user.amr,
       purpose: "download",
       jti,
       resourcePath: normalizedResourcePath,
@@ -304,10 +304,10 @@ export const authenticateToken = (req: any, res: any, next: any) => {
       if (decoded.id) {
         dbUser = await prisma.user.findUnique({
           where: { id: String(decoded.id) },
-          select: { id: true, email: true, name: true, role: true, isActive: true }
+          select: { id: true, email: true, name: true, role: true, isActive: true, sessionVersion:true }
         });
       }
-      if (!dbUser && decoded.email) {
+      if (!decoded.id && !dbUser && decoded.email) {
         const resolution = await resolveLoginUserIdentity(prisma, String(decoded.email));
         if (resolution.status === "RESOLVED") {
           dbUser = {
@@ -315,7 +315,7 @@ export const authenticateToken = (req: any, res: any, next: any) => {
             email: resolution.user.email,
             name: resolution.user.name,
             role: resolution.user.role,
-            isActive: resolution.user.isActive,
+            isActive: resolution.user.isActive, sessionVersion:resolution.user.sessionVersion,
           };
         }
       }
@@ -648,6 +648,8 @@ export const ai = new GoogleGenAI({
     }
 
     const copy = { ...entity };
+    delete copy.pricingSnapshot;
+    delete copy.paymentIdentityHash;
     seen.set(entity, copy);
     
     // finance gross totals
@@ -1124,8 +1126,8 @@ const VALID_TRANSITIONS: Record<string, Record<string, string[]>> = {
     "CANCELLED": ["CANCELLED"]
   },
   Contract: {
-    "DRAFT": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED", "DRAFT"],
-    "PENDING_APPROVAL": ["APPROVED", "ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL"],
+    "DRAFT": ["PENDING_APPROVAL", "REJECTED", "CANCELLED", "DRAFT"],
+    "PENDING_APPROVAL": ["APPROVED", "REJECTED", "DRAFT", "PENDING_APPROVAL"],
     "REJECTED": ["DRAFT", "PENDING_APPROVAL", "CANCELLED", "REJECTED"],
     "APPROVED": ["ACTIVE", "REJECTED", "DRAFT", "PENDING_APPROVAL", "CANCELLED", "APPROVED"],
     "ACTIVE": ["ACTIVE", "CLOSED", "CANCELLED", "COMPLETED"],

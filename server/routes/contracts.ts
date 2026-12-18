@@ -1,7 +1,7 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction, isUniqueConstraintViolation } from "../utils";
+import { roundHalala, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction, isUniqueConstraintViolation } from "../utils";
 import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateContractHtml } from "../lib/templates/contractPdfTemplate";
@@ -112,6 +112,12 @@ const router = express.Router();
         return res.status(400).json({ error: "Client is required to create a contract." });
       }
 
+      const amount = Number(value ?? 0);
+      if (!["string","number"].includes(typeof (value ?? 0)) || !Number.isFinite(amount) || amount < 0 ||
+          !Number.isSafeInteger(Math.round(amount * 100)) || amount !== roundHalala(amount))
+        return res.status(400).json({error:"Invalid contract amount."});
+      if (parsedStartDate && parsedEndDate && parsedEndDate < parsedStartDate)
+        return res.status(400).json({error:"Contract end date precedes start date."});
       const result = await withSerializableTransaction(async (tx) => {
         const clientRecord = await tx.client.findUnique({ where: { id: clientId } });
         if (!clientRecord) {
@@ -132,6 +138,8 @@ const router = express.Router();
             err.httpStatus = awardCheck.status || 400;
             throw err;
           }
+          if (amount !== roundHalala(awardCheck.proposal.value))
+            throw Object.assign(new Error("Contract amount must match the awarded proposal."),{httpStatus:400});
           const existingContract = await tx.contract.findUnique({ where: { proposalId: cleanProposalId } });
           if (existingContract) {
             return existingContract;
@@ -147,7 +155,7 @@ const router = express.Router();
             description: description !== undefined && description !== null && String(description).trim() !== "" ? String(description).trim() : null,
             clientId: clientId,
             proposalId: cleanProposalId,
-            value: parseFloat(value || 0),
+            value: amount,
             type: type || "Project",
             status: status || "DRAFT",
             startDate: parsedStartDate,
@@ -211,7 +219,7 @@ const router = express.Router();
             where: { entity: "Contract", entityId: original.id, action: { in: ["create", "CREATE"] } },
             orderBy: { createdAt: "asc" }
           });
-          if (firstLog && isSameActor(firstLog.details, user, role)) {
+          if (firstLog && (firstLog.actorId ? firstLog.actorId === user.id : isSameActor(firstLog.details, user, role))) {
             return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own Contract request." });
           }
         }
@@ -221,8 +229,9 @@ const router = express.Router();
       if (!validation.success) {
         return res.status(400).json({ error: "Invalid fields", details: validation.error.issues });
       }
-      const isManagerOrAdmin = role === "Sales Manager" || role === "MD / Executive Director" || role === "Admin" || role === "System Admin";
-      const isValidTransition = checkTransition("Contract", original.status, validation.data.status) || (isManagerOrAdmin && original.status === "DRAFT" && validation.data.status === "ACTIVE");
+      const isValidTransition = checkTransition("Contract", original.status, validation.data.status);
+      if (validation.data.status !== undefined && !validation.data.status.trim())
+        return res.status(400).json({error:"Status cannot be empty."});
       if (validation.data.status && !isValidTransition) {
         return res.status(400).json({ error: "Invalid status transition" });
       }
@@ -261,10 +270,11 @@ const router = express.Router();
       }
 
       // Guard against post-activation commercial tampering and scope-budget inversion
-      const isLockedCommercial = ["ACTIVE", "COMPLETED", "CLOSED", "CANCELLED"].includes(original.status);
+      const isLockedCommercial = ["PENDING_APPROVAL", "APPROVED", "ACTIVE", "COMPLETED", "CLOSED", "CANCELLED"].includes(original.status);
       if (isLockedCommercial) {
         if (
-          (updateData.value !== undefined && Math.abs(updateData.value - Number(original.value || 0)) > 0.01) ||
+          (updateData.value !== undefined && updateData.value !== original.value) ||
+          (updateData.type !== undefined && updateData.type !== original.type) ||
           (updateData.clientId !== undefined && updateData.clientId !== original.clientId) ||
           (updateData.proposalId !== undefined && updateData.proposalId !== original.proposalId)
         ) {
@@ -275,7 +285,13 @@ const router = express.Router();
         }
       }
 
+      const start = updateData.startDate === undefined ? original.startDate : updateData.startDate;
+      const end = updateData.endDate === undefined ? original.endDate : updateData.endDate;
+      if ((start && end && end < start) || (requestedStatus === "ACTIVE" && original.status !== "ACTIVE" && (!start || !end)))
+        return res.status(400).json({error:"Provide a valid contract term before activation."});
       if (updateData.value !== undefined) {
+        if (updateData.value < 0 || updateData.value !== roundHalala(updateData.value) ||
+            !Number.isSafeInteger(Math.round(updateData.value * 100))) return res.status(400).json({error:"Invalid contract amount."});
         const existingRoutes = await prisma.contractScopeRoute.findMany({
           where: { contractId: original.id }
         });
@@ -291,31 +307,19 @@ const router = express.Router();
       // Validate proposal award whenever proposalId is linked or updated
       const nextProposalId = updateData.proposalId !== undefined ? updateData.proposalId : original.proposalId;
       const nextClientId = updateData.clientId !== undefined ? updateData.clientId : original.clientId;
-      if (nextProposalId && (updateData.proposalId !== undefined || updateData.clientId !== undefined)) {
-        const awardCheck = await validateProposalAwardForContract(nextProposalId, nextClientId);
-        if (!awardCheck.valid) {
-          return res.status(awardCheck.status || 400).json({ error: awardCheck.error });
+      const contract = await withSerializableTransaction(async tx => {
+        if (nextProposalId && (["DRAFT","REJECTED","PENDING_APPROVAL","APPROVED"].includes(original.status))) {
+          const award = await validateProposalAwardForContract(nextProposalId, nextClientId, tx);
+          if (!award.valid) throw Object.assign(new Error(award.error),{httpStatus:award.status || 400});
+          if (roundHalala(award.proposal.value) !== (updateData.value ?? original.value))
+            throw Object.assign(new Error("Contract amount must match the awarded proposal."),{httpStatus:400});
         }
-        const otherContract = await prisma.contract.findFirst({
-          where: { proposalId: nextProposalId, NOT: { id: req.params.id } }
+        const changed = await tx.contract.update({
+          where: {id:original.id, updatedAt:original.updatedAt, status:original.status}, data:updateData,
         });
-        if (otherContract) {
-          return res.status(409).json({ error: "Proposal is already linked to another contract." });
-        }
-      }
-
-      const contract = await prisma.contract.update({
-        where: { id: req.params.id },
-        data: updateData
+        await logAudit("edit","Contract",changed.id,`Updated Contract ${changed.title} status to ${changed.status}`,user || role,tx);
+        return changed;
       });
-      
-      await logAudit(
-        "edit",
-        "Contract",
-        contract.id,
-        `Updated Contract ${contract.title} status to ${contract.status}`,
-        user || role
-      );
 
       if (contract.status === "PENDING_APPROVAL" && original.status !== "PENDING_APPROVAL") {
         await notifyApproverRoles(
@@ -329,6 +333,9 @@ const router = express.Router();
       res.json(maskEntity(contract, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
+      if (e?.httpStatus) return res.status(e.httpStatus).json({error:e.message});
+      if (e?.code === "P2025" || isUniqueConstraintViolation(e))
+        return res.status(409).json({error:"Contract or proposal changed. Refresh and retry."});
       res.status(500).json({ error: "Failed to update Contract" });
     }
   });

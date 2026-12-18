@@ -1,3 +1,8 @@
+function requireSimulation() {
+  if (process.env.ZATCA_SIMULATION_MODE === "false" ||
+      (process.env.NODE_ENV === "production" && process.env.ZATCA_SIMULATION_MODE !== "true"))
+    throw new Error("Live QR generation requires a valid signing certificate and complete fiscal stamp.");
+}
 import crypto from "crypto";
 import QRCode from "qrcode";
 
@@ -92,6 +97,7 @@ export function extractCertCryptoDetails(certificateBase64: string): {
       signatureBytes: details.signatureBytes,
     };
   } catch {
+    requireSimulation();
     const hash = crypto.createHash("sha256").update(certDer).digest();
     return {
       cleanBase64,
@@ -138,7 +144,7 @@ export function extractX509CertDetails(certificatePem: string): {
 
     return { publicKeyDer, signatureBytes };
   } catch {
-    // Fallback if certificate format is non-standard
+    requireSimulation();
     const hash = crypto.createHash("sha256").update(certificatePem).digest();
     return {
       publicKeyDer: hash,
@@ -294,6 +300,7 @@ export class ZatcaQrTlvService {
 
     // If any cryptographic field is absent, generate simulation ECDSA stamp
     if (!signatureBuf || !publicKeyBuf || !certSigBuf) {
+      requireSimulation();
       const sim = generateEphemeralCryptoStamp(hashBuf);
       signatureBuf = signatureBuf || sim.signature;
       publicKeyBuf = publicKeyBuf || sim.publicKeyDer;

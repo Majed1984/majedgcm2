@@ -1,3 +1,4 @@
+import {paymentIdentity} from "./services/payroll-identity";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import express from "express";
 import http from "http";
@@ -114,7 +115,7 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
         full_name: "Tariq Mansour Al-Harbi",
         iqama_number: "2450123456",
         bank_name: "Al Rajhi Bank",
-        iban: "SA5580000201608010167519",
+        iban: "SA5980000201608010167519",
         housing_allowance: 1250.00,
         transportation_allowance: 500.00,
         status: "ACTIVE",
@@ -129,7 +130,7 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
         full_name: "Suresh Kumar Nair",
         iqama_number: "2390887654",
         bank_name: "Riyad Bank",
-        iban: "SA2020000001234567890123",
+        iban: "SA6820000001234567890123",
         housing_allowance: 800.00,
         status: "ACTIVE",
       },
@@ -149,7 +150,7 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
           create: [
             {
               code: `SLIP-1-${Date.now().toString().slice(-4)}`,
-              workerId: worker.id,
+              workerId: worker.id, paymentIdentityHash:paymentIdentity(worker),
               regularHours: 176,
               overtimeHours: 24,
               basicSalary: 6000.00,
@@ -162,7 +163,7 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
             },
             {
               code: `SLIP-2-${Date.now().toString().slice(-4)}`,
-              workerId: worker2.id,
+              workerId: worker2.id, paymentIdentityHash:paymentIdentity(worker2),
               regularHours: 176,
               overtimeHours: 10,
               basicSalary: 4500.00,
@@ -214,7 +215,7 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
     expect(emp1[0]).toBe("SDR");
     expect(emp1[1]).toBe("2450123456"); // Worker 1 Iqama
     expect(emp1[2]).toBe("Tariq Mansour Al-Harbi"); // Worker Name
-    expect(emp1[4]).toBe("SA5580000201608010167519"); // IBAN
+    expect(emp1[4]).toBe("SA5980000201608010167519"); // IBAN
     expect(emp1[5]).toBe("6000.00"); // Basic Salary
     expect(emp1[6]).toBe("1250.00"); // Housing Allowance (subset of 1500 total allowances)
     expect(emp1[7]).toBe("1500.00"); // Other Earnings (OT 1250 + non-housing allowances 250) -> 6000+1250+1500-250 = 8500.00
@@ -243,8 +244,8 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
   });
   it("blocks inconsistent approved payroll amounts instead of exporting a different payment", async () => {
     const suffix = Date.now().toString();
-    const worker = await prisma.worker.create({ data: { code: 'WPS-INTEGRITY-' + suffix, first_name: 'Integrity', last_name: 'Review', full_name: 'Integrity|Review\nInjected', iqama_number: '2450123456', iban: 'SA5580000201608010167519', status: 'ACTIVE' } });
-    const batch = await prisma.payrollBatch.create({ data: { code: 'WPS-INTEGRITY-' + suffix, name: 'Payment integrity', status: 'APPROVED', totalAmount: 100, payslips: { create: { code: 'WPS-SLIP-' + suffix, workerId: worker.id, regularHours: 1, overtimeHours: 0, basicSalary: 100, overtimeSalary: 0, deductions: 0, netSalary: 90 } } }, include: { payslips: true } });
+    const worker = await prisma.worker.create({ data: { code: 'WPS-INTEGRITY-' + suffix, first_name: 'Integrity', last_name: 'Review', full_name: 'Integrity|Review\nInjected', iqama_number: '2450123456', iban: 'SA5980000201608010167519', status: 'ACTIVE' } });
+    const batch = await prisma.payrollBatch.create({ data: { code: 'WPS-INTEGRITY-' + suffix, name: 'Payment integrity', status: 'APPROVED', totalAmount: 100, payslips: { create: { code: 'WPS-SLIP-' + suffix, workerId: worker.id, paymentIdentityHash:paymentIdentity(worker), regularHours: 1, overtimeHours: 0, basicSalary: 100, overtimeSalary: 0, deductions: 0, netSalary: 90 } } }, include: { payslips: true } });
     const request = () => fetch(`${baseUrl}/batches/${batch.id}/export-sif`, { headers: { Authorization: `Bearer ${adminToken}` } });
     expect((await request()).status).toBe(422);
     await prisma.payslip.update({ where: { id: batch.payslips[0].id }, data: { netSalary: 100 } });
@@ -252,6 +253,9 @@ describe("Saudi Wage Protection System (WPS / MHRSD SIF) Payroll Export", () => 
     expect((await request()).status).toBe(422);
     await prisma.payrollBatch.update({ where: { id: batch.id }, data: { totalAmount: 100 } });
     const valid = await request(); expect(valid.status).toBe(200);
+    await prisma.worker.update({where:{id:worker.id},data:{iqama_number:"2450123457"}});
+    expect((await request()).status).toBe(422);
+    await prisma.worker.update({where:{id:worker.id},data:{iqama_number:worker.iqama_number}});
     const rows = (await valid.text()).trim().split('\n');
     expect(rows).toHaveLength(2); expect(rows[1].split('|')).toHaveLength(9);
     await prisma.payslip.update({ where: { id: batch.payslips[0].id }, data: { deductions: 150, netSalary: -50 } });

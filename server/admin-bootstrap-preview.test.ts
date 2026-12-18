@@ -643,6 +643,7 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
         await runPrismaMigrateDeploy(pgServer.databaseUrl);
 
         const sharedEnv = {
+          MFA_ENCRYPTION_KEY: (await import("node:crypto")).randomBytes(32).toString("hex"),
           NODE_ENV: "production",
           DATABASE_URL: pgServer.databaseUrl,
           JWT_SECRET: STRONG_JWT,
@@ -690,9 +691,8 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
         const winner = resA.status === 201 ? bodyA : bodyB;
         const loser = resA.status === 409 ? bodyA : bodyB;
 
-        expect(typeof winner.token).toBe("string");
-        expect(winner.user.role).toBe("System Admin");
-        expect(["alpha.director@gcm.com.sa", "beta.director@gcm.com.sa"]).toContain(winner.user.email);
+        expect(winner.token).toBeUndefined();
+        expect(winner).toMatchObject({mfaRequired:true, enrollmentRequired:true, mfaToken:expect.any(String)});
         expect(["ADMIN_ALREADY_PROVISIONED", "ADMIN_BOOTSTRAP_CONFLICT"]).toContain(loser.code);
         expect(loser.token).toBeUndefined();
 
@@ -701,7 +701,8 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
           `SELECT id, email, role FROM "User"`
         );
         expect(usersRes.rows).toHaveLength(1);
-        expect(usersRes.rows[0].email).toBe(winner.user.email);
+        expect(usersRes.rows[0].role).toBe("System Admin");
+        expect(usersRes.rows[0].email).toBe(resA.status === 201 ? "alpha.director@gcm.com.sa" : "beta.director@gcm.com.sa");
 
         const claimRes = await pgServer.pg.query<{ key: string; value: string }>(
           `SELECT key, value FROM "SystemSetting" WHERE key = $1`,
@@ -988,6 +989,8 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
             HOME: process.env.HOME,
             NODE_ENV: "production",
             PORT: String(port),
+            PRISMA_QUERY_ENGINE_LIBRARY: process.env.PRISMA_QUERY_ENGINE_LIBRARY,
+            PRISMA_SCHEMA_ENGINE_BINARY: process.env.PRISMA_SCHEMA_ENGINE_BINARY,
             K_SERVICE: "ais-pre-matrix123",
             K_CONFIGURATION: "ais-pre-matrix123",
             K_REVISION: "ais-pre-matrix123-00001-abc",

@@ -1,3 +1,4 @@
+import { paymentIdentity } from "./services/payroll-identity";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "fs";
@@ -245,11 +246,13 @@ function registerPayrollAtomicitySuite(adapter: BackendAdapter) {
           status,
           totalAmount,
           createdBy: "HR / Payroll",
+          approvedByUserId: status === "APPROVED" ? "independent-reviewer" : null,
           payslips: {
             create: [
               {
                 code: `SLP-ATOM-${tag}-1`,
                 workerId: worker1.id,
+                paymentIdentityHash: status === "APPROVED" ? paymentIdentity(worker1) : null,
                 regularHours: 160,
                 overtimeHours: 10,
                 basicSalary: halfA,
@@ -262,6 +265,7 @@ function registerPayrollAtomicitySuite(adapter: BackendAdapter) {
               {
                 code: `SLP-ATOM-${tag}-2`,
                 workerId: worker2.id,
+                paymentIdentityHash: status === "APPROVED" ? paymentIdentity(worker2) : null,
                 regularHours: 160,
                 overtimeHours: 5,
                 basicSalary: halfB,

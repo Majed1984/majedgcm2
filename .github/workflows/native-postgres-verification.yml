@@ -2,7 +2,9 @@ name: Native PostgreSQL & Production Container Verification
 
 on:
   push:
-    branches: ["codex/**"]
+    branches: ["main", "codex/**"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
     inputs:
       run_browser_checks:

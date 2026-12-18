@@ -180,19 +180,36 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(settledCod.journalEntry.lines.some((l: any) => l.account.code === "1150" && l.credit === 2000)).toBe(true);
 
     // E. Customer Refund (1,200) & Vendor Debit Adjustment (3,000)
+    const customer=await prisma.client.findFirstOrThrow();
+    const invoice=await prisma.financeInvoice.create({data:{code:"R-"+suffix,clientId:customer.id,amount:2000,isIssued:true,status:"PAID",
+      payments:{create:{code:"PAY-"+suffix,amount:2000}}}});
+    await prisma.financeInvoice.create({data:{code:"CN-"+suffix,clientId:customer.id,amount:1200,isIssued:true,invoiceTypeCode:"381",originalInvoiceId:invoice.id}});
+    const checker=await prisma.user.findFirstOrThrow({where:{role:"Finance Manager"}});
+    const checkerAuth="Bearer "+jwt.sign({id:checker.id,role:checker.role},secret,{expiresIn:"1h"});
     const refundRes = await fetch(`${baseUrl}/treasury/adjustments`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
       body: JSON.stringify({
         adjustmentType: "CUSTOMER_REFUND",
-        partyName: "Overpaid Customer LLC",
+        invoiceCode:invoice.code,
         bankAccountId: bank.id,
         amount: 1200,
         reason: "Duplicate payment refund",
       }),
     });
     expect(refundRes.status).toBe(201);
-    const refund = await refundRes.json();
+    const draft=await refundRes.json();
+    expect(draft.adjustment.status).toBe("PENDING");
+    expect(draft.journalEntry).toBeNull();
+    const approve=(auth:string)=>fetch(`${baseUrl}/treasury/adjustments/${draft.adjustment.id}/approve`,{method:"POST",headers:{Authorization:auth}});
+    expect((await approve(adminAuth)).status).toBe(403);
+    const approval=await approve(checkerAuth);
+    expect(approval.status).toBe(200);
+    const refund=await approval.json();
+    expect((await approve(checkerAuth)).status).toBe(409);
+    const extra=await fetch(`${baseUrl}/treasury/adjustments`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},
+      body:JSON.stringify({adjustmentType:"CUSTOMER_REFUND",invoiceId:invoice.id,bankAccountId:bank.id,amount:0.01,reason:"Already refunded"})});
+    expect(extra.status).toBe(409);
     expect(refund.journalEntry.lines.some((l: any) => l.account.code === "1200" && l.debit === 1200)).toBe(true);
     expect(refund.journalEntry.lines.some((l: any) => l.account.code === "1010" && l.credit === 1200)).toBe(true);
 

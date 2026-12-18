@@ -698,9 +698,11 @@ describe("Manpower Waves M4 & M5 (Migrations M34-M35): P0 Security, Payroll GL I
     const accData = await accrueRes.json();
     if (accData.journalEntry?.id) createdJvIds.push(accData.journalEntry.id);
 
+    const payer = await prisma.user.create({data:{name:"Separate payer",role:"Finance Manager",email:"payer-"+suffix+"@fixture.invalid",passwordHash:"test"}});
+    const payerToken = `Bearer ${jwt.sign({id:payer.id,role:payer.role,email:payer.email},JWT_SECRET)}`;
     const payOk = await fetch(`${baseUrl}/payroll/batches/${batch2.id}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: financeAuth },
+      headers: { "Content-Type": "application/json", Authorization: payerToken },
       body: JSON.stringify({ status: "PAID", paymentMethod: "WPS" }),
     });
     expect(payOk.status).toBe(200);

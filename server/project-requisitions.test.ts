@@ -108,12 +108,12 @@ describe("Project-originated resource requisitions", () => {
     const logged = await request("Fleet Manager", "/fleet/usage", { equipmentId: asset.id, date: "2026-12-02", hoursUsed: 8 }, "POST"); expect(logged.status).toBe(201); const usage: any = await logged.json(); expect(usage.cost).toBe(120); expect(usage.assignmentId).toBe(result.dispatches[0].assignmentId);
     expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(0);
     expect((await request("Project Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(403);
-    const approved = await request("Fleet Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT"); expect(approved.status, await approved.clone().text()).toBe(200);
+    const approved = await request("Finance Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT"); expect(approved.status, await approved.clone().text()).toBe(200);
     expect((await prisma.project.findUniqueOrThrow({ where: { id: p.id } })).actualCost).toBe(120); expect((await prisma.stage.findUniqueOrThrow({ where: { id: p.stage.id } })).actEquipment).toBe(120);
     expect((await prisma.milestone.findUniqueOrThrow({ where: { id: p.stage.milestoneId } })).actualCost).toBe(120);
-    expect((await request("Fleet Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(200);
+    expect((await request("Finance Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(200);
     expect(await prisma.projectCost.count({ where: { sourceKey: `FLEET-USAGE-${usage.id}` } })).toBe(1);
-    expect((await request("Fleet Manager", `/fleet/usage/${usage.id}`, { hoursUsed: 16, status: "APPROVED" }, "PUT")).status).toBe(409);
+    expect((await request("Finance Manager", `/fleet/usage/${usage.id}`, { hoursUsed: 16, status: "APPROVED" }, "PUT")).status).toBe(409);
     const tracked: any[] = await (await request("Project Manager", `/projects/${p.id}/requisitions`)).json(); expect(tracked[0].dispatches[0].projectDailyRate).toBe(120); expect(tracked[0].dispatches[0].approvedActualCost).toBe(120);
   });
   it("handles rejection, partial dispatch and competing allocations without exceeding request quantity", async () => {
@@ -141,7 +141,7 @@ describe("Project-originated resource requisitions", () => {
     expect((await request("Fleet Manager", `/fleet/requisitions/${r.id}/dispatch`, { equipmentId: asset.id, itemIndex: 0, dailyRate: 80 }, "POST")).status).toBe(200);
     const logged = await request("Fleet Manager", "/fleet/usage", { equipmentId: asset.id, date: "2026-12-02", hoursUsed: 8 }, "POST"); const usage: any = await logged.json();
     await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_test_fleet_cost BEFORE INSERT ON ProjectCost WHEN NEW.sourceModule = 'FLEET' BEGIN SELECT RAISE(ABORT, 'test project cost failure'); END`);
-    try { expect((await request("Fleet Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(500); } finally { await prisma.$executeRawUnsafe('DROP TRIGGER fail_test_fleet_cost'); }
+    try { expect((await request("Finance Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(500); } finally { await prisma.$executeRawUnsafe('DROP TRIGGER fail_test_fleet_cost'); }
     expect((await prisma.equipmentUsage.findUniqueOrThrow({ where: { id: usage.id } })).status).toBe("SUBMITTED"); expect(await prisma.projectCost.count({ where: { sourceKey: `FLEET-USAGE-${usage.id}` } })).toBe(0);
   });
 });

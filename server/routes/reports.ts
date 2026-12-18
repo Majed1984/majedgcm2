@@ -226,12 +226,14 @@ router.get("/:reportType", async (req, res) => {
     const role = (req as any).user?.role as string;
     const reportType = req.params.reportType;
 
-    if (
-      !hasPermission(role, "reports", "view") &&
-      !hasPermission(role, reportType, "view") &&
-      !hasPermission(role, "manpower", "view") &&
-      !hasPermission(role, "projects", "view")
-    ) {
+    const domains = new Map([
+      ["commercial", "contracts"], ["contracts", "contracts"], ["crm", "crm"],
+      ["finance", "finance"], ["financial", "finance"], ["payroll", "payroll"],
+      ["procurement", "procurement"], ["fleet", "fleet"], ["materials", "materials"],
+      ["projects", "projects"], ["manpower", "manpower"], ["audit", "admin"],
+    ]);
+    const domain = domains.get(reportType);
+    if (!domain || (!hasPermission(role, domain, "view") && !hasPermission(role, "reports", "view"))) {
       return res.status(403).json({ error: "Access denied" });
     }
 
@@ -256,25 +258,6 @@ router.get("/:reportType", async (req, res) => {
         return res.status(403).json({ error: "Access denied: Insufficient procurement clearance to view procurement report." });
       }
     }
-    if ((reportType === "commercial" || reportType === "contracts") && !hasPermission(role, "contracts", "view") && !hasPermission(role, "reports", "view")) {
-      return res.status(403).json({ error: "Access denied: Contracts permission required." });
-    }
-    if (reportType === "crm" && !hasPermission(role, "crm", "view") && !hasPermission(role, "reports", "view")) {
-      return res.status(403).json({ error: "Access denied: CRM permission required." });
-    }
-    if (reportType === "fleet" && !hasPermission(role, "fleet", "view") && !hasPermission(role, "reports", "view")) {
-      return res.status(403).json({ error: "Access denied: Fleet permission required." });
-    }
-    if (reportType === "materials" && !hasPermission(role, "materials", "view") && !hasPermission(role, "reports", "view")) {
-      return res.status(403).json({ error: "Access denied: Materials permission required." });
-    }
-    if (reportType === "manpower" && !hasPermission(role, "manpower", "view") && !hasPermission(role, "reports", "view")) {
-      return res.status(403).json({ error: "Access denied: Manpower permission required." });
-    }
-    if (reportType === "projects" && !hasPermission(role, "projects", "view") && !hasPermission(role, "reports", "view")) {
-      return res.status(403).json({ error: "Access denied: Projects permission required." });
-    }
-
     if (reportType === "projects") {
       const report = await getProjectsReportData(role, req.query);
       return res.json({
@@ -491,6 +474,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
       if (subType === "billing" && maskFinance) {
         return res.status(403).json({ error: "Access denied: Insufficient financial clearance to export project billing report." });
       }
+      if (!hasPermission(role,"projects","view")) return res.status(403).json({error:"Project access required."});
       const projectDataResult = await getProjectsReportData(role, {...filters,includeDetails:true});
 
       // Single project specific report
@@ -611,10 +595,10 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
               { header: "Performed By", key: "performedBy" },
               { header: "Timestamp", key: "createdAt" },
             ],
-            rows: raw.audits.map((a: any) => ({
+            rows: sanitizeAuditLogsForRole(raw.audits.map((a:any)=>({...a,entity:"Project",details:a.description})),role).map((a: any) => ({
               code: a.code,
               action: a.action,
-              description: a.description,
+              description: a.details,
               performedBy: a.performedBy,
               createdAt: new Date(a.createdAt).toLocaleString(),
             })),
@@ -921,7 +905,8 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
     const requestedFormat = String(req.body?.format || req.query.format || "pdf").toLowerCase();
     if (requestedFormat === "csv" || requestedFormat === "xlsx") {
       const csvEscape = (v: any) => {
-        const s = String(v ?? "");
+        const value = String(v ?? "");
+        const s = typeof v === "string" && /^[\s\u0000-\u001f]*[=+@-]/.test(value) ? "'" + value : value;
         return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
       const headers = (templateData.columns || []).map((c: any) => csvEscape(c.header)).join(",");

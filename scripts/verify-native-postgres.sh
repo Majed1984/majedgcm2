@@ -370,6 +370,7 @@ echo "OK: Approved migration manifest verified (repo M7 = ${ACTUAL_M7_SHA}); leg
 # Generate distinct runtime secrets validated against server/init-env.ts validateProductionSecret()
 echo "[2/9] Generating cryptographically random JWT_SECRET, CRON_SECRET, and INITIAL_ADMIN_SETUP_TOKEN..."
 SECRETS_JSON="$(run_helper generate-secrets)"
+MFA_KEY_RUNTIME="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
 JWT_SECRET_RUNTIME="$(node -e "const d=JSON.parse(process.argv[1]); process.stdout.write(d.jwtSecret);" "${SECRETS_JSON}")"
 CRON_SECRET_RUNTIME="$(node -e "const d=JSON.parse(process.argv[1]); process.stdout.write(d.cronSecret);" "${SECRETS_JSON}")"
 BOOTSTRAP_TOKEN_RUNTIME="$(node -e "const d=JSON.parse(process.argv[1]); process.stdout.write(d.bootstrapSetupToken);" "${SECRETS_JSON}")"
@@ -445,7 +446,7 @@ docker run -d --name "${APP_FRESH_CONTAINER}" --network "${NET_NAME}" \
   -e NODE_ENV=production \
   -e PORT=8080 \
   -e "DATABASE_URL=${FRESH_DB_URL}" \
-  -e "JWT_SECRET=${JWT_SECRET_RUNTIME}" \
+  -e "MFA_ENCRYPTION_KEY=${MFA_KEY_RUNTIME}" -e "JWT_SECRET=${JWT_SECRET_RUNTIME}" \
   -e "CRON_SECRET=${CRON_SECRET_RUNTIME}" \
   -e INITIAL_ADMIN_BOOTSTRAP_ENABLED=true \
   -e "INITIAL_ADMIN_SETUP_TOKEN=${BOOTSTRAP_TOKEN_RUNTIME}" \
@@ -512,7 +513,7 @@ if [ "${SETUP_STATUS_CODE}" != "200" ] || ! grep -q '"needsInitialAdmin":true' "
 fi
 
 BOOTSTRAP_PAYLOAD="$(node -e 'process.stdout.write(JSON.stringify({ name: "Native Gate1 Admin", email: process.argv[1], password: process.argv[2] }))' "${ADMIN_EMAIL_RUNTIME}" "${ADMIN_PASSWORD_RUNTIME}")"
-BOOTSTRAP_CODE="$(curl -sS --max-time 15 -o "${ARTIFACTS_DIR}/fresh-bootstrap-admin.json" -w '%{http_code}' \
+BOOTSTRAP_CODE="$(curl -sS --max-time 15 -o "${TEMP_WORK_DIR}/fresh-bootstrap-admin.json" -w '%{http_code}' \
   -X POST "http://127.0.0.1:${FRESH_HOST_PORT}/api/auth/bootstrap-admin" \
   -H "Content-Type: application/json" \
   -H "X-Setup-Token: ${BOOTSTRAP_TOKEN_RUNTIME}" \
@@ -520,7 +521,6 @@ BOOTSTRAP_CODE="$(curl -sS --max-time 15 -o "${ARTIFACTS_DIR}/fresh-bootstrap-ad
 if [ "${BOOTSTRAP_CODE}" != "201" ]; then
   GATE1_DETAIL="Initial admin provisioning failed with HTTP ${BOOTSTRAP_CODE}."
   echo "ERROR: ${GATE1_DETAIL}" >&2
-  cat "${ARTIFACTS_DIR}/fresh-bootstrap-admin.json" >&2 || true
   exit 1
 fi
 
@@ -537,18 +537,17 @@ if [ "${BOOTSTRAP_DUP_CODE}" != "409" ]; then
 fi
 
 LOGIN_PAYLOAD="$(node -e 'process.stdout.write(JSON.stringify({ email: process.argv[1], password: process.argv[2] }))' "${ADMIN_EMAIL_RUNTIME}" "${ADMIN_PASSWORD_RUNTIME}")"
-LOGIN_CODE="$(curl -sS --max-time 15 -o "${ARTIFACTS_DIR}/fresh-login.json" -w '%{http_code}' \
+LOGIN_CODE="$(curl -sS --max-time 15 -o "${TEMP_WORK_DIR}/fresh-login.json" -w '%{http_code}' \
   -X POST "http://127.0.0.1:${FRESH_HOST_PORT}/api/auth/login" \
   -H "Content-Type: application/json" \
   -d "${LOGIN_PAYLOAD}")"
 if [ "${LOGIN_CODE}" != "200" ]; then
   GATE1_DETAIL="Authenticated login POST /api/auth/login failed with HTTP ${LOGIN_CODE}."
   echo "ERROR: ${GATE1_DETAIL}" >&2
-  cat "${ARTIFACTS_DIR}/fresh-login.json" >&2 || true
   exit 1
 fi
 
-AUTH_TOKEN="$(node -e 'const fs=require("fs"); const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(!d.token) process.exit(1); process.stdout.write(d.token);' "${ARTIFACTS_DIR}/fresh-login.json")"
+AUTH_TOKEN="$(node --import tsx scripts/verify-fresh-mfa.ts "${FRESH_HOST_PORT}" "${TEMP_WORK_DIR}/fresh-login.json")"
 
 ME_CODE="$(curl -sS --max-time 10 -o "${ARTIFACTS_DIR}/fresh-auth-me.json" -w '%{http_code}' \
   -H "Authorization: Bearer ${AUTH_TOKEN}" \
@@ -607,7 +606,7 @@ docker run -d --name "${APP_INVALID_INV_CONTAINER}" --network "${NET_NAME}" \
   -e NODE_ENV=production \
   -e PORT=8080 \
   -e "DATABASE_URL=${FRESH_DB_URL}" \
-  -e "JWT_SECRET=${JWT_SECRET_RUNTIME}" \
+  -e "MFA_ENCRYPTION_KEY=${MFA_KEY_RUNTIME}" -e "JWT_SECRET=${JWT_SECRET_RUNTIME}" \
   -e "CRON_SECRET=${CRON_SECRET_RUNTIME}" \
   -e ZATCA_SIMULATION_MODE=true \
   "${APP_IMAGE_TAG}" >/dev/null
@@ -797,7 +796,7 @@ SQL
     -e NODE_ENV=production \
     -e PORT=8080 \
     -e "DATABASE_URL=${db_url}" \
-    -e "JWT_SECRET=${JWT_SECRET_RUNTIME}" \
+    -e "MFA_ENCRYPTION_KEY=${MFA_KEY_RUNTIME}" -e "JWT_SECRET=${JWT_SECRET_RUNTIME}" \
     -e "CRON_SECRET=${CRON_SECRET_RUNTIME}" \
     -e ZATCA_SIMULATION_MODE=true \
     "${APP_IMAGE_TAG}" >/dev/null

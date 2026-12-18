@@ -1,3 +1,4 @@
+import {paymentIdentity} from "./services/payroll-identity";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import express from "express";
 import type { Server } from "http";
@@ -484,7 +485,7 @@ describe("System Architecture & QA Audit Remediation (Sprints 1-3)", () => {
         payslips: {
           create: [
             {
-              code: `PS-${suffix}`,
+              code: `PS-${suffix}`, paymentIdentityHash:paymentIdentity(mpWorker),
               workerId: mpWorker.id,
               regularHours: 176,
               overtimeHours: 0,

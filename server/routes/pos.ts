@@ -282,7 +282,7 @@ router.post("/sales", async (req, res) => {
         throw new Error(`Unsupported payment method '${method}'. Allowed: ${allowedMethods.join(", ")}.`);
       }
       const amt = roundHalala(Number(p.amount || 0));
-      if (amt <= 0) throw new Error("Each split payment amount must be greater than zero.");
+      if (!Number.isFinite(amt) || amt <= 0) throw new Error("Each split payment amount must be greater than zero.");
       return {
         paymentMethod: method,
         amount: amt,
@@ -290,7 +290,7 @@ router.post("/sales", async (req, res) => {
       };
     });
 
-    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    const entryDate = new Date();
     if (Number.isNaN(entryDate.getTime())) {
       return res.status(400).json({ error: "Invalid entryDate provided." });
     }
@@ -300,6 +300,11 @@ router.post("/sales", async (req, res) => {
     // Step 1: Atomic DB Checkout (Inventory Deduction + Simplified Invoice + Sales GL + COGS GL + Session Counters)
     const txResult = await withSerializableTransaction(async (tx) => {
       await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+      if (req.body.entryDate) {
+        const requested = new Date(req.body.entryDate);
+        if (!Number.isFinite(requested.getTime())) throw new Error("Invalid entry date.");
+        await AccountingAutomationService.assertAccountingPeriodOpen(requested,tx);
+      }
 
       const session = await tx.posSession.findUnique({
         where: { id: sessionId },
@@ -335,19 +340,27 @@ router.post("/sales", async (req, res) => {
       for (let i = 0; i < items.length; i++) {
         const raw = items[i];
         const qty = Number(raw.quantity || 0);
-        if (qty <= 0) throw new Error(`Invalid quantity on cart line ${i + 1}.`);
+        if (!Number.isFinite(qty) || qty <= 0) throw new Error(`Invalid quantity on cart line ${i + 1}.`);
 
         const mat = raw.materialId ? await tx.material.findUnique({ where: { id: raw.materialId } }) : null;
-        const unitPrice = roundHalala(Number(raw.unitPrice ?? mat?.sellingPrice ?? mat?.unitCost ?? 0));
-        const discountPct = Math.max(0, Math.min(100, Number(raw.discountPct || 0)));
+        if (!mat || mat.status !== "ACTIVE" || !Number.isFinite(mat.sellingPrice) || Number(mat.sellingPrice) <= 0)
+          throw new Error("Choose a catalog item with an approved selling price.");
+        const unitPrice = roundHalala(Number(mat.sellingPrice));
+        const discountPct = Number(raw.discountPct ?? 0);
+        if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct >= 100) throw new Error("Invalid discount.");
         const grossBeforeDisc = roundHalala(qty * unitPrice);
         const discountAmount = raw.discountAmount !== undefined
           ? roundHalala(Number(raw.discountAmount))
           : roundHalala(grossBeforeDisc * (discountPct / 100));
-        const lineTotal = roundHalala(Math.max(0, grossBeforeDisc - discountAmount));
-        const rawCat = String(raw.taxCategoryCode || mat?.taxCategoryCode || "S").toUpperCase();
-        const taxCategoryCode = ["S", "Z", "E", "O"].includes(rawCat) ? rawCat : "S";
-        const vatRate = taxCategoryCode === "S" ? Number(raw.vatRate ?? mat?.vatRate ?? 0.15) : 0;
+        if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount >= grossBeforeDisc)
+          throw new Error("Discount must leave a positive sale amount.");
+        if (discountAmount && !hasPermission(role,"finance","approve"))
+          throw Object.assign(new Error("Discounts require finance approval."),{httpStatus:403});
+        const lineTotal = roundHalala(grossBeforeDisc - discountAmount);
+        const taxCategoryCode = String(mat.taxCategoryCode || "S").toUpperCase();
+        const vatRate = taxCategoryCode === "S" ? Number(mat.vatRate ?? 0.15) : 0;
+        if (!["S","Z","E","O"].includes(taxCategoryCode) || !Number.isFinite(vatRate) || vatRate > 1 || (taxCategoryCode==="S" && vatRate<=0))
+          throw new Error("Invalid catalog tax settings.");
         const vatAmount = roundHalala(lineTotal * vatRate);
         const grossAmount = roundHalala(lineTotal + vatAmount);
 
@@ -437,13 +450,17 @@ router.post("/sales", async (req, res) => {
       }
 
       const grossTotal = roundHalala(subtotal + vatTotal);
-      if (totalPaid < grossTotal - 0.01) {
+      if (totalPaid < grossTotal) {
         const err: any = new Error(`Insufficient payment tendered. Total Due: SAR ${grossTotal.toFixed(2)}, Paid: SAR ${totalPaid.toFixed(2)}.`);
         err.httpStatus = 400;
         throw err;
       }
       const changeDue = roundHalala(Math.max(0, totalPaid - grossTotal));
 
+      const rawCashTendered = roundHalala(cleanPayments.filter((p) => p.paymentMethod === "CASH").reduce((s, p) => s + p.amount, 0));
+      if (changeDue > rawCashTendered) {
+        throw Object.assign(new Error("Non-cash payments exceed the sale total."), {httpStatus:400});
+      }
       const icv = null;
 
       const invoice = await tx.financeInvoice.create({
@@ -527,7 +544,6 @@ router.post("/sales", async (req, res) => {
       }
 
       // Compute net payment allocations by tender (changeDue reduces cash kept in drawer)
-      const rawCashTendered = roundHalala(cleanPayments.filter((p) => p.paymentMethod === "CASH").reduce((s, p) => s + p.amount, 0));
       const netCashCollected = roundHalala(Math.max(0, rawCashTendered - changeDue));
       const cardCollected = roundHalala(cleanPayments.filter((p) => ["CARD", "MADA", "APPLE_PAY"].includes(p.paymentMethod)).reduce((s, p) => s + p.amount, 0));
       const transferCollected = roundHalala(cleanPayments.filter((p) => p.paymentMethod === "BANK_TRANSFER").reduce((s, p) => s + p.amount, 0));
@@ -685,7 +701,7 @@ router.post("/sales/:id/refund", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "rfqs", "edit")) {
+    if (!hasPermission(role, "finance", "approve")) {
       return res.status(403).json({ error: "Access denied" });
     }
 

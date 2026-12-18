@@ -59,7 +59,22 @@ describe("Company monthly salaries independent of manpower", () => {
     expect((await request("Finance Manager", `/batches/${batch.id}`, { status: "APPROVED" }, "PUT")).status).toBe(200);
     expect((await request("Finance Manager", `/batches/${batch.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(409);
     expect((await request("Finance Manager", `/batches/${batch.id}/accrue`, {})).status).toBe(201);
-    expect((await request("Finance Manager", `/batches/${batch.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(200);
+    expect((await request("Finance Manager", `/batches/${batch.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(403);
+    await prisma.worker.update({where:{id:slip.workerId},data:{iban:"SA0380000000608010167519"}});
+    expect((await request("Admin", `/batches/${batch.id}`, { status:"PAID", paymentMethod:"WPS" }, "PUT")).status).toBe(409);
+    const readReview = async () => {
+      const batches = await (await request("Finance Manager", "/batches", undefined, "GET")).json();
+      const current = batches.find((b:any)=>b.id===batch.id);
+      expect(current.payslips[0].paymentIdentityHash).toBeUndefined();
+      expect(current.paymentReviewVersion).toBeTruthy();
+      return current.paymentReviewVersion;
+    };
+    const review = (paymentReviewVersion:string) => request("Finance Manager", `/batches/${batch.id}`, {status:"APPROVED",paymentReviewVersion}, "PUT");
+    const old = await readReview();
+    await prisma.worker.update({where:{id:slip.workerId},data:{full_name:"Updated name"}});
+    expect((await review(old)).status).toBe(409);
+    expect((await review(await readReview())).status).toBe(200);
+    expect((await request("Admin", `/batches/${batch.id}`, { status: "PAID", paymentMethod: "WPS" }, "PUT")).status).toBe(200);
     expect((await prisma.payslip.findUniqueOrThrow({ where: { id: slip.id } })).status).toBe("PAID");
   });
   it("rejects non-company, unclassified, archived and stale salary selections", async () => {
