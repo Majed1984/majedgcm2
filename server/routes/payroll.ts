@@ -1202,10 +1202,55 @@ router.use(companyPayrollRouter);
         }
 
         if (batch.companySources.length && batch.status === "REJECTED" && requestedStatus && requestedStatus !== "REJECTED") throw Object.assign(new Error("Rejected company salary runs cannot be reopened. Create a fresh reviewed run for the released month."), { httpStatus: 409, code: "SALARY_RUN_RECOMPILE_REQUIRED" });
-        // Wave M4: Universal Segregation of Duties (SoD) for BOTH Company AND Manpower payroll batches
+        const parseApproverUserIds = (raw: string | null | undefined, currentApprovedBy?: string | null): string[] => {
+          const out = new Set<string>();
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) {
+                for (const id of parsed) {
+                  if (typeof id === "string" && id.trim()) out.add(id.trim());
+                }
+              }
+            } catch {
+              // ignore malformed legacy value
+            }
+          }
+          if (currentApprovedBy && currentApprovedBy.trim()) out.add(currentApprovedBy.trim());
+          return Array.from(out);
+        };
+
+        const matchesAuditActor = (
+          audit: { actorId?: string | null; details?: string | null } | null | undefined
+        ): boolean => {
+          if (!audit) return false;
+          if (audit.actorId && actor?.id && audit.actorId === actor.id) return true;
+          if (audit.details && isSameActor(audit.details, actor, role)) return true;
+          return false;
+        };
+
+        let lastEditorAudit: { actorId: string | null; details: string | null } | null = null;
+        if (!batch.createdByUserId) {
+          lastEditorAudit = await tx.auditLog.findFirst({
+            where: {
+              entity: "PayrollBatch",
+              entityId: batch.id,
+              action: { in: ["CREATE", "UPDATE", "create", "update"] },
+              AND: [
+                { NOT: { details: { contains: "APPROVED" } } },
+                { NOT: { details: { contains: "PAID" } } },
+              ],
+            },
+            orderBy: { createdAt: "desc" },
+            select: { actorId: true, details: true },
+          });
+        }
+
+        // Wave M4 + Group 1b: Universal Segregation of Duties (SoD) for BOTH Company AND Manpower payroll batches
         const isCreatorApproving =
           (batch.companySources.length > 0 && isSameActor(batch.createdBy, actor, role)) ||
-          Boolean((batch as any).createdByUserId && actor?.id && (batch as any).createdByUserId === actor.id);
+          Boolean((batch as any).createdByUserId && actor?.id && (batch as any).createdByUserId === actor.id) ||
+          (!batch.createdByUserId && matchesAuditActor(lastEditorAudit));
         if (requestedStatus === "APPROVED" && isCreatorApproving) {
           throw Object.assign(
             new Error("Segregation of Duties violation: a different authorized approver must approve this payroll batch."),
@@ -1289,15 +1334,16 @@ router.use(companyPayrollRouter);
           throw err;
         }
 
+        const allApproverIds = parseApproverUserIds((batch as any).approverUserIds, batch.approvedByUserId);
         if (isDisbursement) {
-          if (!actor?.id || !hasPermission(role,"payroll","pay") || actor.id === batch.approvedByUserId ||
-              actor.id === batch.createdByUserId || (!batch.createdByUserId && isSameActor(batch.createdBy,actor,role)))
+          if (!actor?.id || !hasPermission(role,"payroll","pay") || allApproverIds.includes(actor.id) ||
+              actor.id === batch.createdByUserId || (!batch.createdByUserId && (isSameActor(batch.createdBy,actor,role) || matchesAuditActor(lastEditorAudit))))
             throw Object.assign(new Error("A separate authorized payer must release payroll."),{httpStatus:403,code:"PAYROLL_INDEPENDENT_PAYER"});
           if (!batch.approvedByUserId || batch.payslips.some(p=>p.paymentIdentityHash !== paymentIdentity(p.worker)))
             throw Object.assign(new Error("Payment details changed after approval. Re-review payroll."),{httpStatus:409,code:"PAYMENT_DETAILS_CHANGED"});
         }
         const bank = isDisbursement ? await postingBank(tx, req.body.bankAccountId) : null;
-        const updateData: { paidByUserId?:string; paymentBankAccountId?: string; status?: string; name?: string; approvedByUserId?: string | null; approvedAt?: Date } = {};
+        const updateData: { paidByUserId?:string; paymentBankAccountId?: string; status?: string; name?: string; approvedByUserId?: string | null; approverUserIds?: string; approvedAt?: Date } = {};
         if (isDisbursement) updateData.paidByUserId=actor.id;
         if (bank && roundHalala(batch.totalAmount) > 0) updateData.paymentBankAccountId = bank.id;
         if (requestedStatus) updateData.status = requestedStatus;
@@ -1311,7 +1357,9 @@ router.use(companyPayrollRouter);
           for (const slip of batch.payslips) {
             await tx.payslip.update({where:{id:slip.id},data:{paymentIdentityHash:paymentIdentity(slip.worker)}});
           }
+          const nextApprovers = Array.from(new Set([...allApproverIds, ...(actor?.id ? [actor.id] : [])]));
           updateData.approvedByUserId = actor?.id || null;
+          updateData.approverUserIds = JSON.stringify(nextApprovers);
           updateData.approvedAt = new Date();
         }
         if (requestedName) updateData.name = requestedName;

@@ -1021,6 +1021,7 @@ model PayrollBatch {
   createdBy             String    @default("SYSTEM")
   createdByUserId       String?
   approvedByUserId      String?
+  approverUserIds       String?
   approvedAt            DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
@@ -1406,6 +1407,10 @@ model Worker {
   other_allowances         Decimal?  @default(0)
   bank_name                String?
   iban                     String?
+  pendingIban              String?
+  pendingIbanBankName      String?
+  pendingIbanRequestedById String?
+  pendingIbanRequestedAt   DateTime?
   accommodation_location   String?
   transport_route          String?
   notes                    String?

@@ -221,6 +221,11 @@
       "id": "M44",
       "name": "20261227000000_erp_review_integrity",
       "sha256": "19d15ffdc258760f053b67a15bc5a29870b11df6fbcd3cfe945b21bce8ad6fdd"
+    },
+    {
+      "id": "M45",
+      "name": "20261228000000_payroll_legacy_approval_safety",
+      "sha256": "f2077b7d1d0bdc41faca01a1d6d5f21beb7853b51c0c14236da16298c994a553"
     }
   ],
   "historicalMigrationCompatibility": {

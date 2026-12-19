@@ -18,6 +18,7 @@ import {
 import { normalizeRole } from "../../src/lib/erp-engines";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { postingBank } from "../services/posting-bank";
+import { validSaudiIban } from "../services/payroll-identity";
 import {
   calculateSaudiGosi,
   calculateSaudiEosb,
@@ -62,6 +63,17 @@ function employeeInput(body: any, creating: boolean) {
   }
   if (creating && (!data.first_name || !data.last_name)) throw hrError("First and last name are required.");
   for (const key of ["first_name", "last_name"]) if (key in data && !data[key]) throw hrError("First and last name cannot be empty.");
+  if (data.iban !== undefined && data.iban !== null) {
+    const normalizedIban = String(data.iban).toUpperCase().replace(/\s+/g, "");
+    if (normalizedIban === "") {
+      data.iban = null;
+    } else {
+      if (!validSaudiIban(normalizedIban)) {
+        throw hrError("Invalid Saudi IBAN: must be 24 characters (SA + 22 digits) passing ISO 7064 mod-97 validation.", 400);
+      }
+      data.iban = normalizedIban;
+    }
+  }
   if (body.email !== undefined) {
     if (!body.email) data.email = null;
     else {
@@ -128,14 +140,133 @@ router.patch("/employees/:id", async (req, res) => {
     const input = employeeInput(req.body, false);
     const updated = await withSerializableTransaction(async (tx) => {
       const employee = await companyEmployee(tx, req.params.id);
-      const changed = await tx.worker.update({ where: { id: employee.id }, data: {
-        ...input, full_name: `${input.first_name ?? employee.first_name} ${input.last_name ?? employee.last_name}`,
-      } });
-      await logAudit("UPDATE", "Worker", employee.id, `Updated company employee ${employee.code}`, actor, tx);
-      return changed;
+      const updatePayload: Record<string, any> = {
+        ...input,
+        full_name: `${input.first_name ?? employee.first_name} ${input.last_name ?? employee.last_name}`,
+      };
+      const fieldDiffs: string[] = [];
+      let ibanApprovalPending = false;
+
+      const currentIban = employee.iban ? String(employee.iban).toUpperCase().replace(/\s+/g, "") : null;
+      if (input.iban !== undefined && input.iban !== currentIban) {
+        // Require independent second approver before modifying live IBAN
+        delete updatePayload.iban;
+        updatePayload.pendingIban = input.iban;
+        updatePayload.pendingIbanBankName = input.bank_name !== undefined ? input.bank_name : employee.bank_name;
+        updatePayload.pendingIbanRequestedById = actor.id;
+        updatePayload.pendingIbanRequestedAt = new Date();
+        ibanApprovalPending = true;
+        fieldDiffs.push(`iban: "${currentIban ?? ""}" -> pending "${input.iban ?? ""}"`);
+      }
+
+      const sensitiveFields: Array<{ key: string; numeric?: boolean }> = [
+        { key: "iqama_number" },
+        { key: "base_salary", numeric: true },
+        { key: "housing_allowance", numeric: true },
+        { key: "transportation_allowance", numeric: true },
+        { key: "other_allowances", numeric: true },
+      ];
+      for (const { key, numeric } of sensitiveFields) {
+        if (input[key] !== undefined) {
+          const beforeVal = numeric ? Number(employee[key] ?? 0) : (employee[key] ?? "");
+          const afterVal = numeric ? Number(input[key] ?? 0) : (input[key] ?? "");
+          if (beforeVal !== afterVal) {
+            fieldDiffs.push(`${key}: "${beforeVal}" -> "${afterVal}"`);
+          }
+        }
+      }
+
+      const changed = await tx.worker.update({ where: { id: employee.id }, data: updatePayload });
+      const auditSummary = fieldDiffs.length > 0
+        ? `Updated company employee ${employee.code}; changes: ${fieldDiffs.join(", ")}`
+        : `Updated company employee ${employee.code}`;
+      await logAudit("UPDATE", "Worker", employee.id, auditSummary, actor, tx);
+      return ibanApprovalPending ? { ...changed, ibanApprovalPending: true } : changed;
     });
     res.json(updated);
   } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to update employee" }); }
+});
+
+router.post("/employees/:id/iban-approval", async (req, res) => {
+  const actor = (req as any).user;
+  const role = actor?.role as string;
+  if (
+    !hasPermission(role, "hr", "manage") &&
+    !hasPermission(role, "payroll", "approve") &&
+    !hasPermission(role, "finance", "approve")
+  ) {
+    return res.status(403).json({ error: "Access denied: HR manage, payroll approve, or finance approve permission required." });
+  }
+  const decision = String(req.body?.decision || "").trim().toUpperCase();
+  if (decision !== "APPROVED" && decision !== "REJECTED") {
+    return res.status(400).json({ error: "decision must be APPROVED or REJECTED." });
+  }
+  const reason = req.body?.reason ? String(req.body.reason).trim() : "";
+  try {
+    const result = await withSerializableTransaction(async (tx) => {
+      const employee = await companyEmployee(tx, req.params.id);
+      if (!employee.pendingIbanRequestedById) {
+        throw Object.assign(new Error("No pending IBAN change found for this employee."), { httpStatus: 409, code: "NO_PENDING_IBAN_CHANGE" });
+      }
+      if (actor?.id && employee.pendingIbanRequestedById === actor.id) {
+        throw Object.assign(
+          new Error("Segregation of Duties violation: a different authorized approver must review IBAN changes."),
+          { httpStatus: 403, code: "IBAN_SELF_APPROVAL_DENIED" }
+        );
+      }
+      const beforeIban = employee.iban ?? "";
+      const targetIban = employee.pendingIban ?? null;
+      if (decision === "APPROVED") {
+        if (targetIban && !validSaudiIban(targetIban)) {
+          throw hrError("Pending IBAN failed ISO 7064 mod-97 validation.", 400);
+        }
+        const updated = await tx.worker.update({
+          where: { id: employee.id },
+          data: {
+            iban: targetIban,
+            ...(employee.pendingIbanBankName !== undefined && employee.pendingIbanBankName !== null
+              ? { bank_name: employee.pendingIbanBankName }
+              : {}),
+            pendingIban: null,
+            pendingIbanBankName: null,
+            pendingIbanRequestedById: null,
+            pendingIbanRequestedAt: null,
+          },
+        });
+        await logAudit(
+          "APPROVE",
+          "Worker",
+          employee.id,
+          `Approved IBAN change for ${employee.code}; iban: "${beforeIban}" -> "${targetIban ?? ""}"${reason ? `; reason: ${reason}` : ""}`,
+          actor,
+          tx
+        );
+        return updated;
+      } else {
+        const updated = await tx.worker.update({
+          where: { id: employee.id },
+          data: {
+            pendingIban: null,
+            pendingIbanBankName: null,
+            pendingIbanRequestedById: null,
+            pendingIbanRequestedAt: null,
+          },
+        });
+        await logAudit(
+          "REJECT",
+          "Worker",
+          employee.id,
+          `Rejected IBAN change for ${employee.code}; iban remained "${beforeIban}" (rejected "${targetIban ?? ""}")${reason ? `; reason: ${reason}` : ""}`,
+          actor,
+          tx
+        );
+        return updated;
+      }
+    });
+    res.json(result);
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to review IBAN change", ...(e.code ? { code: e.code } : {}) });
+  }
 });
 router.delete("/employees/:id", async (req, res) => {
   const actor = (req as any).user;

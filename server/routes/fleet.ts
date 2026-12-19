@@ -16,6 +16,7 @@ import {
   escapeHtml,
   withSerializableTransaction,
   formatAuditUser,
+  isSameActor,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -1653,8 +1654,29 @@ router.put("/usage/:id", async (req, res) => {
     // Strict Segregation of Duties: Approval or Rejection requires fleet.approve or finance.approve
     const approving = ["APPROVED","INVOICE_READY"].includes(nextStatus) && !["APPROVED","INVOICE_READY","INVOICED"].includes(usageBefore.status);
     if (approving && usageBefore.status === "REJECTED") return res.status(409).json({error:"Resubmit rejected usage before approval."});
-    if (approving && usageBefore.submittedById === user.id)
-      return res.status(403).json({error:"A different reviewer must approve usage."});
+    if (approving) {
+      if (usageBefore.submittedById && usageBefore.submittedById === user.id) {
+        return res.status(403).json({ error: "A different reviewer must approve usage.", code: "USAGE_SELF_APPROVAL_DENIED" });
+      }
+      if (!usageBefore.submittedById) {
+        const lastEditor = await prisma.auditLog.findFirst({
+          where: {
+            entity: "EquipmentUsage",
+            entityId: usageBefore.id,
+            action: { in: ["CREATE", "UPDATE", "create", "update"] },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { actorId: true, details: true },
+        });
+        if (
+          lastEditor &&
+          ((lastEditor.actorId && user?.id && lastEditor.actorId === user.id) ||
+            (lastEditor.details && isSameActor(lastEditor.details, user, role)))
+        ) {
+          return res.status(403).json({ error: "A different reviewer must approve usage.", code: "USAGE_SELF_APPROVAL_DENIED" });
+        }
+      }
+    }
     const isApprovalOrRejection = ["INVOICE_READY", "INVOICED", "APPROVED", "REJECTED"].includes(
       nextStatus
     );
