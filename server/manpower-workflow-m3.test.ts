@@ -235,7 +235,13 @@ describe("Manpower Phase M3 (Migration M16) — deploymentStatus, WorkerCertific
       await prisma.workerCertification.deleteMany({ where: { workerId: { in: wIds } } });
       await prisma.worker.deleteMany({ where: { id: { in: wIds } } });
     }
-    if (ids.projectId) await prisma.project.deleteMany({ where: { id: ids.projectId } });
+    if (ids.projectId) {
+      // Approval notifications reference this fixture project with ON DELETE NO ACTION.
+      await prisma.$transaction([
+        prisma.notification.deleteMany({ where: { projectId: ids.projectId } }),
+        prisma.project.delete({ where: { id: ids.projectId } }),
+      ]);
+    }
     if (ids.contractId) await prisma.contract.deleteMany({ where: { id: ids.contractId } });
     if (ids.clientId) await prisma.client.deleteMany({ where: { id: ids.clientId } });
     if (createdUserIds.length > 0) {
