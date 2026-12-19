@@ -1529,8 +1529,15 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         const signOutViaUi = async (targetPage: any) => {
           const logoutBtn = await targetPage.$('button[title="Sign Out of GCM Smart ERP"]');
           expect(logoutBtn).toBeTruthy();
-          await logoutBtn.click();
-          await targetPage.waitForSelector('[data-testid="standard-login-form"]', { timeout: 10000 });
+          const requests:string[]=[];
+          const observe=(r:any)=>{if(new URL(r.url()).pathname==="/api/auth/logout") requests.push(r.method());};
+          targetPage.on("request",observe);
+          try {
+            await logoutBtn.click();
+            await targetPage.waitForSelector('[data-testid="standard-login-form"]', { timeout: 10000 });
+            expect(requests).toEqual(["POST"]);
+            expect((await targetPage.cookies()).some((c:any)=>c.name==="gcm_session")).toBe(false);
+          } finally {targetPage.off("request",observe);}
         };
 
         const signInAsSessionB = async (targetPage: any): Promise<string> => {
