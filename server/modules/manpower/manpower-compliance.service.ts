@@ -75,7 +75,8 @@ export interface ComplianceGateResult {
 export async function evaluateWorkerComplianceGate(
   db: any,
   workerId: string,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  options?: { requireExpiryDates?: boolean }
 ): Promise<ComplianceGateResult> {
   const worker = await db.worker.findUnique({
     where: { id: workerId },
@@ -94,18 +95,25 @@ export async function evaluateWorkerComplianceGate(
   const warnings: string[] = [];
   const nowMs = referenceDate.getTime();
   const soonMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+  const requireExpiryDates = options?.requireExpiryDates === true;
 
   if (["TERMINATED", "SUSPENDED", "ABSCONDED", "INACTIVE", "BLACKLISTED"].includes(String(worker.status || "").toUpperCase())) {
     blockingReasons.push(`Worker HR status is '${worker.status}' and ineligible for site deployment.`);
   }
 
-  // 1. Iqama check (mandatory for non-Saudi workers when recorded)
-  if (!worker.isSaudiNational && worker.iqama_expiry) {
-    const exp = new Date(worker.iqama_expiry).getTime();
-    if (exp < nowMs) {
-      blockingReasons.push(`Iqama expired on ${new Date(worker.iqama_expiry).toISOString().slice(0, 10)}.`);
-    } else if (exp <= soonMs) {
-      warnings.push(`Iqama expiring within 30 days (${new Date(worker.iqama_expiry).toISOString().slice(0, 10)}).`);
+  // 1. Iqama check (5a: fail closed when empty for dispatchable non-Saudi workers, evaluated against assignment end date)
+  if (!worker.isSaudiNational) {
+    if (!worker.iqama_expiry) {
+      if (requireExpiryDates) {
+        blockingReasons.push("Iqama expiry date is missing (fail-closed for dispatchable non-Saudi workers).");
+      }
+    } else {
+      const exp = new Date(worker.iqama_expiry).getTime();
+      if (exp < nowMs) {
+        blockingReasons.push(`Iqama expired on ${new Date(worker.iqama_expiry).toISOString().slice(0, 10)}.`);
+      } else if (exp <= soonMs) {
+        warnings.push(`Iqama expiring within 30 days (${new Date(worker.iqama_expiry).toISOString().slice(0, 10)}).`);
+      }
     }
   }
 

@@ -163,20 +163,32 @@ export function evaluateDispatchComplianceGate(
     tuvCertExpiry?: Date | string | null;
     insuranceExpiry?: Date | string | null;
   },
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { requireExpiryDates?: boolean }
 ): DispatchComplianceGateResult {
   const category = normalizeEquipmentCategory(equipment.type);
   const blockingReasons: string[] = [];
   const warnings: string[] = [];
+  const requireExpiryDates = options?.requireExpiryDates === true;
 
   const checkDoc = (
     raw: Date | string | null | undefined,
     label: string,
     hardBlockOnExpiry: boolean
   ) => {
-    if (!raw) return;
+    if (!raw) {
+      if (requireExpiryDates && hardBlockOnExpiry) {
+        blockingReasons.push(`${label} expiry date is missing (fail-closed for dispatchable assets).`);
+      }
+      return;
+    }
     const exp = new Date(raw);
-    if (Number.isNaN(exp.getTime())) return;
+    if (Number.isNaN(exp.getTime())) {
+      if (requireExpiryDates && hardBlockOnExpiry) {
+        blockingReasons.push(`${label} expiry date is invalid.`);
+      }
+      return;
+    }
     const daysRemaining = Math.ceil((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     const dateStr = exp.toISOString().split("T")[0];
     if (daysRemaining < 0) {

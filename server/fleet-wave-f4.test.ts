@@ -410,8 +410,15 @@ describe("Fleet Wave F4 — Consolidated Plant Timesheets (SoD), Workshop Parts 
       liters: 200,
     });
     expect(yardFuel.status).toBe(201);
+    expect(yardFuel.data.status).toBe("PENDING");
     expect(yardFuel.data.totalCost).toBe(240);
-    expect(yardFuel.data.journalEntryId).toBeTruthy();
+    expect(yardFuel.data.journalEntryId).toBeNull();
+
+    // Independent approval by Finance Manager posts GL atomically (5a)
+    const yardApprove = await api("POST", `/fleet/fuel-logs/${yardFuel.data.id}/approve`, financeMgrAuth, {});
+    expect(yardApprove.status).toBe(200);
+    expect(yardApprove.data.status).toBe("APPROVED");
+    expect(yardApprove.data.journalEntryId).toBeTruthy();
 
     const dieselStock = await prisma.warehouseStock.findFirst({
       where: { warehouseId: ids.warehouseId, materialId: ids.dieselMaterialId },
@@ -419,7 +426,7 @@ describe("Fleet Wave F4 — Consolidated Plant Timesheets (SoD), Workshop Parts 
     expect(dieselStock?.quantity).toBe(800);
 
     const yardJv = await prisma.journalEntry.findUnique({
-      where: { id: yardFuel.data.journalEntryId },
+      where: { id: yardApprove.data.journalEntryId },
       include: { lines: { include: { account: true } } },
     });
     expect(yardJv?.lines.find((l) => l.account.code === "5010")?.debit).toBe(240);
@@ -434,10 +441,15 @@ describe("Fleet Wave F4 — Consolidated Plant Timesheets (SoD), Workshop Parts 
       stationRef: "SASCO-Riyadh-09",
     });
     expect(extFuel.status).toBe(201);
+    expect(extFuel.data.status).toBe("PENDING");
     expect(extFuel.data.totalCost).toBe(150);
 
+    const extApprove = await api("POST", `/fleet/fuel-logs/${extFuel.data.id}/approve`, financeMgrAuth, {});
+    expect(extApprove.status).toBe(200);
+    expect(extApprove.data.journalEntryId).toBeTruthy();
+
     const extJv = await prisma.journalEntry.findUnique({
-      where: { id: extFuel.data.journalEntryId },
+      where: { id: extApprove.data.journalEntryId },
       include: { lines: { include: { account: true } } },
     });
     expect(extJv?.lines.find((l) => l.account.code === "5010")?.debit).toBe(150);

@@ -2178,13 +2178,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           const dayEnd = new Date(`${rowDateStr}T23:59:59.999Z`);
           const actorName = (req as any).user?.name || (req as any).user?.email || role;
 
-          // Wave M4 (P0-6): Block retroactive attendance tampering after GroupTimesheet approval/payroll processing
+          // 5b: Block attendance modification when ANY non-rejected timesheet covers this worker and date
           const lockedTimesheet = await tx.groupTimesheet.findFirst({
             where: {
-              deployment_group_id,
-              status: { in: ["APPROVED", "PROCESSED"] },
+              status: { notIn: ["REJECTED", "CANCELLED"] },
               period_start: { lte: dayEnd },
               period_end: { gte: dayStart },
+              workers: { some: { worker_id: row.worker_id } },
             },
             select: { id: true, code: true, status: true },
           });
@@ -2252,9 +2252,12 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
                 supervisor_notes: row.supervisor_notes ?? row.remarks ?? existing.supervisor_notes
               }
             });
-            if (correction) await logAudit("UPDATE","Attendance",existing.id,JSON.stringify({
-              reason:correction, before:existing, after:record
-            }),(req as any).user,tx);
+            // 5b: Always audit attendance updates (with before/after snapshot)
+            await logAudit("UPDATE", "Attendance", existing.id, JSON.stringify({
+              reason: correction || "Attendance update",
+              before: existing,
+              after: record,
+            }), (req as any).user, tx);
             savedAttendance.push(record);
           } else {
             const code = `ATT-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
@@ -2835,7 +2838,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               },
             });
 
-            if (!existingIr && workerObj.billing_eligibility !== false && !suppressTmBilling) {
+            // 5b: Skip invoice-ready creation when client rate / billing amount is 0
+            if (!existingIr && workerObj.billing_eligibility !== false && !suppressTmBilling && billingAmount > 0 && (clientRateRegular > 0 || clientRateOvertime > 0)) {
               await tx.invoiceReadyRecord.create({
                 data: {
                   code: generateCollisionSafeCode("INV-RDY"),

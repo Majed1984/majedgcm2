@@ -940,34 +940,14 @@ router.post("/fuel-logs", async (req, res) => {
           operatorName: resolvedOperatorName,
           stationRef: stationRef ? String(stationRef).trim() : null,
           notes: notes ? String(notes).trim() : null,
+          status: "PENDING",
+          submittedById: user?.id || null,
         },
         include: {
           equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
           project: { select: { id: true, code: true, title: true } },
         },
       });
-
-      // Wave F4: Balanced SOCPA GL Posting (Yard: Dr 5010 / Cr 1300; External: Dr 5010 / Cr 2010)
-      let postedJvId: string | null = null;
-      if (totalCost > 0) {
-        const jv = await postFleetFuelGl(tx, {
-          fuelLogId: fuelLog.id,
-          fuelLogCode: fuelLog.code,
-          equipmentCode: eq.code,
-          sourceType: normalizedSourceType,
-          liters: fuelLog.liters,
-          amount: totalCost,
-          entryDate: dateVal,
-          actor: user || role,
-        });
-        if (jv) {
-          postedJvId = jv.id;
-          await tx.equipmentFuelLog.update({
-            where: { id: fuelLog.id },
-            data: { journalEntryId: jv.id },
-          });
-        }
-      }
 
       // Advance Equipment.meterHours if meterReading is higher than current meterHours
       if (parsedMeter !== null && !Number.isNaN(parsedMeter) && parsedMeter > Number(eq.meterHours || 0)) {
@@ -977,45 +957,17 @@ router.post("/fuel-logs", async (req, res) => {
         });
       }
 
-      // Idempotently post fuel spend into ProjectCost when linked to a project
-      if (resolvedProjectId && totalCost > 0) {
-        const sourceKey = `FLEET-FUEL-${fuelLog.id}`;
-        const existingCost = await tx.projectCost.findFirst({ where: { sourceKey } });
-        if (!existingCost) {
-          const pcCode = await generateCode("PC", "projects", undefined, tx);
-          await projectOperation(tx,'projectCost','create',{
-            data: {
-              code: pcCode,
-              projectId: resolvedProjectId,
-              category: "Fuel",
-              description: `Fleet Fuel Refill ${fuelLog.code} — ${eq.code} ${eq.name} (${fuelLog.liters} L)`,
-              quantity: fuelLog.liters,
-              unit: "L",
-              unitCost: effectivePrice,
-              estimatedCost: totalCost,
-              actualCost: totalCost,
-              supplier: fuelLog.stationRef || (normalizedSourceType === "YARD_STOCK" ? "Yard Fuel Tank" : "Fleet Fuel Station"),
-              reference: fuelLog.code,
-              sourceModule: "FLEET",
-              sourceKey,
-              notes: fuelLog.notes || null,
-            },
-          });
-        }
-      }
-
-      if(resolvedProjectId)await recalculateCosts(tx,resolvedProjectId);
-
+      // 5a: Fuel logs are created as PENDING; GL & ProjectCost are posted ONLY on independent approval
       await logAudit(
         "CREATE",
         "EquipmentFuelLog",
         fuelLog.id,
-        `Logged ${fuelLog.liters}L fuel (${fuelLog.code}, ${normalizedSourceType}) for ${eq.code} ${eq.name} (SAR ${totalCost.toFixed(2)})`,
+        `Submitted PENDING ${fuelLog.liters}L fuel log (${fuelLog.code}, ${normalizedSourceType}) for ${eq.code} ${eq.name} (SAR ${totalCost.toFixed(2)})`,
         user || role,
         tx
       );
 
-      return { ...fuelLog, journalEntryId: postedJvId };
+      return { ...fuelLog, journalEntryId: null };
     });
 
     res.status(201).json({
@@ -1028,6 +980,110 @@ router.post("/fuel-logs", async (req, res) => {
       return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
     }
     res.status(500).json({ error: "Failed to log fleet fuel consumption", details: e.message });
+  }
+});
+
+// 5a: Approve PENDING fuel log by a different user -> posts GL & ProjectCost atomically
+router.post("/fuel-logs/:id/approve", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "fleet", "approve") && !hasPermission(role, "finance", "approve")) {
+    return res.status(403).json({ error: "Access denied: Fleet or Finance approval authority required." });
+  }
+  try {
+    const result = await withSerializableTransaction(async (tx) => {
+      const fuelLog = await tx.equipmentFuelLog.findUnique({
+        where: { id: req.params.id },
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
+          project: { select: { id: true, code: true, title: true } },
+        },
+      });
+      if (!fuelLog) {
+        throw Object.assign(new Error("Fuel log not found."), { httpStatus: 404 });
+      }
+      if (fuelLog.status !== "PENDING") {
+        throw Object.assign(new Error(`Fuel log ${fuelLog.code} is not PENDING (current: ${fuelLog.status}).`), { httpStatus: 409, code: "FUEL_LOG_NOT_PENDING" });
+      }
+      if (fuelLog.submittedById && user?.id && fuelLog.submittedById === user.id) {
+        throw Object.assign(new Error("Segregation of Duties: a different approver must approve this fuel log."), { httpStatus: 403, code: "FUEL_LOG_SELF_APPROVAL_DENIED" });
+      }
+
+      let postedJvId: string | null = null;
+      if (fuelLog.totalCost > 0) {
+        const jv = await postFleetFuelGl(tx, {
+          fuelLogId: fuelLog.id,
+          fuelLogCode: fuelLog.code,
+          equipmentCode: fuelLog.equipment.code,
+          sourceType: fuelLog.sourceType,
+          liters: fuelLog.liters,
+          amount: fuelLog.totalCost,
+          entryDate: fuelLog.logDate,
+          actor: user || role,
+        });
+        if (jv) postedJvId = jv.id;
+      }
+
+      let projectCostPosted = false;
+      if (fuelLog.projectId && fuelLog.totalCost > 0) {
+        const sourceKey = `FLEET-FUEL-${fuelLog.id}`;
+        const existingCost = await tx.projectCost.findFirst({ where: { sourceKey } });
+        if (!existingCost) {
+          const pcCode = await generateCode("PC", "projects", undefined, tx);
+          await projectOperation(tx, "projectCost", "create", {
+            data: {
+              code: pcCode,
+              projectId: fuelLog.projectId,
+              category: "Fuel",
+              description: `Fleet Fuel Refill ${fuelLog.code} — ${fuelLog.equipment.code} ${fuelLog.equipment.name} (${fuelLog.liters} L)`,
+              quantity: fuelLog.liters,
+              unit: "L",
+              unitCost: fuelLog.unitPrice,
+              estimatedCost: fuelLog.totalCost,
+              actualCost: fuelLog.totalCost,
+              supplier: fuelLog.stationRef || (fuelLog.sourceType === "YARD_STOCK" ? "Yard Fuel Tank" : "Fleet Fuel Station"),
+              reference: fuelLog.code,
+              sourceModule: "FLEET",
+              sourceKey,
+              notes: fuelLog.notes || null,
+            },
+          });
+          projectCostPosted = true;
+        }
+        await recalculateCosts(tx, fuelLog.projectId);
+      }
+
+      const approved = await tx.equipmentFuelLog.update({
+        where: { id: fuelLog.id },
+        data: {
+          status: "APPROVED",
+          journalEntryId: postedJvId,
+          approvedById: user?.id || null,
+          approvedAt: new Date(),
+        },
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
+          project: { select: { id: true, code: true, title: true } },
+        },
+      });
+
+      await logAudit(
+        "APPROVE",
+        "EquipmentFuelLog",
+        approved.id,
+        `Approved ${approved.liters}L fuel log (${approved.code}) for ${approved.equipment.code} (SAR ${approved.totalCost.toFixed(2)})`,
+        user || role,
+        tx
+      );
+      return { ...approved, projectCostPosted };
+    });
+
+    res.json(result);
+  } catch (e: any) {
+    if (e?.statusCode || e?.httpStatus) {
+      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+    }
+    res.status(500).json({ error: "Failed to approve fuel log" });
   }
 });
 
@@ -1947,6 +2003,8 @@ router.put("/usage/:id", async (req, res) => {
               }
             }
           }
+        } else if ((usageBefore.equipment as any)?.isInternalYardUse === true) {
+          // 5c: Equipment flagged for internal/yard use may be approved with no project or rental assignment
         } else {
           // B. External Commercial Client Rental Billing (projectId is null -> resolve active/overlapping RENTAL assignment)
           const existingIrr = await tx.invoiceReadyRecord.findFirst({
@@ -2629,14 +2687,36 @@ router.put("/assignments/:id", async (req, res) => {
 
     const item = await withSerializableTransaction(async (tx) => {
       if ((normalizedStatus ?? existing.status) === "ACTIVE") {
-        const asset=await tx.equipment.update({where:{id:existing.equipmentId},data:{updatedAt:new Date()}});
-        const from=dataToUpdate.startDate ?? existing.startDate;
-        const end=dataToUpdate.endDate === undefined ? existing.endDate : dataToUpdate.endDate;
-        const gate=evaluateDispatchComplianceGate(asset,new Date(Math.max(Date.now(),from.getTime())));
-        if (!gate.allowed || (end && end<from)) throw Object.assign(new Error("Invalid dispatch dates or expired compliance documents."),{statusCode:409});
-        const conflict=await tx.equipmentAssignment.findFirst({where:{equipmentId:asset.id,id:{not:existing.id},
-          status:{in:["ACTIVE","Active"]},...(end ? {startDate:{lte:end}}:{}),OR:[{endDate:null},{endDate:{gte:from}}]}});
-        if (conflict) throw Object.assign(new Error("Equipment is already assigned in this period."),{statusCode:409});
+        const asset = await tx.equipment.update({ where: { id: existing.equipmentId }, data: { updatedAt: new Date() } });
+        const from = dataToUpdate.startDate ?? existing.startDate;
+        const end = dataToUpdate.endDate === undefined ? existing.endDate : dataToUpdate.endDate;
+        if (end && end < from) {
+          throw Object.assign(new Error("Invalid dispatch dates: end date precedes start date."), { statusCode: 409 });
+        }
+        // 5c: Do NOT re-run compliance gate on ACTIVE-to-ACTIVE edits of non-compliance fields (e.g. notes, dailyRate, internalCostRate)
+        const isTransitioningToActive = existing.status !== "ACTIVE";
+        const complianceFieldsChanged =
+          startDate !== undefined ||
+          endDate !== undefined ||
+          operatorWorkerId !== undefined;
+        if (isTransitioningToActive || complianceFieldsChanged) {
+          // 5a: Evaluate compliance gate against assignment end date (when present) and fail closed on missing expiry dates
+          const evalDate = new Date(Math.max(Date.now(), from.getTime(), end ? end.getTime() : 0));
+          const gate = evaluateDispatchComplianceGate(asset, evalDate, { requireExpiryDates: !asset.isInternalYardUse });
+          if (!gate.allowed) {
+            throw Object.assign(new Error(`Compliance gate failed: ${gate.blockingReasons.join("; ")}`), { statusCode: 409, code: "COMPLIANCE_GATE_BLOCKED" });
+          }
+        }
+        const conflict = await tx.equipmentAssignment.findFirst({
+          where: {
+            equipmentId: asset.id,
+            id: { not: existing.id },
+            status: { in: ["ACTIVE", "Active"] },
+            ...(end ? { startDate: { lte: end } } : {}),
+            OR: [{ endDate: null }, { endDate: { gte: from } }],
+          },
+        });
+        if (conflict) throw Object.assign(new Error("Equipment is already assigned in this period."), { statusCode: 409 });
       }
       const updated = await projectOperation(tx, "equipmentAssignment", "update", {
         where: { id: req.params.id,updatedAt:existing.updatedAt },

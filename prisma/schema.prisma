@@ -586,6 +586,7 @@ model Equipment {
   plateNumber        String?
   chassisVin         String?
   ownershipType      String    @default("OWNED") // OWNED, RENTED_IN
+  isInternalYardUse  Boolean   @default(false)
   vendorId           String?   // Hire-in supplier FK when ownershipType = RENTED_IN
   vendorDailyRate    Float     @default(0) // Supplier daily hire-in rate for RENTED_IN margin tracking
   acquisitionDate    DateTime?
@@ -633,6 +634,10 @@ model EquipmentFuelLog {
   operatorName     String?
   stationRef       String?
   notes            String?
+  status           String   @default("PENDING") // PENDING, APPROVED, REVERSED
+  submittedById    String?
+  approvedById     String?
+  approvedAt       DateTime?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -1400,6 +1405,8 @@ model Worker {
   ajeerPermitNumber        String?
   vendorId                 String?
   vendorHourlyCostRate     Float?
+  vendorOvertimeCostRate   Float?
+  vendorHolidayCostRate    Float?
   isSaudiNational          Boolean   @default(false)
   gosiCohort String?
   gosiReviewReference String?

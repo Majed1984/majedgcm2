@@ -47,7 +47,9 @@ export interface PayrollAccrualPostingParams {
     totalEosbAccrual?: number;
   };
   payslips: Array<{
+    netSalary?: number | null;
     loanDeduction?: number | null;
+    penaltyDeduction?: number | null;
     gosiEmployee?: number | null;
     gosiEmployer?: number | null;
     eosbAccrual?: number | null;
@@ -1134,8 +1136,12 @@ export class AccountingAutomationService {
     const totalLoanRecovery = roundHalala(
       payslips.reduce((sum, p) => sum + Number(p.loanDeduction || 0), 0)
     );
+    const totalPenaltyDeduction = roundHalala(
+      payslips.reduce((sum, p) => sum + Number((p as any).penaltyDeduction || 0), 0)
+    );
 
-    const totalExpenseDebit = roundHalala(netPayable + totalGosi + totalEosb + totalLoanRecovery);
+    // 5d: Debit gross expense (including penalty deductions) and credit penalty income separately
+    const totalExpenseDebit = roundHalala(netPayable + totalGosi + totalEosb + totalLoanRecovery + totalPenaltyDeduction);
     if (totalExpenseDebit <= 0) {
       const err: any = new Error(`Cannot post payroll accrual for ${batch.code}: total amount is 0.`);
       err.httpStatus = 400;
@@ -1151,6 +1157,23 @@ export class AccountingAutomationService {
       db.account.findUnique({ where: { code: "1250" } }),
     ]);
 
+    let penaltyIncomeAcc: any = null;
+    if (totalPenaltyDeduction > 0) {
+      penaltyIncomeAcc = await db.account.findUnique({ where: { code: "4095" } });
+      if (!penaltyIncomeAcc) {
+        penaltyIncomeAcc = await db.account.create({
+          data: {
+            code: "4095",
+            name: "Employee Penalty & Deduction Income",
+            nameAr: "إيرادات الجزاءات والخصومات",
+            type: "REVENUE",
+            category: "OTHER_INCOME",
+            isActive: true,
+          },
+        });
+      }
+    }
+
     if (!expenseAcc || !accruedSalAcc || !gosiPayableAcc || !eosbProvisionAcc || !loanRecvAcc) {
       const err: any = new Error(
         "GL_ACCOUNT_MISSING: Required SOCPA payroll accrual accounts (5010, 2060, 2070, 2080, 1250) are missing."
@@ -1165,7 +1188,7 @@ export class AccountingAutomationService {
         account: expenseAcc,
         debit: totalExpenseDebit,
         credit: 0,
-        description: `Payroll Expense, GOSI & EOSB Accrual for Batch ${batch.code}`,
+        description: `Gross Payroll Expense, GOSI & EOSB Accrual for Batch ${batch.code}`,
       },
     ];
 
@@ -1191,6 +1214,14 @@ export class AccountingAutomationService {
         debit: 0,
         credit: totalEosb,
         description: `Monthly Saudi Labor Law EOSB Provision for Batch ${batch.code}`,
+      });
+    }
+    if (totalPenaltyDeduction > 0 && penaltyIncomeAcc) {
+      linesToCreate.push({
+        account: penaltyIncomeAcc,
+        debit: 0,
+        credit: totalPenaltyDeduction,
+        description: `Payroll Penalty & Deduction Income for Batch ${batch.code}`,
       });
     }
     if (totalLoanRecovery > 0) {

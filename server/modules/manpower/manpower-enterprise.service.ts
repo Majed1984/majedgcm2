@@ -140,11 +140,15 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
       const w: any = line.worker;
       if (!w || w.sponsorshipType !== "VENDOR_SUBCONTRACTED" || !w.vendorId) continue;
       const reg = Number(line.approved_regular_hours ?? line.regular_hours ?? 0);
-      const ot =
-        Number(line.approved_overtime_hours ?? line.overtime_hours ?? 0) +
-        Number((line as any).approved_holiday_hours ?? line.holiday_hours ?? 0);
+      const otHoursOnly = Number(line.approved_overtime_hours ?? line.overtime_hours ?? 0);
+      const holHoursOnly = Number((line as any).approved_holiday_hours ?? line.holiday_hours ?? 0);
+      const ot = roundHalala(otHoursOnly + holHoursOnly);
       const vRate = Number(w.vendorHourlyCostRate || w.hourly_rate || 0);
       if (vRate <= 0 || reg + ot <= 0) continue;
+
+      // 5b: Use vendor contract OT and holiday rates when configured (fallback to 1.5x regular)
+      const vOtRate = Number(w.vendorOvertimeCostRate) > 0 ? Number(w.vendorOvertimeCostRate) : roundHalala(vRate * 1.5);
+      const vHolRate = Number(w.vendorHolidayCostRate) > 0 ? Number(w.vendorHolidayCostRate) : vOtRate;
 
       const cur = vendorGroups.get(w.vendorId) || {
         workerCount: 0,
@@ -156,7 +160,7 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
       cur.workerCount += 1;
       cur.regHours = roundHalala(cur.regHours + reg);
       cur.otHours = roundHalala(cur.otHours + ot);
-      cur.subtotal = roundHalala(cur.subtotal + reg * vRate + ot * roundHalala(vRate * 1.5));
+      cur.subtotal = roundHalala(cur.subtotal + reg * vRate + otHoursOnly * vOtRate + holHoursOnly * vHolRate);
       cur.priorBurdenedCost = roundHalala(cur.priorBurdenedCost + Number((line as any).burdened_cost_total || 0));
       vendorGroups.set(w.vendorId, cur);
     }
@@ -169,7 +173,8 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
       );
     }
 
-    const entryDate = new Date();
+    // 5b: Use timesheet period_end as the accrual entryDate (matching service period)
+    const entryDate = ts.period_end ? new Date(ts.period_end) : new Date();
     await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
 
     const accCogs = await getOrCreateGlAccount(tx, {

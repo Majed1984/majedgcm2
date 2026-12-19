@@ -14,7 +14,7 @@ import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { statutoryCalculation, recordStatutoryClaim, policyError } from "../services/payroll-policy";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
-import { computeKsaWorkerRates } from "../modules/manpower/manpower-economics.service";
+import { computeKsaWorkerRates, computeJoinerProrationFactor } from "../modules/manpower/manpower-economics.service";
 
 const router = express.Router();
 router.use(companyPayrollRouter);
@@ -777,16 +777,23 @@ router.use(companyPayrollRouter);
           policySnapshot: any; statutoryClaim: any;
         }> = [];
 
+        const policySettings = await getSystemSettings(tx);
+        const deductionCapPct = Number.isFinite(Number(policySettings.payrollDeductionCapPct))
+          ? Math.max(0, Math.min(100, Number(policySettings.payrollDeductionCapPct)))
+          : 50;
+        const prorateAllowancesWithHours = policySettings.payrollProrateAllowancesWithHours !== false;
+        const prorateJoinersByDays = policySettings.payrollProrateJoinersByDays !== false;
+
         for (const [workerId, data] of workerEntries) {
           const workerName = data.member?.full_name || "Unknown Worker";
           const employmentType = String(data.member?.employmentType || "EMPLOYEE").trim().toUpperCase();
           const allowanceEligible = data.member?.allowanceEligible !== false;
           const isFreelancer = employmentType === "FREELANCER" || employmentType === "CONTRACTOR";
 
-          // Wave M4: KSA Labor Law Art. 107 compliant regular, overtime & official holiday rates
+          // Wave M4 / 5d: Single canonical overtime divisor from policy settings
           const rawHourlyRate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
           const rawBaseSalary = Number(data.member?.base_salary?.toString() || "0") || 0;
-          const ksaRates = computeKsaWorkerRates(data.member);
+          const ksaRates = computeKsaWorkerRates(data.member, policySettings);
           const effectiveHourlyRate = ksaRates.regularRate;
           const overtimeRate = ksaRates.overtimeRate;
           const holidayRate = ksaRates.holidayRate;
@@ -794,9 +801,15 @@ router.use(companyPayrollRouter);
           const regHours = roundHalala(data.regularHours);
           const otHours = roundHalala(data.overtimeHours);
           const holHours = roundHalala(data.holidayHours);
+          const joinerFactor = computeJoinerProrationFactor(
+            data.member?.hireDate || data.member?.joinDate,
+            data.periodStart,
+            data.periodEnd,
+            prorateJoinersByDays
+          );
           const basic =
             rawHourlyRate === 0 && rawBaseSalary > 0 && regHours >= 176
-              ? roundHalala(rawBaseSalary)
+              ? roundHalala(rawBaseSalary * joinerFactor)
               : roundHalala(regHours * effectiveHourlyRate);
           const ot = roundHalala(otHours * overtimeRate);
           const holPay = roundHalala(holHours * holidayRate);
@@ -804,11 +817,14 @@ router.use(companyPayrollRouter);
           const rawHousing = Number(data.member?.housing_allowance?.toString() || "0") || 0;
           const rawTransport = Number(data.member?.transportation_allowance?.toString() || "0") || 0;
           const rawOther = Number(data.member?.other_allowances?.toString() || "0") || 0;
+          const hoursProrationFactor =
+            prorateAllowancesWithHours && regHours < 176 ? Math.max(0, Math.min(1, regHours / 176)) : 1.0;
+          const allowanceFactor = Math.min(hoursProrationFactor, joinerFactor);
           const baseAllowances =
             !allowanceEligible
               ? 0
-              : roundHalala(rawHousing + rawTransport + rawOther);
-          const gosiHousing = !allowanceEligible ? 0 : rawHousing;
+              : roundHalala((rawHousing + rawTransport + rawOther) * allowanceFactor);
+          const gosiHousing = !allowanceEligible ? 0 : roundHalala(rawHousing * allowanceFactor);
 
           const gosi = await statutoryCalculation(tx, { ...data.member, employmentType }, data.periodStart, data.periodEnd, basic, gosiHousing);
 
@@ -860,9 +876,19 @@ router.use(companyPayrollRouter);
             orderBy: { createdAt: "asc" },
           });
 
+          // 5d: Configurable deduction cap (default 50% of gross wages per KSA Labor Law Art. 93)
+          const maxTotalDeductions = roundHalala(grossEarnings * (deductionCapPct / 100));
+          const maxNonStatutoryDeductions = Math.max(0, roundHalala(maxTotalDeductions - gosi.gosiEmployee));
+          if (penaltyDeduction > maxNonStatutoryDeductions) {
+            penaltyDeduction = maxNonStatutoryDeductions;
+          }
+
           let loanDeduction = 0;
           const loanUpdates: Array<{ loanId: string; installment: number; nextRemaining: number; nextRecovered: number }> = [];
-          const availableAfterStatutory = Math.max(0, roundHalala(grossEarnings - gosi.gosiEmployee - penaltyDeduction));
+          const availableAfterStatutory = Math.max(0, roundHalala(Math.min(
+            grossEarnings - gosi.gosiEmployee - penaltyDeduction,
+            maxNonStatutoryDeductions - penaltyDeduction
+          )));
 
           for (const loan of activeLoans) {
             const headroom = roundHalala(Math.max(0, availableAfterStatutory - loanDeduction));

@@ -21,7 +21,38 @@ export interface KsaWorkerRateProfile {
  * - Burdened hourly cost adds pro-rata Allowances + Employer GOSI + EOSB accrual for salaried EMPLOYEE workers,
  *   while keeping pure FREELANCER/CONTRACTOR hourly workers at 1.0x exact contract rate.
  */
-export function computeKsaWorkerRates(worker: any): KsaWorkerRateProfile {
+export interface PayrollPolicyRuleSettings {
+  payrollDeductionCapPct?: number; // default 50% (KSA Labor Law Art. 93)
+  payrollProrateAllowancesWithHours?: boolean; // default true
+  payrollProrateJoinersByDays?: boolean; // default true
+  payrollTieredSickLeaveEnabled?: boolean; // default true (30d@100%, 60d@75%, 30d@0%)
+  payrollRamadanReducedHoursPerDay?: number; // default 6h/day
+  payrollOvertimeDivisorHours?: number; // default 240h (single canonical divisor)
+}
+
+export function computeTieredSickLeavePayFactor(cumulativeSickDays: number, tieredEnabled = true): number {
+  if (!tieredEnabled) return 1.0;
+  if (cumulativeSickDays <= 30) return 1.0;
+  if (cumulativeSickDays <= 90) return 0.75;
+  return 0.0;
+}
+
+export function computeJoinerProrationFactor(
+  joinDate: Date | string | null | undefined,
+  periodStart: Date,
+  periodEnd: Date,
+  enabled = true
+): number {
+  if (!enabled || !joinDate) return 1.0;
+  const jd = new Date(joinDate);
+  if (Number.isNaN(jd.getTime()) || jd <= periodStart) return 1.0;
+  if (jd > periodEnd) return 0.0;
+  const totalDays = Math.max(1, Math.round((periodEnd.getTime() - periodStart.getTime()) / 86400000) + 1);
+  const activeDays = Math.max(0, Math.round((periodEnd.getTime() - jd.getTime()) / 86400000) + 1);
+  return Math.min(1.0, activeDays / totalDays);
+}
+
+export function computeKsaWorkerRates(worker: any, policy?: PayrollPolicyRuleSettings): KsaWorkerRateProfile {
   const hourly = Number(worker?.hourly_rate || 0);
   const explicitOt = Number(worker?.overtime_rate || 0);
   const baseSalary = Number(worker?.base_salary || 0);
@@ -32,6 +63,7 @@ export function computeKsaWorkerRates(worker: any): KsaWorkerRateProfile {
   const employmentType = String(worker?.employmentType || "EMPLOYEE").toUpperCase();
   // Apply monthly salaried burden (Allowances + Employer GOSI + EOSB) only for salaried EMPLOYEEs without an explicit all-in hourly_rate
   const isSalariedEmployee = employmentType === "EMPLOYEE" && baseSalary > 0 && hourly === 0;
+  const otDivisor = Number(policy?.payrollOvertimeDivisorHours) > 0 ? Number(policy!.payrollOvertimeDivisorHours) : 240;
 
   const regularRate =
     hourly > 0
@@ -46,12 +78,10 @@ export function computeKsaWorkerRates(worker: any): KsaWorkerRateProfile {
   } else if (hourly > 0) {
     overtimeRate = roundHalala(hourly * 1.5);
   } else if (baseSalary > 0) {
-    // KSA Labor Law Art. 107: Actual hourly wage + 50% of basic hourly wage, floored at 1.5x basic regular hourly
-    const actualHourly = (baseSalary + totalAllowances) / 240;
-    const basicHourly = baseSalary / 240;
-    const art107Rate = actualHourly + 0.5 * basicHourly;
-    const min150Rate = (baseSalary / 176) * 1.5;
-    overtimeRate = roundHalala(Math.max(min150Rate, art107Rate));
+    // 5d: Single canonical overtime divisor (default 240h per KSA Labor Law Art. 107: Actual hourly + 50% basic hourly)
+    const actualHourly = (baseSalary + totalAllowances) / otDivisor;
+    const basicHourly = baseSalary / otDivisor;
+    overtimeRate = roundHalala(actualHourly + 0.5 * basicHourly);
   }
 
   const holidayRate = overtimeRate;

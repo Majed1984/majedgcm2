@@ -860,6 +860,12 @@ export interface PersistedSystemSettings {
   insuranceExpiryWarningDays: number;
   maxCommissionRatePct: number;
   stockAdjustmentApprovalThreshold: number;
+  payrollDeductionCapPct: number;
+  payrollProrateAllowancesWithHours: boolean;
+  payrollProrateJoinersByDays: boolean;
+  payrollTieredSickLeaveEnabled: boolean;
+  payrollRamadanReducedHoursPerDay: number;
+  payrollOvertimeDivisorHours: number;
   updatedAt?: string;
   updatedBy?: string;
   [key: string]: any;
@@ -890,7 +896,13 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
   contractExpiryWarningDays: 30,
   insuranceExpiryWarningDays: 30,
   maxCommissionRatePct: 15,
-  stockAdjustmentApprovalThreshold: 5000
+  stockAdjustmentApprovalThreshold: 5000,
+  payrollDeductionCapPct: 50,
+  payrollProrateAllowancesWithHours: true,
+  payrollProrateJoinersByDays: true,
+  payrollTieredSickLeaveEnabled: true,
+  payrollRamadanReducedHoursPerDay: 6,
+  payrollOvertimeDivisorHours: 240
 };
 
 import { z } from "zod";
@@ -926,6 +938,12 @@ export const SystemSettingsUpdateSchema = z
     insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     maxCommissionRatePct: z.coerce.number().min(0).max(100).optional(),
     stockAdjustmentApprovalThreshold: z.coerce.number().min(0).optional(),
+    payrollDeductionCapPct: z.coerce.number().min(0).max(100).optional(),
+    payrollProrateAllowancesWithHours: z.boolean().optional(),
+    payrollProrateJoinersByDays: z.boolean().optional(),
+    payrollTieredSickLeaveEnabled: z.boolean().optional(),
+    payrollRamadanReducedHoursPerDay: z.coerce.number().min(1).max(12).optional(),
+    payrollOvertimeDivisorHours: z.coerce.number().min(100).max(360).optional(),
   })
   .passthrough();
 

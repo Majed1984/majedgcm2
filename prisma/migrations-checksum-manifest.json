@@ -241,6 +241,11 @@
       "id": "M48",
       "name": "20261231000000_security_auth_documents_hardening",
       "sha256": "d602e8cfde7147f8ec1b90f3b8040627f7474082825345faa891df6ad759ee9b"
+    },
+    {
+      "id": "M49",
+      "name": "20270101000000_fleet_manpower_payroll_policy_rules",
+      "sha256": "007d8913701556f38f97680ce6bc966f694b4297b4d2d5dea55f23ec461904b1"
     }
   ],
   "historicalMigrationCompatibility": {

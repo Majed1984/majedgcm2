@@ -108,11 +108,62 @@ function employeeInput(body: any, creating: boolean) {
   return data;
 }
 
+// 5d: Explicit allow-list DTO projection for GET/PATCH /hr/employees with payroll_salaries clearance
+function toEmployeeDto(emp: any, canViewSalaries: boolean) {
+  if (!emp) return emp;
+  const base: Record<string, any> = {
+    id: emp.id,
+    code: emp.code,
+    first_name: emp.first_name,
+    last_name: emp.last_name,
+    full_name: emp.full_name,
+    email: emp.email,
+    phone: emp.phone,
+    nationality: emp.nationality,
+    isSaudiNational: emp.isSaudiNational,
+    iqama_number: emp.iqama_number,
+    iqama_expiry: emp.iqama_expiry,
+    department: emp.department,
+    jobTitle: emp.jobTitle,
+    trade: emp.trade,
+    employmentType: emp.employmentType,
+    personnelDomain: emp.personnelDomain,
+    joinDate: emp.joinDate,
+    status: emp.status,
+    gosiCohort: emp.gosiCohort,
+    gosiReviewReference: emp.gosiReviewReference,
+    createdAt: emp.createdAt,
+    updatedAt: emp.updatedAt,
+  };
+  if (canViewSalaries) {
+    base.base_salary = emp.base_salary;
+    base.housing_allowance = emp.housing_allowance;
+    base.transportation_allowance = emp.transportation_allowance;
+    base.other_allowances = emp.other_allowances;
+    base.allowanceEligible = emp.allowanceEligible;
+    base.iban = emp.iban;
+    base.bank_name = emp.bank_name;
+    base.pendingIban = emp.pendingIban;
+    base.pendingIbanBankName = emp.pendingIbanBankName;
+    base.gosiRegisteredWage = emp.gosiRegisteredWage;
+  }
+  return base;
+}
+
 router.get("/employees", async (req, res) => {
-  if (!hasPermission((req as any).user.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  const role = (req as any).user.role as string;
+  if (!hasPermission(role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
   try {
-    const search=listSearch(req);
-    res.json(await pagedList(req,res,prisma.worker,{ where: { ...companyScope, ...(search ? { OR:[{code:{contains:search}},{full_name:{contains:search}},{email:{contains:search}}] } : {}) } },"code",true));
+    const canViewSalaries = !shouldMask(role, "payroll_salaries");
+    const search = listSearch(req);
+    const paged: any = await pagedList(req, res, prisma.worker, { where: { ...companyScope, ...(search ? { OR: [{ code: { contains: search } }, { full_name: { contains: search } }, { email: { contains: search } }] } : {}) } }, "code", true);
+    if (Array.isArray(paged)) {
+      return res.json(paged.map((e: any) => toEmployeeDto(e, canViewSalaries)));
+    }
+    if (paged && Array.isArray(paged.items)) {
+      return res.json({ ...paged, items: paged.items.map((e: any) => toEmployeeDto(e, canViewSalaries)) });
+    }
+    res.json(paged);
   } catch { res.status(500).json({ error: "Failed to list company employees" }); }
 });
 router.post("/employees", async (req, res) => {
@@ -135,9 +186,18 @@ router.post("/employees", async (req, res) => {
 });
 router.patch("/employees/:id", async (req, res) => {
   const actor = (req as any).user;
-  if (!hasPermission(actor.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
+  const role = actor.role as string;
+  if (!hasPermission(role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
   try {
     const input = employeeInput(req.body, false);
+    const canViewSalaries = !shouldMask(role, "payroll_salaries");
+    const salaryKeys = ["base_salary", "housing_allowance", "transportation_allowance", "other_allowances", "iban", "bank_name", "gosiRegisteredWage"];
+    if (!canViewSalaries && salaryKeys.some((k) => input[k] !== undefined)) {
+      return res.status(403).json({
+        error: "Payroll salary clearance is required to edit compensation or bank IBAN fields.",
+        code: "PAYROLL_SALARY_CLEARANCE_REQUIRED",
+      });
+    }
     const updated = await withSerializableTransaction(async (tx) => {
       const employee = await companyEmployee(tx, req.params.id);
       const updatePayload: Record<string, any> = {
