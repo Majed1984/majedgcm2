@@ -110,6 +110,7 @@ export const loginLimiter = rateLimit({
       await prisma.auditLog.create({
         data: {
           code,
+          actorId: "ANONYMOUS",
           action: "AUTH_RATE_LIMIT_EXCEEDED",
           entity: "UserAuth",
           entityId: email,
@@ -306,6 +307,7 @@ router.post("/login", loginLimiter, async (req, res) => {
           await prisma.auditLog.create({
             data: {
               code: `AUD-CONFLICT-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+              actorId: "ANONYMOUS",
               action: "LOGIN_IDENTITY_CONFLICT",
               entity: "User",
               entityId: normalizedEmail,
@@ -355,7 +357,7 @@ router.post("/login", loginLimiter, async (req, res) => {
                 action: "LOGIN_FAILED",
                 entity: "User",
                 entityId: entityKey,
-                actorId: user ? user.id : null,
+                actorId: user ? user.id : "ANONYMOUS",
                 details: JSON.stringify({
                   email: normalizedEmail,
                   reason: !user ? "USER_NOT_FOUND" : "USER_INACTIVE",

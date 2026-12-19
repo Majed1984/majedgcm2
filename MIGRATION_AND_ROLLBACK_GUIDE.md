@@ -21,22 +21,22 @@ This document provides technical instructions for executing fresh installations,
 
 ## 2. Shipped PostgreSQL Migration History
 
-The canonical migration directory is located in `prisma/migrations/`:
+The canonical migration directory is located in `prisma/migrations/` and currently contains **50 immutable PostgreSQL migrations (M01–M50)** covering **154 Prisma models**, verified end-to-end by `prisma/migrations-checksum-manifest.json` (`npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest`) and `scripts/check-unindexed-fks.ts`.
 
 | Migration Version | Name | Purpose & Impact |
 |---|---|---|
-| `20260811000000` | `init_postgres` | Initial baseline PostgreSQL schema comprising core ERP models (Users, Roles, RFQs, Proposals, Contracts, Projects, Equipment, Manpower, Finance). |
-| `20261021000000` | `add_stage_cost_line_item` | Introduces granular Project Stage cost tracking (`StageCostLineItem`) and budget monitoring. |
-| `20261101000000` | `smr_vendor_bill_ipc_backfill` | Adds columns for Site Material Requisitions (SMR), 3-Way Matching (`VendorBill`), and Interim Payment Certificates (`InvoiceRequest` progress billing). |
-| `20261101010000` | `automated_data_repair_and_reconciliation` | Reconciles legacy data anomalies, deduplicates duplicate reference keys, and aligns journal references. |
-| `20261108000000` | `unify_ready_record_columns` | Normalizes legacy snake_case and camelCase column aliases in `InvoiceReadyRecord` and `PayrollReadyRecord`. |
-| `20261109000000` | `durable_idempotency_issuance_settings` | Adds columns for atomic payment idempotency, ZATCA Phase 2 durable issuance tracking (`issuanceStatus`, `issuanceClaimToken`), and dynamic `SystemSetting` storage. |
-| `20261110000000` | `schema_parity_and_accounting_reconciliation` | Reconciles Prisma models with PostgreSQL migration scripts, enforces strict uniqueness constraints, and adds performance indexes on foreign keys. |
-| `20261111000000` | `safe_journal_discrepancy_forward_fix` | Forward migration for installations with prior migrations 6 & 7 applied: prevents deletion of draft journals when account allocations or line distributions differ, quarantines conflicting records under `DISCREPANCY_REVIEW`, and restores trial balance parity. |
-| `20261112000000` | `consumed_download_token_forward_fix` | Forward migration delivering `ConsumedDownloadToken` schema contract in `current_schema()`, verifying catalog index definitions (`pg_index` / `pg_attribute`) for unique `jti` and `expiresAt`, repairing same-named non-unique indexes, preserving legacy token blocks through expiry, and resolving duplicate `jti` suffix collisions. |
-| `20261113000000` | `enforce_consumed_download_token_uniqueness` | Separately numbered forward migration ensuring installations that already recorded an earlier variant of Migration 9 (`20261112000000`) repair any non-unique `"ConsumedDownloadToken_jti_key"` index in `pg_index`, preserve existing unexpired token records, and fail clearly if the schema cannot be safely repaired. |
+| `20260811000000`–`20261113000000` (M01–M10) | Core ERP baseline & M7/M8/M9/M10 historical parity/token fixes | Initial baseline schema, SMR/3-way match, reconciliation, durable idempotency, ZATCA issuance, `ConsumedDownloadToken` uniqueness. |
+| `20261114000000`–`20261227000000` (M11–M44) | Enterprise module waves (Projects, Fleet, Manpower, Payroll, Treasury, POS, ZATCA, Governance) | Full 154-model ERP schema including WBS/CPM scheduling, BOQ/IPC, Fleet/Manpower enterprise waves, Treasury/Fiscal close, POS, HR Portal, MFA, and M44 approval/audit metadata. |
+| `20261228000000` (M45) | `payroll_legacy_approval_safety` | Group 1: Payroll approval reviewer history (`approverHistoryJson`), IBAN change dual-approval (`pendingIban`, `ibanChangedByUserId`), and legacy backfill companion script (`scripts/backfill-payroll-legacy-identities.ts`). |
+| `20261229000000` (M46) | `finance_controls_hardening` | Group 2: Control-account flag (`Account.isControlAccount`), payment voiding/reversal columns, fiscal period unlock/FY-close dual-control, PDC invoice linkage, POS supervisor close approval. |
+| `20261230000000` (M47) | `sales_procurement_contract_controls` | Group 3: Explicit `Client.creditUnlimited` flag (replacing `creditLimit <= 0` unlimited behavior), partial unique index on `Proposal(rfqId)` (guarded with `RAISE NOTICE` if legacy duplicates exist). |
+| `20261231000000` (M48) | `security_auth_documents_hardening` | Group 4: DB-backed per-account login backoff/lockout columns on `User`, immutable server-assigned `Document.classification` column. |
+| `20270101000000` (M49) | `fleet_manpower_payroll_policy_rules` | Group 5: `Equipment.isInternalYardUse`, `EquipmentFuelLog` approval workflow (`status`, `submittedById`, `approvedById`, `approvedAt`), `Worker` vendor OT & holiday cost rates. |
+| `20270102000000` (M50) | `data_model_indexes_restrict_checks` | Group 6: Additive creation of 139 missing FK indexes (294/294 relation FKs indexed), conversion of 18 `ON DELETE CASCADE` FKs to `RESTRICT` across 14 financial/audit/project tables via live `pg_constraint` lookup, and guarded `CHECK` constraints on 8 status columns from `docs/sql/status-vocabulary-audit.sql` (skips with `RAISE NOTICE` on legacy violations). |
 
-### 2.1 Canonical Migration Checksum Matrix (`_prisma_migrations`)
+> **Pre-Migration Backup Guarantee:** `cloudbuild.yaml` runs `backup-db-pre-migrate` (`gcloud sql backups create --instance=gcm-postgres`) automatically before `migrate-db` (`npx prisma migrate deploy`). See [`docs/adr/ADR-0004-money-decimal.md`](./docs/adr/ADR-0004-money-decimal.md) for the planned zero-downtime `Float -> BigInt *Halalas` migration strategy.
+
+### 2.1 Historical M01–M10 Baseline Checksum Reference (`_prisma_migrations`)
 
 Shared environments that have already applied earlier migrations must retain exact SHA-256 checksums for all previously recorded migrations (`20260811000000` through `20261113000000`):
 

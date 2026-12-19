@@ -91,7 +91,7 @@ function factor(credential: any, code: string): any {
   }
   return null;
 }
-async function audit(tx: any, action: string, id: string) { await tx.auditLog.create({ data: { code: 'AUD-MFA-' + crypto.randomUUID(), action, entity: 'User', entityId: id, details: JSON.stringify({ action, userId: id, secretsExcluded: true }) } }); }
+async function audit(tx: any, action: string, id: string) { await tx.auditLog.create({ data: { code: 'AUD-MFA-' + crypto.randomUUID(), actorId: id, action, entity: 'User', entityId: id, details: JSON.stringify({ action, userId: id, secretsExcluded: true }) } }); }
 export async function startEnrollment(user: any, claims: any, password?: unknown) {
   if (claims.purpose === 'mfa_challenge') throw fail('Verify the existing authenticator first.');
   if (!claims.purpose) await verifyPassword(user,password);

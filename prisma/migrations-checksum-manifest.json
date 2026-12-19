@@ -246,6 +246,10 @@
       "id": "M49",
       "name": "20270101000000_fleet_manpower_payroll_policy_rules",
       "sha256": "007d8913701556f38f97680ce6bc966f694b4297b4d2d5dea55f23ec461904b1"
+    },
+    {
+      "name": "20270102000000_data_model_indexes_restrict_checks",
+      "sha256": "042e4eb86f2a4b7c73022ee418d8aa3ff887dd2ee669c126d293b743c25aee63"
     }
   ],
   "historicalMigrationCompatibility": {

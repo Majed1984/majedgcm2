@@ -183,6 +183,7 @@ export async function handleZatcaQueueSync(req: Request, res: Response) {
     await prisma.auditLog.create({
       data: {
         code: auditCode,
+        actorId: "SYSTEM_CRON",
         action: "CRON_ZATCA_SYNC",
         entity: "FinanceInvoice",
         entityId: `${pendingInvoices.length}_invoices`,

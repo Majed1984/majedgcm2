@@ -214,7 +214,7 @@ export function startConsumedTokenCleanupScheduler(
     const record = async (state: string) => {
       // Lightweight injected clients remain usable in deterministic scheduler tests.
       if (customPrisma !== prisma) return;
-      await customPrisma.auditLog.create({data:{code:`CRON-CLEANUP-${runId}-${state}`,action:"CRON_JOB_STATE",entity:"CronJob",entityId:"cleanup-consumed-tokens",details:JSON.stringify({runId,state,startedAt,...(state !== "RUNNING" ? {finishedAt:new Date().toISOString()} : {})})}});
+      await customPrisma.auditLog.create({data:{code:`CRON-CLEANUP-${runId}-${state}`,actorId:"SYSTEM_CRON",action:"CRON_JOB_STATE",entity:"CronJob",entityId:"cleanup-consumed-tokens",details:JSON.stringify({runId,state,startedAt,...(state !== "RUNNING" ? {finishedAt:new Date().toISOString()} : {})})}});
     };
     try {
       await record("RUNNING");

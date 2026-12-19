@@ -3834,6 +3834,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             await tx.auditLog.create({ 
               data: { 
                 code: "AUDIT-" + Date.now() + "-" + Math.floor(Math.random()*10000), 
+                actorId: (req as any).user?.id || "SYSTEM",
                 action: "REGISTER_WORKER", 
                 entity: "MANPOWER_REQUIREMENT", 
                 entityId: requirement.id, 

@@ -1,4 +1,4 @@
-> Current work and verification: [ERP completion record, 3 December 2026](ERP-COMPLETION-2026-12-03.md). This document retains the earlier baseline and its historical evidence.
+> Current work and verification: **Second-Review Remediation (Groups 1–6, 2026-12-19)** — **50 PostgreSQL migrations (M01–M50)** and **154 Prisma models** verified on branch `fix/second-review` (see [ERP Review Remediation](ERP-REVIEW-REMEDIATION.md) and [ADR-0004](adr/ADR-0004-money-decimal.md)). Earlier baseline evidence from 3 December 2026 is retained below for audit history.
 
 # Enterprise review verification
 
