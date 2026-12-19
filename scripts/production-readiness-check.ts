@@ -26,6 +26,7 @@ import { prisma } from '../server/db';
 import {validateProductionSecret} from '../server/lib/production-secrets';
 import { ROLES } from '../src/lib/erp-engines';
 import { documentStoragePolicy } from '../server/services/document-storage';
+import { getMfaRequiredRoles } from '../server/services/mfa';
 
 interface CheckResult {
   title: string;
@@ -366,6 +367,21 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
     title: "ZATCA Phase 2 CSID & Cron Scheduler Readiness",
     passed: regulatoryPassed,
     details: regulatoryDetails
+  });
+
+  // --------------------------------------------------------------------------
+  // Check 7: Privileged MFA Enforcement Policy (4a)
+  // --------------------------------------------------------------------------
+  const mfaRoles = getMfaRequiredRoles();
+  const mfaPolicyPassed = allowDev || mfaRoles.length > 0;
+  results.push({
+    title: "Privileged Role MFA Policy Readiness",
+    passed: mfaPolicyPassed,
+    details: mfaRoles.length > 0
+      ? [`✅ MFA mandatory for ${mfaRoles.length} privileged role(s): ${mfaRoles.join(', ')}.`]
+      : [allowDev
+          ? "⚠️ DEV MODE: MFA_REQUIRED_ROLES is empty (allowed only in --allow-dev)."
+          : "MFA_REQUIRED_ROLES resolved to an empty list in production. Configure privileged roles with finance, payroll, admin, or approval permissions."],
   });
 
   // --------------------------------------------------------------------------

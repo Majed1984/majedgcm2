@@ -4,7 +4,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { authenticateToken, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, JWT_SECRET, sendNotification, ai, Type, createScopedDownloadToken, normalizeRole } from "../utils";
+import { authenticateToken, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, JWT_SECRET, sendNotification, ai, Type, createScopedDownloadToken, normalizeRole, parseCookieHeader, setAuthCookies, clearAuthCookies } from "../utils";
 import { isEphemeralPreviewMode } from "../init-env";
 import {
   AdminProvisioningError,
@@ -29,6 +29,7 @@ router.post("/logout", authenticateToken, async (req,res) => {
   const actor = (req as any).user;
   try {
     await prisma.user.updateMany({where:{id:actor.id,sessionVersion:actor.sessionVersion ?? 0},data:{sessionVersion:{increment:1}}});
+    clearAuthCookies(req, res);
     return res.sendStatus(204);
   } catch { return res.status(503).json({error:"Session revocation unavailable."}); }
 });
@@ -154,6 +155,15 @@ router.get("/setup-status", async (_req, res) => {
     const demoAccountsEnabled = process.env.NODE_ENV !== "production";
     const needsInitialAdmin = !status.provisioned;
     const browserBootstrapEnabled = needsInitialAdmin && policy.enabled;
+
+    // 4d: In production, return only the minimal flags the login page needs
+    if (process.env.NODE_ENV === "production") {
+      return res.json({
+        needsInitialAdmin,
+        browserBootstrapEnabled,
+        demoAccountsEnabled: false,
+      });
+    }
 
     return res.json({
       needsInitialAdmin,
@@ -316,51 +326,124 @@ router.post("/login", loginLimiter, async (req, res) => {
       }
 
       const user = resolution.status === "RESOLVED" ? resolution.user : null;
+      const clientIp = String(req.ip || req.socket?.remoteAddress || "unknown");
+      const AUDIT_DEDUP_WINDOW_MS = 5 * 60 * 1000;
+
+      // 4b: Cap password length at 200 characters before bcrypt to prevent CPU DoS
+      if (typeof password !== "string" || password.length > 200) {
+        return res.status(400).json({ error: "Password exceeds maximum allowed length (200 characters).", code: "PASSWORD_TOO_LONG" });
+      }
+
       if (!user || !user.isActive) {
         await bcrypt.compare(password, "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy");
         try {
-          await prisma.auditLog.create({
-            data: {
-              code: `AUD-FAIL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+          const entityKey = user ? user.id : normalizedEmail || "unknown";
+          const recentAudit = await prisma.auditLog.findFirst({
+            where: {
               action: "LOGIN_FAILED",
               entity: "User",
-              entityId: user ? user.id : normalizedEmail || "unknown",
-              details: JSON.stringify({
-                email: normalizedEmail,
-                reason: !user ? "USER_NOT_FOUND" : "USER_INACTIVE",
-                ip: req.ip,
-              }),
+              entityId: entityKey,
+              createdAt: { gte: new Date(Date.now() - AUDIT_DEDUP_WINDOW_MS) },
+              details: { contains: `"ip":"${clientIp}"` },
             },
+            select: { id: true },
           });
+          if (!recentAudit) {
+            await prisma.auditLog.create({
+              data: {
+                code: `AUD-FAIL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+                action: "LOGIN_FAILED",
+                entity: "User",
+                entityId: entityKey,
+                actorId: user ? user.id : null,
+                details: JSON.stringify({
+                  email: normalizedEmail,
+                  reason: !user ? "USER_NOT_FOUND" : "USER_INACTIVE",
+                  ip: clientIp,
+                }),
+              },
+            });
+          }
         } catch (auditErr) {
           console.warn("Could not log failed login audit event:", auditErr);
         }
         return res.status(401).json({ error: "Invalid credentials" });
+      }
+
+      // 4b: DB-backed per-account lockout check
+      const now = new Date();
+      if (user.lockedUntil && new Date(user.lockedUntil).getTime() > now.getTime()) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((new Date(user.lockedUntil).getTime() - now.getTime()) / 1000));
+        res.setHeader("Retry-After", String(retryAfterSeconds));
+        return res.status(429).json({
+          error: `Account temporarily locked due to repeated failed login attempts. Try again in ${retryAfterSeconds} seconds.`,
+          code: "ACCOUNT_LOCKED",
+          retryAfterSeconds,
+        });
       }
 
       const isMatch = await bcrypt.compare(password, user.passwordHash);
       if (!isMatch) {
+        const nextAttempts = (user.failedLoginAttempts || 0) + 1;
+        // Exponential backoff lockout starting at 5th failed attempt: 60s, 120s, 240s... capped at 30 min
+        let nextLockedUntil: Date | null = null;
+        if (nextAttempts >= 5) {
+          const backoffSeconds = Math.min(1800, 60 * Math.pow(2, nextAttempts - 5));
+          nextLockedUntil = new Date(now.getTime() + backoffSeconds * 1000);
+        }
+
+        const shouldAudit =
+          !user.lastFailedLoginAuditAt ||
+          user.lastFailedLoginIp !== clientIp ||
+          now.getTime() - new Date(user.lastFailedLoginAuditAt).getTime() >= AUDIT_DEDUP_WINDOW_MS;
+
         try {
-          await prisma.auditLog.create({
+          await prisma.user.update({
+            where: { id: user.id },
             data: {
-              code: `AUD-FAIL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
-              action: "LOGIN_FAILED",
-              entity: "User",
-              entityId: user.id,
-              details: JSON.stringify({
-                email: normalizedEmail,
-                reason: "BAD_PASSWORD",
-                ip: req.ip,
-              }),
+              failedLoginAttempts: nextAttempts,
+              lockedUntil: nextLockedUntil,
+              ...(shouldAudit ? { lastFailedLoginAuditAt: now, lastFailedLoginIp: clientIp } : {}),
             },
           });
+          if (shouldAudit) {
+            await prisma.auditLog.create({
+              data: {
+                code: `AUD-FAIL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+                action: "LOGIN_FAILED",
+                entity: "User",
+                entityId: user.id,
+                actorId: user.id,
+                details: JSON.stringify({
+                  email: normalizedEmail,
+                  reason: "BAD_PASSWORD",
+                  attempts: nextAttempts,
+                  locked: Boolean(nextLockedUntil),
+                  ip: clientIp,
+                }),
+              },
+            });
+          }
         } catch (auditErr) {
-          console.warn("Could not log failed login audit event:", auditErr);
+          console.warn("Could not record failed login state:", auditErr);
         }
         return res.status(401).json({ error: "Invalid credentials" });
       }
 
-      res.json(await loginStep(user));
+      // Reset lockout counters on successful authentication
+      if ((user.failedLoginAttempts || 0) > 0 || user.lockedUntil) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { failedLoginAttempts: 0, lockedUntil: null },
+        }).catch(() => {});
+      }
+
+      const loginResult: any = await loginStep(user);
+      if (loginResult?.token) {
+        const csrfToken = setAuthCookies(req, res, loginResult.token);
+        return res.json({ ...loginResult, csrfToken });
+      }
+      res.json(loginResult);
     } catch (e: any) {
       console.error(e);
       res.status(500).json({ error: "Login failed" });
@@ -370,7 +453,8 @@ router.post("/login", loginLimiter, async (req, res) => {
 router.get("/me", async (req, res) => {
   try {
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
+    const cookies = parseCookieHeader(req.headers['cookie']);
+    const token = (authHeader && authHeader.split(' ')[1]) || cookies['gcm_session'];
     if (!token) return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
 
     jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
@@ -423,7 +507,8 @@ const ALLOWED_DOWNLOAD_PATH_PATTERNS: RegExp[] = [
 router.post("/download-token", async (req, res) => {
   try {
     const authHeader = req.headers["authorization"];
-    const token = authHeader && authHeader.split(" ")[1];
+    const cookies = parseCookieHeader(req.headers["cookie"]);
+    const token = (authHeader && authHeader.split(" ")[1]) || cookies["gcm_session"];
     if (!token) {
       return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
     }

@@ -20,6 +20,16 @@ import {
 } from "../lib/email-identity";
 
 const router = express.Router();
+
+function safeAdminError(req: any, res: any, err: any, genericMessage: string, fallbackCode?: string) {
+  const status = Number(err?.httpStatus || err?.statusCode || 500);
+  const requestId = String(req?.requestId || req?.headers?.["x-request-id"] || crypto.randomUUID());
+  console.error(`[ADMIN_ERROR][req:${requestId}] ${genericMessage}:`, err);
+  if (status >= 400 && status < 500 && err?.message) {
+    return res.status(status).json({ error: err.message, ...(err.code || fallbackCode ? { code: err.code || fallbackCode } : {}), requestId });
+  }
+  return res.status(500).json({ error: genericMessage, ...(fallbackCode ? { code: fallbackCode } : {}), requestId });
+}
 router.get("/zatca/recovery", async (req, res) => {
   const role = (req as any).user?.role;
   if (!hasPermission(role, "admin", "edit") || !hasPermission(role, "finance", "approve")) return res.status(403).json({ error: "Access denied" });
@@ -32,7 +42,7 @@ router.post("/zatca/recovery/:id", async (req, res) => {
   if (!hasPermission(actor?.role, "admin", "edit") || !hasPermission(actor?.role, "finance", "approve")) return res.status(403).json({ error: "Access denied" });
   if (!["ACCEPTED", "REJECTED", "ABANDON_PREPARATION"].includes(req.body.decision)) return res.status(400).json({ error: "Select a supported recovery decision." });
   try { res.json(await reconcileFiscalDocument(req.params.id, req.body.decision, req.body.evidenceReference, actor)); }
-  catch (error: any) { res.status(error.httpStatus || 500).json({ error: error.message, code: error.code }); }
+  catch (error: any) { return safeAdminError(req, res, error, "Failed to reconcile fiscal document", error?.code); }
 });
 router.post(["/zatca/queue-sync", "/zatca/sync-queue"], async (req, res) => {
   const role = (req as any).user?.role;
@@ -255,7 +265,7 @@ router.get("/settings", async (req, res) => {
     const settings = await getSystemSettings();
     res.json(settings);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch settings", details: e.message });
+    return safeAdminError(req, res, e, "Failed to fetch settings");
   }
 });
 
@@ -269,11 +279,7 @@ router.put("/settings", async (req, res) => {
     const updatedSettings = await updateSystemSettings(req.body || {}, actor || role);
     res.json({ success: true, settings: updatedSettings });
   } catch (e: any) {
-    const status = e.httpStatus || 500;
-    res.status(status).json({
-      error: e.message || "Failed to update settings",
-      code: e.code || "SETTINGS_UPDATE_FAILED",
-    });
+    return safeAdminError(req, res, e, "Failed to update settings", "SETTINGS_UPDATE_FAILED");
   }
 });
 
@@ -553,8 +559,7 @@ router.get("/zatca-status", async (req, res) => {
       recentAudits,
     });
   } catch (e: any) {
-    console.error("Failed to fetch ZATCA status:", e);
-    res.status(500).json({ error: "Failed to fetch ZATCA compliance status", message: e.message });
+    return safeAdminError(req, res, e, "Failed to fetch ZATCA compliance status");
   }
 });
 
@@ -640,8 +645,7 @@ router.post("/zatca/simulate-clearance", async (req, res) => {
       clearanceResult: result,
     });
   } catch (e: any) {
-    console.error("Clearance error:", e);
-    res.status(500).json({ error: "Failed to simulate clearance", message: e.message });
+    return safeAdminError(req, res, e, "Failed to simulate clearance");
   }
 });
 
@@ -1003,11 +1007,7 @@ router.post("/simulate-pipeline", async (req, res) => {
       }
     });
   } catch (err: any) {
-    console.error("Simulation pipeline error:", err);
-    res.status(500).json({
-      error: "Simulation pipeline execution failed",
-      message: err.message || "Unknown error during simulation pipeline"
-    });
+    return safeAdminError(req, res, err, "Simulation pipeline execution failed");
   }
 });
 
@@ -1172,11 +1172,7 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       message: `Simulation records for Run ID ${rawRunId} have been pruned.`
     });
   } catch (err: any) {
-    console.error("Simulation pruning error:", err);
-    res.status(500).json({
-      error: "Failed to prune simulation records",
-      message: err.message || "Unknown error during pruning"
-    });
+    return safeAdminError(req, res, err, "Failed to prune simulation records");
   }
 });
 

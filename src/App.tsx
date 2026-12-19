@@ -913,33 +913,9 @@ function DashboardSelector({ role }: { role: string }) {
 installAuthAxiosInterceptors(axios);
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(() => {
-    const t = localStorage.getItem("gcm_token");
-    if (isTokenExpired(t)) {
-      clearAuthStorage();
-      return null;
-    }
-    return t;
-  });
-
-  const [user, setUser] = useState<any>(() => {
-    const t = localStorage.getItem("gcm_token");
-    if (isTokenExpired(t)) {
-      return null;
-    }
-    const u = localStorage.getItem("gcm_user");
-    if (!u) return null;
-    try {
-      const parsed = JSON.parse(u);
-      if (parsed?.role) {
-        localStorage.setItem("gcm_user_role", parsed.role);
-        localStorage.setItem("activeRole", parsed.role);
-      }
-      return parsed;
-    } catch {
-      return null;
-    }
-  });
+  // 4f: Session token is held in HttpOnly Secure SameSite=Strict cookie; role & user stay in React state/context only.
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<any>(null);
 
   const authSessionGenRef = useRef(0);
   const activeTokenRef = useRef<string | null>(token);
@@ -951,22 +927,19 @@ export default function App() {
     activeTokenRef.current = null;
     clearAuthStorage();
     delete axios.defaults.headers.common["Authorization"];
+    axios.post("/api/auth/logout", {}, { withCredentials: true }).catch(() => {});
     setToken(null);
     setUser(null);
   }, []);
 
-  const handleLogin = (newToken: string, newUser: any) => {
+  const handleLogin = (_newToken: string, newUser: any) => {
     authSessionGenRef.current += 1;
-    activeTokenRef.current = newToken;
+    activeTokenRef.current = "cookie-session";
     clearAuthStorage();
     const assignedRole = newUser?.role || "Viewer";
     const normalizedUser = { ...newUser, role: assignedRole };
-    localStorage.setItem("gcm_token", newToken);
-    localStorage.setItem("gcm_user", JSON.stringify(normalizedUser));
-    localStorage.setItem("gcm_user_role", assignedRole);
-    localStorage.setItem("activeRole", assignedRole);
     delete axios.defaults.headers.common["Authorization"];
-    setToken(newToken);
+    setToken("cookie-session");
     setUser(normalizedUser);
   };
 
@@ -976,63 +949,41 @@ export default function App() {
     const controller = new AbortController();
     let cancelled = false;
 
-    const isStillActiveSession = (expectedToken: string) =>
-      !cancelled &&
-      authSessionGenRef.current === sessionGen &&
-      activeTokenRef.current === expectedToken &&
-      localStorage.getItem("gcm_token") === expectedToken;
+    const isStillActiveSession = () =>
+      !cancelled && authSessionGenRef.current === sessionGen;
 
-    if (token) {
-      if (isTokenExpired(token)) {
-        handleLogout();
-        return;
-      }
-      const ownedToken = token;
-      // Validate session and refresh authoritative server-side user role with strict ownership checks
-      axios
-        .get("/api/auth/me", {
-          signal: controller.signal,
-          headers: { Authorization: `Bearer ${ownedToken}` },
-        })
-        .then((res) => {
-          if (!isStillActiveSession(ownedToken)) {
-            return;
-          }
-          if (res.data?.user) {
-            const authoritativeRole = res.data.user.role || "Viewer";
-            const refreshedUser = { ...res.data.user, role: authoritativeRole };
-            localStorage.setItem("gcm_user", JSON.stringify(refreshedUser));
-            localStorage.setItem("gcm_user_role", authoritativeRole);
-            localStorage.setItem("activeRole", authoritativeRole);
-            setUser(refreshedUser);
-          }
-        })
-        .catch((err) => {
-          if (axios.isCancel(err) || err?.code === "ERR_CANCELED" || err?.name === "CanceledError") {
-            return;
-          }
-          if (!isStillActiveSession(ownedToken)) {
-            return;
-          }
-          if (err.response?.status === 401 || err.response?.status === 403) {
-            handleLogout();
-          }
-        });
-    } else {
-      delete axios.defaults.headers.common["Authorization"];
-    }
+    // Validate HttpOnly cookie session and hydrate authoritative server-side user & role into React state
+    axios
+      .get("/api/auth/me", {
+        signal: controller.signal,
+        withCredentials: true,
+      })
+      .then((res) => {
+        if (!isStillActiveSession()) {
+          return;
+        }
+        if (res.data?.user) {
+          const authoritativeRole = res.data.user.role || "Viewer";
+          const refreshedUser = { ...res.data.user, role: authoritativeRole };
+          setToken("cookie-session");
+          setUser(refreshedUser);
+        }
+      })
+      .catch((err) => {
+        if (axios.isCancel(err) || err?.code === "ERR_CANCELED" || err?.name === "CanceledError") {
+          return;
+        }
+        if (!isStillActiveSession()) {
+          return;
+        }
+        if (err.response?.status === 401 || err.response?.status === 403) {
+          clearAuthStorage();
+          setToken(null);
+          setUser(null);
+        }
+      });
 
-    const onAuthLogout = (evt: Event) => {
-      const detail = (evt as CustomEvent)?.detail;
-      if (
-        !shouldHandleAuthLogoutEvent(
-          detail,
-          activeTokenRef.current,
-          localStorage.getItem("gcm_token")
-        )
-      ) {
-        return;
-      }
+    const onAuthLogout = () => {
       handleLogout();
     };
     window.addEventListener("gcm:auth_logout", onAuthLogout);

@@ -15,6 +15,10 @@ model User {
   name         String
   role         String
   isActive     Boolean  @default(true)
+  failedLoginAttempts Int @default(0)
+  lockedUntil  DateTime?
+  lastFailedLoginAuditAt DateTime?
+  lastFailedLoginIp String?
   createdAt    DateTime @default(now())
 
   mfaCredential MfaCredential?
@@ -992,6 +996,7 @@ model Document {
   url            String    @default("https://example.com/mock-file.pdf")
   entityType     String // maps to source_module
   entityId       String // maps to source_record_id
+  classification String    @default("GENERAL") // Server-assigned immutable: PAYROLL, FINANCE, COMMERCIAL, PROCUREMENT, HR, PROJECT, GENERAL
   uploadMetadata String? // upload metadata json string
   expiry         DateTime? // link expiry date
   signedUrl      String? // signed URL placeholder

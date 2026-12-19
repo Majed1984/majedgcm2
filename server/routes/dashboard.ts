@@ -1012,7 +1012,10 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         }
 
         const payments = await prisma.payment.findMany({
-          where: { paymentDate: { gte: twelveMonthsAgo } }
+          where: { paymentDate: { gte: twelveMonthsAgo }, status: { not: "VOIDED" } },
+          select: { paymentDate: true, amount: true },
+          orderBy: { paymentDate: "desc" },
+          take: 5000,
         });
         payments.forEach(p => {
           const key = `${p.paymentDate.getFullYear()}-${String(p.paymentDate.getMonth() + 1).padStart(2, '0')}`;
@@ -1023,7 +1026,9 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
         const approvedBills = await prisma.vendorBill.findMany({
           where: { createdAt: { gte: twelveMonthsAgo }, status: { in: ["APPROVED", "PAID"] } },
-          select: { createdAt: true, totalAmount: true }
+          select: { createdAt: true, totalAmount: true },
+          orderBy: { createdAt: "desc" },
+          take: 5000,
         });
         approvedBills.forEach(vb => {
           const key = `${vb.createdAt.getFullYear()}-${String(vb.createdAt.getMonth() + 1).padStart(2, '0')}`;
@@ -1034,7 +1039,9 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
         const usages = await prisma.equipmentUsage.findMany({
           where: { date: { gte: twelveMonthsAgo }, status: { in: ["APPROVED", "INVOICE_READY", "INVOICED"] } },
-          select: { date: true, cost: true }
+          select: { date: true, cost: true },
+          orderBy: { date: "desc" },
+          take: 5000,
         });
         usages.forEach(u => {
           const key = `${u.date.getFullYear()}-${String(u.date.getMonth() + 1).padStart(2, '0')}`;
@@ -1045,7 +1052,9 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
         const payslips = await prisma.payslip.findMany({
           where: { createdAt: { gte: twelveMonthsAgo }, status: "PAID" },
-          select: { createdAt: true, netSalary: true }
+          select: { createdAt: true, netSalary: true },
+          orderBy: { createdAt: "desc" },
+          take: 5000,
         });
         payslips.forEach(p => {
           const key = `${p.createdAt.getFullYear()}-${String(p.createdAt.getMonth() + 1).padStart(2, '0')}`;
@@ -1131,18 +1140,25 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       let totalPaid = 0;
       let totalOutstanding = 0;
       if (!maskFinance) {
-        const invoices = await prisma.financeInvoice.findMany({
-          where: { isIssued: true, status: { not: "CANCELLED" } },
-          include: { payments: true }
-        });
+        const [invGrouped, paidAgg] = await Promise.all([
+          prisma.financeInvoice.groupBy({
+            by: ["invoiceTypeCode"],
+            where: { isIssued: true, status: { not: "CANCELLED" } },
+            _sum: { amount: true, vatAmount: true, grossAmount: true },
+          }),
+          prisma.payment.aggregate({
+            where: { status: { not: "VOIDED" }, invoice: { isIssued: true, status: { not: "CANCELLED" } } },
+            _sum: { amount: true },
+          }),
+        ]);
         totalReceivables = roundHalala(
-          invoices.reduce((sum, inv) => {
-            const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-            const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+          invGrouped.reduce((sum, g) => {
+            const sign = String(g.invoiceTypeCode || "388") === "381" ? -1 : 1;
+            const gross = g._sum.grossAmount ?? roundHalala((g._sum.amount || 0) + (g._sum.vatAmount ?? roundHalala((g._sum.amount || 0) * 0.15)));
             return sum + sign * gross;
           }, 0)
         );
-        totalPaid = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
+        totalPaid = roundHalala(paidAgg._sum.amount || 0);
         totalOutstanding = roundHalala(Math.max(0, totalReceivables - totalPaid));
       }
 
@@ -1248,15 +1264,15 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       // Active Opportunity Value
       let activeOpportunityValueRaw = 0;
       if (canViewProposals) {
-        const activeProps = await prisma.proposal.findMany({
+        const activePropsAgg = await prisma.proposal.aggregate({
           where: {
             status: {
               in: ["DRAFT", "INTERNAL_APPROVAL_PENDING", "PENDING_APPROVAL", "APPROVED", "READY_FOR_SUBMISSION", "SUBMITTED", "REVISION_STAGE", "UNDER_REVISION", "REVISION"]
             }
           },
-          select: { value: true }
+          _sum: { value: true }
         });
-        activeOpportunityValueRaw = roundHalala(activeProps.reduce((sum, p) => sum + p.value, 0));
+        activeOpportunityValueRaw = roundHalala(activePropsAgg._sum.value || 0);
       }
 
       // Project Progress & Deliveries
@@ -1264,7 +1280,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       if (canViewProjects) {
         const activeProjects = await prisma.project.findMany({
           where: { status: { in: ["ACTIVE", "IN_PROGRESS"] } },
-          include: { milestones: true }
+          select: { progress: true, milestones: { select: { progress: true } } },
+          take: 500,
         });
         let totalProgress = 0;
         let projectCountWithProgress = 0;
@@ -1284,14 +1301,12 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       // Fleet Utilization
       let fleetUtilizationRaw = 0;
       if (canViewFleet) {
-        const totalFleet = await prisma.equipment.count();
-        const activeEq = await prisma.equipmentAssignment.findMany({
-          where: { status: "ACTIVE" },
-          select: { equipmentId: true },
-          distinct: ['equipmentId']
-        });
-        const assignedEqCount = await prisma.equipment.count({ where: { status: "ASSIGNED" } });
-        const activeFleet = Math.max(activeEq.length, assignedEqCount);
+        const [totalFleet, activeEqGroups, assignedEqCount] = await Promise.all([
+          prisma.equipment.count(),
+          prisma.equipmentAssignment.groupBy({ by: ["equipmentId"], where: { status: "ACTIVE" } }),
+          prisma.equipment.count({ where: { status: "ASSIGNED" } }),
+        ]);
+        const activeFleet = Math.max(activeEqGroups.length, assignedEqCount);
         fleetUtilizationRaw = totalFleet > 0 ? Math.round((activeFleet / totalFleet) * 100) : 0;
       }
 
@@ -1300,57 +1315,59 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       if (canViewManpower) {
         const oneWeekAgo = new Date();
         oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-        const lines = await prisma.groupTimesheetWorker.findMany({
+        const linesAgg = await prisma.groupTimesheetWorker.aggregate({
           where: {
             group_timesheet: {
               created_at: { gte: oneWeekAgo }
             }
           },
-          select: { regular_hours: true, overtime_hours: true }
+          _sum: { regular_hours: true, overtime_hours: true }
         });
-        manpowerHoursThisWeekRaw = lines.reduce((sum, l) => sum + (l.regular_hours || 0) + (l.overtime_hours || 0), 0);
+        manpowerHoursThisWeekRaw = (linesAgg._sum.regular_hours || 0) + (linesAgg._sum.overtime_hours || 0);
       }
 
       // Accounts Receivable
       let accountsReceivableRaw = 0;
       if (canViewFinance) {
-        const invoices = await prisma.financeInvoice.findMany({
-          where: { isIssued: true, status: { not: "CANCELLED" } },
-          include: { payments: true }
-        });
-        const totalReceivables = invoices.reduce((sum, inv) => {
-          const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-          const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+        const [invGrouped, paidAgg] = await Promise.all([
+          prisma.financeInvoice.groupBy({
+            by: ["invoiceTypeCode"],
+            where: { isIssued: true, status: { not: "CANCELLED" } },
+            _sum: { amount: true, vatAmount: true, grossAmount: true },
+          }),
+          prisma.payment.aggregate({
+            where: { status: { not: "VOIDED" }, invoice: { isIssued: true, status: { not: "CANCELLED" } } },
+            _sum: { amount: true },
+          }),
+        ]);
+        const totalReceivables = invGrouped.reduce((sum, g) => {
+          const sign = String(g.invoiceTypeCode || "388") === "381" ? -1 : 1;
+          const gross = g._sum.grossAmount ?? roundHalala((g._sum.amount || 0) + (g._sum.vatAmount ?? roundHalala((g._sum.amount || 0) * 0.15)));
           return sum + sign * gross;
         }, 0);
-        const totalPaid = invoices.reduce((sum, inv) => {
-          const pSum = inv.payments?.reduce((s, p) => s + p.amount, 0) || 0;
-          return sum + pSum;
-        }, 0);
+        const totalPaid = paidAgg._sum.amount || 0;
         accountsReceivableRaw = roundHalala(Math.max(0, totalReceivables - totalPaid));
       }
 
       // Accounts Payable: Computed strictly from APPROVED VendorBills (never from unreceived ORDERED POs)
       let accountsPayableRaw = 0;
       if (canViewProcurement || canViewFinance) {
-        const approvedBills = await prisma.vendorBill.findMany({
+        const approvedBillsAgg = await prisma.vendorBill.aggregate({
           where: { status: "APPROVED" },
-          select: { totalAmount: true }
+          _sum: { totalAmount: true }
         });
-        accountsPayableRaw = roundHalala(approvedBills.reduce((sum, vb) => sum + vb.totalAmount, 0));
+        accountsPayableRaw = roundHalala(approvedBillsAgg._sum.totalAmount || 0);
       }
 
       // Total Income YTD
       const startOfYear = new Date(new Date().getFullYear(), 0, 1);
       let totalIncomeYtdRaw = 0;
       if (canViewFinance) {
-        const payments = await prisma.payment.findMany({
-          where: {
-            paymentDate: { gte: startOfYear }
-          },
-          select: { amount: true }
+        const paymentsAgg = await prisma.payment.aggregate({
+          where: { paymentDate: { gte: startOfYear }, status: { not: "VOIDED" } },
+          _sum: { amount: true }
         });
-        totalIncomeYtdRaw = roundHalala(payments.reduce((sum, p) => sum + p.amount, 0));
+        totalIncomeYtdRaw = roundHalala(paymentsAgg._sum.amount || 0);
       }
 
       // Total Expenses YTD (Sum of APPROVED VendorBills YTD + Approved Fleet Usages YTD + PAID Payslips YTD)
@@ -1358,38 +1375,38 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       if (canViewFinance || canViewProcurement || canViewPayroll) {
         let vendorBillExpense = 0;
         if (canViewProcurement || canViewFinance) {
-          const approvedBillsYtd = await prisma.vendorBill.findMany({
+          const approvedBillsYtdAgg = await prisma.vendorBill.aggregate({
             where: {
               createdAt: { gte: startOfYear },
               status: { in: ["APPROVED", "PAID"] }
             },
-            select: { totalAmount: true }
+            _sum: { totalAmount: true }
           });
-          vendorBillExpense = approvedBillsYtd.reduce((sum, vb) => sum + vb.totalAmount, 0);
+          vendorBillExpense = approvedBillsYtdAgg._sum.totalAmount || 0;
         }
 
         let equipmentExpense = 0;
         if (canViewFleet || canViewFinance) {
-          const usages = await prisma.equipmentUsage.findMany({
+          const usagesAgg = await prisma.equipmentUsage.aggregate({
             where: {
               date: { gte: startOfYear },
               status: { in: ["APPROVED", "INVOICE_READY", "INVOICED"] }
             },
-            select: { cost: true }
+            _sum: { cost: true }
           });
-          equipmentExpense = usages.reduce((sum, u) => sum + u.cost, 0);
+          equipmentExpense = usagesAgg._sum.cost || 0;
         }
 
         let salariesExpense = 0;
         if (canViewPayroll || canViewFinance) {
-          const payslips = await prisma.payslip.findMany({
+          const payslipsAgg = await prisma.payslip.aggregate({
             where: {
               createdAt: { gte: startOfYear },
               status: "PAID"
             },
-            select: { netSalary: true }
+            _sum: { netSalary: true }
           });
-          salariesExpense = payslips.reduce((sum, p) => sum + p.netSalary, 0);
+          salariesExpense = payslipsAgg._sum.netSalary || 0;
         }
 
         totalExpensesYtdRaw = roundHalala(vendorBillExpense + equipmentExpense + salariesExpense);
@@ -1460,7 +1477,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       }
 
       if (canViewDocuments) {
-        const expiringDocs = (await readableDocuments(role, await prisma.document.findMany({ where: { expiry: { not: null } }, orderBy: { expiry: 'asc' } }))).slice(0, 12);
+        const expiringDocs = (await readableDocuments(role, await prisma.document.findMany({ where: { expiry: { not: null } }, orderBy: { expiry: 'asc' }, take: 50 }))).slice(0, 12);
         const settings = await getSystemSettings();
         const warningDays = Number(settings.iqamaExpiryWarningDays ?? 30);
         const now = new Date();
@@ -1695,7 +1712,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         prisma.proposal.count({
           where: { status: { in: ["REVISION_STAGE", "UNDER_REVISION", "REVISION"] } }
         }),
-        prisma.proposal.findMany({ select: { value: true } }),
+        prisma.proposal.aggregate({ _sum: { value: true } }),
         prisma.transactionHeader.count({ where: { status: "Expired" } }),
         prisma.transactionHeader.count({ where: { status: "Draft" } }),
         prisma.contract.count({ where: { status: "PENDING_APPROVAL" } }),
@@ -1748,12 +1765,12 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } }),
         prisma.financeInvoice.count({ where: { isIssued: true } }),
         prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
-        prisma.material.findMany(),
-        canViewDocs ? prisma.document.findMany() : Promise.resolve([]),
+        prisma.material.findMany({ select: { quantity: true, minStock: true }, take: 2000 }),
+        canViewDocs ? prisma.document.findMany({ take: 1000, orderBy: { createdAt: "desc" } }) : Promise.resolve([]),
         prisma.auditLog.count(),
-        prisma.financeInvoice.findMany({ where: { isIssued: true, status: { not: "CANCELLED" } }, include: { payments: true } }),
-        prisma.payment.findMany({ where: { paymentDate: { gte: startOfYear } }, select: { amount: true } }),
-        prisma.vendorBill.findMany({ where: { status: "APPROVED" }, select: { totalAmount: true } }),
+        prisma.financeInvoice.groupBy({ by: ["invoiceTypeCode"], where: { isIssued: true, status: { not: "CANCELLED" } }, _sum: { amount: true, vatAmount: true, grossAmount: true } }),
+        prisma.payment.aggregate({ where: { paymentDate: { gte: startOfYear }, status: { not: "VOIDED" } }, _sum: { amount: true } }),
+        prisma.vendorBill.aggregate({ where: { status: "APPROVED" }, _sum: { totalAmount: true } }),
         prisma.vendorBill.aggregate({
           where: { createdAt: { gte: startOfYear }, status: { in: ["APPROVED", "PAID"] } },
           _sum: { totalAmount: true }
@@ -1791,7 +1808,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         peopleWorkflowQueue(role, (req as any).user),
       ]);
 
-      const totalProposalValueRaw = roundHalala(proposalsList.reduce((sum, p) => sum + p.value, 0));
+      const totalProposalValueRaw = roundHalala((proposalsList as any)?._sum?.value || 0);
       const latestPayrollStatus = latestPayrollBatch?.status || "NO_BATCHES";
       const manpowerHoursThisWeekRaw = weeklyLines.reduce(
         (sum, l) => sum + (l.regular_hours || 0) + (l.overtime_hours || 0),
@@ -1809,22 +1826,26 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const documentsUploadedThisWeek = visibleDocs.filter(doc => doc.createdAt.getTime() >= oneWeekAgo.getTime()).length;
 
       const totalReceivablesRaw = roundHalala(
-        invoices.reduce((sum, inv) => {
-          const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-          const gross = inv.grossAmount ?? roundHalala(inv.amount + (inv.vatAmount ?? roundHalala(inv.amount * 0.15)));
+        (invoices as any[]).reduce((sum, g) => {
+          const sign = String(g.invoiceTypeCode || "388") === "381" ? -1 : 1;
+          const gross = g._sum?.grossAmount ?? roundHalala((g._sum?.amount || 0) + (g._sum?.vatAmount ?? roundHalala((g._sum?.amount || 0) * 0.15)));
           return sum + sign * gross;
         }, 0)
       );
       const totalVatOutputRaw = roundHalala(
-        invoices.reduce((sum, inv) => {
-          const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-          return sum + sign * (inv.vatAmount ?? roundHalala(inv.amount * 0.15));
+        (invoices as any[]).reduce((sum, g) => {
+          const sign = String(g.invoiceTypeCode || "388") === "381" ? -1 : 1;
+          return sum + sign * (g._sum?.vatAmount ?? roundHalala((g._sum?.amount || 0) * 0.15));
         }, 0)
       );
-      const totalPaidRaw = roundHalala(invoices.reduce((sum, inv) => sum + (inv.payments?.reduce((s, p) => s + p.amount, 0) || 0), 0));
+      const totalPaidAgg = await prisma.payment.aggregate({
+        where: { status: { not: "VOIDED" }, invoice: { isIssued: true, status: { not: "CANCELLED" } } },
+        _sum: { amount: true },
+      });
+      const totalPaidRaw = roundHalala(totalPaidAgg._sum.amount || 0);
       const accountsReceivableRaw = roundHalala(Math.max(0, totalReceivablesRaw - totalPaidRaw));
-      const totalIncomeYtdRaw = roundHalala(paymentsYtd.reduce((sum, p) => sum + p.amount, 0));
-      const accountsPayableRaw = roundHalala(approvedBillsAll.reduce((sum, vb) => sum + vb.totalAmount, 0));
+      const totalIncomeYtdRaw = roundHalala((paymentsYtd as any)?._sum?.amount || 0);
+      const accountsPayableRaw = roundHalala((approvedBillsAll as any)?._sum?.totalAmount || 0);
       const totalExpensesRaw = roundHalala(
         (vendorBillsYtdAgg._sum.totalAmount || 0) +
         (usagesYtdAgg._sum.cost || 0) +

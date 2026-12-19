@@ -85,6 +85,25 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
   eject: () => void;
 } {
   const reqId = axiosInstance.interceptors.request.use((config) => {
+    config.withCredentials = true;
+    const method = String(config.method || "GET").toUpperCase();
+    if (!["GET", "HEAD", "OPTIONS"].includes(method) && typeof document !== "undefined") {
+      const prefix = "gcm_csrf=";
+      for (const part of document.cookie.split(";")) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(prefix)) {
+          const csrfToken = decodeURIComponent(trimmed.slice(prefix.length));
+          if (csrfToken) {
+            if (config.headers && typeof (config.headers as any).set === "function") {
+              (config.headers as any).set("X-CSRF-Token", csrfToken);
+            } else {
+              config.headers = { ...(config.headers as any), "X-CSRF-Token": csrfToken } as any;
+            }
+          }
+          break;
+        }
+      }
+    }
     const isPublicAuthRoute = isPublicAuthUrl(config.url);
     const rawActiveToken = typeof localStorage !== "undefined" ? localStorage.getItem("gcm_token") : null;
     const activeToken = rawActiveToken && rawActiveToken.trim().length > 0 ? rawActiveToken.trim() : null;

@@ -1414,7 +1414,11 @@ router.get("/gosi-report/csv", async (req, res) => {
       orderBy: { code: "asc" },
     });
 
-    const csvEscape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csvEscape = (v: unknown) => {
+      const s = String(v ?? "");
+      const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const header = [
       "Worker Code",
       "Full Name",

@@ -6,15 +6,32 @@ import { prisma, generateCode, hasPermission, validateApprover, shouldMask, mask
 
 const router = express.Router();
 
-  router.post("/generate-milestones", async (req, res) => {
+  const milestoneGenLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { trustProxy: false, xForwardedForHeader: false, forwardedHeader: false },
+    keyGenerator: (req) => String((req as any).user?.id || "anonymous"),
+  });
+
+  router.post("/generate-milestones", milestoneGenLimit, async (req, res) => {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "projects", "create")) {
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const { projectId, projectTitle, projectValue } = req.body;
-      if (!projectId || !projectTitle || !projectValue) {
-        return res.status(400).json({ error: "ProjectId, projectTitle and projectValue are required" });
+      const { projectId, projectTitle, projectValue } = req.body || {};
+      const parsedVal = Number(projectValue);
+      if (
+        typeof projectId !== "string" || !projectId.trim() || projectId.length > 100 ||
+        typeof projectTitle !== "string" || !projectTitle.trim() || projectTitle.length > 200 ||
+        !Number.isFinite(parsedVal) || parsedVal <= 0 || parsedVal > 1e12
+      ) {
+        return res.status(400).json({
+          error: "Valid projectId, projectTitle (<= 200 chars), and positive finite projectValue are required.",
+          code: "INVALID_MILESTONE_GENERATION_INPUT",
+        });
       }
 
       const prompt = `You are a professional contracting project planning advisor for Gulf Contracting & Manpower (GCM).

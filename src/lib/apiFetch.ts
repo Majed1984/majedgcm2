@@ -1,8 +1,19 @@
-import { isTokenExpired, triggerGlobalLogout } from "./authUtils";
+import { triggerGlobalLogout } from "./authUtils";
+
+function readCookie(name: string): string {
+  if (typeof document === "undefined") return "";
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return "";
+}
 
 export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Response> => {
   let [resource, config] = args;
-  const token = typeof window !== "undefined" ? localStorage.getItem("gcm_token") : null;
 
   const rawUrl = typeof resource === "string" ? resource : resource instanceof Request ? resource.url : String(resource);
   const isPublicAuthRoute =
@@ -16,17 +27,14 @@ export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Respo
     ...(config.headers as Record<string, string> || {})
   };
 
-  const requestToken = !isPublicAuthRoute && token ? token.trim() : "";
-
-  if (requestToken) {
-    if (isTokenExpired(requestToken)) {
-      triggerGlobalLogout(requestToken);
-      return new Response(JSON.stringify({ error: "Session expired", code: "TOKEN_EXPIRED" }), {
-        status: 401,
-        headers: { "Content-Type": "application/json" }
-      });
+  // 4f: Cookie-based HttpOnly session with double-submit CSRF protection
+  config.credentials = "include";
+  const method = String(config.method || "GET").toUpperCase();
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const csrfToken = readCookie("gcm_csrf");
+    if (csrfToken && !headers["X-CSRF-Token"] && !headers["x-csrf-token"]) {
+      headers["X-CSRF-Token"] = csrfToken;
     }
-    headers['Authorization'] = `Bearer ${requestToken}`;
   }
 
   // Ensure client-side role impersonation headers are never sent
@@ -36,12 +44,11 @@ export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Respo
   config.headers = headers;
   const response = await fetch(resource, config);
 
-  if (!isPublicAuthRoute && requestToken && response.status === 401) {
-    triggerGlobalLogout(requestToken);
+  if (!isPublicAuthRoute && response.status === 401) {
+    triggerGlobalLogout();
   }
 
   // Safe wrapper around json() to guard against HTML 404/500 responses
-  const originalJson = response.json.bind(response);
   response.json = async () => {
     try {
       const text = await response.text();

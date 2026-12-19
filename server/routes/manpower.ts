@@ -43,6 +43,16 @@ import {
 
 const router = express.Router();
 
+function safeManpowerError(req: any, res: any, e: any, genericMessage: string) {
+  const status = Number(e?.httpStatus || e?.statusCode || 500);
+  const requestId = String(req?.requestId || req?.headers?.["x-request-id"] || crypto.randomUUID());
+  console.error(`[MANPOWER_ERROR][req:${requestId}] ${genericMessage}:`, e);
+  if (status >= 400 && status < 500 && e?.message) {
+    return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.extra || {}), requestId });
+  }
+  return res.status(500).json({ error: genericMessage, ...(e?.code ? { code: e.code } : {}), requestId });
+}
+
 const MANPOWER_DOMAIN = "MANPOWER_WORKER";
 
 // Historical operational/financial links retain identity, never an HR dossier.
@@ -1768,7 +1778,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         return updated;
       });
       res.json(maskEntity(result, actor.role));
-    } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message, code: e.code }); }
+    } catch (e: any) { return safeManpowerError(req, res, e, "Failed to update deployment record"); }
   });
 
   router.post("/assignments", async (req, res) => {
@@ -4509,7 +4519,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       res.json(maskEntity({ success: true, ...result }, role));
     } catch (e: any) {
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to transfer worker", ...(e.code ? { code: e.code } : {}) });
+      return safeManpowerError(req, res, e, "Failed to transfer worker");
     }
   });
 
@@ -4613,7 +4623,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     } catch (e: any) {
       if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code});
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to release deployment group" });
+      return safeManpowerError(req, res, e, "Failed to release deployment group");
     }
   });
 
@@ -4672,7 +4682,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     } catch (e: any) {
       if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code});
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to complete deployment group" });
+      return safeManpowerError(req, res, e, "Failed to complete deployment group");
     }
   });
 
@@ -5106,7 +5116,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(maskEntity(items, role));
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message || "Failed to list vendor accruals" });
+      return safeManpowerError(req, res, e, "Failed to list vendor accruals");
     }
   });
 
@@ -5120,7 +5130,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const result = await accrueSubcontractedTimesheet(req.params.id, user || role);
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
-      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to accrue vendor payable");
     }
   });
 
@@ -5133,7 +5143,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const items = await listGosiRemittances();
       res.json(maskEntity(items, role));
     } catch (e: any) {
-      res.status(500).json({ error: e.message || "Failed to list GOSI remittances" });
+      return safeManpowerError(req, res, e, "Failed to list GOSI remittances");
     }
   });
 
@@ -5147,7 +5157,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const result = await createAndPayGosiRemittance(req.body, user || role);
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
-      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to record GOSI remittance");
     }
   });
 
@@ -5160,7 +5170,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const items = await listFinalSettlements(req.query.workerId as string | undefined);
       res.json(maskEntity(items, role));
     } catch (e: any) {
-      res.status(500).json({ error: e.message || "Failed to load final settlements" });
+      return safeManpowerError(req, res, e, "Failed to load final settlements");
     }
   });
 
@@ -5174,7 +5184,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const created = await createFinalSettlement(req.body, user || role);
       res.status(201).json(maskEntity(created, role));
     } catch (e: any) {
-      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to prepare final settlement");
     }
   });
 
@@ -5188,7 +5198,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const approved = await approveFinalSettlement(req.params.id, user || role);
       res.json(maskEntity(approved, role));
     } catch (e: any) {
-      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to approve final settlement");
     }
   });
 
@@ -5202,7 +5212,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const paid = await payFinalSettlement(req.params.id, req.body, user || role);
       res.json(maskEntity(paid, role));
     } catch (e: any) {
-      res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to disburse final settlement");
     }
   });
 
@@ -5213,7 +5223,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const camps = await listCampsWithOccupancy();
       res.json(maskEntity(camps, role));
     } catch (e: any) {
-      res.status(500).json({ error: e.message || "Failed to fetch camps" });
+      return safeManpowerError(req, res, e, "Failed to fetch camps");
     }
   });
 
@@ -5227,7 +5237,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const camp = await createCamp(req.body, user || role);
       res.status(201).json(camp);
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to create camp");
     }
   });
 
@@ -5239,7 +5249,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const room = await addCampRoom(req.params.campId, req.body, user || role);
       res.status(201).json(room);
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to add camp room");
     }
   });
 
@@ -5251,7 +5261,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const asg = await checkInWorkerToCamp(req.params.roomId, req.body, user || role);
       res.status(201).json(asg);
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to check worker into camp");
     }
   });
 
@@ -5263,7 +5273,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const updated = await checkOutWorkerFromCamp(req.params.assignmentId, user || role);
       res.json(updated);
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to check worker out of camp");
     }
   });
 
@@ -5277,7 +5287,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const result = await postCampCostAllocationToProject(req.body, user || role);
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message, code: e.code });
+      return safeManpowerError(req, res, e, "Failed to allocate camp cost");
     }
   });
 
@@ -5288,7 +5298,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const profile = await getWorker360Profile(req.params.id);
       res.json(maskEntity(profile, role));
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message || "Failed to load Worker 360 profile" });
+      return safeManpowerError(req, res, e, "Failed to load Worker 360 profile");
     }
   });
 
@@ -5301,7 +5311,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
       res.send(pdf);
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message || "Failed to generate Gate Pass PDF" });
+      return safeManpowerError(req, res, e, "Failed to generate Gate Pass PDF");
     }
   });
 
@@ -5314,7 +5324,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
       res.send(pdf);
     } catch (e: any) {
-      res.status(e.statusCode || 500).json({ error: e.message || "Failed to generate Deployment Letter PDF" });
+      return safeManpowerError(req, res, e, "Failed to generate Deployment Letter PDF");
     }
   });
 
