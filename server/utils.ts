@@ -813,6 +813,8 @@ export interface PersistedSystemSettings {
   iqamaExpiryWarningDays: number;
   contractExpiryWarningDays: number;
   insuranceExpiryWarningDays: number;
+  maxCommissionRatePct: number;
+  stockAdjustmentApprovalThreshold: number;
   updatedAt?: string;
   updatedBy?: string;
   [key: string]: any;
@@ -841,7 +843,9 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
     : process.env.NODE_ENV !== "production",
   iqamaExpiryWarningDays: 60,
   contractExpiryWarningDays: 30,
-  insuranceExpiryWarningDays: 30
+  insuranceExpiryWarningDays: 30,
+  maxCommissionRatePct: 15,
+  stockAdjustmentApprovalThreshold: 5000
 };
 
 import { z } from "zod";
@@ -875,6 +879,8 @@ export const SystemSettingsUpdateSchema = z
     iqamaExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     contractExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
+    maxCommissionRatePct: z.coerce.number().min(0).max(100).optional(),
+    stockAdjustmentApprovalThreshold: z.coerce.number().min(0).optional(),
   })
   .passthrough();
 

@@ -39,6 +39,7 @@ model Client {
   postalZone     String?
   country        String?  @default("SA")
   creditLimit    Float    @default(0)
+  creditUnlimited Boolean @default(false)
   paymentTerms   String?  @default("Net 30 Days")
   defaultDiscountPct Float @default(0)
   collectorUserId    String?
@@ -1123,6 +1124,7 @@ model Material {
   minStock             Float                         @default(10)
   unitCost             Float
   sellingPrice         Float                         @default(0)
+  floorPrice           Float?
   unit                 String                        @default("PCS")
   taxCategoryCode      String                        @default("S") // S, Z, E, O
   vatRate              Float                         @default(0.15)
@@ -2472,9 +2474,12 @@ model StockAdjustment {
   unitCost       Float    @default(0)
   totalValue     Float    @default(0)
   reason         String
-  status         String   @default("POSTED") // DRAFT, POSTED
+  status         String   @default("POSTED") // DRAFT, PENDING_APPROVAL, POSTED
   journalEntryId String?
   createdBy      String   @default("SYSTEM")
+  createdById    String?
+  approvedById   String?
+  approvedAt     DateTime?
   createdAt      DateTime @default(now())
 
   material  Material   @relation(fields: [materialId], references: [id])

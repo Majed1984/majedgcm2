@@ -231,6 +231,11 @@
       "id": "M46",
       "name": "20261229000000_finance_controls_hardening",
       "sha256": "4cd2a1262b555e99fab5be515159bb89dde5daa10628cc36d0b957b2e88d8403"
+    },
+    {
+      "id": "M47",
+      "name": "20261230000000_sales_procurement_contract_controls",
+      "sha256": "576ac9605ac45591ac9e72d4a4b4e2166c9beb9ebdf4f8c1b8edac12f5c5686e"
     }
   ],
   "historicalMigrationCompatibility": {

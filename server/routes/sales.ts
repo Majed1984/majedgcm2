@@ -60,14 +60,14 @@ async function ensureDefaultWarehouse(tx: any) {
 
 async function checkCustomerCreditLimit(
   db: any,
-  client: { id: string; creditLimit?: number | null },
+  client: { id: string; creditLimit?: number | null; creditUnlimited?: boolean | null },
   additionalOrderGross: number,
   excludeOrderId?: string
-): Promise<{ ok: boolean; creditLimit: number; currentExposure: number; projectedExposure: number }> {
-  const limit = Number(client.creditLimit || 0);
-  if (limit <= 0) {
-    return { ok: true, creditLimit: 0, currentExposure: 0, projectedExposure: additionalOrderGross };
+): Promise<{ ok: boolean; creditLimit: number; currentExposure: number; projectedExposure: number; unlimited?: boolean }> {
+  if (client.creditUnlimited === true) {
+    return { ok: true, creditLimit: 0, currentExposure: 0, projectedExposure: additionalOrderGross, unlimited: true };
   }
+  const limit = Number(client.creditLimit || 0);
 
   const [unpaidInvoices, openOrders] = await Promise.all([
     db.financeInvoice.findMany({
@@ -379,24 +379,129 @@ router.post("/orders", async (req, res) => {
       return res.status(404).json({ error: "Client not found." });
     }
 
+    const settings = await getSystemSettings(prisma);
+    const maxCommRate = Number.isFinite(Number(settings.maxCommissionRatePct)) ? Number(settings.maxCommissionRatePct) : 15;
+
+    // 3a: Validate commissionRate (reject NaN, negative, or above configured max)
+    const rawCommRate = commissionRate === undefined || commissionRate === null || commissionRate === "" ? 0 : Number(commissionRate);
+    if (!Number.isFinite(rawCommRate) || rawCommRate < 0 || rawCommRate > maxCommRate) {
+      return res.status(400).json({
+        error: `Commission rate must be between 0% and ${maxCommRate}% (configured maximum).`,
+        code: "INVALID_COMMISSION_RATE",
+      });
+    }
+
+    // 3a: Verify proposalId, contractId, warehouseId, priceListId belong to same client / exist
+    if (proposalId) {
+      const prop = await prisma.proposal.findUnique({ where: { id: String(proposalId) }, select: { id: true, clientId: true } });
+      if (!prop) return res.status(404).json({ error: "Linked proposal not found." });
+      if (prop.clientId !== client.id) {
+        return res.status(400).json({ error: "Linked proposal belongs to a different client.", code: "CLIENT_MISMATCH" });
+      }
+    }
+    if (contractId) {
+      const ctr = await prisma.contract.findUnique({ where: { id: String(contractId) }, select: { id: true, clientId: true } });
+      if (!ctr) return res.status(404).json({ error: "Linked contract not found." });
+      if (ctr.clientId !== client.id) {
+        return res.status(400).json({ error: "Linked contract belongs to a different client.", code: "CLIENT_MISMATCH" });
+      }
+    }
+    if (warehouseId) {
+      const whCheck = await prisma.warehouse.findUnique({ where: { id: String(warehouseId) }, select: { id: true, isActive: true } });
+      if (!whCheck || !whCheck.isActive) {
+        return res.status(400).json({ error: "Selected warehouse does not exist or is inactive.", code: "INVALID_WAREHOUSE" });
+      }
+    }
+    if (priceListId) {
+      const plCheck = await prisma.priceList.findUnique({ where: { id: String(priceListId) }, select: { id: true, isActive: true } });
+      if (!plCheck || !plCheck.isActive) {
+        return res.status(400).json({ error: "Selected price list does not exist or is inactive.", code: "INVALID_PRICE_LIST" });
+      }
+    }
+
+    // Preload materials, price list items, and client price overrides for 3a price & floor validation
+    const materialIds = Array.from(new Set(items.map((it: any) => it.materialId).filter(Boolean).map(String)));
+    const [materialsList, plItemsList, overridesList] = await Promise.all([
+      materialIds.length ? prisma.material.findMany({ where: { id: { in: materialIds } } }) : Promise.resolve([]),
+      priceListId && materialIds.length
+        ? prisma.priceListItem.findMany({ where: { priceListId: String(priceListId), materialId: { in: materialIds } } })
+        : Promise.resolve([]),
+      materialIds.length
+        ? prisma.clientPriceOverride.findMany({ where: { clientId: client.id, materialId: { in: materialIds } } })
+        : Promise.resolve([]),
+    ]);
+    const matMap = new Map(materialsList.map((m) => [m.id, m]));
+    const plItemMap = new Map(plItemsList.map((p) => [p.materialId, p]));
+    const overrideMap = new Map(overridesList.map((o) => [o.materialId, o]));
+
     // Compute line totals, discounts, and VAT categories
     let subtotal = 0;
     let discountTotal = 0;
     let vatTotal = 0;
 
     const preparedItems = items.map((raw: any, idx: number) => {
-      const qty = Number(raw.quantity || 0);
-      const unitPrice = roundHalala(Number(raw.unitPrice || 0));
-      const discountPct = Math.max(0, Math.min(100, Number(raw.discountPct ?? client.defaultDiscountPct ?? 0)));
-      if (qty <= 0 || unitPrice < 0) {
-        throw new Error(`Invalid quantity or unit price on line ${idx + 1}.`);
+      const qty = Number(raw.quantity);
+      const rawPrice = Number(raw.unitPrice);
+      const rawDiscountPct = raw.discountPct !== undefined && raw.discountPct !== null && raw.discountPct !== ""
+        ? Number(raw.discountPct)
+        : Number(client.defaultDiscountPct ?? 0);
+      if (!Number.isFinite(qty) || !Number.isFinite(rawPrice) || !Number.isFinite(rawDiscountPct)) {
+        throw Object.assign(new Error(`Non-numeric (NaN) quantity, unitPrice, or discountPct on line ${idx + 1}.`), { httpStatus: 400, code: "INVALID_NUMERIC_INPUT" });
+      }
+      if (qty <= 0 || rawPrice < 0 || rawDiscountPct < 0 || rawDiscountPct > 100) {
+        throw Object.assign(new Error(`Invalid quantity, unit price, or discount percentage on line ${idx + 1}.`), { httpStatus: 400, code: "INVALID_LINE_VALUES" });
+      }
+      const unitPrice = roundHalala(rawPrice);
+      const discountPct = rawDiscountPct;
+
+      // 3a: Validate unitPrice against floor price and price list / client override
+      if (raw.materialId) {
+        const mat = matMap.get(String(raw.materialId));
+        if (mat && mat.floorPrice != null && unitPrice < roundHalala(mat.floorPrice) - 0.001) {
+          throw Object.assign(
+            new Error(`Line ${idx + 1} (${mat.code}): unitPrice SAR ${unitPrice.toFixed(2)} is below floor price SAR ${mat.floorPrice.toFixed(2)}.`),
+            { httpStatus: 400, code: "BELOW_FLOOR_PRICE" }
+          );
+        }
+        const override = overrideMap.get(String(raw.materialId));
+        const plItem = plItemMap.get(String(raw.materialId));
+        if (override) {
+          const minOverride = roundHalala(override.unitPrice * (1 - (override.discountPct || 0) / 100));
+          if (unitPrice < minOverride - 0.01) {
+            throw Object.assign(
+              new Error(`Line ${idx + 1}: unitPrice SAR ${unitPrice.toFixed(2)} is below client agreed price SAR ${minOverride.toFixed(2)}.`),
+              { httpStatus: 400, code: "BELOW_PRICE_LIST" }
+            );
+          }
+        } else if (plItem) {
+          const minPl = roundHalala(plItem.unitPrice * (1 - (plItem.discountPct || 0) / 100));
+          if (unitPrice < minPl - 0.01) {
+            throw Object.assign(
+              new Error(`Line ${idx + 1}: unitPrice SAR ${unitPrice.toFixed(2)} is below price list minimum SAR ${minPl.toFixed(2)}.`),
+              { httpStatus: 400, code: "BELOW_PRICE_LIST" }
+            );
+          }
+        }
       }
 
       const grossBeforeDiscount = roundHalala(qty * unitPrice);
-      const discountAmount = raw.discountAmount !== undefined
-        ? roundHalala(Number(raw.discountAmount))
-        : roundHalala(grossBeforeDiscount * (discountPct / 100));
+      let discountAmount: number;
+      if (raw.discountAmount !== undefined && raw.discountAmount !== null && raw.discountAmount !== "") {
+        const parsedDisc = Number(raw.discountAmount);
+        if (!Number.isFinite(parsedDisc) || parsedDisc < 0 || parsedDisc > grossBeforeDiscount + 0.001) {
+          throw Object.assign(
+            new Error(`Line ${idx + 1}: discountAmount must be between 0 and gross line amount (SAR ${grossBeforeDiscount.toFixed(2)}).`),
+            { httpStatus: 400, code: "INVALID_DISCOUNT_AMOUNT" }
+          );
+        }
+        discountAmount = roundHalala(parsedDisc);
+      } else {
+        discountAmount = roundHalala(grossBeforeDiscount * (discountPct / 100));
+      }
       const lineTotal = roundHalala(Math.max(0, grossBeforeDiscount - discountAmount));
+      if (raw.vatRate !== undefined && raw.vatRate !== null && !Number.isFinite(Number(raw.vatRate))) {
+        throw Object.assign(new Error(`Invalid vatRate on line ${idx + 1}.`), { httpStatus: 400, code: "INVALID_NUMERIC_INPUT" });
+      }
       const { taxCategoryCode, vatRate } = normalizeTaxCategory(raw.taxCategoryCode, raw.vatRate);
       if (taxCategoryCode !== "S" && !String(raw.taxExemptionReasonCode || "").trim()) {
         // Provide standard KSA default exemption reason code when omitted on non-standard categories
@@ -428,21 +533,32 @@ router.post("/orders", async (req, res) => {
 
     const grossTotal = roundHalala(subtotal + vatTotal);
 
-    // Enforce Customer Credit Limit (if creditLimit > 0)
-    if (client.creditLimit && client.creditLimit > 0 && !(overrideCreditLimit && hasPermission(role, "finance", "approve"))) {
+    // 3b: Enforce Customer Credit Limit unless client.creditUnlimited === true (creditLimit <= 0 does NOT mean unlimited)
+    let creditOverrideAuditDetail: string | null = null;
+    if (!client.creditUnlimited) {
       const creditCheck = await checkCustomerCreditLimit(prisma, client, grossTotal);
       if (!creditCheck.ok) {
-        return res.status(409).json({
-          error: `Customer credit limit exceeded. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Current Exposure: SAR ${creditCheck.currentExposure.toFixed(2)}, Order Total: SAR ${grossTotal.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`,
-          code: "CREDIT_LIMIT_EXCEEDED",
-          creditLimit: creditCheck.creditLimit,
-          currentExposure: creditCheck.currentExposure,
-          projectedExposure: creditCheck.projectedExposure,
-        });
+        if (overrideCreditLimit) {
+          if (!hasPermission(role, "finance", "approve")) {
+            return res.status(403).json({
+              error: "Finance approval authority is required to override customer credit limit.",
+              code: "CREDIT_OVERRIDE_FORBIDDEN",
+            });
+          }
+          creditOverrideAuditDetail = `CREDIT_LIMIT_OVERRIDE on SalesOrder for client ${client.code}: limit SAR ${creditCheck.creditLimit.toFixed(2)}, exposure SAR ${creditCheck.currentExposure.toFixed(2)}, order SAR ${grossTotal.toFixed(2)}, projected SAR ${creditCheck.projectedExposure.toFixed(2)}`;
+        } else {
+          return res.status(409).json({
+            error: `Customer credit limit exceeded. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Current Exposure: SAR ${creditCheck.currentExposure.toFixed(2)}, Order Total: SAR ${grossTotal.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`,
+            code: "CREDIT_LIMIT_EXCEEDED",
+            creditLimit: creditCheck.creditLimit,
+            currentExposure: creditCheck.currentExposure,
+            projectedExposure: creditCheck.projectedExposure,
+          });
+        }
       }
     }
 
-    const commRate = Math.max(0, Number(commissionRate || 0));
+    const commRate = rawCommRate;
     const commAmount = roundHalala(subtotal * (commRate / 100));
     const code = await generateCode("SalesOrder", "sales");
 
@@ -487,12 +603,15 @@ router.post("/orders", async (req, res) => {
         user || role,
         tx
       );
+      if (creditOverrideAuditDetail) {
+        await logAudit("CREDIT_LIMIT_OVERRIDE", "SalesOrder", created.id, `${creditOverrideAuditDetail} (${created.code})`, user || role, tx);
+      }
       return created;
     });
 
     res.status(201).json(maskEntity(order, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to create Sales Order" });
+    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to create Sales Order", code: e.code });
   }
 });
 
@@ -669,15 +788,32 @@ router.put("/orders/:id/confirm", async (req, res) => {
         throw err;
       }
 
-      if (order.client?.creditLimit && order.client.creditLimit > 0 && !(overrideCreditLimit && hasPermission(role, "finance", "approve"))) {
+      if (order.client && !order.client.creditUnlimited) {
         const creditCheck = await checkCustomerCreditLimit(tx, order.client, order.grossTotal, order.id);
         if (!creditCheck.ok) {
-          const err: any = new Error(
-            `Customer credit limit exceeded on confirmation. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Current Exposure: SAR ${creditCheck.currentExposure.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`
-          );
-          err.httpStatus = 409;
-          err.code = "CREDIT_LIMIT_EXCEEDED";
-          throw err;
+          if (overrideCreditLimit) {
+            if (!hasPermission(role, "finance", "approve")) {
+              throw Object.assign(
+                new Error("Finance approval authority is required to override customer credit limit on confirmation."),
+                { httpStatus: 403, code: "CREDIT_OVERRIDE_FORBIDDEN" }
+              );
+            }
+            await logAudit(
+              "CREDIT_LIMIT_OVERRIDE",
+              "SalesOrder",
+              order.id,
+              `CREDIT_LIMIT_OVERRIDE on confirmation of ${order.code}: limit SAR ${creditCheck.creditLimit.toFixed(2)}, exposure SAR ${creditCheck.currentExposure.toFixed(2)}, projected SAR ${creditCheck.projectedExposure.toFixed(2)}`,
+              user || role,
+              tx
+            );
+          } else {
+            const err: any = new Error(
+              `Customer credit limit exceeded on confirmation. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Current Exposure: SAR ${creditCheck.currentExposure.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`
+            );
+            err.httpStatus = 409;
+            err.code = "CREDIT_LIMIT_EXCEEDED";
+            throw err;
+          }
         }
       }
 
