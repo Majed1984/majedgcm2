@@ -115,7 +115,7 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
   });
 
   it("P0-4 & P0-6: JV Reversal nets to exact 0.00 in P&L/Trial Balance (no double reversal) AND Fiscal Closing preserves historical P&L while crediting 3020 Retained Earnings", async () => {
-    const acc1010 = await prisma.account.findUnique({ where: { code: "1010" } });
+    const acc1500 = await prisma.account.findUnique({ where: { code: "1500" } });
     const acc4010 = await prisma.account.findUnique({ where: { code: "4010" } });
     const acc5010 = await prisma.account.findUnique({ where: { code: "5010" } });
     const isoYear = 2075 + (Date.now() % 15);
@@ -137,7 +137,7 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
         entryDate: `${isoYear}-03-10`,
         description: `Reversible revenue ${suffix}`,
         lines: [
-          { accountId: acc1010!.id, debit: 10000, credit: 0 },
+          { accountId: acc1500!.id, debit: 10000, credit: 0 },
           { accountId: acc4010!.id, debit: 0, credit: 10000 },
         ],
       }),
@@ -171,7 +171,7 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
         entryDate: `${isoYear}-05-10`,
         description: `Real revenue ${suffix}`,
         lines: [
-          { accountId: acc1010!.id, debit: 40000, credit: 0 },
+          { accountId: acc1500!.id, debit: 40000, credit: 0 },
           { accountId: acc4010!.id, debit: 0, credit: 40000 },
         ],
       }),
@@ -184,14 +184,21 @@ describe("Pass A — P0 Critical Security, GL Accuracy, ZATCA B2C, 3-Way Match &
         description: `Real COGS ${suffix}`,
         lines: [
           { accountId: acc5010!.id, debit: 15000, credit: 0 },
-          { accountId: acc1010!.id, debit: 0, credit: 15000 },
+          { accountId: acc1500!.id, debit: 0, credit: 15000 },
         ],
       }),
     });
 
+    const md = await prisma.user.create({ data: { name: "Reviewer", email: `md-${suffix}@fixture.invalid`, role: "MD / Executive Director", passwordHash: "fixture" } });
+    const reviewerAuth = `Bearer ${jwt.sign({ id: md.id, email: md.email, name: md.name, role: md.role }, secret, { expiresIn: "1h" })}`;
+    const requestClose = await fetch(`${baseUrl}/treasury/fiscal-years/${fy.id}/close-request`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({reason:"Year end audit completed"})
+    });
+    expect(requestClose.status).toBe(200);
     const closeRes = await fetch(`${baseUrl}/treasury/fiscal-years/${fy.id}/close`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: reviewerAuth },
+      body: JSON.stringify({reason:"Reviewed closing entries"})
     });
     expect(closeRes.status).toBe(200);
     const closed = await closeRes.json();

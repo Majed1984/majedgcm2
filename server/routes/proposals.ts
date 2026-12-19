@@ -747,38 +747,51 @@ export async function validateProposalAwardForContract(
       }
       const initialStatus = requestedStatus === "COSTING" ? "COSTING" : "DRAFT";
 
-      const proposal = await prisma.proposal.create({
-        data: {
-          code,
-          title: req.body.title || "Proposal",
-          value: initialValue,
-          clientId: req.body.clientId,
-          rfqId: req.body.rfqId,
-          status: initialStatus,
-          rejectReason: req.body.rejectReason || null,
-          targetMargin: fields.data.targetMargin,
-          deliverables: fields.data.deliverables,
-          notes: fields.data.notes
+      const result = await withSerializableTransaction(async tx => {
+        if (rfqId) {
+          const source = await tx.rfq.findUnique({where:{id:rfqId}});
+          if (!source || source.status === "Declined" || (clientId && source.clientId !== clientId))
+            throw Object.assign(new Error("Enquiry changed during proposal creation"), { httpStatus:409 });
+          const existing = await tx.proposal.findFirst({ where: { rfqId } });
+          if (existing) return { created: false, proposal: existing };
         }
-      });
-
-      if (linkedTransaction && !linkedTransaction.proposalId) {
-        await prisma.transactionHeader.update({
-          where: { id: linkedTransaction.id },
-          data: { proposalId: proposal.id }
+        const proposal = await tx.proposal.create({
+          data: {
+            code,
+            title: req.body.title || "Proposal",
+            value: initialValue,
+            clientId: req.body.clientId,
+            rfqId: req.body.rfqId,
+            status: initialStatus,
+            rejectReason: req.body.rejectReason || null,
+            targetMargin: fields.data.targetMargin,
+            deliverables: fields.data.deliverables,
+            notes: fields.data.notes
+          }
         });
-      }
-      
-      await logAudit(
-        "create",
-        "Proposal",
-        proposal.id,
-        `Created Proposal ${proposal.title} (${code}) with value $${proposal.value}`,
-        user || role
-      );
-      
-      res.status(201).json(maskEntity(proposal, role));
+        if (linkedTransaction && !linkedTransaction.proposalId) {
+          await tx.transactionHeader.update({
+            where: { id: linkedTransaction.id },
+            data: { proposalId: proposal.id }
+          });
+        }
+        await logAudit(
+          "create",
+          "Proposal",
+          proposal.id,
+          `Created Proposal ${proposal.title} (${code}) with value $${proposal.value}`,
+          user || role, tx
+        );
+        return { created:true, proposal };
+      });
+      res.status(result.created ? 201 : 200).json(maskEntity(result.proposal, role));
     } catch(e: any) {
+      if (e.httpStatus === 409) return res.status(409).json({error:e.message});
+      if (e.code === "P2002" && req.body.rfqId) {
+        const existing = await prisma.proposal.findFirst({where:{rfqId:req.body.rfqId}}).catch(() => null);
+        if (existing && existing.clientId === req.body.clientId) return res.json(maskEntity(existing,role));
+        return res.sendStatus(409);
+      }
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       res.status(500).json({ error: "Failed to create Proposal" });
     }

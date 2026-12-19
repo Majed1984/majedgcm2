@@ -1,3 +1,5 @@
+import {getAuthenticatedUser} from "../lib/authUtils";
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -37,7 +39,7 @@ export default function InvoiceDetail() {
   const navigate = useNavigate();
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [activeRole, setActiveRole] = useState<string>(() => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer");
+  const [activeRole, setActiveRole] = useState<string>(() => sessionRoleValue() || "Viewer");
   
   // Forms & Actions State
   const [showPaymentForm, setShowPaymentForm] = useState(false);
@@ -120,7 +122,7 @@ export default function InvoiceDetail() {
     }
   };
 
-  const getActiveRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const getActiveRole = () => sessionRoleValue() || "Viewer";
 
   const fetchInvoice = async () => {
     try {
@@ -305,7 +307,7 @@ export default function InvoiceDetail() {
     try {
       const role = getActiveRole();
       // Keep the intent through a lost response or tab reload. Never persist payment details.
-      const userId = JSON.parse(localStorage.getItem("gcm_user") || "{}")?.id;
+      const userId = getAuthenticatedUser()?.id;
       const slot = "erp.receipt." + userId + "." + id;
       const key = sessionStorage.getItem(slot) || crypto.randomUUID();
       sessionStorage.setItem(slot, key);
@@ -327,7 +329,7 @@ export default function InvoiceDetail() {
       await Promise.all([fetchInvoice(), fetchBankAccounts()]);
     } catch (err: any) {
       if (err.response?.data?.code === "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH") {
-        const userId = JSON.parse(localStorage.getItem("gcm_user") || "{}")?.id;
+        const userId = getAuthenticatedUser()?.id;
         sessionStorage.removeItem("erp.receipt." + userId + "." + id);
         setShowPaymentForm(false);
         await fetchInvoice();

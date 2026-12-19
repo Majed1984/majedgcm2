@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
@@ -17,7 +18,7 @@ import { ActionButton, StatusBadge } from "../../SharedComponents";
 import { hasPermission } from "../../../lib/erp-engines";
 import { useLanguage } from "../../../lib/i18n";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function ExecutionReadinessTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const { language, isRtl } = useLanguage();

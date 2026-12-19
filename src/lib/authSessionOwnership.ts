@@ -1,3 +1,4 @@
+import {sessionEpoch} from "./authUtils";
 import type { AxiosInstance } from "axios";
 import { clearAuthStorage, isTokenExpired } from "./authUtils";
 
@@ -55,7 +56,7 @@ function setAuthorizationHeader(headers: any, token: string) {
  * - Explicit user sign-out (`detail.source === "explicit"`) is always honored.
  * - Any other event (including response-originated 401/403 events, null/empty tokens,
  *   or missing detail) MUST carry a nonempty `detail.token` matching BOTH the active
- *   React session token and the current `localStorage` `gcm_token`.
+ *   provided session markers. Cookie sessions use the request generation below.
  */
 export function shouldHandleAuthLogoutEvent(
   detail: AuthLogoutEventDetail | null | undefined,
@@ -77,9 +78,9 @@ export function shouldHandleAuthLogoutEvent(
 /**
  * Installs request and response interceptors on the given Axios instance so that:
  * 1. Public auth endpoints never attach bearer tokens and never trigger session logout.
- * 2. Protected requests are tagged with the exact nonempty bearer token they used.
+ * 2. Protected requests capture the current session generation synchronously.
  * 3. Automatic logout on 401 / 403 (TOKEN_EXPIRED | SESSION_REVOKED) only fires when
- *    the failing request carried a nonempty token matching the currently active session.
+ *    the failing request belongs to the active generation.
  */
 export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
   eject: () => void;
@@ -92,7 +93,8 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
       for (const part of document.cookie.split(";")) {
         const trimmed = part.trim();
         if (trimmed.startsWith(prefix)) {
-          const csrfToken = decodeURIComponent(trimmed.slice(prefix.length));
+          let csrfToken = "";
+          try { csrfToken = decodeURIComponent(trimmed.slice(prefix.length)); } catch { break; }
           if (csrfToken) {
             if (config.headers && typeof (config.headers as any).set === "function") {
               (config.headers as any).set("X-CSRF-Token", csrfToken);
@@ -105,64 +107,19 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
       }
     }
     const isPublicAuthRoute = isPublicAuthUrl(config.url);
-    const rawActiveToken = typeof localStorage !== "undefined" ? localStorage.getItem("gcm_token") : null;
-    const activeToken = rawActiveToken && rawActiveToken.trim().length > 0 ? rawActiveToken.trim() : null;
-
-    if (isPublicAuthRoute) {
-      if (activeToken && isTokenExpired(activeToken)) {
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("gcm:auth_logout", {
-              detail: { source: "response", token: activeToken },
-            })
-          );
-        }
-        clearAuthStorage();
-      }
-      clearAuthorizationHeader(config.headers);
-      (config as any).__isPublicAuthRoute = true;
-      delete (config as any).__authToken;
-      return config;
-    }
-
-    const headerToken = extractBearerToken(config.headers);
-    const effectiveToken = headerToken || activeToken;
-
-    if (effectiveToken) {
-      if (isTokenExpired(effectiveToken)) {
-        if (activeToken && effectiveToken === activeToken) {
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("gcm:auth_logout", {
-                detail: { source: "response", token: effectiveToken },
-              })
-            );
-          }
-          clearAuthStorage();
-        }
-        return Promise.reject(new Error("Session expired"));
-      }
-      setAuthorizationHeader(config.headers, effectiveToken);
-      (config as any).__authToken = effectiveToken;
-    } else {
-      clearAuthorizationHeader(config.headers);
-      delete (config as any).__authToken;
-    }
-
+    (config as any).__isPublicAuthRoute = isPublicAuthRoute;
+    (config as any).__sessionEpoch = sessionEpoch();
+    if (isPublicAuthRoute) clearAuthorizationHeader(config.headers);
     return config;
-  });
+  }, undefined, { synchronous: true });
 
   const resId = axiosInstance.interceptors.response.use(
     (response) => response,
     (error) => {
       const reqConfig = error?.config as any;
       const isPublic = reqConfig?.__isPublicAuthRoute === true || isPublicAuthUrl(reqConfig?.url);
-      const taggedToken = typeof reqConfig?.__authToken === "string" ? reqConfig.__authToken.trim() : "";
-      const reqToken = taggedToken || extractBearerToken(reqConfig?.headers) || "";
-      const currentToken =
-        typeof localStorage !== "undefined" ? (localStorage.getItem("gcm_token") || "").trim() : "";
-      const ownsCurrentSession =
-        reqToken.length > 0 && currentToken.length > 0 && reqToken === currentToken;
+      const ownsCurrentSession = reqConfig?.__sessionEpoch === sessionEpoch();
+      const reqToken = String(reqConfig?.__sessionEpoch);
 
       if (
         !isPublic &&

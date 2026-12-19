@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
@@ -37,7 +38,7 @@ import { ActionButton, StatusBadge, EmptyState } from "../../SharedComponents";
 import { hasPermission } from "../../../lib/erp-engines";
 import { useLanguage } from "../../../lib/i18n";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 function parseHolidaysArray(cal: any): string[] {
   if (!cal) return [];

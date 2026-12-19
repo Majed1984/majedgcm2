@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { partnerDirectoryType } from "../lib/navigation";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -22,7 +23,7 @@ import {
 import { hasPermission, shouldMask } from "../lib/erp-engines";
 import { formatSafe } from "../lib/dateUtils";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();

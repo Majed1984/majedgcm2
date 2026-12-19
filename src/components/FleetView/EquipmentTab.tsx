@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect } from 'react';
 import {
   Truck,
@@ -63,7 +64,7 @@ export default function EquipmentTab({
   initialAction,
   onActionConsumed,
 }: EquipmentTabProps) {
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = sessionRoleValue();
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');

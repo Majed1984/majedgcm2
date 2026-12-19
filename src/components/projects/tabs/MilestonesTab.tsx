@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useState } from "react";
 import axios from "axios";
 import { 
@@ -8,7 +9,7 @@ import { formatSafe } from "../../../lib/dateUtils";
 import { ActionButton, EmptyState } from "../../SharedComponents";
 import { hasPermission, shouldMask } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function MilestonesTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();

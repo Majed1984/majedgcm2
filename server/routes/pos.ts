@@ -923,6 +923,20 @@ router.post("/sales/:id/refund", async (req, res) => {
       const cogsAcc = await tx.account.findUnique({ where: { code: "5010" } });
       const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
 
+      const rawCashTendered = roundHalala(
+        (sale.payments || []).filter((p) => p.paymentMethod === "CASH").reduce((s, p) => s + Number(p.amount || 0), 0)
+      );
+      const originalNetCash = roundHalala(Math.max(0, rawCashTendered - Number(sale.changeDue || 0)));
+      const cashRefundFromDrawer = Math.min(refundGross, originalNetCash);
+      const clearingRefund = roundHalala(refundGross - cashRefundFromDrawer);
+      if (requestedRefundMethod && requestedRefundMethod !== "ORIGINAL" &&
+          !sale.payments.every(payment => payment.paymentMethod === requestedRefundMethod)) {
+        throw new Error("Refund must follow the original tender split.");
+      }
+      const clearing = await tx.account.findUnique({ where: { code: "1025" } });
+      if (!cashAcc || !revAcc || !vatAcc || (clearingRefund && !clearing) || (refundCogs && (!invAcc || !cogsAcc))) {
+        throw new Error("Missing POS refund accounts.");
+      }
       let refundJv = null;
       if (cashAcc && revAcc && vatAcc && refundGross > 0) {
         refundJv = await tx.journalEntry.create({
@@ -939,13 +953,15 @@ router.post("/sales/:id/refund", async (req, res) => {
               create: [
                 ...(refundNet > 0 ? [{ accountId: revAcc.id, debit: refundNet, credit: 0, description: `Debit Revenue reversal (4010) for ${cnCode}` }] : []),
                 ...(refundVat > 0 ? [{ accountId: vatAcc.id, debit: refundVat, credit: 0, description: `Debit VAT Output reversal (2050) for ${cnCode}` }] : []),
-                { accountId: cashAcc.id, debit: 0, credit: refundGross, description: `Credit Cash Refund (1010) for ${cnCode}` },
+                ...(cashRefundFromDrawer ? [{ accountId: cashAcc.id, debit: 0, credit: cashRefundFromDrawer, description: `Cash refund for ${cnCode}` }] : []),
+                ...(clearingRefund ? [{ accountId: clearing!.id, debit: 0, credit: clearingRefund, description: `Clearing refund for ${cnCode}` }] : []),
               ],
             },
           },
           include: { lines: { include: { account: true } } },
         });
-        await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { decrement: refundGross } } });
+        if (cashRefundFromDrawer) await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { decrement: cashRefundFromDrawer } } });
+        if (clearingRefund) await tx.account.update({ where: { id: clearing!.id }, data: { balance: { decrement: clearingRefund } } });
         if (refundNet > 0) await tx.account.update({ where: { id: revAcc.id }, data: { balance: { decrement: refundNet } } });
         if (refundVat > 0) await tx.account.update({ where: { id: vatAcc.id }, data: { balance: { decrement: refundVat } } });
       }
@@ -983,25 +999,6 @@ router.post("/sales/:id/refund", async (req, res) => {
         },
         include: { items: true, payments: true, invoice: true, refundCreditNote: true },
       });
-
-      // Compute cash drawer refund impact:
-      // - Pure non-cash sales (CARD/MADA/BANK_TRANSFER) default to 0 drawer cash impact
-      // - Explicit refundMethod ("CARD"/"MADA"/"BANK_TRANSFER"/"ORIGINAL"/"CASH") controls cash drawer payout
-      // - Never mutate expectedCash on an already-CLOSED shift; apply drawer cash payouts to an OPEN shift instead
-      const rawCashTendered = roundHalala(
-        (sale.payments || []).filter((p) => p.paymentMethod === "CASH").reduce((s, p) => s + Number(p.amount || 0), 0)
-      );
-      const originalNetCash = roundHalala(Math.max(0, rawCashTendered - Number(sale.changeDue || 0)));
-      let cashRefundFromDrawer = 0;
-      if (requestedRefundMethod === "CASH") {
-        cashRefundFromDrawer = refundGross;
-      } else if (requestedRefundMethod === "ORIGINAL") {
-        cashRefundFromDrawer = Math.min(refundGross, originalNetCash);
-      } else if (requestedRefundMethod && ["CARD", "MADA", "BANK_TRANSFER", "APPLE_PAY"].includes(requestedRefundMethod)) {
-        cashRefundFromDrawer = 0;
-      } else {
-        cashRefundFromDrawer = rawCashTendered > 0 ? refundGross : 0;
-      }
 
       if (sale.session?.status === "OPEN") {
         await tx.posSession.update({

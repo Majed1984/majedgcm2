@@ -381,6 +381,8 @@ describe("Wave C5 (Migration M17): Structural FKs (PO.vendorId, Payment.bankAcco
     expect(fuelRes.status).toBe(201);
     const fuelLog = await fuelRes.json();
     cleanup.fuelLogId = fuelLog.id;
+    expect((await prisma.equipment.findUniqueOrThrow({where:{id:eq.id}})).meterHours).toBe(1200);
+    expect((await fetch(`${baseUrl}/fleet/fuel-logs/${fuelLog.id}/approve`, { method: "POST", headers: { Authorization: financeAuth } })).status).toBe(200);
     expect(fuelLog.liters).toBe(200);
     expect(fuelLog.totalCost).toBe(230);
 

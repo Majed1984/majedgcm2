@@ -1,3 +1,5 @@
+import { sickPay } from "../services/payroll-calendar";
+import { getSystemSettings } from "../utils";
 import { pagedList, listSearch } from "../lib/paged-list";
 import { payrollPoliciesRouter } from "./payroll-policies";
 import { statutoryCalculation, statutoryForecast } from "../services/payroll-policy";
@@ -124,7 +126,9 @@ function toEmployeeDto(emp: any, canViewSalaries: boolean) {
     iqama_number: emp.iqama_number,
     iqama_expiry: emp.iqama_expiry,
     department: emp.department,
-    jobTitle: emp.jobTitle,
+    jobTitle: emp.job_title,
+    job_title: emp.job_title,
+    billing_eligibility: emp.billing_eligibility,
     trade: emp.trade,
     employmentType: emp.employmentType,
     personnelDomain: emp.personnelDomain,
@@ -144,6 +148,7 @@ function toEmployeeDto(emp: any, canViewSalaries: boolean) {
     base.iban = emp.iban;
     base.bank_name = emp.bank_name;
     base.pendingIban = emp.pendingIban;
+    base.pendingIbanRequestedById = emp.pendingIbanRequestedById;
     base.pendingIbanBankName = emp.pendingIbanBankName;
     base.gosiRegisteredWage = emp.gosiRegisteredWage;
   }
@@ -181,7 +186,7 @@ router.post("/employees", async (req, res) => {
       await logAudit("CREATE", "Worker", created.id, `Registered company employee ${created.code}`, actor, tx);
       return created;
     });
-    res.status(201).json(employee);
+    res.status(201).json(toEmployeeDto(employee, !shouldMask(actor.role, "payroll_salaries")));
   } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to register employee" }); }
 });
 router.patch("/employees/:id", async (req, res) => {
@@ -208,7 +213,11 @@ router.patch("/employees/:id", async (req, res) => {
       let ibanApprovalPending = false;
 
       const currentIban = employee.iban ? String(employee.iban).toUpperCase().replace(/\s+/g, "") : null;
-      if (input.iban !== undefined && input.iban !== currentIban) {
+      if ((input.iban !== undefined && input.iban !== currentIban) ||
+          (input.bank_name !== undefined && input.bank_name !== employee.bank_name)) {
+        if (!actor?.id) throw Object.assign(new Error("Requester required"), { httpStatus: 403 });
+        if (input.iban === undefined) input.iban = currentIban;
+        delete updatePayload.bank_name;
         // Require independent second approver before modifying live IBAN
         delete updatePayload.iban;
         updatePayload.pendingIban = input.iban;
@@ -243,11 +252,12 @@ router.patch("/employees/:id", async (req, res) => {
       await logAudit("UPDATE", "Worker", employee.id, auditSummary, actor, tx);
       return ibanApprovalPending ? { ...changed, ibanApprovalPending: true } : changed;
     });
-    res.json(updated);
+    res.json({ ...toEmployeeDto(updated, !shouldMask(actor.role, "payroll_salaries")), ibanApprovalPending: !!(updated as any).ibanApprovalPending });
   } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to update employee" }); }
 });
 
-router.post("/employees/:id/iban-approval", async (req, res) => {
+router.post(["/employees/:id/iban-approval", "/workers/:id/iban-approval"], async (req, res) => {
+  const manpower = req.path.startsWith("/workers/");
   const actor = (req as any).user;
   const role = actor?.role as string;
   if (
@@ -264,11 +274,14 @@ router.post("/employees/:id/iban-approval", async (req, res) => {
   const reason = req.body?.reason ? String(req.body.reason).trim() : "";
   try {
     const result = await withSerializableTransaction(async (tx) => {
-      const employee = await companyEmployee(tx, req.params.id);
+      const employee = manpower
+        ? await tx.worker.findFirst({ where: { id: req.params.id, personnelDomain: MANPOWER_WORKER } })
+        : await companyEmployee(tx, req.params.id);
+      if (!employee) throw Object.assign(new Error("Worker not found"), { httpStatus: 404 });
       if (!employee.pendingIbanRequestedById) {
         throw Object.assign(new Error("No pending IBAN change found for this employee."), { httpStatus: 409, code: "NO_PENDING_IBAN_CHANGE" });
       }
-      if (actor?.id && employee.pendingIbanRequestedById === actor.id) {
+      if (!actor?.id || employee.pendingIbanRequestedById === actor.id) {
         throw Object.assign(
           new Error("Segregation of Duties violation: a different authorized approver must review IBAN changes."),
           { httpStatus: 403, code: "IBAN_SELF_APPROVAL_DENIED" }
@@ -323,9 +336,9 @@ router.post("/employees/:id/iban-approval", async (req, res) => {
         return updated;
       }
     });
-    res.json(result);
+    res.json(toEmployeeDto(result, !shouldMask(actor.role, "payroll_salaries")));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to review IBAN change", ...(e.code ? { code: e.code } : {}) });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to review IBAN change", ...(e.code ? { code: e.code } : {}) });
   }
 });
 router.delete("/employees/:id", async (req, res) => {
@@ -725,7 +738,7 @@ router.post("/leaves", async (req, res) => {
         Number(worker.other_allowances || 0)
     ) || roundHalala(Number(worker.hourly_rate || 0) * 176);
 
-    const paidSalary = calculateLeaveSalary(monthlyTotal, days, type);
+    const estimate = calculateLeaveSalary(monthlyTotal, days, type);
     const leave = await withSerializableTransaction(async (tx) => {
       // Serialize all leave mutations for this employee, including unpaid leave.
       const locked = await tx.worker.updateMany({ where: { id: worker.id, ...activeCompanyScope }, data: { updatedAt: new Date() } });
@@ -735,6 +748,8 @@ router.post("/leaves", async (req, res) => {
         startDate: { lte: new Date(end.getTime() + 86400000 - 1) }, endDate: { gte: start },
       }, select: { id: true } });
       if (overlap) throw Object.assign(new Error('Leave dates overlap an existing pending or approved request.'), { httpStatus: 409 });
+      const plan = type === "SICK" ? await sickPay(tx, worker.id, start, days, monthlyTotal, await getSystemSettings(tx), false) : null;
+      const paidSalary = plan?.paid ?? estimate;
       const created = await tx.leaveRequest.create({
         data: {
           code: await generateCode('LeaveRequest', 'hr', undefined, tx), workerId: worker.id,
@@ -749,7 +764,7 @@ router.post("/leaves", async (req, res) => {
 
     res.status(201).json(maskEntity(leave, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus && e.httpStatus < 500 ? e.message : "Failed to submit leave request", message: e.message });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus && e.httpStatus < 500 ? e.message : "Failed to submit leave request" });
   }
 });
 
@@ -809,10 +824,16 @@ router.put("/leaves/:id/review", async (req, res) => {
         });
       }
 
+      const wage = Number(leave.worker.base_salary || 0) + Number(leave.worker.housing_allowance || 0)
+        + Number(leave.worker.transportation_allowance || 0) + Number(leave.worker.other_allowances || 0);
+      const plan = decision === "APPROVED" && leave.leaveType === "SICK"
+        ? await sickPay(tx, leave.workerId, leave.startDate, leave.days, wage || Number(leave.worker.hourly_rate || 0)*176, await getSystemSettings(tx), true)
+        : null;
       const resLeave = await tx.leaveRequest.update({
         where: { id: leave.id },
         data: {
           status: decision,
+          ...(plan ? { paidSalary: plan.paid } : {}),
           reviewedBy: user?.name || user?.email || role,
           reviewedAt: new Date(),
           reviewNotes: req.body?.reviewNotes ? String(req.body.reviewNotes).trim() : null,
@@ -830,7 +851,16 @@ router.put("/leaves/:id/review", async (req, res) => {
         const workerHourly = Number(leave.worker.hourly_rate || 0);
         const dailyWage = workerBase > 0 ? roundHalala(workerBase / 30) : roundHalala(workerHourly * 8);
 
-        if (leave.leaveType === "UNPAID" && dailyWage > 0 && leave.days > 0) {
+        if (plan) {
+          for (const item of plan.deductions) {
+            payrollAdjustmentsCreated.push(await tx.payrollAdjustment.create({ data: {
+              code: await generateCode("PayrollAdjustment", "hr", undefined, tx), workerId: leave.workerId,
+              adjustmentType: "DEDUCTION", amount: item.amount, status: "PENDING", effectiveDate: item.date,
+              reason: `Sick leave ${leave.code} for ${item.date.toISOString().slice(0,7)}`
+            } }));
+          }
+          payrollAdjustmentCreated = payrollAdjustmentsCreated[0] ?? null;
+        } else if (leave.leaveType === "UNPAID" && dailyWage > 0 && leave.days > 0) {
           // Allocate future/cross-month unpaid leave to its salary month, not approval day.
           let cursor = new Date(leave.startDate); cursor.setUTCHours(0, 0, 0, 0);
           const last = new Date(leave.endDate); last.setUTCHours(0, 0, 0, 0);
@@ -920,13 +950,13 @@ router.put("/leaves/:id/review", async (req, res) => {
         }
       }
 
-      await logAudit("UPDATE", "LeaveRequest", leave.id, `${decision} Leave Request ${leave.code} (${leave.days} days, SAR ${leave.paidSalary.toFixed(2)})${payrollAdjustmentCreated ? ` — PayrollAdj ${payrollAdjustmentCreated.code}` : ""}${attendanceSyncedDays > 0 ? ` — ${attendanceSyncedDays} ON_LEAVE attendance day(s)` : ""}`, user || role, tx);
+      await logAudit("UPDATE", "LeaveRequest", leave.id, `${decision} Leave Request ${leave.code} (${leave.days} days, SAR ${resLeave.paidSalary.toFixed(2)})${payrollAdjustmentCreated ? ` — PayrollAdj ${payrollAdjustmentCreated.code}` : ""}${attendanceSyncedDays > 0 ? ` — ${attendanceSyncedDays} ON_LEAVE attendance day(s)` : ""}`, user || role, tx);
       return { ...resLeave, payrollAdjustment: payrollAdjustmentCreated, payrollAdjustments: payrollAdjustmentsCreated.length ? payrollAdjustmentsCreated : payrollAdjustmentCreated ? [payrollAdjustmentCreated] : [], attendanceSyncedDays };
     });
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to review leave request", ...(e.code ? { code: e.code } : {}) });
+    res.status(e.httpStatus || 500).json({ error: e.httpStatus < 500 ? e.message : "Failed to review leave request", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

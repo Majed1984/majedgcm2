@@ -1,10 +1,11 @@
+import {useSessionRole} from "../lib/roleContext";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Save, ShieldAlert, AlertCircle, Sparkles, FileText, DollarSign, FileCheck } from "lucide-react";
 import axios from "axios";
 import { PageBreadcrumb, ActionButton, WorkflowStepper, FormError, getRfqWorkflowSteps } from "./SharedComponents";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+
 
 function shouldMask(role: string): boolean {
   if (role === "Admin" || role === "System Admin" || role === "MD / Executive Director") {
@@ -20,15 +21,15 @@ export default function RfqCreateProposal() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [role, setRole] = useState(getRole());
+  const role = useSessionRole();
 
   // Form Fields
   const [title, setTitle] = useState("");
   const [value, setValue] = useState("");
 
   useEffect(() => {
-    const activeRole = getRole();
-    setRole(activeRole);
+    const activeRole = role;
+
 
     Promise.all([
       axios.get(`/api/rfqs/${id}`),

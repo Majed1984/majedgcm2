@@ -1262,10 +1262,6 @@ router.use(companyPayrollRouter);
               entity: "PayrollBatch",
               entityId: batch.id,
               action: { in: ["CREATE", "UPDATE", "create", "update"] },
-              AND: [
-                { NOT: { details: { contains: "APPROVED" } } },
-                { NOT: { details: { contains: "PAID" } } },
-              ],
             },
             orderBy: { createdAt: "desc" },
             select: { actorId: true, details: true },
@@ -1373,6 +1369,9 @@ router.use(companyPayrollRouter);
         if (isDisbursement) updateData.paidByUserId=actor.id;
         if (bank && roundHalala(batch.totalAmount) > 0) updateData.paymentBankAccountId = bank.id;
         if (requestedStatus) updateData.status = requestedStatus;
+        if (actor?.id && requestedStatus !== batch.status && ["REJECTED", "DRAFT"].includes(requestedStatus || "")) {
+          updateData.approverUserIds = JSON.stringify([...new Set([...allApproverIds, actor.id])]);
+        }
         const recheck = requestedStatus === "APPROVED" && batch.status === "APPROVED" && req.body.paymentReviewVersion !== undefined;
         if (recheck && (shouldMask(role,"payroll_salaries") ||
             req.body.paymentReviewVersion !== reviewVersion(batch.payslips) ||
@@ -1598,7 +1597,8 @@ router.use(companyPayrollRouter);
             : `Updated payroll batch ${batch.code}`;
 
         await logAudit(
-          "UPDATE",
+          requestedStatus === "APPROVED" ? "APPROVE" : requestedStatus === "PAID" ? "PAY" :
+            requestedStatus === "REJECTED" ? "REJECT" : requestedStatus === "DRAFT" && batch.status !== "DRAFT" ? "REOPEN" : "UPDATE",
           "PayrollBatch",
           batch.id,
           auditDetails,

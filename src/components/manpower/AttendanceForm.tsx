@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import { loadMuster, loadGroups } from "./muster";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
@@ -32,7 +33,7 @@ export default function AttendanceForm() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = sessionRoleValue();
 
   useEffect(() => {
     loadGroups(activeRole)

@@ -36,53 +36,7 @@ async function ensureDefaultWarehouseTx(tx: any) {
   return wh;
 }
 
-async function checkCustomerCreditLimitTx(
-  db: any,
-  client: { id: string; creditLimit?: number | null },
-  additionalOrderGross: number,
-  excludeOrderId?: string
-) {
-  const limit = Number(client.creditLimit || 0);
-  if (limit <= 0) {
-    return { ok: true, creditLimit: 0, currentExposure: 0, projectedExposure: additionalOrderGross };
-  }
-
-  const [unpaidInvoices, openOrders] = await Promise.all([
-    db.financeInvoice.findMany({
-      where: { clientId: client.id, isIssued: true, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
-      include: { payments: true },
-    }),
-    db.salesOrder.findMany({
-      where: {
-        clientId: client.id,
-        status: { in: ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"] },
-        ...(excludeOrderId ? { id: { not: excludeOrderId } } : {}),
-      },
-    }),
-  ]);
-
-  let openAr = 0;
-  for (const inv of unpaidInvoices) {
-    const gross = inv.grossAmount ?? roundHalala(inv.amount * 1.15);
-    const paid = inv.payments.reduce((pSum: number, p: any) => pSum + Number(p.amount || 0), 0);
-    const remaining = Math.max(0, gross - paid);
-    openAr = inv.invoiceTypeCode === "381" ? roundHalala(openAr - remaining) : roundHalala(openAr + remaining);
-  }
-  openAr = Math.max(0, openAr);
-
-  const unbilledOrders = openOrders.reduce(
-    (sum: number, o: any) => sum + Math.max(0, Number(o.grossTotal || 0) - Number(o.invoicedAmount || 0)),
-    0
-  );
-  const currentExposure = roundHalala(openAr + unbilledOrders);
-  const projectedExposure = roundHalala(currentExposure + additionalOrderGross);
-  return {
-    ok: projectedExposure <= limit,
-    creditLimit: limit,
-    currentExposure,
-    projectedExposure,
-  };
-}
+import {checkCustomerCreditLimit} from "../../services/customer-credit";
 
 // ============================================================================
 // 1. SUPPLIER BIDS MATRIX (RFQ -> VENDOR QUOTES -> WINNER SELECTION -> BOQ QUOTE)
@@ -492,9 +446,17 @@ export async function createSalesOrderFromQuote(transactionId: string, body: any
 
     let subtotal = 0;
     let vatTotal = 0;
+    const pricing = await tx.clientPriceOverride.findMany({where:{clientId:quote.clientId,
+      materialId:{in:quote.lineItems.map(li=>li.materialId).filter(Boolean)}}});
+    const minimums = new Map<string,number>(pricing.map((p:any) =>
+      [p.materialId, roundHalala(p.unitPrice*(1-p.discountPct/100))]));
     const preparedItems = quote.lineItems.map((li) => {
-      const qty = Math.max(0.01, Number(li.quantity));
+      if (!li.material) throw httpError("Select a valid product or service on every quotation line.", 400, "INVALID_MATERIAL");
+      const qty = Number(li.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) throw httpError("Invalid line quantity", 400);
       const unitPrice = roundHalala(Number(li.sellingPricePerUnitExVat || 0));
+      if (!Number.isFinite(unitPrice) || unitPrice < (li.material.floorPrice ?? 0)) throw httpError("Price below material floor", 400, "BELOW_FLOOR_PRICE");
+      if (unitPrice < (minimums.get(li.material.id) ?? 0)) throw httpError("Price below client minimum", 400, "BELOW_PRICE_LIST");
       const estimatedUnitCost = roundHalala(Number(li.costPricePerUnitExVat || li.material?.unitCost || 0));
       const lineTotal = roundHalala(qty * unitPrice);
       const vatRate = roundHalala(Number(li.vatRatePercentage ?? 15) / 100);
@@ -527,13 +489,11 @@ export async function createSalesOrderFromQuote(transactionId: string, body: any
 
     const grossTotal = roundHalala(subtotal + vatTotal);
 
-    if (
-      quote.client?.creditLimit &&
-      quote.client.creditLimit > 0 &&
-      !(body?.overrideCreditLimit && hasPermission(role, "finance", "approve"))
-    ) {
-      const creditCheck = await checkCustomerCreditLimitTx(tx, quote.client, grossTotal);
-      if (!creditCheck.ok) {
+    if (quote.client) {
+      const creditCheck = await checkCustomerCreditLimit(tx, quote.client, grossTotal);
+      if (!creditCheck.ok && body.overrideCreditLimit === true && hasPermission(role,"finance","approve") && String(body.overrideReason || "").trim()) {
+        await logAudit("CREDIT_OVERRIDE","Client",quote.client.id,`Quote ${transactionId}: ${body.overrideReason}`,actor,tx);
+      } else if (!creditCheck.ok) {
         throw httpError(
           `Customer credit limit exceeded. Limit: SAR ${creditCheck.creditLimit.toFixed(2)}, Projected: SAR ${creditCheck.projectedExposure.toFixed(2)}.`,
           409,

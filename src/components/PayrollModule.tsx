@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import CompanyMonthlyPayroll from "./CompanyMonthlyPayroll";
 import { loadPayrollData } from "../lib/dashboardLoaders";
 import React, { useState, useEffect, useMemo } from "react";
@@ -74,7 +75,7 @@ const maskIban = (iban?: string | null): string => {
 export default function PayrollModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const currentRole = sessionRoleValue() || "Viewer";
 
   const [batches, setBatches] = useState<any[]>([]);
   const [approvedTimesheets, setApprovedTimesheets] = useState<any[]>([]);
@@ -1287,7 +1288,7 @@ function BatchDetails({
             Export CSV Register
           </ActionButton>
 
-          {batch.status === "DRAFT" && hasPermission(localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "", "payroll", "approve") && (
+          {batch.status === "DRAFT" && hasPermission(sessionRoleValue() || "", "payroll", "approve") && (
             <ActionButton
               variant="primary"
               icon={Check}
@@ -1297,7 +1298,7 @@ function BatchDetails({
             </ActionButton>
           )}
 
-          {batch.status === "APPROVED" && hasPermission(localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "", "payroll", "approve") && (
+          {batch.status === "APPROVED" && hasPermission(sessionRoleValue() || "", "payroll", "approve") && (
             <>
               {batch.paymentReviewVersion && (
                 <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
@@ -1577,7 +1578,7 @@ function SifExportView({ id, onDone }: { id: string; onDone: () => void }) {
   }
 
   // Construct SIF Format Strings in accordance with Saudi MHRSD / SAMA Specifications
-  const sifActiveRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const sifActiveRole = sessionRoleValue() || "Viewer";
   const isSifSalaryMasked = shouldMask(sifActiveRole, "payroll_salaries");
   const now = new Date();
   const fileDate = format(now, "yyyy-MM-dd");

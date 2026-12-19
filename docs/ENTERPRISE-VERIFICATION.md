@@ -1,4 +1,4 @@
-> Current work and verification: **Second-Review Remediation (Groups 1–6, 2026-12-19)** — **50 PostgreSQL migrations (M01–M50)** and **154 Prisma models** verified on branch `fix/second-review` (see [ERP Review Remediation](ERP-REVIEW-REMEDIATION.md) and [ADR-0004](adr/ADR-0004-money-decimal.md)). Earlier baseline evidence from 3 December 2026 is retained below for audit history.
+> **Release on hold.** The local suite recorded 767 passed, 25 failed and no skips across 125 files. Chromium and PDF checks are unresolved. The third review covers 51 PostgreSQL migrations across 154 Prisma models. See [current evidence and unresolved items](THIRD-REVIEW.md). Earlier verification below is historical.
 
 # Enterprise review verification
 

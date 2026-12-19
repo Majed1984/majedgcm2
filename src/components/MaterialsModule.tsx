@@ -1,3 +1,4 @@
+import {useSessionRole} from "../lib/roleContext";
 import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
@@ -23,7 +24,7 @@ import {
   WorkflowStep
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
-import { shouldMask } from "../lib/erp-engines";
+import { shouldMask, hasPermission } from "../lib/erp-engines";
 
 // Helper for SAR currency formatting (handles masked "Restricted" safely)
 const formatSAR = (amount: number | string | null | undefined) => {
@@ -39,7 +40,7 @@ const formatSAR = (amount: number | string | null | undefined) => {
 export default function MaterialsModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const currentRole = useSessionRole();
 
   const [materials, setMaterials] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +53,7 @@ export default function MaterialsModule() {
     unit: "Pcs",
     minStock: 10,
     unitCost: "",
+    floorPrice: "",
     sellingPrice: "",
     taxCategoryCode: "S",
     category: "GENERAL",
@@ -165,6 +167,7 @@ export default function MaterialsModule() {
       unit: m.unit || "Pcs",
       minStock: Number(m.minStock ?? 0),
       unitCost: Number.isFinite(Number(m.unitCost)) ? String(m.unitCost) : "",
+      floorPrice: m.floorPrice == null ? "" : String(m.floorPrice),
       sellingPrice: m.sellingPrice !== undefined && m.sellingPrice !== null && Number.isFinite(Number(m.sellingPrice)) ? String(m.sellingPrice) : "",
       taxCategoryCode: m.taxCategoryCode || "S",
       category: m.category || "GENERAL",
@@ -190,6 +193,9 @@ export default function MaterialsModule() {
       };
       if (!isCostMasked && editForm.unitCost !== "" && Number.isFinite(Number(editForm.unitCost))) {
         payload.unitCost = Number(editForm.unitCost);
+      }
+      if (hasPermission(currentRole, "materials", "approve") && editForm.floorPrice !== String(editingSku?.floorPrice ?? "")) {
+        payload.floorPrice = editForm.floorPrice === "" ? null : Number(editForm.floorPrice);
       }
       if (editForm.sellingPrice !== "" && Number.isFinite(Number(editForm.sellingPrice))) {
         payload.sellingPrice = Number(editForm.sellingPrice);
@@ -626,6 +632,10 @@ export default function MaterialsModule() {
                     />
                   </div>
                 )}
+                {hasPermission(currentRole, "materials", "approve") && <label className="block font-bold text-slate-700">Minimum selling price (SAR)
+                  <input className="mt-1 w-full rounded-xl border p-2" type="number" step="0.01" min="0" value={editForm.floorPrice}
+                    onChange={e => setEditForm({...editForm, floorPrice:e.target.value})} placeholder="No minimum" />
+                </label>}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Selling Price (SAR, Optional)</label>
                   <input

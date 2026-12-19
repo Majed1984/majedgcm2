@@ -227,27 +227,27 @@ describe("IFRS / SOCPA General Ledger & Journal Entries Verification", () => {
     });
 
     it("accepts strictly balanced journal entries where totalDebit === totalCredit", async () => {
-      const cashAccount = await prisma.account.findUnique({ where: { code: "1010" } });
-      const arAccount = await prisma.account.findUnique({ where: { code: "1200" } });
+      const adminExpense = await prisma.account.findUnique({ where: { code: "6010" } });
+      const directExpense = await prisma.account.findUnique({ where: { code: "5010" } });
 
-      expect(cashAccount).toBeDefined();
-      expect(arAccount).toBeDefined();
+      expect(adminExpense).toBeDefined();
+      expect(directExpense).toBeDefined();
 
       const payload = {
-        description: "Standard Balanced Bank Settlement Voucher (SR 25,000)",
-        referenceType: "SETTLEMENT",
+        description: "Standard Balanced Expense Reclassification (SR 25,000)",
+        referenceType: "MANUAL",
         lines: [
           {
-            accountId: cashAccount.id,
+            accountId: adminExpense.id,
             debit: 25000,
             credit: 0,
-            description: "Direct bank transfer received",
+            description: "Administrative cost",
           },
           {
-            accountId: arAccount.id,
+            accountId: directExpense.id,
             debit: 0,
             credit: 25000,
-            description: "AR credit allocation",
+            description: "Direct cost allocation",
           },
         ],
       };

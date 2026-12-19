@@ -197,3 +197,26 @@ describe("Independent HR module and employee identity boundaries", () => {
     expect((await request("Viewer", "/portal/me")).status).toBe(401);
   });
 });
+
+it("recomputes tiered sick pay at approval and allocates deductions once per month", async () => {
+  const employee = await prisma.worker.create({ data: {
+    code:"HR-TIERS", personnelDomain:"COMPANY_EMPLOYEE", first_name:"Sick", last_name:"Pay",
+    full_name:"Sick Pay", base_salary:3000, employmentType:"EMPLOYEE", status:"ACTIVE"
+  } });
+  const config = JSON.stringify({ payrollTieredSickLeaveEnabled:true, payrollSickPeriodStart:"2027-01-01", payrollSickPeriodEnd:"2027-12-31" });
+  await prisma.systemSetting.upsert({where:{key:"global_settings"},create:{key:"global_settings",value:config},update:{value:config}});
+  const submit = async (startDate:string,endDate:string) => {
+    const result = await request("HR / Payroll","/leaves","POST",{workerId:employee.id,leaveType:"SICK",startDate,endDate});
+    expect(result.status).toBe(201);
+    return (await result.json() as any).id;
+  };
+  const approve = (id:string) => request("HR / Payroll", `/leaves/${id}/review`, "PUT", {status:"APPROVED"});
+  const first = await submit("2027-01-01","2027-01-30");
+  const second = await submit("2027-01-31","2027-02-02");
+  expect((await approve(first)).status).toBe(200);
+  expect((await approve(second)).status).toBe(200);
+  expect((await approve(second)).status).toBe(409);
+  expect((await prisma.leaveRequest.findUniqueOrThrow({where:{id:second}})).paidSalary).toBe(225);
+  const amounts = await prisma.payrollAdjustment.findMany({where:{workerId:employee.id,adjustmentType:"DEDUCTION"},orderBy:{effectiveDate:"asc"}});
+  expect(amounts.map(a=>a.amount)).toEqual([25,50]);
+});

@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -69,7 +70,7 @@ export default function MonthlyMusterMatrix({
   onCompiledTimesheet,
 }: MonthlyMusterMatrixProps) {
   const navigate = useNavigate();
-  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
 
   const [groups, setGroups] = useState<any[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");

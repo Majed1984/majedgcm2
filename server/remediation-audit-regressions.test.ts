@@ -805,7 +805,7 @@ describe("Remediation Findings R01-R21 Regression Suite", () => {
         },
         body: JSON.stringify({
           clientId: testClient.id,
-          rfqId: proposalRfq.id,
+          rfqId: (await prisma.rfq.create({ data: { code: proposalRfq.code+"-AWARD", title: "Award gate", clientId: testClient.id, status: "Pending Review" } })).id,
           title: "Premature Award Proposal",
           value: 200000,
           scope: "Testing premature award gate",

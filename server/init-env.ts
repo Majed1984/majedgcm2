@@ -328,7 +328,9 @@ export function validateStartupEnv(env: NodeJS.ProcessEnv = process.env): void {
         env.CRON_SECRET = crypto.randomBytes(32).toString("hex");
       }
       if (!rawDb) {
-        env.DATABASE_URL = DEFAULT_EPHEMERAL_PREVIEW_DB_URL;
+        env.DATABASE_URL = env.TMPDIR && path.isAbsolute(env.TMPDIR)
+          ? "file:" + path.join(env.TMPDIR, "gcm-erp3-preview.db")
+          : DEFAULT_EPHEMERAL_PREVIEW_DB_URL;
       }
       env.ZATCA_SIMULATION_MODE = "true";
       env.ZATCA_ENVIRONMENT = "sandbox";
@@ -737,6 +739,14 @@ export function inspectSqliteApplicationSchema(
     const existingSet = new Set(existingTables);
 
     const missingTables = requiredTables.filter((t) => !existingSet.has(t));
+    // A previous preview can have all marker tables but predate new columns.
+    if (requiredTables === REQUIRED_PREVIEW_SQLITE_TABLES && missingTables.length === 0) {
+      for (const [table, column] of [["Account", "isControl"], ["User", "lastFailedLoginAt"],
+        ["PayrollBatch", "legacyBackfilled"], ["PurchaseOrder", "createdById"]]) {
+        const columns = db.prepare(`PRAGMA table_info("${table}")`).all();
+        if (!columns.some(row => row.name === column)) missingTables.push(table);
+      }
+    }
     if (missingTables.length > 0) {
       return {
         ready: false,

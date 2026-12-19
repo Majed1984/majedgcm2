@@ -590,11 +590,11 @@ export default function SalesOrdersModule() {
               <div key={idx} className="p-3 bg-slate-50/80 rounded-xl border border-brand-border space-y-2">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                   <select
-                    value={ln.materialId}
+                    required value={ln.materialId}
                     onChange={(e) => handleSelectMaterial(idx, e.target.value)}
                     className="md:col-span-3 h-9 px-2.5 border border-brand-border rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple"
                   >
-                    <option value="">Pick Catalogue Item (Optional)</option>
+                    <option value="">Choose product or service</option>
                     {catalogue.map((c) => (
                       <option key={c.id} value={c.id}>{c.code} - {c.name} (Avail: {c.availableQuantity})</option>
                     ))}

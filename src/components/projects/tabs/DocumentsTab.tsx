@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import { useState } from "react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { FileText, Plus, X, UploadCloud, Download, CheckCircle, AlertCircle, File, FolderOpen } from "lucide-react";
@@ -5,7 +6,7 @@ import { ActionButton, EmptyState } from "../../SharedComponents";
 import { apiFetch } from "../../../lib/api";
 import { hasPermission } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function DocumentsTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();

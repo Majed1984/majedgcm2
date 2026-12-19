@@ -157,6 +157,7 @@ describe("Fleet Wave F4 — Consolidated Plant Timesheets (SoD), Workshop Parts 
     const craneRes = await api("POST", "/fleet", fleetMgrAuth, {
       code: `CRN-${suffix}`,
       name: "Liebherr LTM 1090 Mobile Crane",
+      istimaraExpiry: "2035-01-01", insuranceExpiry: "2035-01-01", tuvCertExpiry: "2035-01-01",
       type: "Mobile Crane",
       dailyRate: 3200,
       internalCostRate: 2000,
@@ -231,7 +232,8 @@ describe("Fleet Wave F4 — Consolidated Plant Timesheets (SoD), Workshop Parts 
         await prisma.equipment.deleteMany({ where: { id: ids.craneId } });
       }
       if (createdJvIds.length > 0) {
-        await prisma.journalEntry.deleteMany({ where: { id: { in: createdJvIds } } });
+        await prisma.journalEntryLine.deleteMany({ where: { journalEntry: { id: { in: createdJvIds } } } });
+          await prisma.journalEntry.deleteMany({ where: { id: { in: createdJvIds } } });
       }
       if (ids.warehouseId) {
         await prisma.materialMovement.deleteMany({ where: { warehouseId: ids.warehouseId } });

@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import { roundHalala } from "../../../lib/money";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -7,7 +8,7 @@ import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
 import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function BillingTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();

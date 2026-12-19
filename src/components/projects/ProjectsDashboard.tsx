@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, CalendarDays, ChevronDown, ClipboardList, Download, List, Plus, RefreshCw, Search, X } from "lucide-react";
@@ -16,7 +17,7 @@ type Summary = {totalProjects:number;activeProjects:number;projectsOnHold:number
 const pageSize=12;
 
 export default function ProjectsDashboard({role:provided}:{role?:string}={}) {
-  const role=provided || localStorage.getItem("gcm_user_role") || "Viewer";
+  const role=provided || sessionRoleValue() || "Viewer";
   const {isRtl}=useLanguage();
   const t=(en:string,ar:string)=>isRtl?ar:en;
   const finance=!shouldMask(role,"projects");

@@ -1,4 +1,4 @@
-import { triggerGlobalLogout } from "./authUtils";
+import { sessionEpoch, triggerGlobalLogout } from "./authUtils";
 
 function readCookie(name: string): string {
   if (typeof document === "undefined") return "";
@@ -6,7 +6,7 @@ function readCookie(name: string): string {
   for (const part of document.cookie.split(";")) {
     const trimmed = part.trim();
     if (trimmed.startsWith(prefix)) {
-      return decodeURIComponent(trimmed.slice(prefix.length));
+      try { return decodeURIComponent(trimmed.slice(prefix.length)); } catch { return ""; }
     }
   }
   return "";
@@ -42,10 +42,11 @@ export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Respo
   delete headers['X-User-Role'];
 
   config.headers = headers;
+  const owner = sessionEpoch();
   const response = await fetch(resource, config);
 
   if (!isPublicAuthRoute && response.status === 401) {
-    triggerGlobalLogout();
+    triggerGlobalLogout(String(owner));
   }
 
   // Safe wrapper around json() to guard against HTML 404/500 responses

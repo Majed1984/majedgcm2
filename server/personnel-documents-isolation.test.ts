@@ -46,7 +46,7 @@ describe("Separated personnel files", () => {
     expect(new Set(hr.map(d => d.id))).toEqual(new Set([docs.company.id, docs.review.id]));
   });
   it("allows HR employee file upload but rejects cross-domain and unreviewed uploads", async () => {
-    const payload = { name: "Employment contract.pdf", content: "test document bytes", entityType: "HREmployee", entityId: people.company.id };
+    const payload = { name: "Employment contract.pdf", content: "%PDF-1.4 test", entityType: "HREmployee", entityId: people.company.id };
     expect((await request("Manpower Manager", "/upload", "POST", payload)).status).toBe(403);
     expect((await request("HR / Payroll", "/upload", "POST", { ...payload, entityId: people.review.id })).status).toBe(403);
     expect((await request("HR / Payroll", "/upload", "POST", { ...payload, entityType: "General", entityId: "general" })).status).toBe(403);

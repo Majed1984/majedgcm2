@@ -1,3 +1,5 @@
+import { hasPermission } from "../lib/erp-engines";
+import { useSessionRole } from "../lib/roleContext";
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { 
@@ -25,6 +27,9 @@ import {
 export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [originalStatus, setOriginalStatus] = useState("");
+  const canApprove = hasPermission(useSessionRole(), "contracts", "approve");
+  const termsLocked = isEdit && (!canApprove || !["DRAFT", "REJECTED"].includes(originalStatus));
 
   const [clients, setClients] = useState<any[]>([]);
   const [clientTypeFilter, setClientTypeFilter] = useState("CLIENT");
@@ -48,6 +53,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
       setClients(Array.isArray(res.data) ? res.data : []);
       if (isEdit && id) {
         axios.get(`/api/contracts/${id}`).then((cRes) => {
+          setOriginalStatus(cRes.data.status);
           setFormData({
             title: cRes.data.title || "",
             value: cRes.data.value || 0,
@@ -249,7 +255,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                 Partner Type <span className="text-rose-500">*</span>
               </label>
               <select
-                value={clientTypeFilter}
+                disabled={termsLocked} value={clientTypeFilter}
                 onChange={(e) => {
                   setClientTypeFilter(e.target.value);
                   setFormData((prev) => ({ ...prev, clientId: "" }));
@@ -270,7 +276,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
               <select
                 name="clientId"
                 required
-                value={formData.clientId}
+                disabled={termsLocked} value={formData.clientId}
                 onChange={handleChange}
                 className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
               >
@@ -332,7 +338,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                 <select
                   name="type"
                   required
-                  value={formData.type}
+                  disabled={termsLocked} value={formData.type}
                   onChange={handleChange}
                   className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
                 >
@@ -358,7 +364,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                     required
                     min="0"
                     step="0.01"
-                    value={formData.value}
+                    disabled={termsLocked} value={formData.value}
                     onChange={handleChange}
                     className="w-full h-10 ps-12 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple transition-all"
                   />

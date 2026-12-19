@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -33,7 +34,7 @@ export default function AssignmentDetail() {
   const [assignment, setAssignment] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
   const maskRates = shouldMask(activeRole, "payroll_salaries");
 
   useEffect(() => {

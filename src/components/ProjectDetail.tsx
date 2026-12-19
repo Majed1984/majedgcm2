@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -45,7 +46,7 @@ const PlanningGanttTab = lazy(() => import("./projects/tabs/PlanningGanttTab"));
 const ExecutionReadinessTab = lazy(() => import("./projects/tabs/ExecutionReadinessTab"));
 const ClaimsQueueCloseoutPanel = lazy(() => import("./projects/tabs/ClaimsQueueCloseoutPanel"));
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 const VALID_WORKSPACES = new Set([
   "overview",

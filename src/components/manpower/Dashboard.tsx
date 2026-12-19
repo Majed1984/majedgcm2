@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import { apiFetch } from "../../lib/apiFetch";
 import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -26,7 +27,7 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
 
   useEffect(() => {
     let active = true;

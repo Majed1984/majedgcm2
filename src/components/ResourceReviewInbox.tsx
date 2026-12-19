@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useLanguage } from "../lib/i18n";
@@ -14,7 +15,7 @@ type Review = {
 };
 
 export default function ResourceReviewInbox() {
-  const currentRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const currentRole = sessionRoleValue() || "Viewer";
   const { isRtl } = useLanguage();
   const t = (en: string, ar: string) => isRtl ? ar : en;
   const [rows, setRows] = useState<Review[]>([]);

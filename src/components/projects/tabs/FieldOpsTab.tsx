@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import {
@@ -14,7 +15,7 @@ import { ActionButton, StatusBadge } from "../../SharedComponents";
 import { hasPermission } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function FieldOpsTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();

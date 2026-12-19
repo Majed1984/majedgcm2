@@ -1462,9 +1462,12 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const alerts: any[] = [];
 
       if (canViewMaterials) {
-        const allMaterials = await prisma.material.findMany();
-        const lowStockFiltered = allMaterials.filter(m => m.quantity <= m.minStock);
-        lowStockFiltered.slice(0, 8).forEach(m => {
+        const lowStock = await prisma.material.findMany({
+          where: { quantity: { lte: prisma.material.fields.minStock } },
+          orderBy: { code: "asc" }, take: 8,
+          select: { code: true, name: true, quantity: true, unit: true, minStock: true }
+        });
+        lowStock.forEach(m => {
           alerts.push({
             type: "low_stock",
             category: "materials",
@@ -1672,7 +1675,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         partialInvoicesCount,
         issuedInvoicesCount,
         invoiceReadyCount,
-        materialsList,
+        lowStockMaterialsCount,
         allDocsRaw,
         totalLogsCount,
         invoices,
@@ -1733,9 +1736,9 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           orderBy: { createdAt: "desc" },
           select: { id: true, code: true, status: true }
         }),
-        prisma.groupTimesheetWorker.findMany({
+        prisma.groupTimesheetWorker.aggregate({
           where: { group_timesheet: { created_at: { gte: oneWeekAgo } } },
-          select: { regular_hours: true, overtime_hours: true }
+          _sum: { regular_hours: true, overtime_hours: true }
         }),
         prisma.workerLoan.aggregate({
           where: { createdAt: { gte: startOfYear } },
@@ -1765,7 +1768,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         prisma.financeInvoice.count({ where: { status: "PARTIAL", isIssued: true } }),
         prisma.financeInvoice.count({ where: { isIssued: true } }),
         prisma.invoiceReadyRecord.count({ where: { status: { in: ["PENDING", "READY"] } } }),
-        prisma.material.findMany({ select: { quantity: true, minStock: true }, take: 2000 }),
+        prisma.material.count({ where: {quantity:{lte:prisma.material.fields.minStock}} }),
         canViewDocs ? prisma.document.findMany({ take: 1000, orderBy: { createdAt: "desc" } }) : Promise.resolve([]),
         prisma.auditLog.count(),
         prisma.financeInvoice.groupBy({ by: ["invoiceTypeCode"], where: { isIssued: true, status: { not: "CANCELLED" } }, _sum: { amount: true, vatAmount: true, grossAmount: true } }),
@@ -1810,14 +1813,11 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       const totalProposalValueRaw = roundHalala((proposalsList as any)?._sum?.value || 0);
       const latestPayrollStatus = latestPayrollBatch?.status || "NO_BATCHES";
-      const manpowerHoursThisWeekRaw = weeklyLines.reduce(
-        (sum, l) => sum + (l.regular_hours || 0) + (l.overtime_hours || 0),
-        0
-      );
+      const manpowerHoursThisWeekRaw = (weeklyLines._sum.regular_hours || 0) + (weeklyLines._sum.overtime_hours || 0);
       const advancesYtdRaw = roundHalala(loansAgg._sum?.principalAmount || 0);
       const deductionsYtdRaw = roundHalala(penaltiesAgg._sum?.amount || 0);
       const overdueClientsCount = overdueClientsGroup.length;
-      const lowStockMaterialsCount = materialsList.filter(m => m.quantity <= m.minStock).length;
+
 
       const visibleDocs = canViewDocs ? await readableDocuments(role, allDocsRaw) : [];
       const totalDocsCount = visibleDocs.length;
@@ -2609,10 +2609,10 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       tasks.push(...peopleQueue.tasks); approvals.push(...peopleQueue.approvals);
 
       // Active Rfqs
-      const activeRfqs = await prisma.rfq.findMany({
-        where: { status: "Pending Review" },
-        include: { client: true }
-      });
+      const activeRfqs = hasPermission(role, "rfqs", "view") ? await prisma.rfq.findMany({
+        where: { status: "Pending Review" }, orderBy: { createdAt: "asc" }, take: 100,
+        select: { id: true, code: true, title: true }
+      }) : [];
 
       // Regular Tasks - only visible if role has permission to view RFQs
       if (hasPermission(role, "rfqs", "view")) {
@@ -2665,8 +2665,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const alerts: any[] = [];
 
       // Fetch materials
-      const materials = await prisma.material.findMany();
-      const lowStockCount = (Array.isArray(materials) ? materials : []).filter(m => m.quantity <= m.minStock).length;
+      const lowStockCount = hasPermission(role, "materials", "view")
+        ? await prisma.material.count({where:{quantity:{lte:prisma.material.fields.minStock}}}) : 0;
 
       // Fetch invoices
       const overdueInvoicesCount = await prisma.financeInvoice.count({
@@ -2674,7 +2674,20 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
 
       // Documents expiring
-      const documentsExpiringCount = hasPermission(role, "documents", "view") ? (await readableDocuments(role, await prisma.document.findMany({ where: { expiry: { lte: new Date(Date.now() + 30 * 86400000) } } }))).length : 0;
+      let documentsExpiringCount = 0;
+      if (hasPermission(role, "documents", "view")) {
+        const cutoff = new Date(Date.now() + 30 * 86400000);
+        let after = "";
+        while (true) {
+          const page = await prisma.document.findMany({
+            where: { expiry: { lte: cutoff }, id: { gt: after } }, take: 200, orderBy: {id: "asc"},
+            select: { id:true, entityType:true, entityId:true, name:true, uploadMetadata:true }
+          });
+          documentsExpiringCount += (await readableDocuments(role, page)).length;
+          if (page.length < 200) break;
+          after = page[page.length-1].id;
+        }
+      }
 
       // System failures / diagnostics for System Admin or Admin
       const isSysAdmin = normalized === "SYSTEM ADMIN" || normalized === "ADMIN";

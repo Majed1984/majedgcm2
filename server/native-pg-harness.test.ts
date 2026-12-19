@@ -22,7 +22,7 @@ import {
 } from "../scripts/verify-native-postgres-helpers";
 
 describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separation", () => {
-  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M44 inventory and preserves an M10 legacy record on upgrade", async () => {
+  it("[EMBEDDED POSTGRESQL — NOT NATIVE] Applies the complete approved M1-M51 inventory and preserves an M10 legacy record on upgrade", async () => {
     const migrations = loadMigrationManifest().migrations;
     for (const legacySeed of [false, true]) {
       const pg = new PGlite();
@@ -32,6 +32,51 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
           if (legacySeed && index === 9) {
             await pg.exec(`INSERT INTO "Client" (id, code, name, "createdAt", "updatedAt") VALUES ('manifest-upgrade-client', 'MANIFEST-CLI', 'Preserved M10 Client', NOW(), NOW());`);
           }
+        }
+        // Exercise real migrated tables, including mandatory values and relationships.
+        const vocabulary = {
+          Project:"DRAFT PLANNING PLANNED NOT_STARTED ACTIVE IN_PROGRESS CLOSING ON_HOLD SUSPENDED COMPLETED CLOSED ARCHIVED CANCELLED",
+          ProjectRequisition:"DRAFT SUBMITTED ACCEPTED APPROVED REJECTED PARTIALLY_DISPATCHED DISPATCHED PARTIALLY_FULFILLED FULFILLED CLOSED CANCELLED",
+          InvoiceRequest:"DRAFT PENDING SUBMITTED APPROVED CERTIFIED REJECTED INVOICED CANCELLED",
+          Milestone:"NOT_STARTED PENDING IN_PROGRESS COMPLETED APPROVED ON_HOLD REJECTED CANCELLED",
+          ProjectAmendment:"DRAFT PENDING SUBMITTED APPROVED REJECTED CANCELLED",
+          Subcontract:"DRAFT ACTIVE ON_HOLD COMPLETED TERMINATED CLOSED CANCELLED",
+          SubcontractIpc:"DRAFT PENDING SUBMITTED APPROVED CERTIFIED REJECTED PAID CANCELLED",
+          SubcontractBackcharge:"OPEN PENDING APPROVED DEDUCTED WAIVED CANCELLED"
+        };
+        await pg.exec(`
+          INSERT INTO "User" (id,email,"passwordHash",name,role)
+            VALUES ('status-user','status@example.invalid','fixture','Status test','Admin');
+          INSERT INTO "Client" (id,code,name,"updatedAt") VALUES ('status-vendor','STATUS-V','Supplier',NOW());
+        `);
+        const projectId = "Project-DRAFT";
+        const subcontractId = "Subcontract-DRAFT";
+        const fixtures: Record<string,Record<string,unknown>> = {
+          Project: { title:"Test project" },
+          ProjectRequisition: { projectId, kind:"EQUIPMENT", title:"Crane", details:"{}", startDate:new Date(),
+            requesterId:"status-user", requestedBy:"Status test", payloadHash:"fixture" },
+          InvoiceRequest: { projectId, amount:100 },
+          Milestone: { projectId, name:"Inspection", estimatedValue:100, estimatedCost:80 },
+          ProjectAmendment: { projectId, type:"COST", description:"Variation" },
+          Subcontract: { projectId, vendorId:"status-vendor", title:"Test subcontract" },
+          SubcontractIpc: { projectId, subcontractId, periodLabel:"2026-12" },
+          SubcontractBackcharge: { projectId, subcontractId, description:"Test charge", amount:10, createdBy:"Status test" }
+        };
+        for (const [table,statuses] of Object.entries(vocabulary)) {
+          const insert = async (status:string) => {
+            const id = table+"-"+status;
+            const row = { id, code:id, status, ...fixtures[table],
+              ...(table === "SubcontractBackcharge" ? {} : {updatedAt:new Date()}),
+              ...(table === "ProjectRequisition" ? {idempotencyKey:id} : {}) };
+            const columns = Object.keys(row).map(k => '"'+k+'"').join(",");
+            const params = Object.keys(row).map((_,i)=>"$"+(i+1)).join(",");
+            return pg.query(`INSERT INTO "${table}" (${columns}) VALUES (${params})`, Object.values(row));
+          };
+          for (const status of statuses.split(" ")) await insert(status);
+          await expect(insert("INVALID_ENUM_VALUE")).rejects.toMatchObject({ code:"23514", constraint:table+"_status_check" });
+        }
+        for (const report of ["status-vocabulary-audit", "third-review-exceptions"]) {
+          await pg.exec(fs.readFileSync(path.join(process.cwd(),"docs/sql",report+".sql"),"utf8"));
         }
         const tables = await pg.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public'");
         expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(["VendorQuoteBid", "PayrollBatchSource", "PayrollLoanRecovery", "ManpowerVendorAccrual", "GosiRemittance", "FinalSettlement", "AccommodationCamp", "CampRoom", "CampBedAssignment", "SalesOrder", "PosSession", "WorkerLoan", "BankAccount", "WorkerCertification", "EquipmentFuelLog", "ProjectTimeEntry", "EquipmentInspection", "EquipmentTimesheet", "EquipmentPmPlan", "MaintenancePartIssue", "EquipmentDepreciationRun", "BoqItem", "BoqMeasurement", "Subcontract", "SubcontractIpc", "SubcontractBackcharge", "ProjectWipRun", "DailySiteReport", "ProjectRfi", "ProjectSnagItem", "ProjectDlpRecord"]));
@@ -47,12 +92,12 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
     }
   }, 60000);
 
-  it("1. Verifies all M1-M44 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
+  it("1. Verifies all M1-M51 migration SQL files against prisma/migrations-checksum-manifest.json and rejects drift", () => {
     const result = verifyMigrationManifest(process.cwd());
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
-    expect(result.checkedCount).toBe(44);
-    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 44 }, (_, i) => `M${i + 1}`));
+    expect(result.checkedCount).toBe(51);
+    expect(loadMigrationManifest().migrations.map(m => m.id)).toEqual(Array.from({ length: 51 }, (_, i) => `M${i + 1}`));
     expect(result.checksums["20261110000000_schema_parity_and_accounting_reconciliation"]).toBe(
       "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80"
     );
@@ -743,5 +788,5 @@ describe("Native PostgreSQL Verification Harness, Legacy M6 Fixture & CI Separat
 
 it("verifies migration checksums without initializing or touching a configured database",()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gcm-readonly-manifest-")),dbFile=path.join(dir,"must-not-be-created.db");
- try{const output=childProcess.execFileSync(path.resolve("node_modules/.bin/tsx"),["scripts/verify-native-postgres-helpers.ts","verify-manifest"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"development",DATABASE_URL:"file:"+dbFile,AUTO_SEED:"false"},encoding:"utf8",timeout:30000});expect(output).toContain("Verified all 44 migration SQL files");expect(fs.existsSync(dbFile)).toBe(false);expect(output).not.toContain("database is now in sync");}finally{fs.rmSync(dir,{recursive:true,force:true});}
+ try{const output=childProcess.execFileSync(path.resolve("node_modules/.bin/tsx"),["scripts/verify-native-postgres-helpers.ts","verify-manifest"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"development",DATABASE_URL:"file:"+dbFile,AUTO_SEED:"false"},encoding:"utf8",timeout:30000});expect(output).toContain("Verified all 51 migration SQL files");expect(fs.existsSync(dbFile)).toBe(false);expect(output).not.toContain("database is now in sync");}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

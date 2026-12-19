@@ -232,7 +232,7 @@ const router = express.Router();
                 entity: "Contract",
                 entityId: original.id,
                 action: { in: ["create", "CREATE", "edit", "EDIT", "update", "UPDATE"] },
-                NOT: { details: { contains: "status to APPROVED" } },
+
               },
               orderBy: { createdAt: "desc" }
             }),
@@ -292,6 +292,9 @@ const router = express.Router();
 
       // Guard against post-activation commercial tampering and scope-budget inversion
       const isLockedCommercial = ["PENDING_APPROVAL", "APPROVED", "ACTIVE", "COMPLETED", "CLOSED", "CANCELLED"].includes(original.status);
+      const changedTerms = ["value","type","clientId","proposalId"].some(k=>updateData[k]!==undefined && updateData[k] !== (original as any)[k]);
+      if (changedTerms && !hasPermission(role,"contracts","approve")) return res.status(403).json({error:"Contract approval required to change commercial terms."});
+      if (original.proposalId && updateData.proposalId===null) return res.status(409).json({error:"Awarded proposal cannot be detached."});
       if (isLockedCommercial) {
         if (
           (updateData.value !== undefined && updateData.value !== original.value) ||
@@ -338,7 +341,7 @@ const router = express.Router();
         const changed = await tx.contract.update({
           where: {id:original.id, updatedAt:original.updatedAt, status:original.status}, data:updateData,
         });
-        await logAudit("edit","Contract",changed.id,`Updated Contract ${changed.title} status to ${changed.status}`,user || role,tx);
+        await logAudit(changed.status==="APPROVED" && original.status!=="APPROVED" ? "APPROVE":"edit","Contract",changed.id,`Updated Contract ${changed.title} status to ${changed.status}`,user || role,tx);
         return changed;
       });
 

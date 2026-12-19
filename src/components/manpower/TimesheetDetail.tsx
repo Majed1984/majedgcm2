@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import {useLanguage} from '../../lib/i18n';
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
@@ -48,7 +49,7 @@ export default function TimesheetDetail() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
   const canApproveOrEdit = hasPermission(activeRole, "manpower", "approve") && ts?.canApprove !== false;
 
   const handlePrintSignOffPdf = async () => {

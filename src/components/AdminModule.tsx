@@ -1,3 +1,4 @@
+import {useSessionRole} from "../lib/roleContext";
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { 
@@ -119,7 +120,7 @@ export default function AdminModule() {
   const [simulationResult, setSimulationResult] = useState<any | null>(null);
   const [simulationQrUrl, setSimulationQrUrl] = useState<string | null>(null);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const activeRole = useSessionRole();
 
   // Route to active tab mapping
   const path = location.pathname;

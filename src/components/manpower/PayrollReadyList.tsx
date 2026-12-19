@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Calculator, CheckSquare, Square, CheckCircle2, Clock, AlertTriangle, Users } from 'lucide-react';
 import { apiFetch } from "../../lib/apiFetch";
@@ -23,7 +24,7 @@ export default function PayrollReadyList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const pageSize = 15;
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = sessionRoleValue();
   const maskRates = shouldMask(activeRole, "payroll_salaries");
 
   const fetchRecords = () => {

@@ -35,10 +35,21 @@ function validateUploadTypeAndMagicBytes(name: string, fileType: string, bytes: 
     throw Object.assign(storageError(`Unsupported MIME type '${fileType}'.`, 400), { code: "UNSUPPORTED_FILE_TYPE" });
   }
   const dotIdx = name.lastIndexOf(".");
+  if (dotIdx <= 0 || dotIdx === name.length-1) throw storageError("A file extension is required.",400);
   if (dotIdx > 0 && dotIdx < name.length - 1) {
     const ext = name.slice(dotIdx).toLowerCase();
     if (!ALLOWED_EXTENSIONS.has(ext)) {
       throw Object.assign(storageError(`Unsupported file extension '${ext}'.`, 400), { code: "UNSUPPORTED_FILE_TYPE" });
+    }
+    if (ext === ".webp" && (bytes.toString("ascii",0,4)!=="RIFF" || bytes.toString("ascii",8,12)!=="WEBP" || !["VP8 ","VP8L","VP8X"].includes(bytes.toString("ascii",12,16))))
+      throw storageError("Invalid WebP content.",400);
+    if (ext === ".xml") throw storageError("XML uploads are disabled.",400);
+    if ([".txt",".csv",".json"].includes(ext)) {
+      try {
+        const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+        if (!text.trim() || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) throw Error();
+        if (ext===".json") JSON.parse(text);
+      } catch {throw storageError("Invalid text content.",400);}
     }
     // Check magic bytes for binary formats
     if (ext === ".pdf" || lowerMime === "application/pdf") {
@@ -208,25 +219,22 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       const page = Math.max(1, parseInt(String(req.query.page || "1"), 10) || 1);
       const pageSize = Math.min(100, Math.max(1, parseInt(String(req.query.pageSize || "50"), 10) || 50));
 
-      const docs = await prisma.document.findMany({
-        where,
-        orderBy: { createdAt: "desc" },
-        take: isPaginated ? 500 : 250,
-      });
       const showPending = req.query.deletionState === "PENDING";
-      if (showPending && !hasPermission(role, "documents", "delete")) return res.status(403).json({ error: "Document deletion authority required" });
-      const visible = await Promise.all(docs.map(async d => deletionPending(d) === showPending && checkDocumentAccess(role, d).allowed && await personnelDocumentAccess(role, d) ? sanitizeDocumentRecord(d) : null));
-      const filteredDocs = visible.filter(Boolean);
-      if (isPaginated) {
-        const start = (page - 1) * pageSize;
-        return res.json({
-          items: filteredDocs.slice(start, start + pageSize),
-          total: filteredDocs.length,
-          page,
-          pageSize,
-        });
+      if (showPending && !hasPermission(role,"documents","delete")) return res.sendStatus(403);
+      const items = [];
+      const start = isPaginated ? (page-1)*pageSize : 0;
+      let total=0, cursor:string|undefined;
+      for (;;) {
+        const docs = await prisma.document.findMany({where,orderBy:[{createdAt:"desc"},{id:"desc"}],take:100,
+          ...(cursor ? {cursor:{id:cursor},skip:1} : {})});
+        for (const doc of docs) {
+          if (deletionPending(doc)!==showPending || !checkDocumentAccess(role,doc).allowed || !(await personnelDocumentAccess(role,doc))) continue;
+          if (total++ >= start && items.length < (isPaginated ? pageSize : 250)) items.push(sanitizeDocumentRecord(doc));
+        }
+        if (docs.length<100 || (!isPaginated && items.length===250)) break;
+        cursor=docs[docs.length-1].id;
       }
-      res.json(filteredDocs);
+      return res.json(isPaginated ? {items,total,page,pageSize} : items);
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch documents" });

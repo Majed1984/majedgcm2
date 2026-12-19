@@ -14,7 +14,7 @@ async function main(){
   const credential=await tx.mfaCredential.findUnique({where:{userId}});if(!credential)throw Error('No authenticator exists for this user.');
   await tx.mfaCredential.update({where:{userId},data:{version:{increment:1},enabledAt:null,encryptedSecret:'',recoveryHashes:'[]',lastCounter:-1n,enrollmentExpiresAt:null}});
   await tx.mfaChallenge.deleteMany({where:{userId}});
-  await tx.auditLog.create({data:{code:'AUD-MFA-RESET-'+crypto.randomUUID(),entity:'User',entityId:userId,action:'MFA_OPERATOR_RESET',details:JSON.stringify({operator,reason,sessionsRevoked:true})}});
+  await tx.auditLog.create({data:{ actorId: operator, code:'AUD-MFA-RESET-'+crypto.randomUUID(),entity:'User',entityId:userId,action:'MFA_OPERATOR_RESET',details:JSON.stringify({operator,reason,sessionsRevoked:true})}});
  });console.log('MFA reset recorded. Existing sessions are invalid; required roles must enroll again at sign-in.');
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;}).finally(()=>prisma?.$disconnect());

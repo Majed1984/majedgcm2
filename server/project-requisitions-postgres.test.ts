@@ -52,7 +52,7 @@ describe("Project requisitions on embedded PostgreSQL TCP (not native production
     const equipmentRequests = records.filter(r => r.kind === "EQUIPMENT");
     expect((await request("Project Manager", `/fleet/requisitions/${equipmentRequests[0].id}/review`, { decision: "ACCEPTED", note: "Not allowed" })).status).toBe(403);
     for (const r of equipmentRequests) expect((await request("Fleet Manager", `/fleet/requisitions/${r.id}/review`, { decision: "ACCEPTED", note: "Asset suitability checked" })).status).toBe(200);
-    const asset = await db.equipment.create({ data: { code: "PG-REQ-CRANE", name: "Crane", type: "Crane", dailyRate: 500 } });
+    const asset = await db.equipment.create({ data: { istimaraExpiry: new Date("2035-01-01"), insuranceExpiry: new Date("2035-01-01"), tuvCertExpiry: new Date("2035-01-01"), code: "PG-REQ-CRANE", name: "Crane", type: "Crane", dailyRate: 500 } });
     const allocations = await Promise.all(equipmentRequests.map(r => request("Fleet Manager", `/fleet/requisitions/${r.id}/dispatch`, { equipmentId: asset.id, itemIndex: 0, dailyRate: 160 })));
     expect(allocations.map(r => r.status).sort()).toEqual([200, 409]);
     expect(await db.equipmentAssignment.count({ where: { equipmentId: asset.id } })).toBe(1); expect(await db.projectEquipmentDispatch.count()).toBe(1);

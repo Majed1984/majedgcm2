@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -39,7 +40,7 @@ import {
 import { shouldMask } from "../lib/erp-engines";
 import { getAuthenticatedRole } from "../lib/authUtils";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || getAuthenticatedRole() || "Viewer";
+const getRole = () => sessionRoleValue() || getAuthenticatedRole() || "Viewer";
 
 function getOperationalDispatchAction(scope: any, contractId: string) {
   const cat = (scope.category || "").toLowerCase();

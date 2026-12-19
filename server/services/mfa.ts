@@ -43,6 +43,7 @@ export function getMfaRequiredRoles(): string[] {
 }
 
 export const mfaRequired = (role: string) => {
+  if (process.env.NODE_ENV === 'production' && !isEphemeralPreviewMode() && computeDefaultMfaRequiredRoles().includes(role)) return true;
   if (process.env.MFA_REQUIRED_ROLES !== undefined) {
     return getMfaRequiredRoles().includes(role);
   }

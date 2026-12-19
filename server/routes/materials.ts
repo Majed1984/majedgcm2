@@ -358,7 +358,14 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
         data.vatRate = tc === "S" ? 0.15 : 0;
       }
 
-      const updated = await prisma.material.update({
+      if (req.body.floorPrice !== undefined) {
+        if (!hasPermission(role, "materials", "approve")) return res.sendStatus(403);
+        if (req.body.floorPrice !== null && (!Number.isFinite(req.body.floorPrice) || req.body.floorPrice < 0))
+          return res.status(400).json({ error: "Invalid floor price" });
+        data.floorPrice = req.body.floorPrice === null ? null : Math.round(req.body.floorPrice * 100) / 100;
+      }
+      const updated = await withSerializableTransaction(async tx => {
+      const updated = await tx.material.update({
         where: { id: existing.id },
         data,
       });
@@ -367,9 +374,11 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
         "UPDATE",
         "Material",
         updated.id,
-        `Updated material master SKU ${updated.code} (${updated.name})`,
-        user || role
+        `Updated material master SKU ${updated.code} (${updated.name}); floor ${existing.floorPrice} -> ${updated.floorPrice}`,
+        user, tx
       );
+      return updated;
+      });
 
       res.json({
         ...updated,

@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
@@ -52,7 +53,7 @@ export default function InvoiceRequests() {
   const [rejectingClaim, setRejectingClaim] = useState<{ id: string; code: string } | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
   const isCostMasked = shouldMask(activeRole, "finance_totals");
   const canApprove = hasPermission(activeRole, "finance", "approve");
   const canReject = canApprove || hasPermission(activeRole, "projects", "approve");

@@ -259,7 +259,7 @@ describe("Fleet Wave F3 — Dual Rates, KSA Compliance & Operator Gates, Site Tr
       usefulLifeMonths: 60,
       meterHours: 1200,
       tuvCertExpiry: expiredIso,
-      insuranceExpiry: futureIso,
+      insuranceExpiry: futureIso, istimaraExpiry: futureIso,
     });
     expect(craneRes.status).toBe(201);
     expect(craneRes.data.dailyRate).toBe(3200);
@@ -274,7 +274,7 @@ describe("Fleet Wave F3 — Dual Rates, KSA Compliance & Operator Gates, Site Tr
       internalCostRate: 1100,
       standardShiftHours: 8,
       meterHours: 500,
-      insuranceExpiry: futureIso,
+      insuranceExpiry: futureIso, istimaraExpiry: futureIso,
     });
     expect(excRes.status).toBe(201);
     ids.excavatorId = excRes.data.id;

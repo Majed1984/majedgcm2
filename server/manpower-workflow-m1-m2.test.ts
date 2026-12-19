@@ -96,7 +96,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const wMob = await prisma.worker.create({
       data: {
-        personnelDomain: "MANPOWER_WORKER",
+        personnelDomain: "MANPOWER_WORKER", iqama_expiry: new Date("2035-01-01"),
         code: `WRK-MOB-${suffix}`,
         first_name: "Tariq",
         last_name: "Al-Harbi",
@@ -119,7 +119,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const wStandby = await prisma.worker.create({
       data: {
-        personnelDomain: "MANPOWER_WORKER",
+        personnelDomain: "MANPOWER_WORKER", iqama_expiry: new Date("2035-01-01"),
         code: `WRK-STB-${suffix}`,
         first_name: "Rami",
         last_name: "Saleh",
@@ -142,7 +142,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
 
     const wTerm = await prisma.worker.create({
       data: {
-        personnelDomain: "MANPOWER_WORKER",
+        personnelDomain: "MANPOWER_WORKER", iqama_expiry: new Date("2035-01-01"),
         code: `WRK-TRM-${suffix}`,
         first_name: "Exited",
         last_name: "Worker",

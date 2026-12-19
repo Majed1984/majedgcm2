@@ -1,3 +1,4 @@
+import {sessionEpoch} from "../lib/authUtils";
 import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { formatSafe } from "../lib/dateUtils";
@@ -27,7 +28,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
   const [error, setError] = useState<string | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
 
-  const sessionToken = localStorage.getItem("gcm_token");
+  const sessionToken = sessionEpoch();
   const isFinanceMasked = shouldMask(role, "finance_totals");
 
   const renderCurrency = (val: any) => {
@@ -52,14 +53,14 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
     setSummary(null); setCharts(null); setChartsError(false);
     setError(null);
     const token = sessionToken;
-    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const headers = {};
 
     Promise.all([
       axios.get("/api/dashboard/summary", { headers }),
       axios.get("/api/dashboard/charts", { headers }).catch(e => { console.warn("Failed to load charts", e); return { data: null }; })
     ])
       .then(([summaryRes, chartsRes]) => {
-        if (request !== requestGeneration.current || token !== localStorage.getItem("gcm_token")) return;
+        if (request !== requestGeneration.current || token !== sessionEpoch()) return;
         if (!summaryRes.data?.kpis) throw new Error("Dashboard response is incomplete. Retry to refresh the workspace.");
         setChartsError(chartsRes.data === null);
         setSummary(summaryRes.data);
@@ -67,7 +68,7 @@ export default function ExecutiveDashboard({ role }: { role: string }) {
         setLoading(false);
       })
       .catch((err) => {
-        if (request !== requestGeneration.current || token !== localStorage.getItem("gcm_token")) return;
+        if (request !== requestGeneration.current || token !== sessionEpoch()) return;
         console.warn("Failed to load dashboard summary", err);
         const status = err?.response?.status;
         if (status === 401) {

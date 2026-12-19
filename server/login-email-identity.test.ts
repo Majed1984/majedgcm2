@@ -1309,8 +1309,10 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
       const { eject } = installAuthAxiosInterceptors(instance);
 
       try {
+        const {bindUser,sessionEpoch}=await import("../src/lib/authUtils");
         // Case A: Tokenless protected request returning 401 after a newer login MUST NOT dispatch logout
         store.clear();
+        bindUser(null);
         dispatched.length = 0;
         let releaseTokenless!: () => void;
         const tokenlessGate = new Promise<void>((resolve) => {
@@ -1327,13 +1329,13 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           .catch((e) => e);
 
         // Newer session logs in while tokenless request is still pending
-        store.set("gcm_token", tokenB);
+        bindUser({id:"userB",role:"Viewer"});
         releaseTokenless();
         await tokenlessPromise;
         expect(dispatched).toEqual([]);
 
         // Case B: Old-token request returning 401 or 403 SESSION_REVOKED after another login MUST NOT dispatch logout
-        store.set("gcm_token", tokenA);
+        bindUser({id:"userA",role:"Viewer"});
         dispatched.length = 0;
         let releaseOld401!: () => void;
         let releaseOldRevoked!: () => void;
@@ -1343,7 +1345,8 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         const old401Promise = instance
           .get("/api/notifications", {
             adapter: async (cfg) => {
-              expect((cfg as any).__authToken).toBe(tokenA);
+              expect((cfg as any).__sessionEpoch).toBe(sessionEpoch());
+              expect(cfg.headers.Authorization).toBeUndefined();
               await gateOld401;
               throw { config: cfg, response: { status: 401, data: { error: "Invalid token" } } };
             },
@@ -1353,7 +1356,8 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         const oldRevokedPromise = instance
           .get("/api/clients", {
             adapter: async (cfg) => {
-              expect((cfg as any).__authToken).toBe(tokenA);
+              expect((cfg as any).__sessionEpoch).toBe(sessionEpoch());
+              expect(cfg.headers.Authorization).toBeUndefined();
               await gateOldRevoked;
               throw { config: cfg, response: { status: 403, data: { code: "SESSION_REVOKED" } } };
             },
@@ -1361,14 +1365,14 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           .catch((e) => e);
 
         // Switch active session to tokenB before responses arrive
-        store.set("gcm_token", tokenB);
+        bindUser({id:"userB",role:"Viewer"});
         releaseOld401();
         releaseOldRevoked();
         await Promise.all([old401Promise, oldRevokedPromise]);
         expect(dispatched).toEqual([]);
 
         // Case C: Public login failure returning 401 while tokenB is active MUST NOT attach bearer or dispatch logout
-        store.set("gcm_token", tokenB);
+        bindUser({id:"userB",role:"Viewer"});
         dispatched.length = 0;
         await instance
           .post(
@@ -1391,17 +1395,18 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         expect(dispatched).toEqual([]);
 
         // Case D: Genuine current-token 401 and 403 SESSION_REVOKED DO dispatch session-owned logout
-        store.set("gcm_token", tokenB);
+        bindUser({id:"userB",role:"Viewer"});
         dispatched.length = 0;
         await instance
           .get("/api/clients", {
             adapter: async (cfg) => {
-              expect((cfg as any).__authToken).toBe(tokenB);
+              expect((cfg as any).__sessionEpoch).toBe(sessionEpoch());
+              expect(cfg.headers.Authorization).toBeUndefined();
               throw { config: cfg, response: { status: 401, data: { error: "Expired" } } };
             },
           })
           .catch((e) => e);
-        expect(dispatched).toEqual([{ type: "gcm:auth_logout", detail: { source: "response", token: tokenB } }]);
+        expect(dispatched).toEqual([{ type: "gcm:auth_logout", detail: { source: "response", token: String(sessionEpoch()) } }]);
 
         dispatched.length = 0;
         await instance
@@ -1411,7 +1416,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
             },
           })
           .catch((e) => e);
-        expect(dispatched).toEqual([{ type: "gcm:auth_logout", detail: { source: "response", token: tokenB } }]);
+        expect(dispatched).toEqual([{ type: "gcm:auth_logout", detail: { source: "response", token: String(sessionEpoch()) } }]);
       } finally {
         eject();
         (globalThis as any).window = prevWindow;

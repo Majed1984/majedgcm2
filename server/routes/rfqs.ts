@@ -1,3 +1,4 @@
+import { reserveGeminiRequest } from "../services/gemini-budget";
 import { classificationError, enquiryCategorySchema, projectDisciplineSchema } from "../../src/lib/enquiryClassification";
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -453,28 +454,9 @@ const router = express.Router();
         : nextCategory === 'PROJECT' ? rfq.projectDiscipline : null;
       const classificationIssue = classificationError(nextCategory, nextDiscipline);
       if (classificationIssue) return res.status(400).json({ error: classificationIssue });
-      // 3d: Once a proposal exists for this RFQ, governance/ownership fields become read-only
-      const proposalCount = await prisma.proposal.count({ where: { rfqId: rfq.id } });
-      if (proposalCount > 0) {
-        const readOnlyFieldsAfterProposal = ["adminApproved", "teamLeadApproved", "clientId", "declinedBy", "assignedBy"] as const;
-        for (const field of readOnlyFieldsAfterProposal) {
-          if (field in req.body && req.body[field] !== undefined && req.body[field] !== (rfq as any)[field]) {
-            return res.status(409).json({
-              error: `Field '${field}' is read-only once a proposal exists for RFQ ${rfq.code}.`,
-              code: "RFQ_LOCKED_BY_PROPOSAL",
-              field,
-            });
-          }
-        }
-      }
-
-      const canApprove = hasPermission(role, "rfqs", "approve");
       const allowedRfqFields = [
-        "enquiryCategory", "projectDiscipline", "type", "title", "description", "requestedScope", "priority", "submissionDeadline",
-        "status", "declineReason", "declinedBy", "declinedAt", "assignedTeamId", "assignedUserIds",
-        "assignmentNotes", "assignedBy", "assignedAt", "sourcingDeadline", "aiAnalysis",
-        "revisionCount", "followUpFrequencyDays", "notes", "clientId",
-        ...(canApprove ? ["adminApproved", "teamLeadApproved"] : [])
+        "enquiryCategory","projectDiscipline","type","title","description","requestedScope","priority","submissionDeadline",
+        "status","declineReason","sourcingDeadline","aiAnalysis","revisionCount","followUpFrequencyDays","notes"
       ];
       const updateData: any = {};
       for (const key of allowedRfqFields) {
@@ -488,22 +470,19 @@ const router = express.Router();
       }
 
       if (nextCategory !== "PROJECT") updateData.projectDiscipline = null;
-      const updated = await prisma.rfq.update({
-        where: { id: req.params.id },
-        data: updateData
+      const updated = await withSerializableTransaction(async tx=>{
+        const forged = ["clientId","assignedBy","declinedBy","adminApproved","teamLeadApproved"].find(k=>k in req.body && req.body[k] !== (rfq as any)[k]);
+        if (forged) {
+          const linked=await tx.proposal.count({where:{rfqId:rfq.id}});
+          throw Object.assign(new Error("Use the designated review or assignment action."),{httpStatus:linked?409:403,code:linked?"RFQ_LOCKED_BY_PROPOSAL":"RFQ_PROTECTED_FIELD",field:forged});
+        }
+        const row=await tx.rfq.update({where:{id:rfq.id},data:updateData});
+        await logAudit("edit","Rfq",row.id,`Updated RFQ ${row.title} status to ${row.status}`,user||role,tx);
+        return row;
       });
-      
-      await logAudit(
-        "edit",
-        "Rfq",
-        updated.id,
-        `Updated RFQ ${updated.title} status to ${updated.status}`,
-        user || role
-      );
-      
       res.json(maskEntity(updated, role));
-    } catch(e) {
-      if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+    } catch(e:any) {
+      if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code,field:e.field});
       res.status(500).json({ error: "Failed to update RFQ" });
     }
   });
@@ -677,6 +656,9 @@ Generate your response in standard JSON format matching this schema:
   }
 }`;
 
+      if (!await reserveGeminiRequest((req as any).user?.id)) {
+        return res.status(429).json({ error: "Daily AI request budget exhausted", code: "AI_DAILY_LIMIT" });
+      }
       const response = await ai.models.generateContent({
         model: "gemini-3.1-pro-preview",
         contents: prompt,

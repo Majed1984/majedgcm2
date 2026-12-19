@@ -1269,78 +1269,66 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
     }
 
     if (!proposal) {
-      let resolvedRfqId = txHeader.rfqId;
-      if (!resolvedRfqId) {
-        const existingClientRfq = await prisma.rfq.findFirst({
-          where: {
+      proposal = await withSerializableTransaction(async tx => {
+        // Lock the source quotation. Never infer a link from another enquiry for this client.
+        const source = await tx.transactionHeader.update({
+          where: { id: transactionId, status: txHeader.status }, data: { id: transactionId }
+        });
+        let resolvedRfqId = source.rfqId;
+        if (!resolvedRfqId) {
+          const rfq = await tx.rfq.create({ data: {
+            code: await generateCode("Rfq", "rfqs", undefined, tx), clientId: source.clientId,
+            title: source.subject, type: "Project", status: "Proposal Preparation", priority: "Medium"
+          } });
+          resolvedRfqId = rfq.id;
+          await tx.transactionHeader.update({where:{id:transactionId}, data:{rfqId:resolvedRfqId}});
+        }
+        const existing = await tx.proposal.findFirst({ where: { rfqId: resolvedRfqId } });
+        if (existing) {
+          if (existing.clientId !== source.clientId) throw Object.assign(new Error("RFQ client mismatch"), {httpStatus:409});
+          return existing;
+        }
+        const code = await generateCode("Proposal", "proposals", undefined, tx);
+        const targetStatus = txHeader.status === "Approved" ? "PENDING_APPROVAL" : "DRAFT";
+        const proposal = await tx.proposal.create({
+          data: {
+            code,
+            title: customTitle ? String(customTitle).trim() : txHeader.subject,
             clientId: txHeader.clientId,
-            status: { notIn: ["Declined", "Closed Won", "Closed Lost"] }
-          },
-          orderBy: { createdAt: "desc" }
+            rfqId: resolvedRfqId,
+            value: totalRevenueExVat,
+            status: targetStatus
+          }
         });
-        if (existingClientRfq) {
-          resolvedRfqId = existingClientRfq.id;
-        } else {
-          const rfqCode = await generateCode("Rfq", "rfqs");
-          const autoRfq = await prisma.rfq.create({
-            data: {
-              code: rfqCode,
-              clientId: txHeader.clientId,
-              title: txHeader.subject,
-              type: "Project",
-              status: "Proposal Preparation",
-              priority: "Medium"
-            }
+        await tx.proposalVersion.create({
+          data: {
+            proposalId: proposal.id,
+            versionNumber: `PROP-${proposal.code}-REV0`,
+            revisionNumber: 0,
+            fileDocumentId: `BOQ-${txHeader.code}-REV${txHeader.revisionCount}`,
+            uploadedBy: user?.email || role || "SYSTEM",
+            isLocked: false,
+            status: "ACTIVE"
+          }
+        });
+        if (targetStatus === "PENDING_APPROVAL") {
+          await tx.proposalApproval.createMany({
+            data: [
+              { proposalId: proposal.id, approvalRole: "Admin", approvalStatus: "Pending" },
+              { proposalId: proposal.id, approvalRole: "Team Lead", approvalStatus: "Pending" }
+            ]
           });
-          resolvedRfqId = autoRfq.id;
         }
-        await prisma.transactionHeader.update({
-          where: { id: transactionId },
-          data: { rfqId: resolvedRfqId }
-        });
-      }
-
-      const code = await generateCode("Proposal", "proposals");
-      const targetStatus = txHeader.status === "Approved" ? "PENDING_APPROVAL" : "DRAFT";
-      proposal = await prisma.proposal.create({
-        data: {
-          code,
-          title: customTitle ? String(customTitle).trim() : txHeader.subject,
-          clientId: txHeader.clientId,
-          rfqId: resolvedRfqId,
-          value: totalRevenueExVat,
-          status: targetStatus
-        }
+        await logAudit(
+          "create",
+          "Proposal",
+          proposal.id,
+          `Generated Proposal ${proposal.code} from Enterprise Quotation ${txHeader.code} (SAR ${totalRevenueExVat})`,
+          user || role, tx
+        );
+        await tx.transactionHeader.update({where:{id:transactionId}, data:{proposalId:proposal.id}});
+        return proposal;
       });
-
-      await prisma.proposalVersion.create({
-        data: {
-          proposalId: proposal.id,
-          versionNumber: `PROP-${proposal.code}-REV0`,
-          revisionNumber: 0,
-          fileDocumentId: `BOQ-${txHeader.code}-REV${txHeader.revisionCount}`,
-          uploadedBy: user?.email || role || "SYSTEM",
-          isLocked: false,
-          status: "ACTIVE"
-        }
-      });
-
-      if (targetStatus === "PENDING_APPROVAL") {
-        await prisma.proposalApproval.createMany({
-          data: [
-            { proposalId: proposal.id, approvalRole: "Admin", approvalStatus: "Pending" },
-            { proposalId: proposal.id, approvalRole: "Team Lead", approvalStatus: "Pending" }
-          ]
-        });
-      }
-
-      await logAudit(
-        "create",
-        "Proposal",
-        proposal.id,
-        `Generated Proposal ${proposal.code} from Enterprise Quotation ${txHeader.code} (SAR ${totalRevenueExVat})`,
-        user || role
-      );
     }
 
     const nextStatus =
@@ -1387,6 +1375,7 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
+    if (e.httpStatus === 409 || ["P2002","P2025"].includes(e.code)) return res.status(409).json({error:"Quotation changed. Refresh to load the current proposal."});
     res.status(500).json({ error: "Failed to convert or link quotation to proposal" });
   }
 });

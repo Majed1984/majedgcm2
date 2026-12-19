@@ -1,9 +1,9 @@
 /**
  * Production Admin Initialization Script
- * 
+ *
  * Safely provisions the initial system administrator or executive owner
  * for a clean production deployment without seeding any dummy, demo, or test records.
- * 
+ *
  * Password Complexity Requirements:
  * - Minimum 12 characters
  * - At least one uppercase letter (A-Z)
@@ -11,13 +11,13 @@
  * - At least one numerical digit (0-9)
  * - At least one special symbol (!@#$%^&*...)
  * - Salt rounds: 12 (bcryptjs)
- * 
+ *
  * Environment Variables (Optional, will prompt or use arguments if omitted):
  * - INITIAL_ADMIN_EMAIL
  * - INITIAL_ADMIN_PASSWORD
  * - INITIAL_ADMIN_NAME
  * - INITIAL_ADMIN_ROLE ("MD / Executive Director" | "System Admin")
- * 
+ *
  * Usage:
  *   npm run init-admin
  *   npx tsx scripts/init-production-admin.ts --email admin@company.sa --name "Executive Director" --role "MD / Executive Director"
@@ -205,7 +205,7 @@ export async function initProductionAdmin(): Promise<boolean> {
       });
 
       await tx.auditLog.create({
-        data: {
+        data: { actorId: record.id,
           code: auditCode,
           action: "INIT_PRODUCTION_ADMIN",
           entity: "User",

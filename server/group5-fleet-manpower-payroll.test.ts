@@ -426,6 +426,7 @@ describe("Group 5 Regression Suite — Fleet, Manpower & Payroll Rules (5a–5d)
 
     // Tiered sick leave & joiner proration helpers
     expect(computeTieredSickLeavePayFactor(15, true)).toBe(1.0);
+    expect([30,31,90,91].map(day => computeTieredSickLeavePayFactor(day, true))).toEqual([1,0.75,0.75,0]);
     expect(computeTieredSickLeavePayFactor(45, true)).toBe(0.75);
     expect(computeTieredSickLeavePayFactor(100, true)).toBe(0.0);
     const midMonthJoin = computeJoinerProrationFactor(
@@ -441,7 +442,7 @@ describe("Group 5 Regression Suite — Fleet, Manpower & Payroll Rules (5a–5d)
       { base_salary: 4800, housing_allowance: 1200, hourly_rate: 0, overtime_rate: 0, employmentType: "EMPLOYEE" },
       { payrollOvertimeDivisorHours: 240 }
     );
-    expect(rates.overtimeRate).toBe(35);
+    expect(rates.overtimeRate).toBe(40.91); // higher 1.5 × basic / 176 floor
 
     // Accrual journal debits GROSS expense (5010) and credits penalty income (4095)
     const batch = await prisma.payrollBatch.create({
@@ -491,4 +492,13 @@ describe("Group 5 Regression Suite — Fleet, Manpower & Payroll Rules (5a–5d)
     expect(Number(row.base_salary)).toBe(8000);
     expect(row.vendorHourlyCostRate).toBeUndefined(); // not in allow-list DTO
   });
+});
+
+it("moves only excess hours to overtime inside the configured inclusive Ramadan dates", async () => {
+  const {attendanceHours} = await import("./services/payroll-calendar");
+  const policy = { payrollRamadanStart:"2027-02-10", payrollRamadanEnd:"2027-03-08", payrollRamadanReducedHoursPerDay:6 };
+  for (const day of ["2027-02-10","2027-03-08"]) {
+    expect(attendanceHours(new Date(day),8,1,policy)).toEqual({regular:6,overtime:3});
+  }
+  expect(attendanceHours(new Date("2027-03-09"),8,1,policy)).toEqual({regular:8,overtime:1});
 });

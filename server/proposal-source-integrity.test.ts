@@ -83,7 +83,7 @@ describe('commercial proposal source integrity by role', () => {
   });
 
   it('persists complete commercial details and requires fresh approval after scope changes', async () => {
-    const { a, old } = await setup();
+    const { a, sameClient: old } = await setup();
     const payload = { title: 'Complete commercial offer', clientId: a.id, rfqId: old.id, value: 5000, targetMargin: 0, deliverables: 'Engineering and installation', notes: 'Delivery in two phases' };
     const response = await fetch(url + '/', { method: 'POST', headers: { Authorization: `Bearer ${tokens['Sales Manager']}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     expect(response.status).toBe(201); const proposal: any = await response.json();

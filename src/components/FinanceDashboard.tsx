@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { loadFinanceData } from "../lib/dashboardLoaders";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -62,7 +63,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
   const [journalEntries, setJournalEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeRole, setActiveRole] = useState<string>(() => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer");
+  const [activeRole, setActiveRole] = useState<string>(() => sessionRoleValue() || "Viewer");
   
   // Search & Filters
   const [invoiceSearch, setInvoiceSearch] = useState("");
@@ -173,7 +174,7 @@ export default function FinanceDashboard({ defaultTab }: FinanceDashboardProps) 
     setLoading(true);
     setError(null);
     try {
-      const role = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+      const role = sessionRoleValue() || "Viewer";
       setActiveRole(role);
       
       const [invRes, readyRes, poRes, auditRes, accRes, jvRes, billsRes, banksRes, agingRes] = await loadFinanceData(role, (url) => {

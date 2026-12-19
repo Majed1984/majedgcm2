@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import { useState } from "react";
 import { formatSafe } from "../../../lib/dateUtils";
 import { CheckCircle2, Clock, Check, AlertCircle, Settings, ShieldCheck, XCircle, FileDiff } from "lucide-react";
@@ -5,7 +6,7 @@ import { ActionButton, EmptyState } from "../../SharedComponents";
 import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function ApprovalTab({ project, onUpdate }: { project: any; onUpdate: () => void }) {
   const role = getRole();

@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import { loadProjectOptions } from "../../lib/projectOptions";
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
@@ -66,7 +67,7 @@ const STATUSES: MaintenanceStatus[] = [
 ];
 
 export default function MaintenanceTab({ onSelectTab }: MaintenanceTabProps) {
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = sessionRoleValue();
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');

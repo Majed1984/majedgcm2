@@ -1,3 +1,5 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
+import {sessionEpoch} from "../lib/authUtils";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
@@ -374,7 +376,7 @@ export function UserApprovalQueue({
   return (
     <div id="user-approval-queue">
       <ApprovalsCenter
-        role={currentRole || localStorage.getItem("gcm_user_role") || "Admin"}
+        role={currentRole || sessionRoleValue()}
         embedded
         onCountChange={onCountChange}
       />
@@ -570,18 +572,18 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   };
 
   const generation = useRef(0);
-  const sessionToken = localStorage.getItem("gcm_token");
+  const sessionToken = sessionEpoch();
   const fetchDashboardData = useCallback(() => {
     const request = ++generation.current;
     setLoading(true); setError(null); setData(null);
-    axios.get("/api/dashboard/my", { headers: { Authorization: `Bearer ${sessionToken}` } })
+    axios.get("/api/dashboard/my")
       .then(res => {
-        if (request !== generation.current || sessionToken !== localStorage.getItem("gcm_token")) return;
+        if (request !== generation.current || sessionToken !== sessionEpoch()) return;
         if (!res.data?.user || normalizeRole(res.data.user.role) !== normalizeRole(role)) throw new Error("Your role changed. Reload the workspace to continue.");
         setData(res.data); setLoading(false);
       })
       .catch(err => {
-        if (request !== generation.current || sessionToken !== localStorage.getItem("gcm_token")) return;
+        if (request !== generation.current || sessionToken !== sessionEpoch()) return;
         setError(err.response?.data?.error || err.message || "Workspace data could not be loaded. Retry to continue."); setLoading(false);
       });
   }, [role, sessionToken]);

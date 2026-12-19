@@ -69,6 +69,11 @@ steps:
           -s "$PROJECT_ID:me-central2:gcm-postgres" \
           -e "DATABASE_URL=$$DATABASE_URL" \
           -- npx prisma migrate deploy
+        /buildstep/execute.sh \
+          -i "me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA" \
+          -s "$PROJECT_ID:me-central2:gcm-postgres" \
+          -e "DATABASE_URL=$$DATABASE_URL" \
+          -- npm run backfill:payroll-identities
     secretEnv: ['DATABASE_URL']
 
   # Step 5: Deploy to Google Cloud Run (Dammam, KSA) with /ready Startup Probe & /health Liveness Probe

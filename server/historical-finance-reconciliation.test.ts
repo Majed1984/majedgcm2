@@ -57,7 +57,7 @@ it('honors explicit zero retention and serializes competing releases against the
 });
 
 it('requires a stable collection key and binds it to bank and date under concurrent retry', async () => {
-  const inv = await prisma.financeInvoice.create({data:{code:'RETRY-AR',clientId:client.id,amount:1000,vatAmount:150,grossAmount:1150,isIssued:true,status:'UNPAID'}});
+  const inv = await prisma.financeInvoice.create({data:{code:'RETRY-AR',createdAt:new Date('2026-01-01'),clientId:client.id,amount:1000,vatAmount:150,grossAmount:1150,isIssued:true,status:'UNPAID'}});
   const ledger = await prisma.account.create({data:{code:'1099-TEST',name:'Dedicated bank',nameAr:'بنك',type:'ASSET',category:'CURRENT_ASSETS'}});
   const bank = await prisma.bankAccount.create({data:{code:'RETRY-B',bankName:'Bank',accountName:'First',accountNumber:'123',glAccountId:ledger.id}});
   const path='/finance/invoices/'+inv.id+'/payments';

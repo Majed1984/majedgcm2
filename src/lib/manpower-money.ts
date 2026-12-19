@@ -4,20 +4,7 @@ export function isMaskedValue(val: unknown): boolean {
   return s === "restricted" || s === "***" || s === "محظور" || s === "مقيد";
 }
 
-export function getSafeActiveRole(): string {
-  try {
-    const rawUser = localStorage.getItem("user");
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed?.role) return String(parsed.role);
-    }
-    const stored = localStorage.getItem("activeRole") || localStorage.getItem("role");
-    if (stored) return stored;
-  } catch {
-    // ignore storage errors
-  }
-  return "Viewer";
-}
+export {getAuthenticatedRole as getSafeActiveRole} from "./authUtils";
 
 export function formatManpowerMoney(
   val: unknown,

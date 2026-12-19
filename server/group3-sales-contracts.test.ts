@@ -1,3 +1,4 @@
+import clientsRouter from "./routes/clients";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -60,6 +61,7 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
     app.use(express.json());
     app.use(authenticateToken);
     app.use("/api/sales", salesRouter);
+    app.use("/api/clients", clientsRouter);
     app.use("/api/rfqs", rfqsRouter);
     app.use("/api/contracts", contractsRouter);
     app.use("/api/inventory", inventoryRouter);
@@ -79,6 +81,20 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
     }
     await prisma.$disconnect();
     isolatedFixture.cleanup();
+  });
+
+  it("requires finance approval for unlimited credit and active collector assignment", async () => {
+    const client = await prisma.client.create({data:{code:"C-FINANCE", name:"Finance test"}});
+    const collector = await prisma.user.create({data:{name:"Collector",role:"Collector",passwordHash:"test",email:"collector@test.invalid"}});
+    const update = (auth:string, collectorUserId:string) => fetch(`${baseUrl}/clients/${client.id}`, {
+      method:"PUT", headers:{"Content-Type":"application/json", Authorization:auth},
+      body:JSON.stringify({creditUnlimited:true, collectorUserId})
+    });
+    expect((await update(salesAuth,collector.id)).status).toBe(403);
+    expect((await update(adminAuth,adminUser.id)).status).toBe(400);
+    expect((await update(adminAuth,collector.id)).status).toBe(200);
+    expect(await prisma.client.findUnique({where:{id:client.id}})).toMatchObject({creditUnlimited:true,collectorUserId:collector.id});
+    expect(await prisma.auditLog.count({where:{entityId:client.id,actorId:adminUser.id,action:"UPDATE"}})).toBe(1);
   });
 
   it("3a. Sales order creation validates floor price, price list, discountAmount cap, commissionRate cap, client ownership of proposal/contract, warehouse, and NaN", async () => {
@@ -204,6 +220,13 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
     expect(mismatchRes.status).toBe(400);
     expect((await mismatchRes.json()).code).toBe("CLIENT_MISMATCH");
 
+    for (const materialId of [undefined, "unknown", mat.id]) {
+      const response = await fetch(`${baseUrl}/sales/orders`, { method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: adminAuth },
+        body: JSON.stringify({ clientId: clientA.id, warehouseId: wh.id,
+          items: [{ materialId, description: mat.name, quantity: 2, unitPrice: 120, discountAmount: 50 }] }) });
+      expect(response.status).toBe(400);
+    }
     // Valid sales order succeeds
     const okRes = await fetch(`${baseUrl}/sales/orders`, {
       method: "POST",
@@ -213,13 +236,14 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
         warehouseId: wh.id,
         priceListId: pl.id,
         commissionRate: 5,
-        items: [{ materialId: mat.id, description: mat.name, quantity: 2, unitPrice: 120, discountAmount: 20 }],
+        items: [{ materialId: mat.id, description: mat.name, quantity: 2, unitPrice: 120, discountAmount: 10 }],
       }),
     });
     expect(okRes.status).toBe(201);
   });
 
   it("3b. creditLimit <= 0 does NOT mean unlimited unless creditUnlimited=true, and every overrideCreditLimit is audited", async () => {
+    const service = await prisma.material.create({ data: { code: `CONS-${suffix}`, name: "Consulting", itemType: "SERVICE", unitCost: 0 } });
     const zeroLimitClient = await prisma.client.create({
       data: { code: `CL-3B-0-${suffix}`, name: `Zero Credit ${suffix}`, creditLimit: 0, creditUnlimited: false },
     });
@@ -233,7 +257,7 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
       body: JSON.stringify({
         clientId: zeroLimitClient.id,
-        items: [{ description: "Consulting", quantity: 1, unitPrice: 1000 }],
+        items: [{ materialId: service.id, description: "Consulting", quantity: 1, unitPrice: 1000 }],
       }),
     });
     expect(blockedRes.status).toBe(409);
@@ -246,7 +270,7 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
       body: JSON.stringify({
         clientId: zeroLimitClient.id,
         overrideCreditLimit: true,
-        items: [{ description: "Consulting", quantity: 1, unitPrice: 1000 }],
+        items: [{ materialId: service.id, description: "Consulting", quantity: 1, unitPrice: 1000 }],
       }),
     });
     expect(forbidOverride.status).toBe(403);
@@ -259,7 +283,7 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
       body: JSON.stringify({
         clientId: zeroLimitClient.id,
         overrideCreditLimit: true,
-        items: [{ description: "Consulting", quantity: 1, unitPrice: 1000 }],
+        items: [{ materialId: service.id, description: "Consulting", quantity: 1, unitPrice: 1000 }],
       }),
     });
     expect(overrideRes.status).toBe(201);
@@ -275,7 +299,7 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
       headers: { "Content-Type": "application/json", Authorization: salesAuth },
       body: JSON.stringify({
         clientId: unlimitedClient.id,
-        items: [{ description: "Consulting", quantity: 1, unitPrice: 5000 }],
+        items: [{ materialId: service.id, description: "Consulting", quantity: 1, unitPrice: 5000 }],
       }),
     });
     expect(unlimRes.status).toBe(201);

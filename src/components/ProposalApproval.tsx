@@ -1,3 +1,5 @@
+import {getAuthenticatedUser} from "../lib/authUtils";
+import {useSessionRole} from "../lib/roleContext";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { 
@@ -19,16 +21,9 @@ import {
 } from "./SharedComponents";
 import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval } from "../lib/approvalRouting";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
 
-function getLoggedInUser(): { id?: string; email?: string; name?: string; role?: string } | null {
-  try {
-    const raw = localStorage.getItem("gcm_user");
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
+
+const getLoggedInUser = getAuthenticatedUser;
 
 function isSameActorAsTag(
   creatorTag: string | null | undefined,
@@ -70,7 +65,7 @@ export default function ProposalApproval({ role: propRole }: { role?: string }) 
   const [rejectReason, setRejectReason] = useState("");
   const [revisionComments, setRevisionComments] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const role = propRole || getRole();
+  const role = useSessionRole();
 
   useEffect(() => {
     fetchProposalDetails();

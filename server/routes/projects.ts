@@ -1220,7 +1220,7 @@ router.get("/:id/amendments/:amdId/print-pdf", async (req, res) => {
     res.setHeader("Content-Disposition", `inline; filename="${amendment.code}.pdf"`);
     res.send(pdfBuffer);
   } catch (error: any) {
-    res.status(500).json({ error: "Failed to generate Variation Order PDF", details: error.message });
+    res.status(500).json({ error: "Failed to generate Variation Order PDF", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -1706,7 +1706,7 @@ router.get("/:id/dlp/print-pdf", async (req, res) => {
     res.setHeader("Content-Disposition", `inline; filename="${project.code}-${certType}.pdf"`);
     res.send(pdfBuffer);
   } catch (error: any) {
-    res.status(500).json({ error: "Failed to generate Handover Certificate PDF", details: error.message });
+    res.status(500).json({ error: "Failed to generate Handover Certificate PDF", requestId: res.getHeader("X-Request-Id") });
   }
 });
 

@@ -12,23 +12,18 @@ export function isTokenExpired(token: string | null | undefined): boolean {
   }
 }
 
-export function getAuthenticatedRole(): string {
-  if (typeof window === "undefined") return "Viewer";
-  try {
-    const rawUser = localStorage.getItem("gcm_user");
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed && typeof parsed.role === "string" && parsed.role.trim()) {
-        return parsed.role.trim();
-      }
-    }
-  } catch {
-    // ignore parse errors
-  }
-  return "Viewer";
+let currentUser: {id:string;role:string;name?:string;email?:string}|null = null;
+let epoch = 0;
+export const sessionEpoch = () => epoch;
+export function bindUser(user:typeof currentUser) {
+  if (currentUser?.id !== user?.id || currentUser?.role !== user?.role) epoch++;
+  currentUser = user;
 }
-
+export function getAuthenticatedRole() { return currentUser?.role || "Viewer"; }
+export function getAuthenticatedUser() { return currentUser; }
 export function clearAuthStorage() {
+  bindUser(null);
+  if(typeof localStorage==="undefined") return;
   localStorage.removeItem("gcm_token");
   localStorage.removeItem("gcm_user");
   localStorage.removeItem("gcm_user_role");
@@ -42,14 +37,14 @@ export function triggerGlobalLogout(owningToken?: string) {
   }
   if (owningToken !== undefined) {
     const reqToken = owningToken.trim();
-    const currentToken = (localStorage.getItem("gcm_token") || "").trim();
+    const currentToken = String(sessionEpoch());
     if (!reqToken || !currentToken || reqToken !== currentToken) {
       return;
     }
     window.dispatchEvent(
       new CustomEvent("gcm:auth_logout", { detail: { source: "response", token: reqToken } })
     );
-    if ((localStorage.getItem("gcm_token") || "").trim() === reqToken) {
+    if (String(sessionEpoch()) === reqToken) {
       clearAuthStorage();
     }
     return;
