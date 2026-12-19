@@ -18,6 +18,7 @@
  *   npm run production-check -- --allow-dev
  */
 
+import { liveFiscalError } from "../server/lib/live-fiscal-config";
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -336,23 +337,15 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
   // --------------------------------------------------------------------------
   // Check 8: ZATCA Phase 2 CSID & Scheduled Cron Security Readiness
   // --------------------------------------------------------------------------
-  const zatcaEnv = (process.env.ZATCA_ENVIRONMENT || 'sandbox').toLowerCase();
-  const csidPath = path.resolve(process.cwd(), 'certs/zatca/csid.pem');
-  const hasCsidCert = Boolean(process.env.ZATCA_CSID || process.env.ZATCA_PRODUCTION_CSID || fs.existsSync(csidPath));
   const cronSecret = process.env.CRON_SECRET || '';
   const hasValidCronSecret = Boolean(cronSecret && cronSecret.length >= 32 && cronSecret !== 'gcm-cron-production-token-2026-auth');
 
   const regulatoryDetails: string[] = [];
   let regulatoryPassed = true;
 
-  if (zatcaEnv === 'production' && !hasCsidCert) {
-    regulatoryDetails.push('ZATCA_ENVIRONMENT=production requires a live Fatoora CSID certificate (run npm run zatca-onboard).');
-    if (!allowDev) regulatoryPassed = false;
-  } else if (hasCsidCert) {
-    regulatoryDetails.push(`✅ ZATCA CSID certificate detected (${zatcaEnv} mode).`);
-  } else {
-    regulatoryDetails.push(`⚠️ DEV/SANDBOX MODE: ZATCA Phase 2 running in '${zatcaEnv}' simulation without a mounted certs/zatca/csid.pem certificate.`);
-  }
+  const fiscalError = liveFiscalError(process.env);
+  if (fiscalError && !allowDev) regulatoryPassed = false;
+  regulatoryDetails.push(fiscalError || 'Live fiscal configuration checked locally. External acceptance remains separate.');
 
   if (hasValidCronSecret) {
     regulatoryDetails.push('✅ CRON_SECRET configured cleanly (>= 32 characters) for daily backup, ZATCA queue, fleet scan & nightly reconciliation dry-run.');

@@ -16,11 +16,21 @@ let currentUser: {id:string;role:string;name?:string;email?:string}|null = null;
 let inMemoryAuthToken: string | null = null;
 let epoch = 0;
 export const sessionEpoch = () => epoch;
+export function sameOriginApi(raw: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const url = new URL(raw, window.location.href);
+    return url.origin === window.location.origin && url.pathname.startsWith("/api/");
+  } catch { return false; }
+}
 export function hasSessionCsrfCookie(): boolean {
   if (typeof document === "undefined") return false;
-  return document.cookie.split(";").some((part) => part.trim().startsWith("gcm_csrf="));
+  try { return document.cookie.split(";").some(part => /^gcm_csrf=.+/.test(part.trim())); }
+  catch { return false; }
 }
-export function setInMemoryAuthToken(token: string | null) {
+export function beginPreviewSession(token: string | null, preview: boolean) {
+  inMemoryAuthToken = null;
+  if (!preview || typeof window === "undefined" || window.self === window.top || hasSessionCsrfCookie()) return;
   inMemoryAuthToken = typeof token === "string" && token.trim() ? token.trim() : null;
 }
 export function getInMemoryAuthToken(): string | null {
@@ -35,11 +45,13 @@ export function getAuthenticatedUser() { return currentUser; }
 export function clearAuthStorage() {
   inMemoryAuthToken = null;
   bindUser(null);
+  try {
   if(typeof localStorage==="undefined") return;
   localStorage.removeItem("gcm_token");
   localStorage.removeItem("gcm_user");
   localStorage.removeItem("gcm_user_role");
   localStorage.removeItem("activeRole");
+  } catch { /* Third-party storage may be disabled by the host. */ }
 }
 
 export function triggerGlobalLogout(owningToken?: string) {

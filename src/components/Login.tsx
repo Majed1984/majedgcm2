@@ -14,7 +14,7 @@ const DEMO_ACCOUNTS = [
   { label: "Manpower Lead", email: "manpower@gcm.com", role: "Manpower Manager" },
 ];
 
-export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
+export default function Login({ onLogin }: { onLogin: (token: string, user: any, preview: boolean) => void }) {
   const isProdBundle = Boolean((import.meta as any)?.env?.PROD);
   const [mfaStep,setMfaStep] = useState<any>(null);
   const [email, setEmail] = useState("");
@@ -75,7 +75,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
         email: email.trim(),
         password,
       });
-      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user);
+      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, previewMode);
     } catch (err: any) {
       const serverMsg = typeof err.response?.data?.error === "string" ? err.response.data.error : "";
       const serverCode = err.response?.data?.code;
@@ -170,7 +170,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
       setSetupToken("");
       setSetupPassword("");
       setSetupConfirmPassword("");
-      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user);
+      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, previewMode);
     } catch (err: any) {
       const code = err.response?.data?.code;
       if (err.response?.status === 409) {
@@ -227,7 +227,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
   const showDemoQuickPicker = demoAccountsEnabled && !previewMode && !needsInitialAdmin;
 
-  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center" dir={isRtl ? "rtl" : "ltr"}><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={onLogin} onCancel={()=>setMfaStep(null)} /></div>;
+  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center" dir={isRtl ? "rtl" : "ltr"}><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={(token, user) => onLogin(token, user, previewMode)} onCancel={()=>setMfaStep(null)} /></div>;
 
   return (
     <div

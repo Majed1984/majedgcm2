@@ -1,5 +1,5 @@
 import {RoleContext} from "./lib/roleContext";
-import {bindUser, sessionEpoch} from "./lib/authUtils";
+import {beginPreviewSession, bindUser, sessionEpoch} from "./lib/authUtils";
 import {apiFetch as cookieFetch} from "./lib/apiFetch";
 import { navigationGroups, searchNavigation, visibleNavigation, NAVIGATION_GROUPS, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
@@ -931,20 +931,21 @@ export default function App() {
     setSigningOut(true);
     authSessionGenRef.current += 1;
     activeTokenRef.current = null;
-    clearAuthStorage();
     delete axios.defaults.headers.common["Authorization"];
     void cookieFetch("/api/auth/logout", {method:"POST", keepalive:true, signal:AbortSignal.timeout(8000)})
       .then(response => { if (!response.ok) throw new Error(); })
       .catch(() => console.warn("Signed out locally. Server session revocation could not be confirmed."))
       .finally(()=>setSigningOut(false));
+    clearAuthStorage();
     setToken(null);
     setUser(null);
   }, []);
 
-  const handleLogin = (_newToken: string, newUser: any) => {
+  const handleLogin = (newToken: string, newUser: any, preview: boolean) => {
     authSessionGenRef.current += 1;
     activeTokenRef.current = "cookie-session";
     clearAuthStorage();
+    beginPreviewSession(newToken, preview);
     const assignedRole = newUser?.role || "Viewer";
     const normalizedUser = { ...newUser, role: assignedRole };
     delete axios.defaults.headers.common["Authorization"];
