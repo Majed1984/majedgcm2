@@ -2511,6 +2511,8 @@ router.post("/invoices/:id/payments", async (req, res) => {
         },
       });
 
+      payment.journalEntryId = paymentJournalEntry.id;
+      await tx.payment.update({where:{id:payment.id},data:{journalEntryId:paymentJournalEntry.id}});
       await tx.account.update({
         where: { id: cashAccount.id },
         data: { balance: { increment: paymentAmount } },
@@ -2664,16 +2666,18 @@ router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) =>
       const cheque = await tx.postDatedCheque.findFirst({where:{paymentId:payment.id,status:"CLEARED"}});
       const conflict = (msg:string) => Object.assign(new Error(msg), {httpStatus:409});
       if (payment.paymentMethod === "PDC" && !cheque) throw conflict("Missing cleared cheque.");
+      if (!payment.journalEntryId || (cheque?.clearedJvId && cheque.clearedJvId !== payment.journalEntryId))
+        throw conflict("Original payment posting is missing or inconsistent. Reconcile before voiding.");
       // Use the recorded clearing entry, never an unrelated invoice journal.
       const origJv = await tx.journalEntry.findFirst({
-        where: { status:"POSTED", ...(cheque ? {
+        where: { id: payment.journalEntryId, status:"POSTED", ...(cheque ? {
           referenceType:"PDC_CLEAR",referenceId:cheque.id, ...(cheque.clearedJvId ? {id:cheque.clearedJvId}:{})
         } : {referenceType:"PAYMENT",referenceId:payment.id}) },
         include: { lines: { include: { account: true } } },
         orderBy: { createdAt: "desc" },
       });
 
-      if (!origJv || !origJv.lines.length) throw conflict("Original payment posting is missing.");
+      if (!origJv || !origJv.lines.length || origJv.totalDebit !== payment.amount || origJv.totalCredit !== payment.amount) throw conflict("Original payment posting is missing.");
       if (await tx.bankReconciliationLine.findFirst({where:{journalEntryId:origJv.id,isMatched:true}}))
         throw conflict("Remove the bank reconciliation match before voiding.");
       if (cheque) await tx.postDatedCheque.update({where:{id:cheque.id,status:"CLEARED",paymentId:payment.id},

@@ -1,3 +1,4 @@
+import {restrictedDeletes} from '../services/restricted-deletes';
 import {paymentIdentity,validSaudiIban} from "../services/payroll-identity";
 import { postingBank } from "../services/posting-bank";
 import companyPayrollRouter from "./company-payroll";
@@ -1449,9 +1450,7 @@ router.use(companyPayrollRouter);
           });
           const tsIds = sources.map((s) => s.groupTimesheetId);
           if (tsIds.length > 0) {
-            await tx.payrollBatchSource.deleteMany({
-              where: { payrollBatchId: batch.id },
-            });
+            await restrictedDeletes.batchSources(tx,batch.id);
             await tx.groupTimesheet.updateMany({
               where: { id: { in: tsIds }, status: "PROCESSED" },
               data: { status: "APPROVED", payrollStatus: "PENDING" },

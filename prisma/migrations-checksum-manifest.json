@@ -256,6 +256,11 @@
       "name": "20270103000000_reconcile_status_and_fuel",
       "sha256": "a9f0734aabcf575c0db0b68934c4d837c6feb47fd7361a2f19bfa9f25d3cdc48",
       "id": "M51"
+    },
+    {
+      "name": "20270104000000_payment_posting",
+      "sha256": "88fced21197ffe420806353c91fed97a782c991c5ecf18d1fb214ce661f71c44",
+      "id": "M52"
     }
   ],
   "historicalMigrationCompatibility": {

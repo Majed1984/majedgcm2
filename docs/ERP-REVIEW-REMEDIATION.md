@@ -1,6 +1,6 @@
 # GCM Smart ERP3 review follow-up
 
-> **Release on hold.** The third review covers 51 PostgreSQL migrations across 154 Prisma models. See [current evidence and unresolved items](THIRD-REVIEW.md). Earlier verification below is historical.
+> **Release on hold.** The third review covers 52 PostgreSQL migrations across 154 Prisma models. See [current evidence and unresolved items](THIRD-REVIEW.md). Earlier verification below is historical.
 
 - **Group 1 (`M45`):** Legacy payroll identity backfill script + migration, audit-log fallback SoD for null creators/submitters, cumulative payroll approver/re-reviewer exclusion at payment, IBAN/iqama/salary field-level audit + IBAN mod-97 validation + dual-approver IBAN workflow (`server/group1-payroll-safety.test.ts`).
 - **Group 2 (`M46`):** Fiscal period unlock & FY close dual-control (`Admin`/`MD` + reason), manual JV control-account & reserved-type blocks, serializable payment void/reversal, as-of-date bank reconciliation, PDC invoice linkage & clearance allocation, POS tender clearing + supervisor cash over/short variance + ignored client `entryDate`, payment date bounds & Collector scoping, strict ZATCA QR TLV certificate parsing (`server/group2-finance-controls.test.ts`).

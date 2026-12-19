@@ -157,15 +157,15 @@ describe("Group 6 — Data Model, Ops & Docs Regression Suite (6a–6e)", () => 
     expect(adr).toContain("Rollback");
 
     const migGuide = fs.readFileSync(path.join(repoRoot, "MIGRATION_AND_ROLLBACK_GUIDE.md"), "utf8");
-    expect(migGuide).toContain("51 immutable PostgreSQL migrations");
+    expect(migGuide).toContain("52 immutable PostgreSQL migrations");
     expect(migGuide).toContain("154 Prisma models");
 
     const verification = fs.readFileSync(path.join(repoRoot, "docs", "ENTERPRISE-VERIFICATION.md"), "utf8");
-    expect(verification).toContain("51 PostgreSQL migrations");
+    expect(verification).toContain("52 PostgreSQL migrations");
     expect(verification).toContain("154 Prisma models");
 
     const remediation = fs.readFileSync(path.join(repoRoot, "docs", "ERP-REVIEW-REMEDIATION.md"), "utf8");
-    expect(remediation).toContain("51 PostgreSQL migrations");
+    expect(remediation).toContain("52 PostgreSQL migrations");
     expect(remediation).toContain("154 Prisma models");
   });
 });
