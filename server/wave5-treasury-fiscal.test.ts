@@ -73,12 +73,13 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(bank.currentBalance).toBe(100000);
 
     // B. Bank fee must be separately approved and posted; finalization cannot invent an adjustment.
+    const todayIso = new Date().toISOString().slice(0, 10);
     const reconRes = await fetch(`${baseUrl}/treasury/reconciliations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
       body: JSON.stringify({
         bankAccountId: bank.id,
-        statementDate: "2026-11-30",
+        statementDate: todayIso,
         statementBalance: 99750,
         lines: [{ description: "Monthly Wire Fee", amount: -250 }],
       }),
@@ -96,12 +97,20 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     const finReconRes=await fetch(`${baseUrl}/treasury/reconciliations/${recon.id}/finalize`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:adminAuth},body:JSON.stringify({})});
     expect(finReconRes.status).toBe(200);const finRecon=await finReconRes.json();expect(finRecon.reconciliation.status).toBe("RECONCILED");expect(finRecon.journalEntry).toBeNull();
 
-    // C. Post-Dated Cheques: Register + Clear (Bank +20,000 -> 119,750) AND Register + Bounce (Contra Reversal)
+    // C. Post-Dated Cheques: Register linked to issued invoice + Clear (Bank +20,000 -> 119,750, creates Payment & credits AR 1200) AND Register + Bounce (no bogus AR reinstatement)
+    const pdcClient = await prisma.client.findFirstOrThrow();
+    const pdcInvoice1 = await prisma.financeInvoice.create({
+      data: { code: `INV-PDC1-${suffix}`, clientId: pdcClient.id, amount: 20000, isIssued: true, status: "UNPAID" },
+    });
+    const pdcInvoice2 = await prisma.financeInvoice.create({
+      data: { code: `INV-PDC2-${suffix}`, clientId: pdcClient.id, amount: 10000, isIssued: true, status: "UNPAID" },
+    });
     const pdc1Res = await fetch(`${baseUrl}/treasury/pdcs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
       body: JSON.stringify({
         direction: "RECEIVABLE",
+        invoiceId: pdcInvoice1.id,
         chequeNumber: `CHQ-CLR-${suffix}`,
         bankName: "SNB",
         bankAccountId: bank.id,
@@ -112,7 +121,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     });
     expect(pdc1Res.status).toBe(201);
     const pdc1Data = await pdc1Res.json();
-    expect(pdc1Data.journalEntry.lines.some((l: any) => l.account.code === "1120" && l.debit === 20000)).toBe(true);
+    expect(pdc1Data.journalEntry).toBeNull();
 
     const clearPdcRes = await fetch(`${baseUrl}/treasury/pdcs/${pdc1Data.pdc.id}/transition`, {
       method: "PUT",
@@ -122,14 +131,16 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(clearPdcRes.status).toBe(200);
     const clearedPdc = await clearPdcRes.json();
     expect(clearedPdc.pdc.status).toBe("CLEARED");
+    expect(clearedPdc.pdc.paymentId).toBeTruthy();
     expect(clearedPdc.journalEntry.lines.some((l: any) => l.account.code === "1010" && l.debit === 20000)).toBe(true);
-    expect(clearedPdc.journalEntry.lines.some((l: any) => l.account.code === "1120" && l.credit === 20000)).toBe(true);
+    expect(clearedPdc.journalEntry.lines.some((l: any) => l.account.code === "1200" && l.credit === 20000)).toBe(true);
 
     const pdc2Res = await fetch(`${baseUrl}/treasury/pdcs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
       body: JSON.stringify({
         direction: "RECEIVABLE",
+        invoiceId: pdcInvoice2.id,
         chequeNumber: `CHQ-BNC-${suffix}`,
         bankName: "Riyad Bank",
         partyName: "Bounced Client Co",
@@ -137,6 +148,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
         maturityDate: "2026-12-20",
       }),
     });
+    expect(pdc2Res.status).toBe(201);
     const pdc2Data = await pdc2Res.json();
     const bounceRes = await fetch(`${baseUrl}/treasury/pdcs/${pdc2Data.pdc.id}/transition`, {
       method: "PUT",
@@ -146,8 +158,6 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(bounceRes.status).toBe(200);
     const bounced = await bounceRes.json();
     expect(bounced.pdc.status).toBe("BOUNCED");
-    expect(bounced.journalEntry.lines.some((l: any) => l.account.code === "1200" && l.debit === 10000)).toBe(true);
-    expect(bounced.journalEntry.lines.some((l: any) => l.account.code === "1120" && l.credit === 10000)).toBe(true);
 
     // D. Cash on Delivery (COD): Register (2,000) -> Collect (Dr 1150 / Cr 1200) -> Settle to Bank (Fee 50, Net 1,950)
     const codRes = await fetch(`${baseUrl}/treasury/cod`, {
@@ -288,10 +298,13 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     });
     expect(lockRes.status).toBe(200);
 
-    const acc1010 = await prisma.account.findUnique({ where: { code: "1010" } });
+    const accNonCtrl = await prisma.account.findUnique({ where: { code: "1100" } })
+      || await prisma.account.create({
+        data: { code: `1199-${suffix.slice(-3)}`, name: "Accrued Revenue / Clearing", nameAr: "إيرادات مستحقة", type: "ASSET", category: "CURRENT_ASSET", isControl: false, isActive: true },
+      });
     const acc4010 = await prisma.account.findUnique({ where: { code: "4010" } });
     const acc5010 = await prisma.account.findUnique({ where: { code: "5010" } });
-    expect(acc1010 && acc4010 && acc5010).toBeTruthy();
+    expect(accNonCtrl && acc4010 && acc5010).toBeTruthy();
 
     const blockedJvRes = await fetch(`${baseUrl}/finance/journal-entries`, {
       method: "POST",
@@ -300,7 +313,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
         entryDate: `${testFyYear}-01-15`,
         description: "Attempt posting into locked January period",
         lines: [
-          { accountId: acc1010!.id, debit: 5000, credit: 0 },
+          { accountId: accNonCtrl.id, debit: 5000, credit: 0 },
           { accountId: acc4010!.id, debit: 0, credit: 5000 },
         ],
       }),
@@ -317,7 +330,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
         entryDate: `${testFyYear}-02-10`,
         description: `FY-${testFyYear} Revenue`,
         lines: [
-          { accountId: acc1010!.id, debit: 50000, credit: 0 },
+          { accountId: accNonCtrl.id, debit: 50000, credit: 0 },
           { accountId: acc4010!.id, debit: 0, credit: 50000 },
         ],
       }),
@@ -332,7 +345,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
         description: `FY-${testFyYear} Direct Cost`,
         lines: [
           { accountId: acc5010!.id, debit: 20000, credit: 0 },
-          { accountId: acc1010!.id, debit: 0, credit: 20000 },
+          { accountId: accNonCtrl.id, debit: 0, credit: 20000 },
         ],
       }),
     });
@@ -361,10 +374,21 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     expect(expRow.actual).toBe(20000);
     expect(expRow.status).toBe("OVER_BUDGET");
 
-    // E. Run SOCPA Year-End Fiscal Closing -> transfers Net Income 30,000 into 3020 Retained Earnings & locks all 12 periods
-    const closeRes = await fetch(`${baseUrl}/treasury/fiscal-years/${fy.id}/close`, {
+    // E. Run SOCPA Year-End Fiscal Closing (2-step Admin request + MD second-approver close) -> transfers Net Income 30,000 into 3020 Retained Earnings & locks all 12 periods
+    const mdApprover = await prisma.user.create({
+      data: { email: `md-w5-${suffix}@test.local`, name: "MD Approver W5", passwordHash: "hash", role: "MD" },
+    });
+    const mdAuth = `Bearer ${jwt.sign({ id: mdApprover.id, email: mdApprover.email, name: mdApprover.name, role: "MD" }, secret, { expiresIn: "1h" })}`;
+    const closeReqRes = await fetch(`${baseUrl}/treasury/fiscal-years/${fy.id}/close-request`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({ reason: "SOCPA fiscal year-end closing prepared" }),
+    });
+    expect(closeReqRes.status).toBe(200);
+    const closeRes = await fetch(`${baseUrl}/treasury/fiscal-years/${fy.id}/close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: mdAuth },
+      body: JSON.stringify({ reason: "MD fiscal year close sign-off" }),
     });
     expect(closeRes.status).toBe(200);
     const closed = await closeRes.json();
@@ -383,7 +407,7 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
         entryDate: `${testFyYear}-06-15`,
         description: "Attempt post into closed FY",
         lines: [
-          { accountId: acc1010!.id, debit: 1000, credit: 0 },
+          { accountId: accNonCtrl.id, debit: 1000, credit: 0 },
           { accountId: acc4010!.id, debit: 0, credit: 1000 },
         ],
       }),

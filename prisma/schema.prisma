@@ -41,6 +41,7 @@ model Client {
   creditLimit    Float    @default(0)
   paymentTerms   String?  @default("Net 30 Days")
   defaultDiscountPct Float @default(0)
+  collectorUserId    String?
   status         String   @default("ACTIVE") // ACTIVE, ARCHIVED
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -500,6 +501,12 @@ model Payment {
   paymentMethod String?
   reference     String?
   paymentDate   DateTime @default(now())
+  status        String   @default("POSTED") // POSTED, VOIDED
+  recordedById  String?
+  reversedById  String?
+  reversedAt    DateTime?
+  reversalJournalEntryId String?
+  reversalReason String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -2339,6 +2346,7 @@ model Account {
   currency  String             @default("SAR")
   balance   Float              @default(0)
   isActive     Boolean            @default(true)
+  isControl    Boolean            @default(false)
   createdAt    DateTime           @default(now())
   lines        JournalEntryLine[]
   bankAccounts BankAccount[]
@@ -2685,6 +2693,8 @@ model PosSession {
   totalTransferSales  Float     @default(0)
   totalRefunds        Float     @default(0)
   status              String    @default("OPEN") // OPEN, CLOSED
+  closedByUserId      String?
+  varianceJournalEntryId String?
   notes               String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
@@ -2919,6 +2929,8 @@ model PostDatedCheque {
   bankName       String
   bankAccountId  String?
   clientId       String?
+  invoiceId      String?
+  paymentId      String?
   partyName      String
   amount         Float
   issueDate      DateTime
@@ -3014,6 +3026,8 @@ model FiscalYear {
   endDate               DateTime
   status                String    @default("OPEN") // OPEN, CLOSED
   closingJournalEntryId String?
+  closeRequestedById    String?
+  closeReason           String?
   closedBy              String?
   closedAt              DateTime?
   createdAt             DateTime  @default(now())
@@ -3033,6 +3047,8 @@ model AccountingPeriod {
   isLocked     Boolean   @default(false)
   lockedBy     String?
   lockedAt     DateTime?
+  unlockRequestedById String?
+  unlockReason String?
 
   fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
 
