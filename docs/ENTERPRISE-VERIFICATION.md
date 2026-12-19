@@ -1,4 +1,4 @@
-> **Release on hold.** The local suite recorded 767 passed, 25 failed and no skips across 125 files. Chromium and PDF checks are unresolved. The third review covers 52 PostgreSQL migrations across 154 Prisma models. See [current evidence and unresolved items](THIRD-REVIEW.md). Earlier verification below is historical.
+> **Release on hold.** The local suite recorded 767 passed, 25 failed and no skips across 125 files. Chromium and PDF checks are unresolved. The third review covers 53 PostgreSQL migrations across 154 Prisma models. See [current evidence and unresolved items](THIRD-REVIEW.md). Earlier verification below is historical.
 
 # Enterprise review verification
 

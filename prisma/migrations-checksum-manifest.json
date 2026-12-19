@@ -261,6 +261,11 @@
       "name": "20270104000000_payment_posting",
       "sha256": "88fced21197ffe420806353c91fed97a782c991c5ecf18d1fb214ce661f71c44",
       "id": "M52"
+    },
+    {
+      "name": "20270105000000_active_requisition_po",
+      "sha256": "4e74be6b65156b497587aaadb7b5ec38bae85ff77ff41c20b852e8038eccf111",
+      "id": "M53"
     }
   ],
   "historicalMigrationCompatibility": {

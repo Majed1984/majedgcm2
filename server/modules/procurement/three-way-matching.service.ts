@@ -929,6 +929,16 @@ export class ThreeWayMatchingService {
         throw err;
       }
 
+      if (bill.totalAmount >= 50_000 && role !== "MD / Executive Director")
+        throw Object.assign(new Error("An MD / Executive Director must approve overrides from SAR 50,000."),{statusCode:403});
+      if (!bill.submittedById && bill.status === "DISCREPANCY") {
+        const evidence = await tx.auditLog.findMany({where:{entity:"VendorBill",entityId:bill.id,action:"CREATE"},select:{actorId:true}});
+        if (evidence.length !== 1 || !evidence[0].actorId)
+          throw Object.assign(new Error("Submitter unknown. Reconcile the creation audit or cancel and resubmit."),{statusCode:409,code:"UNKNOWN_SUBMITTER"});
+        bill.submittedById=evidence[0].actorId;
+        await tx.vendorBill.update({where:{id:bill.id},data:{submittedById:bill.submittedById}});
+        await logAudit("RECOVER_SUBMITTER","VendorBill",bill.id,"Creation audit identifies "+bill.submittedById,user,tx);
+      }
       if (bill.status !== "DISCREPANCY" || !bill.submittedById || !user?.id || bill.submittedById === user.id)
         throw Object.assign(new Error("Only a different finance approver can override a discrepancy with a known submitter."), {statusCode:403});
       const po = bill.po;

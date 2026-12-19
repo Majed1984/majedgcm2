@@ -287,6 +287,12 @@ describe("End-to-End ERP Workflow Recorrection (Waves R1-R3 & M40)", () => {
       sellingPricePerUnitExVat: 100000,
     }, salesAuth);
 
+    const missing=await api("POST",`/api/rfqs/${rfqRes.data.id}/create-proposal`,{},salesAuth);
+    expect(missing.status).toBe(400);
+    expect(missing.data.code).toBe("INVALID_MATERIAL");
+    const service=await prisma.material.create({data:{name:"Concrete Foundation Lot",code:"QUOTED-LOT-"+suffix,itemType:"SERVICE",unitCost:80000}});
+    cleanup.materialIds.push(service.id);
+    await prisma.transactionLineItem.updateMany({where:{transactionId:txRes.data.id},data:{materialId:service.id}});
     const propCreateRes = await api("POST", `/api/rfqs/${rfqRes.data.id}/create-proposal`, {}, salesAuth);
     expect(propCreateRes.status).toBe(200);
     const proposal = propCreateRes.data;

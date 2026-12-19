@@ -378,6 +378,13 @@ describe("Material Supply & Back-to-Back Trading End-to-End Chain (M39)", () => 
     expect(approveQuoteRes.status).toBe(200);
     expect(approveQuoteRes.data.status).toBe("Approved");
 
+    await prisma.transactionLineItem.update({where:{id:quote.lineItems[0].id},data:{materialId:null}});
+    const {uncataloguedQuotations}=await import("../scripts/report-uncatalogued-quotations");
+    expect((await uncataloguedQuotations(prisma)).some((l:any)=>l.transaction.code===quote.code)).toBe(true);
+    const blocked=await api("POST",`/api/transactions/${quote.id}/convert-to-proposal`,{},adminAuth);
+    expect(blocked.status).toBe(400);
+    expect(blocked.data.code).toBe("INVALID_MATERIAL");
+    await prisma.transactionLineItem.update({where:{id:quote.lineItems[0].id},data:{materialId:matCable.id}});
     // Stage 4: Client Accepts -> Convert Approved Quote to Itemized Sales Order
     const soRes = await api("POST", `/api/sales/orders/from-quote/${quote.id}`, {
       warehouseId: whPrimary.id,

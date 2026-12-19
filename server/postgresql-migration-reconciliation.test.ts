@@ -81,10 +81,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20270101000000_fleet_manpower_payroll_policy_rules",
     "20270102000000_data_model_indexes_restrict_checks",
     "20270103000000_reconcile_status_and_fuel",
-    "20270104000000_payment_posting"
+    "20270104000000_payment_posting",
+    "20270105000000_active_requisition_po"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 52 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 53 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -1017,6 +1018,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20270102000000_data_model_indexes_restrict_checks": "042e4eb86f2a4b7c73022ee418d8aa3ff887dd2ee669c126d293b743c25aee63",
       "20270103000000_reconcile_status_and_fuel": "a9f0734aabcf575c0db0b68934c4d837c6feb47fd7361a2f19bfa9f25d3cdc48",
       "20270104000000_payment_posting": "88fced21197ffe420806353c91fed97a782c991c5ecf18d1fb214ce661f71c44",
+      "20270105000000_active_requisition_po": "4e74be6b65156b497587aaadb7b5ec38bae85ff77ff41c20b852e8038eccf111",
       "20261225000000_payroll_payment_bank": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f",
       "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
 

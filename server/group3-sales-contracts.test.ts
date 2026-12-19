@@ -1,3 +1,4 @@
+import procurement from "./routes/procurement";
 import clientsRouter from "./routes/clients";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
@@ -60,6 +61,7 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
     const app = express();
     app.use(express.json());
     app.use(authenticateToken);
+    app.use("/api/procurement", procurement);
     app.use("/api/sales", salesRouter);
     app.use("/api/clients", clientsRouter);
     app.use("/api/rfqs", rfqsRouter);
@@ -95,6 +97,19 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
     expect((await update(adminAuth,collector.id)).status).toBe(200);
     expect(await prisma.client.findUnique({where:{id:client.id}})).toMatchObject({creditUnlimited:true,collectorUserId:collector.id});
     expect(await prisma.auditLog.count({where:{entityId:client.id,actorId:adminUser.id,action:"UPDATE"}})).toBe(1);
+  });
+
+  it("requires MD at 50000 and recovers only the unique original vendor submitter",async()=>{
+    const po=await prisma.purchaseOrder.create({data:{code:"OV-"+suffix,totalAmount:50000,supplierName:"Vendor",status:"APPROVED",items:{create:{description:"Item",quantity:1,unitPrice:50000}}},include:{items:true}});
+    const bill=await prisma.vendorBill.create({data:{code:"B-"+suffix,vendorBillNo:"V-"+suffix,supplierName:"Vendor",poId:po.id,totalAmount:50000,subtotal:50000,status:"DISCREPANCY",billItems:{create:{poItemId:po.items[0].id,quantityBilled:1,unitPrice:50000,totalExVat:50000}}}});
+    const approve=(Authorization:string)=>fetch(baseUrl+"/procurement/vendor-bills/"+bill.id+"/approve-override",{method:"POST",headers:{Authorization,"Content-Type":"application/json"},body:JSON.stringify({reason:"Verified contract amount",submittedById:adminUser.id})});
+    expect((await approve(fmAuth)).status).toBe(403);
+    const unknown=await approve(mdAuth);
+    expect(unknown.status,await unknown.clone().text()).toBe(409);
+    await prisma.auditLog.create({data:{code:"A-"+suffix,actorId:fmUser.id,entity:"VendorBill",entityId:bill.id,action:"CREATE"}});
+    const success=await approve(mdAuth);
+    expect(success.status,await success.clone().text()).toBe(200);
+    expect((await prisma.vendorBill.findUniqueOrThrow({where:{id:bill.id}})).submittedById).toBe(fmUser.id);
   });
 
   it("3a. Sales order creation validates floor price, price list, discountAmount cap, commissionRate cap, client ownership of proposal/contract, warehouse, and NaN", async () => {
@@ -251,6 +266,10 @@ describe("Group 3 Regression Suite — Sales, Procurement & Contracts Controls (
       data: { code: `CL-3B-U-${suffix}`, name: `Unlimited Credit ${suffix}`, creditLimit: 0, creditUnlimited: true },
     });
 
+    const {zeroCreditClients}=await import("../scripts/report-zero-credit-clients");
+    const rows=await zeroCreditClients(prisma);
+    expect(rows.find(r=>r.id===zeroLimitClient.id)).toMatchObject({currentExposure:0,openOrders:[]});
+    expect(rows.some(r=>r.id===unlimitedClient.id)).toBe(false);
     // creditLimit=0 with creditUnlimited=false -> blocked (409)
     const blockedRes = await fetch(`${baseUrl}/sales/orders`, {
       method: "POST",
