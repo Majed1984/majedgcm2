@@ -100,3 +100,20 @@ it("matches the complete migration chain to the production schema (embedded Post
     fs.rmSync(dir,{recursive:true,force:true});
   }
 },120000);
+
+it("validates the native load target independently of the SQLite fixture guard",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const {tmpdir}=await import("node:os");
+  const dir=fs.mkdtempSync(path.join(tmpdir(),"erp-load-mode-"));
+  try {
+    fs.mkdirSync(path.join(dir,"prisma"));
+    fs.writeFileSync(path.join(dir,"prisma/schema.prisma"),'datasource db { provider = "postgresql" }');
+    const check=(args:string[])=>spawnSync(path.resolve("node_modules/.bin/tsx"),
+      [path.resolve("scripts/verify-enterprise-load.ts"),...args],
+      {cwd:dir,encoding:"utf8",env:{...process.env,NATIVE_TEST_POSTGRES_URL:"postgresql://127.0.0.1/not_a_fixture"}});
+    const native=check(["--native-postgres"]);
+    expect(native.status).toBe(1);
+    expect(native.stderr).toContain("disposable loopback CI source database");
+    expect(check([]).stderr).toContain("canonical development schema");
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+},30000);

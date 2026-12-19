@@ -27,7 +27,6 @@ async function main(){
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:url,JWT_SECRET:secret,AUTO_SEED:'false',GCM_ALLOW_EPHEMERAL_PREVIEW:'false'});
  delete process.env.MFA_REQUIRED_ROLES;
  try{
-  const schema=fs.readFileSync('prisma/schema.prisma','utf8');if(!/provider\s*=\s*"sqlite"/.test(schema))throw new Error('Load fixture requires the canonical development schema.');
   if(native){
    const source=new URL(process.env.NATIVE_TEST_POSTGRES_URL||'');
    if(!['postgres:','postgresql:'].includes(source.protocol)||!['localhost','127.0.0.1','[::1]'].includes(source.hostname)||!/^\/gcm_native_concurrency_[a-zA-Z0-9_]+$/.test(source.pathname))throw new Error('Native load testing requires the disposable loopback CI source database.');
@@ -37,6 +36,7 @@ async function main(){
    const {runPrismaMigrateDeploy}=await import('../server/lib/pglite-tcp-server');await runPrismaMigrateDeploy(url);
    db=new PrismaClient({datasources:{db:{url}}});
   }else{
+   const schema=fs.readFileSync('prisma/schema.prisma','utf8');if(!/provider\s*=\s*"sqlite"/.test(schema))throw new Error('Load fixture requires the canonical development schema.');
    const schemaFile=path.join(directory,'schema.prisma');fs.writeFileSync(schemaFile,schema.replace(/url\s*=\s*("[^"]*"|env\([^)]*\))/, 'url = env("DATABASE_URL")'));
    execFileSync(path.resolve('node_modules/.bin/prisma'),['db','push','--skip-generate','--schema',schemaFile],{env:process.env,stdio:'pipe',timeout:120000});
    const {PrismaClient}=await import('@prisma/client');db=new PrismaClient({datasources:{db:{url}}});await db.$queryRawUnsafe('PRAGMA journal_mode=WAL');
