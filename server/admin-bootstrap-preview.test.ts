@@ -381,6 +381,8 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
         }),
       });
       expect(okRes.status).toBe(201);
+      expect(okRes.headers.get("set-cookie")).toMatch(/gcm_session=[^;]+; HttpOnly/);
+      expect(okRes.headers.get("set-cookie")).toContain("gcm_csrf=");
       const okBody = await okRes.json();
       expect(typeof okBody.token).toBe("string");
       expect(okBody.user.email).toBe("director@gcm.com.sa");

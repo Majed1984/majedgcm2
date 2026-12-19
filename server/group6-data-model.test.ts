@@ -174,6 +174,9 @@ it("classifies every numeric field on core money models and enforces role visibi
   const { numericFields, applyNumericAccess } = await import("./services/money-field-access");
   const { ROLES, shouldMask } = await import("../src/lib/erp-engines");
   const schema = fs.readFileSync(schemaPath, "utf8");
+  for (const [,name,body] of schema.matchAll(/model (\w+)\s*\{([\s\S]+?)\n\}/g)) {
+    if (/^\s*\w+\s+(?:Int|Float|Decimal|BigInt)\b/m.test(body)) expect(numericFields,name).toHaveProperty(name);
+  }
   for (const [name, entries] of Object.entries(numericFields)) {
     const body = schema.split("model " + name + " {")[1].split("\n}")[0];
     const fields = [...body.matchAll(/^\s*(\w+)\s+(?:Int|Float|Decimal|BigInt)\b/gm)].map(m=>m[1]);
@@ -182,7 +185,7 @@ it("classifies every numeric field on core money models and enforces role visibi
       const row = Object.fromEntries(fields.map(f=>[f,123]));
       applyNumericAccess(row,role);
       for (const [category, keys] of Object.entries(entries)) {
-        const hidden = category !== "public" && shouldMask(role,category as "finance_totals"|"payroll_salaries");
+        const hidden = category==="trade" ? shouldMask(role,"finance_totals") && shouldMask(role,"procurement_costs") : category !== "public" && shouldMask(role,category as "finance_totals"|"payroll_salaries");
         for (const key of keys) expect(row[key],name+"."+key+" "+role).toBe(hidden ? "Restricted" : 123);
       }
     }
@@ -193,5 +196,14 @@ it("does not expose raw exception details in literal 5xx JSON responses on audit
   for (const name of ["finance","projects","manpower"]) {
     const source = fs.readFileSync(path.join(repoRoot,"server/routes",name+".ts"),"utf8");
     expect(source,name).not.toMatch(/res\.status\(5\d\d\)\.json\(\{[^}]*?(?:\b(?:err|error|e)\??\.message|String\(e\))/);
+  }
+});
+
+it("does not leak embedded money through details and uploadMetadata", async()=>{
+  const {maskEntity}=await import("./utils");
+  for(const key of ["details","uploadMetadata"]) {
+    const blob=JSON.stringify({nested:[{base_salary:"9915",floorPrice:7832}]});
+    expect(maskEntity({[key]:blob},"Viewer")[key]).toBe("Restricted");
+    expect(maskEntity({[key]:blob},"Finance Manager")[key]).toBe(blob);
   }
 });

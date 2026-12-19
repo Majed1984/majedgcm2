@@ -421,3 +421,54 @@ it("guards cookie MFA and download requests against missing CSRF and tolerates m
     expect(status).toBe(403);
   }
 });
+
+it("blocks missing cookie CSRF and strips dynamic 5xx bodies across all mounted mutating operations",async()=>{
+  const {apiBoundary}=await import("./lib/api-boundary");
+  const entry=fs.readFileSync("server.ts","utf8");
+  const mount=entry.indexOf('app.use("/api", apiBoundary)');
+  expect(mount).toBeGreaterThan(0);
+  const operations=new Set<string>();
+  function walk(stack:any[],base:string) {
+    for(const layer of stack) {
+      if(layer.handle?.stack) walk(layer.handle.stack,base+(layer.handle.name==="router" && base==="/api/auth"?"/mfa":""));
+      if(!layer.route) continue;
+      for(const method of Object.keys(layer.route.methods)) if(["post","put","patch","delete"].includes(method)) {
+        for(const path of [layer.route.path].flat()) operations.add(method.toUpperCase()+" "+base+String(path).replace(/:\w+/g,"example"));
+      }
+    }
+  }
+  for(const match of entry.matchAll(/app\.use\("(\/api[^"]*)", (?:documentJson, )?(\w+Router)\);/g)){
+    expect(match.index).toBeGreaterThan(mount);
+    const [,prefix,name]=match;
+    const source=entry.split("\n").find(l=>l.startsWith("import "+name))?.split('"')[1];
+    const router=name==="notificationsRouter"?(await import("./utils")).notificationsRouter:(await import("../"+source!.slice(2))).default;
+    walk(router.stack,prefix);
+  }
+  expect(operations.size).toBeGreaterThan(270);
+  expect(operations.has("POST /api/auth/download-token")).toBe(true);
+  expect(operations.has("POST /api/documents/upload")).toBe(true);
+  const app=express();
+  app.use("/api",apiBoundary);
+  app.use((req,res)=>{
+    const e=new Error("internal-data");
+    const status=Number(req.get("test-status")||500);
+    if(req.method==="DELETE") return res.status(status).send(String(e));
+    res.status(status).json({error:e.message,nested:{message:String(e),stack:e.stack}});
+  });
+  const listener=app.listen(0,"127.0.0.1");
+  await new Promise<void>(resolve=>listener.once("listening",resolve));
+  const origin="http://127.0.0.1:"+(listener.address() as any).port;
+  try {
+    const cookie="gcm_session=fixture; gcm_csrf=expected";
+    for(const operation of operations) {
+      const [method,url]=operation.split(" ");
+      const blocked=await fetch(origin+url,{method,headers:{cookie}});
+      expect(blocked.status,operation).toBe(403);
+      expect((await blocked.json()).code).toBe("CSRF_TOKEN_INVALID");
+      const allowed=await fetch(origin+url,{method,headers:{cookie,"x-csrf-token":"expected","test-status":"503"}});
+      expect(allowed.status).toBe(503);
+      expect(await allowed.json()).toEqual({error:"Service temporarily unavailable",code:"SERVICE_UNAVAILABLE"});
+    }
+    console.log("API boundary operations",operations.size);
+  } finally {listener.close();}
+},60000);

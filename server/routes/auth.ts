@@ -275,7 +275,12 @@ router.post("/bootstrap-admin", bootstrapLimiter, async (req, res) => {
       method: "BROWSER_BOOTSTRAP",
     });
 
-    return res.status(201).json(await loginStep(createdUser));
+    const result = await loginStep(createdUser);
+    if ("token" in result && result.token) {
+      const csrfToken=setAuthCookies(req,res,result.token);
+      return res.status(201).json({...result,csrfToken});
+    }
+    return res.status(201).json(result);
   } catch (err: any) {
     if (err instanceof AdminProvisioningError) {
       return res.status(err.httpStatus).json({

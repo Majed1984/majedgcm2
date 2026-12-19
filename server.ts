@@ -1,3 +1,4 @@
+import {apiBoundary} from "./server/lib/api-boundary";
 import { createHttpRuntime, authorizeOperationsMetrics } from "./server/lib/http-runtime";
 import { getPreviewDbRecoveryState, resolvePreviewModePolicy } from "./server/init-env";
 import { resolveServerListenConfig, ServerCliConfigError } from "./server/lib/server-cli";
@@ -630,6 +631,7 @@ async function startServer() {
     return next();
   });
 
+  app.use("/api", apiBoundary);
   app.use((req, res, next) => {
     const normalizedPath = req.path.toLowerCase();
     if (
