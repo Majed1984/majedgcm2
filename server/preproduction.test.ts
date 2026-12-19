@@ -57,3 +57,21 @@ it('blocks cutover on absent indexes, unmatched receipts or missing approved pay
     expect((await inspect(db)).passed).toBe(limit===3&&!missingIdentities&&!unlinkedReceipts);
   }
 });
+
+import {remainingFleetCommitment} from './modules/projects/project-cost-control.service';
+it('releases commitments per dispatch while preserving unmatched estimates',()=>{
+  const dispatch=(id:string,status='ACTIVE')=>({sourceModule:'FLEET_COMMITMENT',estimatedCost:100,actualCost:0,
+    requisitionDispatch:{assignment:{status,usages:[{id}]}}});
+  const actual=(id:string,actualCost:number)=>({sourceModule:'FLEET',sourceKey:'FLEET-USAGE-'+id,estimatedCost:0,actualCost});
+  expect(remainingFleetCommitment([dispatch('a'),dispatch('b'),dispatch('c','RETURNED'),actual('a',150),actual('b',10.25),actual('other',300)])).toBe(89.75);
+  expect(remainingFleetCommitment([{...dispatch('x'),requisitionDispatch:null},actual('x',150)])).toBe(100);
+});
+
+import {previewParent} from './lib/http-runtime';
+it('only permits an explicitly configured parent in preview',()=>{
+  expect(previewParent(false,'https://studio.example')).toBeUndefined();
+  expect(previewParent(true)).toBeUndefined();
+  expect(previewParent(true,'https://studio.example')).toBe('https://studio.example');
+  for (const bad of ['https://*.example','https://studio.example/embed','http://example.test'])
+    expect(()=>previewParent(true,bad)).toThrow();
+});

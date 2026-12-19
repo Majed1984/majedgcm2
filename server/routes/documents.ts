@@ -94,6 +94,11 @@ function expiryDate(raw: unknown): Date | null {
   return value;
 }
 
+function retentionUntil(doc: {createdAt:Date}) {
+  const days = Number(process.env.DOCUMENT_RETENTION_DAYS || 0);
+  if (!Number.isSafeInteger(days) || days < 0 || days > 36500) throw storageError("Invalid document retention configuration.");
+  return days ? new Date(doc.createdAt.getTime()+days*86400000) : null;
+}
 function sanitizeDocumentRecord(doc: any) {
   if (!doc) return doc;
   let safeMetadata: any = {};
@@ -102,7 +107,7 @@ function sanitizeDocumentRecord(doc: any) {
     safeMetadata = { storageType: metadata.storageType, sha256: metadata.sha256, md5: metadata.md5, byteLength: metadata.byteLength, deletionPending: metadata.deletionPending === true };
   } catch { safeMetadata.storageUnavailable = true; }
   const url = `/api/documents/${encodeURIComponent(doc.id)}/download?raw=true`;
-  return { ...doc, url, signedUrl: url, uploadMetadata: JSON.stringify(safeMetadata), deletionPending: deletionPending(doc) };
+  return { ...doc, retentionUntil:retentionUntil(doc), url, signedUrl: url, uploadMetadata: JSON.stringify(safeMetadata), deletionPending: deletionPending(doc) };
 }
 
 router.get("/:id/download", async (req, res) => {
@@ -264,7 +269,11 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
 
-      res.json(sanitizeDocumentRecord(doc));
+      const revisions = await prisma.auditLog.findMany({
+        where:{entity:"Document",entityId:doc.id,action:{in:["edit","document uploaded"]}},
+        orderBy:[{createdAt:"desc"},{id:"desc"}],take:100,select:{createdAt:true,action:true,code:true}
+      });
+      res.json({...sanitizeDocumentRecord(doc),revisions});
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to fetch document details" });
@@ -309,11 +318,15 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
         }
       }
       const changes = { ...(name !== undefined ? { name: name.trim() } : {}), ...(expiry !== undefined ? { expiry: expiryDate(expiry) } : {}) };
+      if (!Object.keys(changes).length) throw storageError("Provide a document name or expiry.",400);
       const doc = await withSerializableTransaction(async tx => {
         const claim = await tx.document.updateMany({ where: { id: existing.id, updatedAt: existing.updatedAt, uploadMetadata: existing.uploadMetadata }, data: changes });
         if (claim.count !== 1) throw storageError("Document changed concurrently; refresh and retry.", 409);
         const updated = await tx.document.findUniqueOrThrow({ where: { id: existing.id } });
-        await logAudit("edit", "Document", updated.id, `Updated document metadata for ${updated.code}`, (req as any).user, tx);
+        if (existing.entityType === "Project" && changes.name) {
+          await tx.projectDocument.updateMany({where:{projectId:existing.entityId,fileUrl:{in:documentLinks(existing)}},data:{title:changes.name}});
+        }
+        await logAudit("edit", "Document", updated.id, `Updated ${Object.keys(changes).join(", ")} for ${updated.code}`, (req as any).user, tx);
         return updated;
       });
       res.json(sanitizeDocumentRecord(doc));
@@ -333,11 +346,14 @@ router.delete("/:id", async (req, res) => {
     const access = checkDocumentAccess(role, existing);
     if (!await personnelDocumentAccess(role, existing, true)) return res.status(403).json({ error: "Personnel dossier access denied" });
     if (!access.allowed) return res.status(403).json({ error: access.reason || "Access denied" });
+    const until = retentionUntil(existing);
+    if (!deletionPending(existing) && until && until.getTime() > Date.now())
+      return res.status(409).json({code:"DOCUMENT_RETAINED",error:"Document retention period has not elapsed.",retentionUntil:until});
     let pending = existing;
     if (!deletionPending(existing)) {
       const metadata = JSON.stringify({ ...documentMetadata(existing), deletionPending: true, deletionRequestedAt: new Date().toISOString() });
       pending = await withSerializableTransaction(async tx => {
-        const claim = await tx.document.updateMany({ where: { id: existing.id, uploadMetadata: existing.uploadMetadata }, data: { uploadMetadata: metadata } });
+        const claim = await tx.document.updateMany({ where: { id: existing.id, updatedAt:existing.updatedAt, uploadMetadata: existing.uploadMetadata }, data: { uploadMetadata: metadata } });
         if (claim.count !== 1) throw storageError("Document changed concurrently; refresh and retry.", 409);
         if (existing.entityType === "Project") await tx.projectDocument.deleteMany({ where: { projectId: existing.entityId, fileUrl: { in: documentLinks(existing) } } });
         await logAudit("DELETE_REQUESTED", "Document", existing.id, `Deletion requested for ${existing.code}; object cleanup pending`, actor, tx);

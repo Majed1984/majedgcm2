@@ -3,6 +3,7 @@ import { prisma } from "../db";
 export async function getCronHealth() {
     const recentCronLogs = await prisma.auditLog.findMany({ where: { action: "CRON_JOB_STATE" }, orderBy: { createdAt: "desc" }, take: 100 });
     const definitions = [
+      { name: "reconcile-dry-run", expectedIntervalMs: 86400000 },
       { name: "daily-backup", expectedIntervalMs: 86400000 },
       { name: "zatca-queue-sync", expectedIntervalMs: 900000 },
       { name: "fleet-maintenance-check", expectedIntervalMs: 86400000 },

@@ -341,6 +341,12 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
       expect(myRes.status).toBe(200);
       const myBody = await myRes.json();
       expect(myBody.user.role).toBe(role);
+      expect(Array.isArray(myBody.indicators)).toBe(true);
+      for (const indicator of myBody.indicators) {
+        const module = indicator.route.split("/")[1];
+        expect(hasPermission(role, module, "view"), role + " must be able to open " + module).toBe(true);
+        expect(Number.isInteger(indicator.value) && indicator.value >= 0).toBe(true);
+      }
       for (const kpi of myBody.kpis || []) {
         if (kpi.permissionRequired && kpi.permissionRequired !== "dashboard") {
           expect(

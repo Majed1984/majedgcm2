@@ -36,7 +36,25 @@ interface DocItem {
   signedUrl: string | null;
   expiry: string | null;
   createdAt: string;
+  retentionUntil?:string|null;
   deletionPending?: boolean;
+}
+
+function DocumentHistory({id}:{id:string}) {
+  const [entries,setEntries]=useState<{code:string;createdAt:string;action:string}[]|null>(null);
+  const [failed,setFailed]=useState(false);
+  return <details className="text-xs mt-1" onToggle={async event=>{
+    if (!event.currentTarget.open) return;
+    setFailed(false);
+    try {setEntries((await axios.get('/api/documents/'+encodeURIComponent(id))).data.revisions);}
+    catch {setFailed(true);}
+  }}>
+    <summary className="cursor-pointer text-indigo-700">Revision history</summary>
+    {failed ? <span role="alert">Unable to load history. Reopen to retry.</span> :
+     entries ? entries.length ? entries.map(row=><p className="my-1" key={row.code}>
+        {row.action==='edit'?'Metadata changed':'Uploaded'} · {new Date(row.createdAt).toLocaleString()}
+      </p>) : 'No recorded changes' : 'Loading…'}
+  </details>;
 }
 
 export default function DocumentsModule() {
@@ -589,6 +607,8 @@ export default function DocumentsModule() {
                                 <span className="text-[11px] text-brand-text-secondary font-mono">
                                   {doc.fileType || "application/octet-stream"}
                                 </span>
+                                {!doc.deletionPending && <DocumentHistory id={doc.id}/>}
+                                {doc.retentionUntil && Date.parse(doc.retentionUntil)>Date.now() && <p className="text-xs text-amber-700">Retained until {new Date(doc.retentionUntil).toLocaleDateString()}</p>}
                               </div>
                             </div>
                           </td>
@@ -637,7 +657,7 @@ export default function DocumentsModule() {
                                 onClick={() => handleDelete(doc.id, doc.name)}
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                                 title={doc.deletionPending ? "Retry storage cleanup" : "Delete document"}
-                                disabled={deletingId !== null}
+                                disabled={deletingId !== null || Boolean(!doc.deletionPending && doc.retentionUntil && Date.parse(doc.retentionUntil)>Date.now())}
                               >
                                 <Trash2 size={13} />{doc.deletionPending && "Retry cleanup"}
                               </button>}

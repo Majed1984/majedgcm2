@@ -554,7 +554,7 @@ async function startServer() {
   });
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
-  const httpRuntime = createHttpRuntime();
+  const httpRuntime = createHttpRuntime({preview:resolvePreviewModePolicy(process.env).active});
   app.use(httpRuntime.middleware);
 
   const parseJson = express.json();

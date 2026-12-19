@@ -1306,6 +1306,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         },
       };
       (globalThis as any).window = {
+        location: new URL("https://app.example.test/"),
         dispatchEvent: (evt: any) => {
           dispatched.push({ type: evt.type, detail: evt.detail });
           return true;

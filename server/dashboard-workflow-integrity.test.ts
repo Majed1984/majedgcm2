@@ -9,6 +9,7 @@ import type { Server } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { prisma, authenticateToken, JWT_SECRET } from './utils';
 import dashboardRouter from './routes/dashboard';
+import inventoryRouter from "./routes/inventory";
 let server: Server, url: string; const users: Record<string, any> = {};
 async function get(role: string, route: string) { const user = users[role]; const response = await fetch(url + route, { headers: { Authorization: `Bearer ${jwt.sign({ id: user.id, name: user.name, email: user.email, role }, JWT_SECRET)}` } }); expect(response.status, await response.clone().text()).toBe(200); return response.json() as Promise<any>; }
 beforeAll(async () => {
@@ -22,7 +23,7 @@ beforeAll(async () => {
   const publicDoc = await prisma.document.findUniqueOrThrow({ where: { code: 'PUBLIC-DOC' } });
   const privateDoc = await prisma.document.findUniqueOrThrow({ where: { code: 'PRIVATE-DOC' } });
   for (const [index, doc, days] of [[0, publicDoc, 0], [1, privateDoc, 0], [2, publicDoc, 9]] as const) await prisma.auditLog.create({ data: { code: `DOC-DOWNLOAD-${index}`, action: 'document downloaded', entity: 'Document', entityId: doc.id, createdAt: new Date(Date.now() - days * 86400000) } });
-  const app = express(); app.use(authenticateToken); app.use(dashboardRouter); server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); }); url = `http://127.0.0.1:${(server.address() as any).port}`;
+  const app = express(); app.use(authenticateToken); app.use('/inventory',inventoryRouter); app.use(dashboardRouter); server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); }); url = `http://127.0.0.1:${(server.address() as any).port}`;
 }, 60000);
 afterAll(async () => { if (server) await new Promise<void>(resolve => server.close(() => resolve())); await prisma.$disconnect(); fixture.cleanup(); });
 describe('dashboard workflow integrity', () => {
@@ -35,4 +36,26 @@ describe('dashboard workflow integrity', () => {
     const summary = await get('Finance Manager', '/summary'); const text = JSON.stringify(summary); expect(text).not.toContain('Private employee dossier'); expect(text).not.toContain('Pending deletion document');
     const my = await get('Document Controller', '/my'); expect(my.kpis.find((kpi: any) => kpi.title === 'Registered Documents').value).toBe(1); expect(my.kpis.find((kpi: any) => kpi.title === 'Uploaded This Week').value).toBe(1); expect(my.kpis.some((kpi: any) => ['Pending Review', 'Missing Required'].includes(kpi.title))).toBe(false); expect(my.kpis.find((kpi: any) => kpi.title === 'Recent Downloads').value).toBe(1);
   });
+});
+
+it('limits actionable indicators to authorized modules and reports partial supplier delivery',async()=>{
+  const po=await prisma.purchaseOrder.create({data:{code:'WATCH-PO',supplierName:'Test supplier',
+    status:'PARTIALLY_RECEIVED',totalAmount:150,createdAt:new Date(Date.now()-35*86400000),
+    items:{create:[{description:'Steel',quantity:3,unitPrice:50,receivedQuantity:1}]}}});
+  const indicator=async()=> (await get('MD / Executive Director','/my')).indicators
+    .find((row:any)=>row.label==='Open orders with unreceived quantities');
+  expect(await indicator()).toMatchObject({value:1,attention:true});
+  await prisma.poItem.updateMany({where:{poId:po.id},data:{receivedQuantity:3}});
+  expect(await indicator()).toMatchObject({value:0,attention:false});
+  const docs=await get('Document Controller','/my');
+  expect(docs.indicators.some((r:any)=>r.route==='/payroll'||r.route==='/admin')).toBe(false);
+});
+
+it('distinguishes warehouse reservation shortfalls from global material drift',async()=>{
+  const warehouse=await prisma.warehouse.create({data:{code:'WATCH-WH',name:'Stock review'}});
+  const material=await prisma.material.create({data:{code:'WATCH-MAT',name:'Steel',unitCost:1,quantity:7}});
+  await prisma.warehouseStock.create({data:{warehouseId:warehouse.id,materialId:material.id,quantity:5,reservedQuantity:6,updatedAt:new Date(0)}});
+  const stock=async(q:string)=>(await get('MD / Executive Director','/inventory/stock'+q)).items.find((row:any)=>row.code===material.code);
+  expect(await stock('')).toMatchObject({reservationShortfall:1,ledgerDifference:-2,availableQty:0,inactiveStock:true});
+  expect(await stock('?warehouseId='+warehouse.id)).toMatchObject({ledgerDifference:null,reservationShortfall:1});
 });
