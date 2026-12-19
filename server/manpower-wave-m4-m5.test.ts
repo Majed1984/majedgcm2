@@ -428,6 +428,13 @@ describe("Manpower Waves M4 & M5 (Migrations M34-M35): P0 Security, Payroll GL I
     expect(conflictBody.conflictSource).toBe("FLEET_OPERATOR");
 
     // Add salariedWorker & expiredWorker to the Manpower crew
+    const deniedAdd = await fetch(`${baseUrl}/manpower/deployment-groups/${groupRec.id}/workers/bulk-add`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: mpMgr1Auth },
+      body: JSON.stringify({ worker_ids: [salariedWorker.id, expiredWorker.id] }),
+    });
+    expect(deniedAdd.status).toBe(409);
+    await prisma.worker.update({where:{id:expiredWorker.id},data:{iqama_expiry:new Date("2035-01-01")}});
     const addRes = await fetch(`${baseUrl}/manpower/deployment-groups/${groupRec.id}/workers/bulk-add`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: mpMgr1Auth },
@@ -464,6 +471,7 @@ describe("Manpower Waves M4 & M5 (Migrations M34-M35): P0 Security, Payroll GL I
       await prisma.equipment.delete({ where: { id: eq2.id } }).catch(() => {});
     }
 
+    await prisma.worker.update({where:{id:expiredWorker.id},data:{iqama_expiry:new Date("2020-01-01")}});
     // Hard KSA Compliance Gate: expiredWorker mobilization MUST be blocked (409 WORKER_COMPLIANCE_BLOCKED)
     const expMob = await prisma.mobilizationRecord.findFirst({
       where: { deployment_group_id: groupRec.id, worker_id: expiredWorker.id },

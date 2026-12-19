@@ -848,6 +848,7 @@ export const ai = new GoogleGenAI({
   }
 
 export interface PersistedSystemSettings {
+  pendingPayrollPolicy?: {id:string; makerId:string; reason:string; patch:Record<string,unknown>};
   companyName: string;
   companyNameAr: string;
   vatNumber: string;
@@ -913,6 +914,7 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
   insuranceExpiryWarningDays: 30,
   maxCommissionRatePct: 15,
   stockAdjustmentApprovalThreshold: 5000,
+  // requires HR/legal sign-off before production use
   payrollPenaltyAccountCode: "4095",
   payrollDeductionCapPct: 50,
   payrollProrateAllowancesWithHours: true,
@@ -1009,6 +1011,17 @@ export async function updateSystemSettings(
     async (tx: any) => {
       const current = await getSystemSettings(tx);
 
+      const requestId=(updates as any).payrollApprovalId;
+      const pendingKey="payroll_policy_pending";
+      const pendingRow=await tx.systemSetting.findUnique({where:{key:pendingKey}});
+      const pending=pendingRow ? JSON.parse(pendingRow.value) : null;
+      updates={...parsedValidation.data} as Partial<PersistedSystemSettings>;
+      delete updates.pendingPayrollPolicy;
+      if(requestId) {
+        if(!pending || pending.id!==requestId || pending.version!==(current.updatedAt??null))
+          throw Object.assign(new Error("Payroll proposal missing or stale. Request a new review."),{httpStatus:409});
+        updates={...pending.patch,payrollApprovalReference:pending.reason} as Partial<PersistedSystemSettings>;
+      }
       const keys = ["payrollRamadanStart", "payrollRamadanEnd", "payrollRamadanReducedHoursPerDay",
         "payrollSickPeriodStart", "payrollSickPeriodEnd", "payrollTieredSickLeaveEnabled", "payrollDeductionCapPct", "payrollOvertimeDivisorHours", "payrollPenaltyAccountCode"] as const;
       const changes = keys.filter(k => updates[k] !== undefined && String(current[k]) !== String(updates[k]));
@@ -1020,7 +1033,7 @@ export async function updateSystemSettings(
         }
         const requester = typeof actor === "object" ? actor : null;
         const reason = String((updates as any).payrollApprovalReference || "").trim();
-        if (!requester?.id || !hasPermission(requester.role, "payroll", "approve") || reason.length < 6 ||
+        if (!requester?.id || !hasPermission(requester.role,"admin","edit") || !hasPermission(requester.role, "payroll", "approve") || reason.length < 6 ||
             (changes.includes("payrollDeductionCapPct") && Number(updates.payrollDeductionCapPct) > 50 && requester.role !== "Admin")) {
           throw Object.assign(new Error("Payroll approval and a documented reference are required."), { httpStatus: 403 });
         }
@@ -1030,11 +1043,25 @@ export async function updateSystemSettings(
             throw Object.assign(new Error("Select an active non-control revenue account."), { httpStatus: 400 });
           }
         }
-        await logAudit("APPROVE", "SystemSettings", "GLOBAL",
-          JSON.stringify({ reason, changes: changes.map(key => ({ key, before: current[key], after: updates[key] })) }), actor, tx);
+        if(!requestId) {
+          const proposal={id:crypto.randomUUID(),makerId:requester.id,reason,version:current.updatedAt??null,
+            patch:Object.fromEntries(changes.map(key=>[key,updates[key]]))};
+          const data={value:JSON.stringify(proposal),updatedBy:actorStr};
+          await tx.systemSetting.upsert({where:{key:pendingKey},create:{key:pendingKey,...data},update:data});
+          await logAudit("PROPOSE","SystemSettings",proposal.id,data.value,actor,tx);
+          return {...current,pendingPayrollPolicy:proposal};
+        }
+        if(pending.makerId===requester.id)
+          throw Object.assign(new Error("A different authorized person must approve payroll policy."),{httpStatus:403});
+        const claimed=await tx.systemSetting.deleteMany({where:{key:pendingKey,value:pendingRow.value}});
+        if(claimed.count!==1) throw Object.assign(new Error("Proposal already processed."),{httpStatus:409});
+        await logAudit("APPROVE","SystemSettings","GLOBAL",JSON.stringify({
+          requestId,makerId:pending.makerId,approverId:requester.id,reason,
+          changes:changes.map(key=>({key,before:current[key],after:updates[key]}))
+        }),actor,tx);
       }
-      updates = { ...parsedValidation.data } as Partial<PersistedSystemSettings>;
       delete (updates as any).payrollApprovalReference;
+      delete (updates as any).payrollApprovalId;
 
       const rawVat = updates.vatRate !== undefined ? Number(updates.vatRate) : current.vatRate;
       const normalizedVatRate = rawVat > 1 ? rawVat / 100 : rawVat;

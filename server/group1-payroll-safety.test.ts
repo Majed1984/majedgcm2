@@ -223,6 +223,7 @@ describe("Group 1 — Payroll legacy backfill, audit-log SoD fallback, multi-app
     const summary = await backfillPayrollLegacyIdentities(prisma, true);
     expect(summary.payslipsUpdated).toBeGreaterThanOrEqual(2);
     expect(summary.batchesUpdated).toBeGreaterThanOrEqual(2);
+    expect(await prisma.auditLog.count({where:{actorId:"SYSTEM_PAYROLL_BACKFILL",action:"ACCEPT_CURRENT_IDENTITIES",entityId:legacyApproved.id}})).toBe(1);
 
     const paidAfter = await prisma.payrollBatch.findUniqueOrThrow({ where: { id: legacyPaid.id } });
     expect(paidAfter.paidByUserId).toBe(users.admin1.id);

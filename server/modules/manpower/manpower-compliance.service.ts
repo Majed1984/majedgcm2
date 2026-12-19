@@ -76,9 +76,9 @@ export async function evaluateWorkerComplianceGate(
   db: any,
   workerId: string,
   referenceDate: Date = new Date(),
-  options?: { requireExpiryDates?: boolean }
+  options?: { requireExpiryDates?: boolean; operator?:boolean; loadedWorker?:any }
 ): Promise<ComplianceGateResult> {
-  const worker = await db.worker.findUnique({
+  const worker = options?.loadedWorker ?? await db.worker.findUnique({
     where: { id: workerId },
     include: { certifications: true },
   });
@@ -109,7 +109,8 @@ export async function evaluateWorkerComplianceGate(
       }
     } else {
       const exp = new Date(worker.iqama_expiry).getTime();
-      if (exp < nowMs) {
+      if (!Number.isFinite(exp)) blockingReasons.push("Invalid Iqama expiry date.");
+      else if (exp < nowMs) {
         blockingReasons.push(`Iqama expired on ${new Date(worker.iqama_expiry).toISOString().slice(0, 10)}.`);
       } else if (exp <= soonMs) {
         warnings.push(`Iqama expiring within 30 days (${new Date(worker.iqama_expiry).toISOString().slice(0, 10)}).`);
@@ -121,6 +122,7 @@ export async function evaluateWorkerComplianceGate(
   const certs = Array.isArray(worker.certifications) ? worker.certifications : [];
   const criticalTypes = new Set(["IQAMA", "AJEER", "MEDICAL", "SAFETY_H2S", "GATE_PASS"]);
 
+  if(options?.operator) { criticalTypes.add("TRADE_TUV"); criticalTypes.add("DRIVING_LICENSE"); }
   for (const cert of certs) {
     const cType = String(cert.certType || "").toUpperCase();
     const cStatus = String(cert.status || "").toUpperCase();
@@ -130,6 +132,8 @@ export async function evaluateWorkerComplianceGate(
 
     if (isRevoked && criticalTypes.has(cType)) {
       blockingReasons.push(`${cType} certification (${cert.certNumber || cert.id}) is REVOKED.`);
+    } else if (requireExpiryDates && criticalTypes.has(cType) && (expMs===null || !Number.isFinite(expMs))) {
+      blockingReasons.push(cType+" certification expiry date missing or invalid.");
     } else if (isExpired && criticalTypes.has(cType)) {
       blockingReasons.push(
         `${cType} certification (${cert.certNumber || "N/A"}) expired on ${cert.expiryDate ? new Date(cert.expiryDate).toISOString().slice(0, 10) : "unknown date"}.`

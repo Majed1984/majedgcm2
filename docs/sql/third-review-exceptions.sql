@@ -18,3 +18,9 @@ WHERE status IN ('APPROVED','PAID') AND ("approvedByUserId" IS NULL OR "approved
 SELECT conrelid::regclass, conname FROM pg_constraint WHERE contype = 'c'
 AND connamespace = current_schema()::regnamespace AND NOT convalidated;
 COMMIT;
+
+-- Report-only run on disposable SQLite seed, no --accept-current. 6 batches, 120 unverified, 0 writes.
+-- batch_id,payslip_id,identity_review
+-- "c50ca945-ebf8-430f-803f-b2c4aad942fb","2af75d6c-3993-4171-84a9-2aebb27fe613","UNVERIFIED"
+-- "c50ca945-ebf8-430f-803f-b2c4aad942fb","7ef2a8cb-6f2e-4650-b31a-21d51b870885","UNVERIFIED"
+-- "c50ca945-ebf8-430f-803f-b2c4aad942fb","08183b1f-7ef4-4a70-aa3c-69c5421c8f13","UNVERIFIED"

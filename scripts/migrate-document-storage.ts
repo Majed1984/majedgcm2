@@ -22,7 +22,7 @@ export async function migrateDocumentStorage(apply = false) {
         await withSerializableTransaction(async tx => {
           const claim = await tx.document.updateMany({ where: { id: doc.id, uploadMetadata: doc.uploadMetadata }, data: { uploadMetadata: JSON.stringify(staged), url: `/api/documents/${doc.id}/download?raw=true`, signedUrl: `/api/documents/${doc.id}/download?raw=true` } });
           if (claim.count !== 1) throw new Error('Document changed during migration.');
-          await logAudit('STORAGE_MIGRATED', 'Document', doc.id, `Legacy bytes copied to durable storage for ${doc.code}; original file retained`, 'DOCUMENT_STORAGE_MIGRATION', tx);
+          await logAudit('STORAGE_MIGRATED', 'Document', doc.id, `Legacy bytes copied to durable storage for ${doc.code}; original file retained`, {id:'DOCUMENT_STORAGE_MIGRATION',name:'Storage migration'}, tx);
         });
         staged = undefined; result.migrated++;
       } catch {

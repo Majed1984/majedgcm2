@@ -264,7 +264,8 @@ router.get("/settings", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const settings = await getSystemSettings();
-    res.json(settings);
+    const pending=await prisma.systemSetting.findUnique({where:{key:"payroll_policy_pending"}});
+    res.json({...settings,pendingPayrollPolicy:pending?JSON.parse(pending.value):null});
   } catch (e: any) {
     return safeAdminError(req, res, e, "Failed to fetch settings");
   }
@@ -278,7 +279,7 @@ router.put("/settings", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const updatedSettings = await updateSystemSettings(req.body || {}, actor || role);
-    res.json({ success: true, settings: updatedSettings });
+    res.status(updatedSettings.pendingPayrollPolicy?202:200).json({ success: true, settings: updatedSettings });
   } catch (e: any) {
     return safeAdminError(req, res, e, "Failed to update settings", "SETTINGS_UPDATE_FAILED");
   }

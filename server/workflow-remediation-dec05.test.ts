@@ -77,7 +77,7 @@ it('F06 keeps SKU/unit identity, applies tolerance to dictionary receipts, and s
  expect(r.data.journalEntry.lines.some((line:any)=>line.account.code==='5010'&&line.debit===10)).toBe(true);
 });
 it('F10/F15 prevents concurrent duplicate assignments and edits notes without creating placements',async()=>{
- const p=await project();const worker=await prisma.worker.create({data:{code:'FIX-W',first_name:'Fixture',last_name:'Worker',full_name:'Fixture Worker',personnelDomain:'MANPOWER_WORKER',employmentType:'FREELANCER'}});
+ const p=await project();const worker=await prisma.worker.create({data:{code:'FIX-W',iqama_expiry:new Date('2035-01-01'),first_name:'Fixture',last_name:'Worker',full_name:'Fixture Worker',personnelDomain:'MANPOWER_WORKER',employmentType:'FREELANCER'}});
  const results=await Promise.all([1,2].map(()=>request('/manpower/assignments',{project_id:p.id,worker_ids:[worker.id]})));expect(results.map(r=>r.status).sort()).toEqual([201,409]);
  const assignment=await prisma.workerAssignment.findFirstOrThrow({where:{worker_id:worker.id}});
  expect((await request('/manpower/assignments/'+assignment.id,{notes:'Revised gate instructions'},'PUT')).status).toBe(200);

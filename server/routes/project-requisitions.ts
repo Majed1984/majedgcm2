@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { projectRequestProgress } from "../services/project-request-progress";
 import { prisma, hasPermission, maskEntity, shouldMask, withSerializableTransaction, generateCode, logAudit, formatAuditUser, isSameActor, isUniqueConstraintViolation, roundHalala } from "../utils";
 import { SiteRequisitionService } from "../modules/procurement/site-requisition.service";
-import { evaluateDispatchComplianceGate } from "../modules/fleet/fleet-compliance.service";
+import {dispatchEligibility} from "../services/dispatch-eligibility";
 export const projectRequisitionsRouter = express.Router();
 export const fleetRequisitionsRouter = express.Router();
 const err = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
@@ -222,13 +222,8 @@ fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
       const overrideRequested = req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || req.body?.complianceReason || "").trim());
       const overrideReason = String(req.body?.complianceReason || req.body?.complianceOverrideReason || "").trim();
       if (overrideRequested && overrideReason.length < 10) throw err("A compliance override requires complianceReason of at least 10 characters.");
-      const allowOverride = overrideRequested && hasPermission(actor.role, "fleet", "approve");
-      if (!allowOverride) {
-        const complianceGate = evaluateDispatchComplianceGate(equipment, new Date(), { requireExpiryDates: true });
-        if (!complianceGate.allowed) {
-          throw Object.assign(new Error(complianceGate.blockingReasons.join("; ")), { httpStatus: 409, code: "FLEET_COMPLIANCE_BLOCKED" });
-        }
-      }
+      const {overridden:allowOverride}=await dispatchEligibility(tx,"project",{equipment},request.endDate??request.startDate,
+        {actor,reason:overrideRequested?overrideReason:undefined,code:"FLEET_COMPLIANCE_BLOCKED"});
       if (await tx.equipmentAssignment.count({ where: { equipmentId, status: { in: ["ACTIVE", "Active"] } } })) throw err("Equipment already has an active assignment.", 409);
       const claimed = await tx.equipment.updateMany({ where: { id: equipment.id, status: equipment.status }, data: { status: "ASSIGNED" } });
       if (claimed.count !== 1) throw err("Equipment was allocated concurrently.", 409);

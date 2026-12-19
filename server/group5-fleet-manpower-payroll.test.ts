@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import adminRouter from "./routes/admin";
+import {dispatchEligibility} from "./services/dispatch-eligibility";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -67,6 +70,7 @@ describe("Group 5 Regression Suite — Fleet, Manpower & Payroll Rules (5a–5d)
     const app = express();
     app.use(express.json());
     app.use(authenticateToken);
+    app.use("/api/admin",adminRouter);
     app.use("/api/fleet", fleetRouter);
     app.use("/api/manpower", manpowerRouter);
     app.use("/api/hr", hrPortalRouter);
@@ -86,6 +90,36 @@ describe("Group 5 Regression Suite — Fleet, Manpower & Payroll Rules (5a–5d)
     }
     await prisma.$disconnect();
     isolatedFixture.cleanup();
+  });
+
+  it("holds reference-only payroll changes until independent approval, logs both actors and prevents replay",async()=>{
+    const reviewer=await prisma.user.create({data:{email:suffix+"@review.test",role:"System Admin",passwordHash:"x",name:"Reviewer"}});
+    const auth="Bearer "+jwt.sign({id:reviewer.id,email:reviewer.email,role:reviewer.role},secret,{expiresIn:"1h"});
+    const put=(Authorization:string,data:any)=>fetch(baseUrl+"/admin/settings",{method:"PUT",headers:{Authorization,"Content-Type":"application/json"},body:JSON.stringify(data)});
+    const {getSystemSettings}=await import("./utils");
+    const before=await getSystemSettings();
+    const proposal=await put(adminAuth,{payrollOvertimeDivisorHours:176,payrollDeductionCapPct:42,payrollRamadanStart:"2027-02-08",payrollRamadanEnd:"2027-03-08",payrollApprovalReference:"HR-review-17"});
+    expect(proposal.status,await proposal.clone().text()).toBe(202);
+    expect((await getSystemSettings()).payrollOvertimeDivisorHours).toBe(before.payrollOvertimeDivisorHours);
+    const payrollApprovalId=(await proposal.json()).settings.pendingPayrollPolicy.id;
+    expect((await put(adminAuth,{payrollApprovalId})).status).toBe(403);
+    expect((await put(auth,{payrollApprovalId,payrollDeductionCapPct:99})).status).toBe(200);
+    expect((await getSystemSettings()).payrollDeductionCapPct).toBe(42);
+    expect((await put(auth,{payrollApprovalId})).status).toBe(409);
+    const audit=await prisma.auditLog.findFirstOrThrow({where:{entity:"SystemSettings",action:"APPROVE",details:{contains:payrollApprovalId}}});
+    expect(audit.details).toContain(adminUser.id);
+    expect(audit.details).toContain(reviewer.id);
+  });
+
+  it.each(["fleet","project","manpower","enterprise"] as const)("requires expiry and audits %s dispatch override",async entry=>{
+    const worker=await prisma.worker.create({data:{code:entry+suffix,first_name:"Test",last_name:"Worker",full_name:"Test Worker",isSaudiNational:false,personnelDomain:"MANPOWER_WORKER"}});
+    const target=entry==="project"?{equipment:{id:"eq-"+suffix,type:"Crane"}}:{workerId:worker.id};
+    const check=(reason:string)=>dispatchEligibility(prisma,entry,target,new Date(),{actor:adminUser,reason,code:"BLOCKED"});
+    await expect(check("")).rejects.toMatchObject({httpStatus:409});
+    expect((await check("Approved renewal evidence")).overridden).toBe(true);
+    const row=await prisma.auditLog.findFirstOrThrow({where:{action:"OVERRIDE",entityId:target.equipment?.id??worker.id}});
+    expect(row.actorId).toBe(adminUser.id);
+    expect(row.details).toContain("Approved renewal evidence");
   });
 
   it("5a. Fuel logs create as PENDING and post GL/ProjectCost only on independent approval; no 50 SAR/h fallback; compliance gates fail closed on empty expiry & check end date", async () => {
@@ -501,4 +535,30 @@ it("moves only excess hours to overtime inside the configured inclusive Ramadan 
     expect(attendanceHours(new Date(day),8,1,policy)).toEqual({regular:6,overtime:3});
   }
   expect(attendanceHours(new Date("2027-03-09"),8,1,policy)).toEqual({regular:8,overtime:1});
+});
+
+it("splits sick days 30 to 31 and 90 to 91, checks day 120 and basic-only overtime floor",async()=>{
+  const {sickPay}=await import("./services/payroll-calendar");
+  const first=new Date("2027-01-01");
+  const day=(n:number)=>new Date(first.getTime()+(n-1)*86400000);
+  for(const [n,paid] of [[30,175],[90,75],[120,0]]) {
+    const tx={leaveRequest:{findMany:async()=>[{startDate:first,endDate:day(n-1)}]}};
+    const result=await sickPay(tx,"worker",day(n),n===120?1:2,3000,
+      {payrollTieredSickLeaveEnabled:true,payrollSickPeriodStart:"2027-01-01",payrollSickPeriodEnd:"2027-12-31"},true);
+    expect(result?.paid).toBe(paid);
+    expect(result?.deductions.reduce((sum,d)=>sum+d.amount,0)).toBe((n===120?100:200)-paid);
+  }
+  expect(computeKsaWorkerRates({base_salary:4800,employmentType:"EMPLOYEE"},{payrollOvertimeDivisorHours:240}).overtimeRate).toBe(40.91);
+});
+
+it("requires an actor on every maintenance audit create",()=>{
+  let count=0;
+  for(const file of fs.readdirSync("scripts",{recursive:true}).map(String).filter(f=>/\.[cm]?[jt]s$/.test(f))) {
+    const source=fs.readFileSync("scripts/"+file,"utf8");
+    for(const match of source.matchAll(/auditLog\s*\.\s*create\s*\(/g)) {
+      count++;
+      expect(source.slice(match.index!+match[0].length).split("});")[0],file).toMatch(/\bactorId\s*[:,}]/);
+    }
+  }
+  expect(count).toBeGreaterThan(0);
 });
