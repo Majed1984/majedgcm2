@@ -1,4 +1,10 @@
-import { sessionEpoch, triggerGlobalLogout } from "./authUtils";
+import {
+  getAuthenticatedUser,
+  getInMemoryAuthToken,
+  hasSessionCsrfCookie,
+  sessionEpoch,
+  triggerGlobalLogout,
+} from "./authUtils";
 
 function readCookie(name: string): string {
   if (typeof document === "undefined") return "";
@@ -16,8 +22,10 @@ export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Respo
   let [resource, config] = args;
 
   const rawUrl = typeof resource === "string" ? resource : resource instanceof Request ? resource.url : String(resource);
+  const isLogoutRoute = rawUrl.includes("/api/auth/logout");
   const isPublicAuthRoute =
     rawUrl.includes("/api/auth/login") ||
+    isLogoutRoute ||
     rawUrl.includes("/api/auth/setup-status") ||
     rawUrl.includes("/api/auth/bootstrap-admin");
 
@@ -37,6 +45,14 @@ export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Respo
     }
   }
 
+  // Fallback for cross-site iframe previews where browsers block SameSite=Strict cookies
+  if ((!isPublicAuthRoute || isLogoutRoute) && !hasSessionCsrfCookie()) {
+    const fallbackToken = getInMemoryAuthToken();
+    if (fallbackToken && !headers["Authorization"] && !headers["authorization"]) {
+      headers["Authorization"] = `Bearer ${fallbackToken}`;
+    }
+  }
+
   // Ensure client-side role impersonation headers are never sent
   delete headers['x-user-role'];
   delete headers['X-User-Role'];
@@ -45,7 +61,7 @@ export const apiFetch = async (...args: Parameters<typeof fetch>): Promise<Respo
   const owner = sessionEpoch();
   const response = await fetch(resource, config);
 
-  if (!isPublicAuthRoute && response.status === 401) {
+  if (!isPublicAuthRoute && response.status === 401 && getAuthenticatedUser()) {
     triggerGlobalLogout(String(owner));
   }
 

@@ -1,6 +1,10 @@
-import {sessionEpoch} from "./authUtils";
+import {
+  sessionEpoch,
+  getAuthenticatedUser,
+  getInMemoryAuthToken,
+  hasSessionCsrfCookie,
+} from "./authUtils";
 import type { AxiosInstance } from "axios";
-import { clearAuthStorage, isTokenExpired } from "./authUtils";
 
 export interface AuthLogoutEventDetail {
   source?: "explicit" | "response" | string;
@@ -11,6 +15,7 @@ export function isPublicAuthUrl(rawUrl: unknown): boolean {
   const reqUrl = String(rawUrl || "");
   return (
     reqUrl.includes("/api/auth/login") ||
+    reqUrl.includes("/api/auth/logout") ||
     reqUrl.includes("/api/auth/setup-status") ||
     reqUrl.includes("/api/auth/bootstrap-admin")
   );
@@ -109,7 +114,17 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
     const isPublicAuthRoute = isPublicAuthUrl(config.url);
     (config as any).__isPublicAuthRoute = isPublicAuthRoute;
     (config as any).__sessionEpoch = sessionEpoch();
-    if (isPublicAuthRoute) clearAuthorizationHeader(config.headers);
+    if (isPublicAuthRoute) {
+      if (!String(config.url || "").includes("/api/auth/logout")) {
+        clearAuthorizationHeader(config.headers);
+      }
+    } else if (!hasSessionCsrfCookie()) {
+      const fallbackToken = getInMemoryAuthToken();
+      if (fallbackToken && !extractBearerToken(config.headers)) {
+        config.headers = (config.headers || {}) as any;
+        setAuthorizationHeader(config.headers, fallbackToken);
+      }
+    }
     return config;
   }, undefined, { synchronous: true });
 
@@ -118,7 +133,8 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
     (error) => {
       const reqConfig = error?.config as any;
       const isPublic = reqConfig?.__isPublicAuthRoute === true || isPublicAuthUrl(reqConfig?.url);
-      const ownsCurrentSession = reqConfig?.__sessionEpoch === sessionEpoch();
+      const ownsCurrentSession =
+        Boolean(getAuthenticatedUser()) && reqConfig?.__sessionEpoch === sessionEpoch();
       const reqToken = String(reqConfig?.__sessionEpoch);
 
       if (

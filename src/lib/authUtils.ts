@@ -13,8 +13,19 @@ export function isTokenExpired(token: string | null | undefined): boolean {
 }
 
 let currentUser: {id:string;role:string;name?:string;email?:string}|null = null;
+let inMemoryAuthToken: string | null = null;
 let epoch = 0;
 export const sessionEpoch = () => epoch;
+export function hasSessionCsrfCookie(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.cookie.split(";").some((part) => part.trim().startsWith("gcm_csrf="));
+}
+export function setInMemoryAuthToken(token: string | null) {
+  inMemoryAuthToken = typeof token === "string" && token.trim() ? token.trim() : null;
+}
+export function getInMemoryAuthToken(): string | null {
+  return inMemoryAuthToken;
+}
 export function bindUser(user:typeof currentUser) {
   if (currentUser?.id !== user?.id || currentUser?.role !== user?.role) epoch++;
   currentUser = user;
@@ -22,6 +33,7 @@ export function bindUser(user:typeof currentUser) {
 export function getAuthenticatedRole() { return currentUser?.role || "Viewer"; }
 export function getAuthenticatedUser() { return currentUser; }
 export function clearAuthStorage() {
+  inMemoryAuthToken = null;
   bindUser(null);
   if(typeof localStorage==="undefined") return;
   localStorage.removeItem("gcm_token");
@@ -36,6 +48,9 @@ export function triggerGlobalLogout(owningToken?: string) {
     return;
   }
   if (owningToken !== undefined) {
+    if (!currentUser) {
+      return;
+    }
     const reqToken = owningToken.trim();
     const currentToken = String(sessionEpoch());
     if (!reqToken || !currentToken || reqToken !== currentToken) {

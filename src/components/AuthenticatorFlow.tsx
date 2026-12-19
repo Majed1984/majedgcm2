@@ -1,7 +1,7 @@
 import {apiFetch} from "../lib/apiFetch";
 import React, { useState } from 'react';
 export async function mfaRequest(path: string, token: string, body?: any) {
-  const response = await (token ? fetch : apiFetch)('/api/auth/mfa/' + path, { method: body ? 'POST' : 'GET', headers: { ...(token ? {Authorization: `Bearer ${token}`} : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const response = await (token ? fetch : apiFetch)('/api/auth/mfa/' + path, { method: body ? 'POST' : 'GET', credentials: 'include', headers: { ...(token ? {Authorization: `Bearer ${token}`} : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Authenticator action failed.'); return data;
 }
 export default function AuthenticatorFlow({ token, enrollment, requirePassword = false, onComplete, onCancel }: { token: string; enrollment: boolean; requirePassword?: boolean; onComplete: (token: string,user: any) => void; onCancel: () => void }) {
