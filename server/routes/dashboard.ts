@@ -2203,11 +2203,12 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       // 4. Gather Tasks, Approvals, Alerts & Recent Records
       // Active Rfqs
-      const activeRfqs = await prisma.rfq.findMany({
+      const activeRfqs = hasPermission(role,"rfqs","view") ? await prisma.rfq.findMany({
         where: { status: "Pending Review" },
-        include: { client: true },
+        orderBy: [{createdAt:"asc"},{id:"asc"}],
+        select: { id:true,code:true,title:true,submissionDeadline:true,sourcingDeadline:true },
         take: 3
-      });
+      }) : [];
 
       // Tasks - only visible if role has permission to view RFQs
       if (hasPermission(role, "rfqs", "view")) {
@@ -2218,7 +2219,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
             sourceModule: "rfqs",
             sourceRecordCode: rfq.code,
             title: rfq.title,
-            dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            dueDate: (rfq.sourcingDeadline ?? rfq.submissionDeadline)?.toISOString() ?? null,
             priority: "HIGH",
             route: `/rfqs/${rfq.id}`,
             actionRequired: "Review scope and details"
@@ -2622,7 +2623,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       // Active Rfqs
       const activeRfqs = hasPermission(role, "rfqs", "view") ? await prisma.rfq.findMany({
         where: { status: "Pending Review" }, orderBy: { createdAt: "asc" }, take: 100,
-        select: { id: true, code: true, title: true }
+        select: { id: true, code: true, title: true, submissionDeadline:true, sourcingDeadline:true }
       }) : [];
 
       // Regular Tasks - only visible if role has permission to view RFQs
@@ -2634,7 +2635,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
             sourceModule: "rfqs",
             sourceRecordCode: rfq.code,
             title: `Analyze client inquiry: ${rfq.title}`,
-            dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            dueDate: (rfq.sourcingDeadline ?? rfq.submissionDeadline)?.toISOString() ?? null,
             priority: "HIGH",
             route: `/rfqs/${rfq.id}`,
             actionRequired: "Sourcing & cost verification"

@@ -59,3 +59,13 @@ it('distinguishes warehouse reservation shortfalls from global material drift',a
   expect(await stock('')).toMatchObject({reservationShortfall:1,ledgerDifference:-2,availableQty:0,inactiveStock:true});
   expect(await stock('?warehouseId='+warehouse.id)).toMatchObject({ledgerDifference:null,reservationShortfall:1});
 });
+
+it('keeps the stored enquiry deadline stable across workspace and task refreshes',async()=>{
+  const client=await prisma.client.create({data:{code:'WATCH-CLIENT',name:'Enquiry client'}});
+  const submissionDeadline=new Date('2026-01-01T09:00:00Z');
+  const item=await prisma.rfq.create({data:{clientId:client.id,code:'WATCH-RFQ',title:'Site crew',submissionDeadline}});
+  for(const path of ['/my','/tasks']){
+    const data=await get('MD / Executive Director',path);
+    expect(data.tasks.find((t:any)=>t.id===item.id)?.dueDate).toBe(submissionDeadline.toISOString());
+  }
+});

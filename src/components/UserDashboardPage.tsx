@@ -147,7 +147,7 @@ export function UserDashboardEmpty() {
         <Info className="text-slate-400" size={24} />
       </div>
       <h4 className="text-sm font-bold text-slate-800">No Pending Actions</h4>
-      <p className="text-slate-500 text-xs mt-1">Your action queue is completely clear for today.</p>
+      <p className="text-slate-500 text-xs mt-1">No tasks are listed in this view.</p>
     </div>
   );
 }
@@ -733,8 +733,8 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
                     <div className="w-11 h-11 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
                       <ShieldCheck className="text-slate-400" size={22} />
                     </div>
-                    <h4 className="text-sm font-semibold text-slate-800">No Regulatory Violations</h4>
-                    <p className="text-slate-500 text-xs mt-1">Your department compliance logs are 100% complete.</p>
+                    <h4 className="text-sm font-semibold text-slate-800">{isRtl ? "لا توجد تنبيهات معروضة" : "No alerts in this view"}</h4>
+                    <p className="text-slate-500 text-xs mt-1">{isRtl ? "راجع سجلات القسم للتحقق من الامتثال." : "Check department records for compliance evidence."}</p>
                   </div>
                 )
               )}
