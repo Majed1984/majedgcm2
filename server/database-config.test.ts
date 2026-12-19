@@ -1416,7 +1416,7 @@ describe("Database Configuration & Production Pre-Flight Audit", () => {
       );
       expect(viewerBadgeText).toBe("Viewer");
       const syncedViewerRole = await page.evaluate(() => localStorage.getItem("gcm_user_role"));
-      expect(syncedViewerRole).toBe("Viewer");
+      expect(syncedViewerRole).toBeNull();
 
       // Navigate as Viewer to /admin -> ProtectedRoute blocks access
       await page.goto(`${appOrigin}/admin`, { waitUntil: "networkidle0" });

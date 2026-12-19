@@ -1,5 +1,5 @@
 import {RoleContext} from "./lib/roleContext";
-import {bindUser} from "./lib/authUtils";
+import {bindUser, sessionEpoch} from "./lib/authUtils";
 import {apiFetch as cookieFetch} from "./lib/apiFetch";
 import { navigationGroups, searchNavigation, visibleNavigation, NAVIGATION_GROUPS, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
@@ -988,7 +988,9 @@ export default function App() {
         }
       });
 
-    const onAuthLogout = () => {
+    const onAuthLogout = (event: Event) => {
+      const epoch = String(sessionEpoch());
+      if (!activeTokenRef.current || !shouldHandleAuthLogoutEvent((event as CustomEvent).detail, epoch, epoch)) return;
       handleLogout();
     };
     window.addEventListener("gcm:auth_logout", onAuthLogout);
