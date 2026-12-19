@@ -76,6 +76,7 @@ model Client {
   vendorQuoteBids        VendorQuoteBid[]        @relation("VendorBidSupplier")
   preferredQuoteLines    TransactionLineItem[]   @relation("QuoteLinePreferredVendor")
   preferredSalesOrderItems SalesOrderItem[]      @relation("SalesOrderItemPreferredVendor")
+  @@index([collectorUserId])
 }
 
 model Contact {
@@ -504,7 +505,7 @@ model FinanceInvoiceLine {
   taxAmount              Float
   roundingAmount         Float
   createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
+  updatedAt              DateTime       @default(now()) @updatedAt
 
   invoice  FinanceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   material Material?      @relation(fields: [materialId], references: [id])
@@ -549,7 +550,7 @@ model PaymentIdempotencyRecord {
   responseStatus     Int      @default(200)
   responsePayload    String
   createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  updatedAt          DateTime @default(now()) @updatedAt
 
   @@unique([invoiceId, idempotencyKey])
 }
@@ -563,7 +564,7 @@ model SystemSetting {
 
 model Notification {
   projectId String?
-  project Project? @relation(fields: [projectId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   id        String   @id @default(uuid())
   code      String   @unique
   userId    String?
@@ -656,7 +657,7 @@ model EquipmentFuelLog {
   approvedById     String?
   approvedAt       DateTime?
   createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  updatedAt        DateTime @default(now()) @updatedAt
 
   equipment  Equipment            @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
   assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
@@ -689,7 +690,7 @@ model EquipmentInspection {
   clientSignedBy     String?
   notes              String?
   createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  updatedAt          DateTime @default(now()) @updatedAt
 
   equipment  Equipment            @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
   assignment EquipmentAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
@@ -798,7 +799,7 @@ model EquipmentTimesheet {
   journalEntryId       String?
   notes                String?
   createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  updatedAt            DateTime  @default(now()) @updatedAt
 
   assignment EquipmentAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   equipment  Equipment           @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
@@ -826,7 +827,7 @@ model EquipmentPmPlan {
   isActive           Boolean  @default(true)
   notes              String?
   createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  updatedAt          DateTime @default(now()) @updatedAt
 
   equipment Equipment? @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
 
@@ -954,7 +955,7 @@ model SiteMaterialRequisition {
   requiredDate DateTime?
   notes        String?
   createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  updatedAt    DateTime  @default(now()) @updatedAt
 
   project        Project                       @relation(fields: [projectId], references: [id])
   stage          Stage?                        @relation(fields: [stageId], references: [id])
@@ -998,7 +999,7 @@ model VendorBill {
   matchingStatus String    @default("UNMATCHED") // UNMATCHED, MATCHED, TOLERANCE_EXCEEDED
   matchNotes     String?
   createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  updatedAt      DateTime  @default(now()) @updatedAt
 
   po          PurchaseOrder    @relation(fields: [poId], references: [id])
   bankAccount BankAccount?     @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
@@ -1024,7 +1025,7 @@ model VendorBillItem {
 
 model Document {
   projectId String?
-  project Project? @relation(fields: [projectId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   id             String    @id @default(uuid())
   code           String    @unique
   name           String
@@ -1196,7 +1197,7 @@ model Material {
 
 model MaterialMovement {
   projectId String?
-  project Project? @relation(fields: [projectId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   id             String   @id @default(uuid())
   code           String   @unique
   materialId     String
@@ -1526,7 +1527,7 @@ model WorkerCertification {
   documentUrl      String?
   notes            String?
   createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  updatedAt        DateTime  @default(now()) @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
 
@@ -1826,7 +1827,7 @@ model GroupTimesheet {
   manpower_requirement_id       String
   manpower_requirement          ManpowerRequirement @relation(fields: [manpower_requirement_id], references: [id])
   deployment_group_id           String?
-  deployment_group              DeploymentGroup?    @relation(fields: [deployment_group_id], references: [id])
+  deployment_group              DeploymentGroup?    @relation(fields: [deployment_group_id], references: [id], onDelete: Restrict)
   client_id                     String
   contract_id                   String
   project_id                    String?
@@ -1877,7 +1878,7 @@ model GroupTimesheetWorker {
   group_timesheet_id         String
   group_timesheet            GroupTimesheet         @relation(fields: [group_timesheet_id], references: [id])
   deployment_group_worker_id String?
-  deployment_group_worker    DeploymentGroupWorker? @relation(fields: [deployment_group_worker_id], references: [id])
+  deployment_group_worker    DeploymentGroupWorker? @relation(fields: [deployment_group_worker_id], references: [id], onDelete: Restrict)
   worker_id                  String
   worker                     Worker                 @relation(fields: [worker_id], references: [id])
   regular_hours              Float                  @default(0)
@@ -1980,8 +1981,8 @@ model InvoiceReadyRecord {
   client         Client?  @relation(fields: [client_id], references: [id])
   contract_id    String?
   billing_amount Float?   @default(0)
-  source_module  String   @default("MANPOWER")
-  source_type    String   @default("TIMESHEET")
+  source_module  String   @default("PROJECTS")
+  source_type    String   @default("MILESTONE")
   source_key     String?  @unique
   status         String   @default("PENDING") // PENDING, PROCESSED, INVOICED, BYPASSED
   createdAt      DateTime @default(now())
@@ -2505,7 +2506,7 @@ model Warehouse {
   isDefault   Boolean  @default(false)
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  updatedAt   DateTime @default(now()) @updatedAt
 
   stocks           WarehouseStock[]
   movements        MaterialMovement[]
@@ -2529,7 +2530,7 @@ model WarehouseStock {
   avgUnitCost      Float    @default(0)
   batchNumber      String?
   serialNumber     String?
-  updatedAt        DateTime @updatedAt
+  updatedAt        DateTime @default(now()) @updatedAt
 
   warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
   material  Material  @relation(fields: [materialId], references: [id], onDelete: Cascade)
@@ -2597,7 +2598,7 @@ model CycleCount {
   notes       String?
   createdBy   String   @default("SYSTEM")
   createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  updatedAt   DateTime @default(now()) @updatedAt
 
   warehouse Warehouse        @relation(fields: [warehouseId], references: [id])
   items     CycleCountItem[]
@@ -2628,7 +2629,7 @@ model PriceList {
   isDefault Boolean  @default(false)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @default(now()) @updatedAt
 
   items       PriceListItem[]
   salesOrders SalesOrder[]
@@ -2688,7 +2689,7 @@ model SalesOrder {
   invoicedAmount       Float     @default(0)
   notes                String?
   createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  updatedAt            DateTime  @default(now()) @updatedAt
 
   client         Client             @relation(fields: [clientId], references: [id])
   rfq            Rfq?               @relation(fields: [rfqId], references: [id], onDelete: SetNull)
@@ -2761,7 +2762,7 @@ model DeliveryNote {
   totalCogs      Float    @default(0)
   journalEntryId String?
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime @default(now()) @updatedAt
 
   salesOrder SalesOrder         @relation(fields: [salesOrderId], references: [id])
   client     Client             @relation(fields: [clientId], references: [id])
@@ -2818,7 +2819,7 @@ model PosSession {
   varianceJournalEntryId String?
   notes               String?
   createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  updatedAt           DateTime  @default(now()) @updatedAt
 
   warehouse Warehouse @relation(fields: [warehouseId], references: [id])
   sales     PosSale[]
@@ -2853,7 +2854,7 @@ model PosSale {
   zatcaReportedAt     DateTime?
   zatcaLastError      String?
   createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  updatedAt           DateTime  @default(now()) @updatedAt
 
   session          PosSession      @relation(fields: [sessionId], references: [id])
   warehouse        Warehouse       @relation(fields: [warehouseId], references: [id])
@@ -2923,7 +2924,7 @@ model LeaveRequest {
   reviewedAt  DateTime?
   reviewNotes String?
   createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  updatedAt   DateTime  @default(now()) @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
 
@@ -2943,7 +2944,7 @@ model WorkerLoan {
   reason             String?
   issuedDate         DateTime @default(now())
   createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  updatedAt          DateTime @default(now()) @updatedAt
 
   worker     Worker                @relation(fields: [workerId], references: [id], onDelete: Cascade)
   recoveries PayrollLoanRecovery[]
@@ -2962,7 +2963,7 @@ model PayrollAdjustment {
   status         String   @default("PENDING") // PENDING, APPLIED, CANCELLED
   effectiveDate  DateTime @default(now())
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime @default(now()) @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
 
@@ -2983,7 +2984,7 @@ model EmployeeContract {
   documentUrl        String?
   notes              String?
   createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  updatedAt          DateTime  @default(now()) @updatedAt
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
 
@@ -3007,7 +3008,7 @@ model BankAccount {
   currentBalance Float    @default(0)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime @default(now()) @updatedAt
 
   glAccount       Account?             @relation(fields: [glAccountId], references: [id])
   payrollPayments PayrollBatch[]
@@ -3032,7 +3033,7 @@ model BankReconciliation {
   reconciledAt     DateTime?
   notes            String?
   createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  updatedAt        DateTime  @default(now()) @updatedAt
 
   bankAccount BankAccount              @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
   lines       BankReconciliationLine[]
@@ -3073,10 +3074,11 @@ model PostDatedCheque {
   clearedJvId    String?
   notes          String?
   createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  updatedAt      DateTime  @default(now()) @updatedAt
 
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id])
   @@index([bankAccountId])
+  @@index([invoiceId])
 }
 
 model CodShipment {
@@ -3101,7 +3103,7 @@ model CodShipment {
   settledAt           DateTime?
   notes               String?
   createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  updatedAt           DateTime  @default(now()) @updatedAt
 
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id])
   @@index([bankAccountId])
@@ -3131,7 +3133,7 @@ model CurrencyRate {
   rateToSar     Float // 1 unit of currencyCode = rateToSar SAR
   effectiveDate DateTime @default(now())
   source        String   @default("SAMA / Manual")
-  updatedAt     DateTime @updatedAt
+  updatedAt     DateTime @default(now()) @updatedAt
 }
 
 model FxSettlement {
@@ -3166,7 +3168,7 @@ model FiscalYear {
   closedBy              String?
   closedAt              DateTime?
   createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+  updatedAt             DateTime  @default(now()) @updatedAt
 
   periods AccountingPeriod[]
   budgets GlBudget[]
@@ -3197,7 +3199,7 @@ model GlBudget {
   annualAmount Float
   notes        String?
   createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  updatedAt    DateTime @default(now()) @updatedAt
 
   fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
   account    Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
@@ -3216,7 +3218,7 @@ model TaxCode {
   glAccountCode String?
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  updatedAt     DateTime @default(now()) @updatedAt
 }
 
 model ContractBillingLedger {
@@ -3309,7 +3311,7 @@ model ProjectTimeEntry {
   projectId String
   assignmentId String
   workerId String
-  workDate DateTime
+  workDate DateTime // @pgTimestamp6
   regularHours Float
   overtimeHours Float @default(0)
   notes String?
@@ -3317,10 +3319,10 @@ model ProjectTimeEntry {
   submittedById String
   submittedBy String
   reviewedBy String?
-  reviewedAt DateTime?
+  reviewedAt DateTime? // @pgTimestamp6
   reviewNote String?
   nativeTimesheetId String?
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) // @pgTimestamp6
   project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   assignment WorkerAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Restrict)
@@ -3337,8 +3339,8 @@ model ProjectMembership {
   projectId String
   createdAt DateTime @default(now())
   assignedBy String
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   @@unique([userId, projectId])
   @@index([projectId])
 }
@@ -3351,7 +3353,7 @@ model MfaCredential {
   lastCounter BigInt @default(-1)
   recoveryHashes String @default("[]")
   updatedAt DateTime @updatedAt
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
 model MfaChallenge {
   id String @id
@@ -3364,7 +3366,7 @@ model MfaChallenge {
 }
 
 model PayrollPolicy {
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @default(now()) @updatedAt
   id String @id @default(uuid())
   code String @unique
   cohort String
@@ -3396,9 +3398,9 @@ model StatutoryPayrollClaim {
   employerAmount Float
   active Boolean @default(true)
   createdAt DateTime @default(now())
-  worker Worker @relation(fields:[workerId],references:[id])
-  payrollBatch PayrollBatch @relation(fields:[payrollBatchId],references:[id],onDelete:Cascade)
-  policy PayrollPolicy @relation(fields:[policyId],references:[id])
+  worker Worker @relation(fields:[workerId],references:[id], onDelete: NoAction, onUpdate: NoAction)
+  payrollBatch PayrollBatch @relation(fields:[payrollBatchId],references:[id],onDelete:Cascade, onUpdate: NoAction)
+  policy PayrollPolicy @relation(fields:[policyId],references:[id], onDelete: NoAction, onUpdate: NoAction)
   @@unique([workerId,payrollBatchId,period])
   @@index([workerId,period,active])
   @@index([payrollBatchId])

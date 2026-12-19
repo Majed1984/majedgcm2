@@ -21,7 +21,7 @@ This document provides technical instructions for executing fresh installations,
 
 ## 2. Shipped PostgreSQL Migration History
 
-The canonical migration directory is located in `prisma/migrations/` and currently contains **53 immutable PostgreSQL migrations (M01–M53)** covering **154 Prisma models**, verified end-to-end by `prisma/migrations-checksum-manifest.json` (`npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest`) and `scripts/check-unindexed-fks.ts`.
+The canonical migration directory is located in `prisma/migrations/` and currently contains **54 immutable PostgreSQL migrations (M01–M54)** covering **154 Prisma models**, verified end-to-end by `prisma/migrations-checksum-manifest.json` (`npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest`) and `scripts/check-unindexed-fks.ts`.
 
 | Migration Version | Name | Purpose & Impact |
 |---|---|---|
@@ -36,6 +36,7 @@ The canonical migration directory is located in `prisma/migrations/` and current
 | `20270103000000` (M51) | `reconcile_status_and_fuel` | Corrected status checks, posted fuel history, login decay, payroll provenance, PO maker and conditional vendor bill uniqueness. |
 | `20270104000000` (M52) | `payment_posting` | Unique posting link. Reconcile unmatched receipts before reversal. |
 | `20270105000000` (M53) | `active_requisition_po` | Resolve duplicate active orders before deployment. |
+| `20270106000000` (M54) | `native_schema_parity` | Index token expiry by user, default new estimates to zero and restrict deletion of projects with site requisitions. |
 
 > **Pre-Migration Backup Guarantee:** `cloudbuild.yaml` runs `backup-db-pre-migrate` (`gcloud sql backups create --instance=gcm-postgres`) automatically before `migrate-db` (`npx prisma migrate deploy`). See [`docs/adr/ADR-0004-money-decimal.md`](./docs/adr/ADR-0004-money-decimal.md) for the planned zero-downtime `Float -> BigInt *Halalas` migration strategy.
 

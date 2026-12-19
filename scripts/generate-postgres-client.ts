@@ -580,7 +580,7 @@ export function generatePostgresPrismaClient(options?: {
       .split(path.sep)
       .join("/");
 
-    const pgSchemaContent = rawSchema
+    const pgSchemaContent = postgresNativeTypes(rawSchema)
       .replace(
         /generator\s+client\s*\{[\s\S]*?\}/,
         `generator client {\n  provider = "prisma-client-js"\n  output   = "${relativeStagingOutput}"\n}`
@@ -718,4 +718,9 @@ if (process.argv[1] && process.argv[1].includes("generate-postgres-client")) {
   const ifNeeded = args.includes("--if-needed");
   const quiet = args.includes("--quiet");
   generatePostgresPrismaClient({ force: !ifNeeded, quiet });
+}
+
+// Preserve PostgreSQL microseconds without adding provider-only native types to SQLite.
+export function postgresNativeTypes(schema: string) {
+  return schema.replaceAll(" // @pgTimestamp6", " @db.Timestamp(6)");
 }

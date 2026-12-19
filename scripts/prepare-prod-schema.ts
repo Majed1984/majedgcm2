@@ -7,7 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import { generatePostgresPrismaClient } from './generate-postgres-client';
+import { generatePostgresPrismaClient, postgresNativeTypes } from './generate-postgres-client';
 
 const schemaPath = path.resolve(process.cwd(), 'prisma/schema.prisma');
 const args = process.argv.slice(2);
@@ -33,6 +33,7 @@ if (!fs.existsSync(schemaPath)) {
 let content = fs.readFileSync(schemaPath, 'utf-8');
 
 if (isRevert) {
+  content = content.replaceAll(" @db.Timestamp(6)", " // @pgTimestamp6");
   console.log(`🔄 Writing SQLite dev schema configuration to ${outputPath}...`);
   content = content.replace(/provider\s*=\s*"postgresql"/g, 'provider = "sqlite"');
   content = content.replace(/url\s*=\s*env\("DATABASE_URL"\)/g, 'url      = "file:./dev.db"');
@@ -40,6 +41,7 @@ if (isRevert) {
   fs.writeFileSync(outputPath, content, 'utf-8');
   console.log('✅ Configured datasource for SQLite (file:./dev.db).');
 } else {
+  content = postgresNativeTypes(content);
   console.log(`🚀 Writing PostgreSQL production schema configuration to ${outputPath}...`);
   content = content.replace(/provider\s*=\s*"sqlite"/g, 'provider = "postgresql"');
   content = content.replace(/url\s*=\s*"file:[^"]*"/g, 'url      = env("DATABASE_URL")');

@@ -73,3 +73,30 @@ describe("Prisma Schema & Database Provider Verification", () => {
     expect(sqlContent).toContain('"itemName" TEXT NOT NULL');
   });
 });
+
+it("matches the complete migration chain to the production schema (embedded PostgreSQL)",async()=>{
+  const {createDisposablePostgresServer}=await import("./lib/pglite-tcp-server");
+  const {execFile}=await import("node:child_process");
+  const {promisify}=await import("node:util");
+  const {tmpdir}=await import("node:os");
+  const run=promisify(execFile);
+  const pg=await createDisposablePostgresServer();
+  const dir=fs.mkdtempSync(path.join(tmpdir(),"erp-schema-parity-"));
+  try {
+    const output=path.join(dir,"schema.prisma");
+    const manifest=JSON.parse(fs.readFileSync("prisma/migrations-checksum-manifest.json","utf8"));
+    for(const {name} of manifest.migrations) {
+      await pg.pg.exec(fs.readFileSync(path.join("prisma/migrations",name,"migration.sql"),"utf8"));
+    }
+    const options={env:{...process.env,DATABASE_URL:pg.databaseUrl},timeout:45000};
+    await run(path.resolve("node_modules/.bin/tsx"),["scripts/prepare-prod-schema.ts","--no-generate","--output",output],options);
+    const schema=fs.readFileSync(output,"utf8");
+    expect(schema.match(/@db\.Timestamp\(6\)/g)).toHaveLength(3);
+    const diff=await run(path.resolve("node_modules/.bin/prisma"),["migrate","diff","--from-url",pg.databaseUrl,
+      "--to-schema-datamodel",output,"--exit-code"],options);
+    expect(diff.stdout).toContain("No difference detected");
+  } finally {
+    await pg.close();
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+},120000);

@@ -266,6 +266,11 @@
       "name": "20270105000000_active_requisition_po",
       "sha256": "4e74be6b65156b497587aaadb7b5ec38bae85ff77ff41c20b852e8038eccf111",
       "id": "M53"
+    },
+    {
+      "name": "20270106000000_native_schema_parity",
+      "sha256": "78d12e75591faa4ba4307c4529ed703d0cf2f040df598011272b568b6bf354c4",
+      "id": "M54"
     }
   ],
   "historicalMigrationCompatibility": {
