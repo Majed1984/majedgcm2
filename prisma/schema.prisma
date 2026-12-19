@@ -513,6 +513,8 @@ model FinanceInvoiceLine {
 }
 
 model Payment {
+  journalEntryId String? @unique
+  posting JournalEntry? @relation(fields:[journalEntryId],references:[id],onDelete:Restrict)
   id            String   @id @default(uuid())
   code          String   @unique
   invoiceId     String
@@ -2449,6 +2451,7 @@ model Account {
 }
 
 model JournalEntry {
+  postedPayment Payment?
   id            String             @id @default(uuid())
   code          String             @unique // e.g. "JV-2026-000001"
   entryDate     DateTime           @default(now())

@@ -1,3 +1,4 @@
+import {catalogueError} from "../services/quotation-catalogue";
 import { reserveGeminiRequest } from "../services/gemini-budget";
 import { classificationError, enquiryCategorySchema, projectDisciplineSchema } from "../../src/lib/enquiryClassification";
 import express from "express";
@@ -298,7 +299,7 @@ const router = express.Router();
 
       const linkedTx = await prisma.transactionHeader.findFirst({
         where: { rfqId: rfq.id },
-        include: { financialSummary: true },
+        include: { financialSummary: true, lineItems:{include:{material:true}} },
         orderBy: { createdAt: "desc" }
       });
       const initialValue = Number(linkedTx?.financialSummary?.totalRevenueExVat || 0);
@@ -313,6 +314,8 @@ const router = express.Router();
           return { proposal: existingProposal, created: false };
         }
 
+        const issue=catalogueError(linkedTx?.lineItems || []);
+        if(issue) throw Object.assign(new Error(issue.error),{catalogueIssue:issue});
         await tx.rfq.update({
           where: { id: req.params.id },
           data: { status: "Proposal Preparation" }
@@ -345,6 +348,7 @@ const router = express.Router();
       }
       res.json(maskEntity(proposal, role));
     } catch(e: any) {
+      if(e.catalogueIssue) return res.status(400).json(e.catalogueIssue);
       // Concurrent race against partial unique index Proposal_rfqId_unique_nonnull_idx -> return existing idempotently
       if (e?.code === "P2002") {
         const existing = await prisma.proposal.findFirst({ where: { rfqId: req.params.id }, orderBy: { createdAt: "asc" } });

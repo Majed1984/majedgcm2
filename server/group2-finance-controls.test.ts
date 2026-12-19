@@ -215,7 +215,8 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
       },
     });
 
-    for (const referenceType of ["MANUAL","ADJUSTMENT"]) for (const controlCode of ["1010", "1200", "2010", "2050", "1300", customControl.code]) {
+    await prisma.account.upsert({where:{code:"1025"},update:{},create:{code:"1025",name:"Card clearing",nameAr:"تسوية",type:"ASSET",category:"CURRENT_ASSET"}});
+    for (const referenceType of ["MANUAL","ADJUSTMENT"]) for (const controlCode of ["1010","1025", "1200", "2010", "2050", "1300", customControl.code]) {
       const ctrlAcc = await prisma.account.findUniqueOrThrow({ where: { code: controlCode } });
       const res = await fetch(`${baseUrl}/finance/journal-entries`, {
         method: "POST",
@@ -275,6 +276,28 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
       }),
     });
     expect(okRes.status).toBe(201);
+  });
+
+  it.each(["partial","credit","matched","legacy","unlinked"])("uses only the recorded posting for %s void",async scenario=>{
+    const client = await prisma.client.findFirstOrThrow();
+    const bank = await prisma.bankAccount.create({data:{code:"B-"+scenario+suffix,bankName:"Test",accountNumber:scenario+suffix,accountName:"SAR",glAccountId:(await prisma.account.findUniqueOrThrow({where:{code:"1010"}})).id}});
+    const data={clientId:client.id,amount:500,vatAmount:0,grossAmount:500,isIssued:true,status:"UNPAID",createdAt:new Date(Date.now()-86400000)};
+    const inv=await prisma.financeInvoice.create({data:{...data,code:scenario+suffix}});
+    const post=await fetch(baseUrl+"/finance/invoices/"+inv.id+"/payments",{method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:adminAuth,"Idempotency-Key":inv.id},
+      body:JSON.stringify({amount:200,method:"Bank Transfer",bankAccountId:bank.id,paymentDate:new Date().toISOString().slice(0,10)})});
+    expect(post.status,await post.clone().text()).toBe(200);
+    const pay=await post.json();
+    expect(pay.journalEntryId).toBe(pay.journalEntry.id);
+    if(scenario==="credit") await prisma.financeInvoice.create({data:{...data,code:"CN-"+suffix,invoiceTypeCode:"381",amount:100,grossAmount:100,originalInvoiceId:inv.id}});
+    if(scenario==="matched") await prisma.bankReconciliation.create({data:{bankAccountId:bank.id,code:"REC-"+suffix,statementDate:new Date(),statementBalance:200,bookBalance:200,lines:{create:{transactionDate:new Date(),description:"Receipt",amount:200,isMatched:true,journalEntryId:pay.journalEntryId}}}});
+    if(["legacy","unlinked"].includes(scenario)) await prisma.payment.update({where:{id:pay.id},data:{journalEntryId:null}});
+    if(scenario==="legacy") await prisma.journalEntry.update({where:{id:pay.journalEntryId},data:{referenceId:null}});
+    const result=await fetch(baseUrl+"/finance/payments/"+pay.id+"/void",{method:"POST",headers:{"Content-Type":"application/json",Authorization:fmAuth},body:JSON.stringify({reason:"Bank correction"})});
+    const blocked=["matched","legacy","unlinked"].includes(scenario);
+    expect(result.status).toBe(blocked?409:200);
+    if(!blocked) expect((await result.json()).restoredBalanceDue).toBe(scenario==="credit"?400:500);
+    expect((await prisma.payment.findUniqueOrThrow({where:{id:pay.id}})).status).toBe(blocked?"POSTED":"VOIDED");
   });
 
   it("2c. Payment void/reversal reverses JV, restores invoice status & bank balance, enforces different approver, and audits", async () => {
@@ -525,6 +548,7 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
 
     const invAfterClear = await prisma.financeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
     expect(invAfterClear.status).toBe("PAID");
+    expect(cleared.payment.journalEntryId).toBe(cleared.journalEntry.id);
     const voided = await fetch(`${baseUrl}/finance/payments/${cleared.payment.id}/void`, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: fmAuth },
       body: JSON.stringify({ reason: "Cheque returned after bank clearance" })
@@ -766,5 +790,13 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
       if (prevSim === undefined) delete process.env.ZATCA_SIMULATION_MODE;
       else process.env.ZATCA_SIMULATION_MODE = prevSim;
     }
+  });
+});
+
+import {restrictedDeletes} from './services/restricted-deletes';
+it.each(Object.keys(restrictedDeletes))('maps M50 %s delete failure to a clear conflict',async key=>{
+  const tx=new Proxy({}, {get:()=>new Proxy({}, {get:()=>async()=>{throw Object.assign(new Error('FK'),{code:'P2003'})}})});
+  await expect((restrictedDeletes as any)[key](tx,key==='invoiceLines'?['id']:'id')).rejects.toMatchObject({
+    httpStatus:409,message:expect.stringContaining('Linked records')
   });
 });

@@ -1,5 +1,5 @@
 import {RoleContext} from "./lib/roleContext";
-import {bindUser} from "./lib/authUtils";
+import {bindUser, sessionEpoch} from "./lib/authUtils";
 import {apiFetch as cookieFetch} from "./lib/apiFetch";
 import { navigationGroups, searchNavigation, visibleNavigation, NAVIGATION_GROUPS, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
@@ -925,12 +925,18 @@ export default function App() {
 
   const role = user?.role || "Viewer";
 
+  const [signingOut,setSigningOut]=useState(false);
   const handleLogout = useCallback(() => {
+    if (!activeTokenRef.current) return;
+    setSigningOut(true);
     authSessionGenRef.current += 1;
     activeTokenRef.current = null;
     clearAuthStorage();
     delete axios.defaults.headers.common["Authorization"];
-    axios.post("/api/auth/logout", {}, { withCredentials: true }).catch(() => {});
+    void cookieFetch("/api/auth/logout", {method:"POST", keepalive:true, signal:AbortSignal.timeout(8000)})
+      .then(response => { if (!response.ok) throw new Error(); })
+      .catch(() => console.warn("Signed out locally. Server session revocation could not be confirmed."))
+      .finally(()=>setSigningOut(false));
     setToken(null);
     setUser(null);
   }, []);
@@ -956,6 +962,8 @@ export default function App() {
     const isStillActiveSession = () =>
       !cancelled && authSessionGenRef.current === sessionGen;
 
+    // Hydrate on initial mount or sign-in only. Do not restore a retiring session.
+    if (!token && signingOut) return () => controller.abort();
     // Validate HttpOnly cookie session and hydrate authoritative server-side user & role into React state
     axios
       .get("/api/auth/me", {
@@ -988,7 +996,9 @@ export default function App() {
         }
       });
 
-    const onAuthLogout = () => {
+    const onAuthLogout = (event: Event) => {
+      const epoch = String(sessionEpoch());
+      if (!activeTokenRef.current || !shouldHandleAuthLogoutEvent((event as CustomEvent).detail, epoch, epoch)) return;
       handleLogout();
     };
     window.addEventListener("gcm:auth_logout", onAuthLogout);
@@ -1002,17 +1012,11 @@ export default function App() {
 
   return (
     <LanguageProvider>
-      {!token || !user ? (
+      {signingOut ? <div role="status" className="p-6">Signing out…</div> : !token || !user ? (
         <Login onLogin={handleLogin} />
       ) : (
         <RoleContext.Provider value={role}><BrowserRouter key={user.id}>
-          <Layout role={role} user={user} onLogout={() => {
-            const current = activeTokenRef.current;
-            if (current) void cookieFetch("/api/auth/logout", {method:"POST", keepalive:true})
-              .then(response => { if (!response.ok) throw new Error(); })
-              .catch(() => console.warn("Signed out locally. Server session revocation could not be confirmed."));
-            handleLogout();
-          }}>
+          <Layout role={role} user={user} onLogout={handleLogout}>
           <Suspense fallback={<div className="flex items-center justify-center min-h-[320px] gap-2"><Loader2 size={18} className="animate-spin text-brand-purple" /><span className="text-sm text-slate-500">Loading...</span></div>}>
             <Routes>
             <Route path="account/security" element={<AccountSecurity />} />

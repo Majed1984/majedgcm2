@@ -1,3 +1,4 @@
+import {restrictedDeletes} from '../../services/restricted-deletes';
 import { grossWorkTotal } from "../../services/project-claim-totals";
 import { format } from "date-fns";
 import {
@@ -267,7 +268,7 @@ export async function deleteBoqItem(projectId: string, itemId: string, actor: an
     if (Number(existing.certifiedQty || 0) > 0) {
       throw projectFault("Cannot delete a BOQ item that already has certified quantities.", 409);
     }
-    await tx.boqItem.delete({ where: { id: existing.id } });
+    await restrictedDeletes.boq(tx,existing.id);
     await logAudit("DELETE", "BoqItem", existing.id, `Deleted BOQ item ${existing.itemNo} (${existing.code}).`, actor, tx);
     return { success: true };
   });

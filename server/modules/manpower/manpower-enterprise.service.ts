@@ -11,7 +11,7 @@ import { AccountingAutomationService } from "../../services/accounting-automatio
 import { calculateSaudiEosb, calculateSaudiGosi, calculateLeaveSalary } from "../../services/saudi-payroll-engine";
 import { recalculateCosts } from "../../services/project-controls";
 import { generatePdfFromHtml } from "../../lib/pdfGenerator";
-import { evaluateWorkerComplianceGate } from "./manpower-compliance.service";
+import {dispatchEligibility} from "../../services/dispatch-eligibility";
 import { postingBank } from "../../services/posting-bank";
 
 function mpFault(message: string, statusCode = 400, code = "MANPOWER_ERROR"): Error {
@@ -1172,7 +1172,7 @@ export async function getWorker360Profile(workerId: string) {
   });
   if (!worker) throw mpFault("Worker not found.", 404);
 
-  const complianceGate = await evaluateWorkerComplianceGate(prisma, workerId, new Date(), { requireExpiryDates: true });
+  const complianceGate = await dispatchEligibility(prisma,"enterprise",{workerId},new Date());
   const base = Number(worker.base_salary || 0) > 0 ? Number(worker.base_salary) : roundHalala(Number(worker.hourly_rate || 0) * 176);
   const allowances =
     worker.allowanceEligible !== false

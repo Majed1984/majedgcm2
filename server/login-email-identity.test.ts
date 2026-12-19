@@ -1199,13 +1199,17 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           user: JSON.parse(localStorage.getItem("gcm_user") || "null"),
           role: localStorage.getItem("gcm_user_role"),
         }));
-        expect(storedSession.token).toBeTruthy();
-        expect(storedSession.token).not.toBe("malformed-not-a-jwt-token");
-        expect(storedSession.token).not.toBe(expiredJwt);
-        expect(storedSession.user?.id).toBe("usr-browser-legacy-001");
-        expect(storedSession.user?.email).toBe("Legacy.Admin@Acme.test");
-        expect(storedSession.role).toBe("System Admin");
+          expect([storedSession.token, storedSession.user, storedSession.role]).toEqual([null,null,null]);
+          const storedSessionCookie = (await page.cookies()).find((c:any)=>c.name==="gcm_session");
+          expect(storedSessionCookie?.httpOnly).toBe(true);
+          const storedSessionIdentity = await page.evaluate(async()=> (await (await fetch("/api/auth/me")).json()).user);
+          expect(storedSessionIdentity?.id).toBe("usr-browser-legacy-001");
+        expect(storedSessionIdentity?.email).toBe("Legacy.Admin@Acme.test");
+        expect(storedSessionIdentity.role).toBe("System Admin");
 
+        expect(storedSessionCookie?.value).not.toBe(expiredJwt);
+        expect(storedSessionCookie?.value).not.toBe("malformed-not-a-jwt-token");
+        await page.deleteCookie({name:"gcm_session"});
         // 4. Clear session and sign into the accepted non-ASCII account (Üser@Acme.test) through the normal login form
         await page.evaluate(() => {
           localStorage.clear();
@@ -1236,10 +1240,13 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           user: JSON.parse(localStorage.getItem("gcm_user") || "null"),
           role: localStorage.getItem("gcm_user_role"),
         }));
-        expect(uniStoredSession.token).toBeTruthy();
-        expect(uniStoredSession.user?.id).toBe("usr-browser-unicode-002");
-        expect(uniStoredSession.user?.email).toBe("Üser@Acme.test");
-        expect(uniStoredSession.role).toBe("Finance Manager");
+          expect([uniStoredSession.token, uniStoredSession.user, uniStoredSession.role]).toEqual([null,null,null]);
+          const uniStoredSessionCookie = (await page.cookies()).find((c:any)=>c.name==="gcm_session");
+          expect(uniStoredSessionCookie?.httpOnly).toBe(true);
+          const uniStoredSessionIdentity = await page.evaluate(async()=> (await (await fetch("/api/auth/me")).json()).user);
+          expect(uniStoredSessionIdentity?.id).toBe("usr-browser-unicode-002");
+        expect(uniStoredSessionIdentity?.email).toBe("Üser@Acme.test");
+        expect(uniStoredSessionIdentity.role).toBe("Finance Manager");
 
         expect(pageErrors).toEqual([]);
       } finally {
@@ -1522,8 +1529,15 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         const signOutViaUi = async (targetPage: any) => {
           const logoutBtn = await targetPage.$('button[title="Sign Out of GCM Smart ERP"]');
           expect(logoutBtn).toBeTruthy();
-          await logoutBtn.click();
-          await targetPage.waitForSelector('[data-testid="standard-login-form"]', { timeout: 10000 });
+          const requests:string[]=[];
+          const observe=(r:any)=>{if(new URL(r.url()).pathname==="/api/auth/logout") requests.push(r.method());};
+          targetPage.on("request",observe);
+          try {
+            await logoutBtn.click();
+            await targetPage.waitForSelector('[data-testid="standard-login-form"]', { timeout: 10000 });
+            expect(requests).toEqual(["POST"]);
+            expect((await targetPage.cookies()).some((c:any)=>c.name==="gcm_session")).toBe(false);
+          } finally {targetPage.off("request",observe);}
         };
 
         const signInAsSessionB = async (targetPage: any): Promise<string> => {
@@ -1537,7 +1551,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
             (el: Element) => el.textContent?.trim()
           );
           expect(badge).toBe("Finance Manager");
-          const currentTok = await targetPage.evaluate(() => localStorage.getItem("gcm_token"));
+          const currentTok = (await targetPage.cookies()).find((c:any)=>c.name==="gcm_session")?.value;
           expect(currentTok).toBeTruthy();
           expect(currentTok).not.toBe(sessionA.token);
           return currentTok;
@@ -1555,11 +1569,15 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           }));
           expect(state.hasLoginForm).toBe(false);
           expect(state.roleBadge).toBe("Finance Manager");
-          expect(state.user?.id).toBe("usr-own-finance-002");
-          expect(state.user?.email).toBe("Üser@Acme.test");
-          expect(state.role).toBe("Finance Manager");
-          expect(state.activeRole).toBe("Finance Manager");
-          expect(state.token).toBe(expectedToken);
+          expect([state.token, state.user, state.role]).toEqual([null,null,null]);
+          const stateCookie = (await targetPage.cookies()).find((c:any)=>c.name==="gcm_session");
+          expect(stateCookie?.httpOnly).toBe(true);
+          const stateIdentity = await targetPage.evaluate(async()=> (await (await fetch("/api/auth/me")).json()).user);
+          expect(stateIdentity?.id).toBe("usr-own-finance-002");
+          expect(stateIdentity?.email).toBe("Üser@Acme.test");
+          expect(stateIdentity.role).toBe("Finance Manager");
+          expect(state.activeRole).toBeNull();
+          expect(stateCookie?.value).toBe(expectedToken);
           expect(state.bodyText).toContain("New Session Finance");
         };
 
@@ -1581,14 +1599,14 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           failCurrentClients401ForToken: null,
         };
 
+        let meRequests = 0;
         page.on("request", (req: any) => {
           const url = req.url();
           const authHeader = req.headers()["authorization"] || "";
 
           if (
             holdConfig.holdOldMe &&
-            url.includes("/api/auth/me") &&
-            authHeader === `Bearer ${sessionA.token}` &&
+            url.includes("/api/auth/me") && ++meRequests === 2 && !authHeader &&
             !heldOldMeReq
           ) {
             heldOldMeReq = req;
@@ -1598,7 +1616,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           if (
             holdConfig.holdOldProtected &&
             url.includes("/api/notifications") &&
-            authHeader === `Bearer ${sessionA.token}` &&
+            !authHeader &&
             !heldOldNotifReq
           ) {
             heldOldNotifReq = req;
@@ -1608,7 +1626,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           if (
             holdConfig.holdOldProtected &&
             url.includes("/api/dashboard/summary") &&
-            authHeader === `Bearer ${sessionA.token}` &&
+            !authHeader &&
             !heldOldSummaryReq
           ) {
             heldOldSummaryReq = req;
@@ -1628,7 +1646,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           if (
             holdConfig.failCurrentClients401ForToken &&
             url.includes("/api/clients") &&
-            authHeader === `Bearer ${holdConfig.failCurrentClients401ForToken}`
+            !authHeader
           ) {
             req.respond({
               status: 401,
@@ -1673,14 +1691,9 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           });
           expect(freshLoginA.status).toBe(200);
           sessionA = await freshLoginA.json();
-          await page.goto(worker!.baseUrl, { waitUntil: "domcontentloaded" });
-          await page.evaluate((sA: any) => {
-            localStorage.setItem("gcm_token", sA.token);
-            localStorage.setItem("gcm_user", JSON.stringify(sA.user));
-            localStorage.setItem("gcm_user_role", sA.user.role);
-            localStorage.setItem("activeRole", sA.user.role);
-          }, sessionA);
-          await page.reload({ waitUntil: "domcontentloaded" });
+          await page.setCookie({url:worker!.baseUrl,name:"gcm_session",value:sessionA.token,httpOnly:true},
+            {url:worker!.baseUrl,name:"gcm_csrf",value:"ownership-test"});
+          await page.goto(worker!.baseUrl, { waitUntil:"domcontentloaded" });
           await page.waitForSelector('[data-testid="authenticated-role-badge"]', { timeout: 15000 });
         };
 
@@ -1697,11 +1710,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         heldTokenlessClientsReq = null;
         await seedSessionAAndReload();
 
-        // Clear gcm_token while workspace is open, then navigate to /clients so ClientsList
-        // dispatches a genuinely tokenless Axios GET /api/clients (no Authorization header)
-        await page.evaluate(() => {
-          localStorage.removeItem("gcm_token");
-        });
+        await page.deleteCookie({name:"gcm_session"});
         await page.waitForSelector('a[href^="/clients"]', { timeout: 10000 });
         await page.click('a[href^="/clients"]');
         for (let i = 0; i < 60 && !heldTokenlessClientsReq; i++) {
@@ -1710,6 +1719,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         expect(heldTokenlessClientsReq).toBeTruthy();
         expect(heldTokenlessClientsReq.headers()["authorization"]).toBeUndefined();
 
+        await page.setCookie({url:worker!.baseUrl,name:"gcm_session",value:sessionA.token,httpOnly:true});
         // Sign out and sign in as Session B while tokenless request is still pending
         await signOutViaUi(page);
         const sessionBToken1 = await signInAsSessionB(page);
@@ -1829,11 +1839,11 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
         await loginTab.goto(worker.baseUrl, { waitUntil: "networkidle0" });
         await loginTab.waitForSelector('[data-testid="standard-login-form"]', { timeout: 20000 });
 
-        // Now establish active Session B in main tab (writes sessionB token into shared localStorage)
+        // Now establish active Session B in main tab (writes sessionB token into shared browser cookies)
         await page.bringToFront();
         const sessionBToken5 = await signInAsSessionB(page);
 
-        // Submit invalid credentials in loginTab while Session B is active in shared localStorage
+        // Submit invalid credentials in loginTab while Session B is active in shared browser cookies
         await loginTab.bringToFront();
         await setInput(loginTab, 'input[type="email"]', "Üser@Acme.test");
         await setInput(loginTab, 'input[type="password"]', "Wrong#Password999!");

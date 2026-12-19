@@ -3,7 +3,7 @@ name: Enterprise change verification
 on:
   pull_request:
   push:
-    branches: [main, 'codex/**']
+    branches: [main, 'codex/**', 'fix/fourth-review']
 
 permissions:
   contents: read

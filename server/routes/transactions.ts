@@ -1,3 +1,4 @@
+import {catalogueError} from "../services/quotation-catalogue";
 import crypto from "node:crypto";
 import express from "express";
 import {
@@ -1207,7 +1208,7 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
     const txHeader = await prisma.transactionHeader.findUnique({
       where: { id: transactionId },
       include: {
-        lineItems: true,
+        lineItems: {include:{material:true}},
         financialSummary: true
       }
     });
@@ -1222,6 +1223,8 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
       return res.status(400).json({ error: "Cannot convert an empty quotation (0 line items) to a proposal." });
     }
 
+    const issue=catalogueError(txHeader.lineItems);
+    if(issue) return res.status(400).json(issue);
     const totalRevenueExVat = roundHalala(
       txHeader.financialSummary?.totalRevenueExVat ??
         txHeader.lineItems.reduce((sum, li) => sum + (Number(li.totalSellingExVat) || 0), 0)

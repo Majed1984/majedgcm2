@@ -401,18 +401,9 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
 
         // Seed verified server-issued JWT + user from /api/auth/login and load root
         await page.goto(appOrigin, { waitUntil: "domcontentloaded" });
-        await page.evaluate(
-          (tok: string, usr: any) => {
-            localStorage.clear();
-            localStorage.setItem("gcm_token", tok);
-            localStorage.setItem("gcm_user", JSON.stringify(usr));
-            localStorage.setItem("gcm_user_role", usr.role);
-            localStorage.setItem("activeRole", usr.role);
-          },
-          creds.token,
-          creds.user
-        );
-
+        await page.evaluate(()=>localStorage.clear());
+        await page.setCookie({url:appOrigin,name:"gcm_session",value:creds.token,httpOnly:true},
+          {url:appOrigin,name:"gcm_csrf",value:"matrix-test"});
         await page.goto(appOrigin, { waitUntil: "networkidle0" });
         await page.waitForSelector('[data-testid="authenticated-role-badge"]', { timeout: 15000 });
 

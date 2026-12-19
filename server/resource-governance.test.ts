@@ -59,11 +59,8 @@ it('reviews a project change from the mobile Fleet inbox and preserves the draft
   try {
     const page = await browser.newPage();
     await page.setViewport({width:390,height:844});
-    await page.evaluateOnNewDocument((user,token)=>{
-      localStorage.setItem('gcm_user',JSON.stringify(user));
-      localStorage.setItem('gcm_token',token);
-      localStorage.setItem('gcm_erp_language','en');
-    },user,token);
+    await page.setCookie({url,name:'gcm_session',value:token,httpOnly:true},{url,name:'gcm_csrf',value:'resource-test'});
+    await page.evaluateOnNewDocument(()=>localStorage.setItem('gcm_erp_language','en'));
     await page.goto(url+'/resource-reviews');
     await page.waitForFunction(code=>Array.from(document.querySelectorAll('article')).some(a=>a.innerText.includes(code)),{},row.code);
     const search = 'section[aria-busy] input[type=search]';

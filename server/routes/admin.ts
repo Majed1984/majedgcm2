@@ -1,3 +1,4 @@
+import {restrictedDeletes} from '../services/restricted-deletes';
 import { validatePasswordComplexity } from "../lib/admin-provisioning";
 import { reconcileFiscalDocument } from "../services/fiscal-documents";
 import { handleZatcaQueueSync } from "../services/zatca-queue";
@@ -263,7 +264,8 @@ router.get("/settings", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const settings = await getSystemSettings();
-    res.json(settings);
+    const pending=await prisma.systemSetting.findUnique({where:{key:"payroll_policy_pending"}});
+    res.json({...settings,pendingPayrollPolicy:pending?JSON.parse(pending.value):null});
   } catch (e: any) {
     return safeAdminError(req, res, e, "Failed to fetch settings");
   }
@@ -277,7 +279,7 @@ router.put("/settings", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const updatedSettings = await updateSystemSettings(req.body || {}, actor || role);
-    res.json({ success: true, settings: updatedSettings });
+    res.status(updatedSettings.pendingPayrollPolicy?202:200).json({ success: true, settings: updatedSettings });
   } catch (e: any) {
     return safeAdminError(req, res, e, "Failed to update settings", "SETTINGS_UPDATE_FAILED");
   }
@@ -1047,7 +1049,7 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       const invoiceIds = invoices.map(i => i.id);
 
       if (invoiceIds.length > 0) {
-        await tx.financeInvoiceLine.deleteMany({where:{invoiceId:{in:invoiceIds}}});
+        await restrictedDeletes.invoiceLines(tx,invoiceIds);
         await tx.payment.deleteMany({
           where: { invoiceId: { in: invoiceIds } }
         });
@@ -1059,9 +1061,7 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       });
 
       // 2. Delete finance invoices
-      await tx.financeInvoice.deleteMany({
-        where: { code: { contains: runId } }
-      });
+      await restrictedDeletes.invoices(tx,runId);
 
       // 3. Delete invoice requests
       await tx.invoiceRequest.deleteMany({
@@ -1123,9 +1123,7 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       });
 
       // 7. Delete projects
-      await tx.project.deleteMany({
-        where: { code: { contains: runId } }
-      });
+      await restrictedDeletes.projects(tx,runId);
 
       // 8. Delete contract scope routes & contracts
       const contracts = await tx.contract.findMany({
@@ -1175,7 +1173,7 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
       message: `Simulation records for Run ID ${rawRunId} have been pruned.`
     });
   } catch (err: any) {
-    if (err.code === "P2003") return res.status(409).json({error:"Linked records prevent pruning. No simulation data was removed."});
+    if (err.code === "LINKED_RECORDS" || err.code === "P2003") return res.status(409).json({error:"Linked records prevent pruning. No simulation data was removed."});
     return safeAdminError(req, res, err, "Failed to prune simulation records");
   }
 });

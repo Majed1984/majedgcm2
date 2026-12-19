@@ -339,14 +339,19 @@ export default function AdminModule() {
       ? numericVat > 1 ? Number((numericVat / 100).toFixed(4)) : numericVat
       : 0.15;
     try {
-      await axios.put("/api/admin/settings", {
+      const saved=await axios.put("/api/admin/settings", {
         ...settings,
         vatRate: normalizedVatRate,
         defaultCurrency: "SAR"
       }, {
         headers: { "x-user-role": activeRole }
       });
-      setSettings((prev: any) => ({ ...prev, vatRate: normalizedVatRate }));
+      if(saved.status===202){
+        setSettings(saved.data.settings);
+        setFormSuccess("Payroll change pending independent approval. Other edits were not applied.");
+        return;
+      }
+      setSettings(saved.data.settings);
       setFormSuccess("System configuration & corporate parameters saved successfully. SOCPA compliance rules updated.");
     } catch (err) {
       console.warn(err);
@@ -1417,6 +1422,22 @@ export default function AdminModule() {
           </div>
 
           <form onSubmit={handleSaveSettings} className="space-y-6">
+            <fieldset className="rounded-xl border p-5 grid gap-3 sm:grid-cols-2">
+              <legend>Payroll rules · requires HR/legal sign-off</legend>
+              {Object.entries({payrollOvertimeDivisorHours:"Overtime divisor",payrollDeductionCapPct:"Deduction cap (%)",payrollRamadanStart:"Ramadan start",payrollRamadanEnd:"Ramadan end",payrollRamadanReducedHoursPerDay:"Ramadan hours",payrollSickPeriodStart:"Sick period start",payrollSickPeriodEnd:"Sick period end",payrollPenaltyAccountCode:"Penalty account",payrollApprovalReference:"HR/legal approval reference"}).map(([key,label])=>
+                <label key={key}>{label}<input className="block border p-2 rounded w-full" type={/Start|End/.test(key)?"date":"text"} value={(settings as any)[key]??""}
+                  onChange={e=>setSettings({...settings,[key]:e.target.value||undefined})}/></label>)}
+              {(settings as any).pendingPayrollPolicy && <div className="sm:col-span-2">
+                <p>Pending payroll change</p><pre className="whitespace-pre-wrap break-all">{JSON.stringify((settings as any).pendingPayrollPolicy,null,2)}</pre>
+                <button type="button" disabled={saving} className="border rounded p-2" onClick={async()=>{
+                  setSaving(true); setFormError(null); setFormSuccess(null);
+                  try {
+                    const approved=await axios.put("/api/admin/settings",{payrollApprovalId:(settings as any).pendingPayrollPolicy.id});
+                    setSettings(approved.data.settings); setFormSuccess("Payroll changes approved.");
+                  } catch(e:any){setFormError(e.response?.data?.error||"Approval failed.");} finally {setSaving(false);}
+                }}>Approve reviewed payroll change</button>
+              </div>}
+            </fieldset>
             {/* Section 1: Corporate Identity */}
             <div className="bg-slate-50/50 rounded-xl border border-brand-border p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-brand-border/60 pb-3">

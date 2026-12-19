@@ -99,6 +99,11 @@ export async function backfillPayrollLegacyIdentities(
         where: { id: batch.id },
         data: { ...batchPatch, legacyBackfilled: true },
       });
+      await tx.auditLog.create({data:{
+        actorId:"SYSTEM_PAYROLL_BACKFILL",code:"LEGACY-"+crypto.randomUUID(),
+        entity:"PayrollBatch",entityId:batch.id,action:"ACCEPT_CURRENT_IDENTITIES",
+        details:JSON.stringify({mode:"--accept-current",historicalApproverId:resolvedApproverId})
+      }});
       batchesUpdated++;
     }
   }

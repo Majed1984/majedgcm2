@@ -1,3 +1,4 @@
+import {dispatchEligibility,requireCrewEligibility} from "../services/dispatch-eligibility";
 import { attendanceHours } from "../services/payroll-calendar";
 import { validSaudiIban } from "../services/payroll-identity";
 
@@ -32,7 +33,6 @@ import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payrol
 import { computeKsaWorkerRates, computeTimesheetWorkerBurdenedCost } from "../modules/manpower/manpower-economics.service";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import {
-  evaluateWorkerComplianceGate,
   syncWorkerIqamaFromCerts,
   normalizeCheckpointStatus,
   computeMobilizationReadiness,
@@ -1865,6 +1865,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         const resolvedClientId = dg?.client_id || null;
         const resolvedContractId = dg?.contract_id || null;
 
+        await requireCrewEligibility(tx,workerId,req,start);
         // Create WorkerAssignment
         const asg = await projectOperation(prisma,'workerAssignment','create',{
           data: {
@@ -2025,19 +2026,15 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       let complianceOverrideAt = existingMob.complianceOverrideAt || null;
 
       if (isComplete) {
-        const gate = await evaluateWorkerComplianceGate(prisma, existingMob.worker_id, new Date(), { requireExpiryDates: true });
+        const executive=["Admin","System Admin","MD / Executive Director"].includes(role);
+        const gate = await dispatchEligibility(prisma,"manpower",{workerId:existingMob.worker_id},new Date(),
+          {actor:user,reason:executive && data.overrideComplianceGate===true?data.complianceOverrideReason:undefined});
         if (gate.status === "BLOCKED") {
-          const canOverride = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
-          const wantOverride = Boolean(data.overrideComplianceGate);
-          const overrideReason = String(data.complianceOverrideReason || "").trim();
-          if (!canOverride || !wantOverride || overrideReason.length < 5) {
-            return res.status(409).json({
-              error: `KSA Compliance Gate blocked mobilization: ${gate.blockingReasons.join(" ")}`,
-              code: "WORKER_COMPLIANCE_BLOCKED",
-              blockingReasons: gate.blockingReasons,
-              warnings: gate.warnings,
-            });
-          }
+          return res.status(409).json({error:"KSA Compliance Gate blocked mobilization: "+gate.blockingReasons.join(" "),
+            code:"WORKER_COMPLIANCE_BLOCKED",blockingReasons:gate.blockingReasons,warnings:gate.warnings});
+        }
+        if(gate.overridden) {
+          const overrideReason=String(data.complianceOverrideReason).trim();
           complianceGateStatus = "OVERRIDDEN";
           complianceOverrideBy = formatAuditUser(user);
           complianceOverrideReason = overrideReason;
@@ -3563,7 +3560,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
         const blockedWorkers: Array<{ workerId: string; reasons: string[] }> = [];
         for (const mob of targetMobs) {
-          const gate = await evaluateWorkerComplianceGate(prisma, mob.worker_id, new Date(), { requireExpiryDates: true });
+          const gate = await dispatchEligibility(prisma,"manpower",{workerId:mob.worker_id},new Date());
           if (gate.status === "BLOCKED") {
             blockedWorkers.push({ workerId: mob.worker_id, reasons: gate.blockingReasons });
           }
@@ -4066,6 +4063,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           const code = `ASG-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
           const worker = await tx.worker.findUnique({ where: { id: workerId } });
           const matchedLine = dg.manpower_requirement.lines.find(l => l.trade === worker?.trade) || dg.manpower_requirement.lines[0];
+          await requireCrewEligibility(tx,workerId,req);
           const ksaRates = computeKsaWorkerRates(worker);
 
           const asg = await projectOperation(tx,'workerAssignment','create',{
@@ -4218,7 +4216,6 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       const actorUser = (req as any).user;
       const actorName = actorUser?.name || actorUser?.email || role;
-      const allowComplianceOverride = req.body?.complianceOverride === true && hasPermission(role, "manpower", "approve");
 
       await withSerializableTransaction(async (tx) => {
         await lockCrewWorkers(tx, [replacement_worker_id], [originalWorkerId]);
@@ -4277,17 +4274,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           throw err;
         }
 
-        if (!allowComplianceOverride) {
-          const gate = await evaluateWorkerComplianceGate(tx, replacement_worker_id, new Date(), { requireExpiryDates: true });
-          if (gate.status === "BLOCKED") {
-            const err: any = new Error(
-              `Replacement blocked by KSA Mobilization Compliance Gate: ${gate.blockingReasons.join("; ")}`
-            );
-            err.httpStatus = 409;
-            err.code = "COMPLIANCE_GATE_BLOCKED";
-            throw err;
-          }
-        }
+        await requireCrewEligibility(tx,replacement_worker_id,req);
 
         const ksaRates = computeKsaWorkerRates(replacementWorker);
 
@@ -4408,7 +4395,6 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       const actorUser = (req as any).user;
       const actorName = actorUser?.name || actorUser?.email || role;
-      const allowComplianceOverride = req.body?.complianceOverride === true && hasPermission(role, "manpower", "approve");
       const result = await withSerializableTransaction(async (tx) => {
         await lockCrewWorkers(tx, [workerId]);
         const currentDgw = await tx.deploymentGroupWorker.findFirst({
@@ -4455,17 +4441,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           throw err;
         }
 
-        if (!allowComplianceOverride) {
-          const gate = await evaluateWorkerComplianceGate(tx, workerId, new Date(), { requireExpiryDates: true });
-          if (gate.status === "BLOCKED") {
-            const err: any = new Error(
-              `Transfer blocked by KSA Mobilization Compliance Gate: ${gate.blockingReasons.join("; ")}`
-            );
-            err.httpStatus = 409;
-            err.code = "COMPLIANCE_GATE_BLOCKED";
-            throw err;
-          }
-        }
+        await requireCrewEligibility(tx,workerId,req);
 
         const ksaRates = computeKsaWorkerRates(currentDgw.worker);
 
@@ -4592,8 +4568,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
               throw makeHttpError(409,"Dispatch requires assigned active crew members.","CREW_ASSIGNMENT_REQUIRED");
             await lockCrewWorkers(tx,ids);
             const failedWorkers = [];
-            if (!override) for (const workerId of ids) {
-              const gate = await evaluateWorkerComplianceGate(tx,workerId, new Date(), { requireExpiryDates: true });
+            for (const workerId of ids) {
+              const gate = await dispatchEligibility(tx,"manpower",{workerId},new Date(),{actor:user,reason:override?req.body.complianceOverrideReason:undefined});
               if (gate.status === "BLOCKED") failedWorkers.push({workerId,blockers:gate.blockingReasons});
             }
             if (failedWorkers.length) throw makeHttpError(409,"Crew activation blocked by compliance checks.","COMPLIANCE_GATE_BLOCKED",{failedWorkers});
@@ -5047,7 +5023,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "manpower", "view")) return res.status(403).json({ error: "Access denied" });
     try {
-      const result = await evaluateWorkerComplianceGate(prisma, req.params.id, new Date(), { requireExpiryDates: true });
+      const result = await dispatchEligibility(prisma,"manpower",{workerId:req.params.id},new Date());
       res.json(result);
     } catch (e: any) {
       res.status(500).json({ error: "Failed to evaluate compliance gate" });
@@ -5099,7 +5075,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           patch[field] = normalizeCheckpointStatus(value || "CLEARED");
         }
         if (deploy) {
-          const gate = await evaluateWorkerComplianceGate(prisma, mob.worker_id, new Date(), { requireExpiryDates: true });
+          const gate = await dispatchEligibility(prisma,"manpower",{workerId:mob.worker_id},new Date());
           if (gate.status === "BLOCKED") {
             blocked.push({ id: mob.id, workerId: mob.worker_id, reasons: gate.blockingReasons });
             continue;

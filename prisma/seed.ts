@@ -1714,7 +1714,6 @@ async function main() {
 
   // Create initial balanced Journal Entries for payments
   const samplePayments = await prisma.payment.findMany({
-    take: 5,
     include: { invoice: true }
   });
 
@@ -1722,7 +1721,7 @@ async function main() {
     const jvCode = `JV-2026-${String(jvCount).padStart(6, '0')}`;
     jvCount++;
 
-    await prisma.journalEntry.create({
+    const posting = await prisma.journalEntry.create({
       data: {
         code: jvCode,
         entryDate: p.paymentDate,
@@ -1750,6 +1749,7 @@ async function main() {
         }
       }
     });
+    await prisma.payment.update({where:{id:p.id},data:{journalEntryId:posting.id}});
   }
 
   // [14/14] Seed Wave 2: Warehouses, Multi-Warehouse Stock, Price Lists, Sales Orders & Delivery Notes

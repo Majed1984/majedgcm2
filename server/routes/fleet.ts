@@ -1,3 +1,4 @@
+import {dispatchEligibility} from "../services/dispatch-eligibility";
 import {recalculateCosts} from '../services/project-controls';
 import {projectOperation} from '../services/project-operation';
 import { fleetRequisitionsRouter } from "./project-requisitions";
@@ -149,6 +150,7 @@ router.get("/operators", async (req, res) => {
           trade: true,
           job_title: true,
           status: true,
+          iqama_expiry:true,isSaudiNational:true,sponsorshipType:true,ajeerPermitNumber:true,
           certifications: {
             select: { certType: true, certNumber: true, expiryDate: true, status: true },
           },
@@ -173,7 +175,8 @@ router.get("/operators", async (req, res) => {
     }
 
     const criticalCertTypes = new Set(["DRIVING_LICENSE", "TRADE_TUV", "IQAMA"]);
-    const operators = workers.map((w) => {
+    const operators = await Promise.all(workers.map(async (w) => {
+      const gate=await dispatchEligibility(prisma,"fleet",{workerId:w.id},now,{operator:true,loadedWorker:w});
       const expiredCerts: string[] = [];
       for (const c of w.certifications || []) {
         if (!c.expiryDate) continue;
@@ -194,10 +197,10 @@ router.get("/operators", async (req, res) => {
         activeEquipmentCode: activeAsg?.equipment?.code || null,
         activeEquipmentName: activeAsg?.equipment?.name || null,
         expiredCerts,
-        eligible: !activeAsg && expiredCerts.length === 0,
-        eligibleForDispatch: !activeAsg && expiredCerts.length === 0,
+        eligible: !activeAsg && gate.status==="PASSED" && expiredCerts.length === 0,
+        eligibleForDispatch: !activeAsg && gate.status==="PASSED" && expiredCerts.length === 0,
       };
-    });
+    }));
 
     res.json(operators);
   } catch (e: any) {
@@ -2261,33 +2264,17 @@ router.post("/assignments", async (req, res) => {
       }
 
       // Wave F3: KSA Pre-Dispatch Compliance Gate
-      const complianceGate = evaluateDispatchComplianceGate(eq, new Date(), { requireExpiryDates: true });
-      let recordedOverrideReason: string | null = null;
-      if (!complianceGate.allowed) {
-        const canOverride = hasPermission(role, "fleet", "approve");
-        const cleanOverrideReason = String(complianceOverrideReason || "").trim();
-        if (overrideCompliance !== false && canOverride && cleanOverrideReason.length >= 5) {
-          recordedOverrideReason = `${cleanOverrideReason} (Approved by ${user?.name || user?.email || role})`;
-        } else {
-          throw Object.assign(
-            new Error(
-              `KSA Compliance Dispatch Gate blocked ${eq.code} (${eq.name}): ${complianceGate.blockingReasons.join("; ")}. Renew compliance documents or supply Fleet Approver override with reason.`
-            ),
-            {
-              statusCode: 409,
-              code: "COMPLIANCE_EXPIRED",
-              blockingReasons: complianceGate.blockingReasons,
-            }
-          );
-        }
-      }
-
-      // Wave F3: Certified Operator Eligibility Gate (when operatorWorkerId linked)
+      const through=parsedEnd??parsedStart;
+      const reason=overrideCompliance!==false ? complianceOverrideReason : undefined;
+      const gate=await dispatchEligibility(tx,"fleet",{equipment:eq},through,{actor:user,reason,code:"COMPLIANCE_EXPIRED"});
+      let overridden=gate.overridden;
       if (operatorWorkerId) {
-        await validateOperatorEligibility(tx, String(operatorWorkerId), {
-          allowExpiredOverride: Boolean(overrideCompliance !== false && hasPermission(role, "fleet", "approve") && recordedOverrideReason),
-        });
+        const operator=await dispatchEligibility(tx,"fleet",{workerId:String(operatorWorkerId)},through,
+          {actor:user,reason,operator:true,code:"OPERATOR_CERT_EXPIRED"});
+        await validateOperatorEligibility(tx,String(operatorWorkerId),{now:through,allowExpiredOverride:operator.overridden});
+        overridden ||= operator.overridden;
       }
+      const recordedOverrideReason=overridden ? String(reason).trim()+" (Approved by "+user.id+")" : null;
 
       const effectiveRate = parsedRate !== null ? parsedRate : eq.dailyRate;
       const effectiveInternalRate =
@@ -2477,18 +2464,8 @@ router.post("/assignments/:id/transfer", async (req, res) => {
         );
       }
 
-      const allowTransferComplianceOverride =
-        (req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || "").trim())) &&
-        hasPermission(role, "fleet", "approve");
-      if (!allowTransferComplianceOverride && current.equipment) {
-        const complianceGate = evaluateDispatchComplianceGate(current.equipment, new Date(), { requireExpiryDates: true });
-        if (!complianceGate.allowed) {
-          throw Object.assign(
-            new Error(`Transfer blocked by KSA Fleet Compliance Gate: ${complianceGate.blockingReasons.join("; ")}`),
-            { statusCode: 409, code: "FLEET_COMPLIANCE_BLOCKED" }
-          );
-        }
-      }
+      if(current.equipment) await dispatchEligibility(tx,"fleet",{equipment:current.equipment},parsedDate,
+        {actor:(req as any).user,reason:req.body.complianceOverrideReason,code:"FLEET_COMPLIANCE_BLOCKED"});
 
       if (normTargetType === "PROJECT") {
         const p = await tx.project.findUnique({ where: { id: String(resolvedTargetProjectId) }, select: { id: true } });
@@ -2506,7 +2483,9 @@ router.post("/assignments/:id/transfer", async (req, res) => {
           : current.operatorWorkerId;
 
       if (nextOperatorId) {
-        await validateOperatorEligibility(tx, nextOperatorId, { excludeAssignmentId: current.id });
+        const operator=await dispatchEligibility(tx,"fleet",{workerId:nextOperatorId},parsedDate,
+          {actor:(req as any).user,reason:req.body.complianceOverrideReason,operator:true,code:"OPERATOR_CERT_EXPIRED"});
+        await validateOperatorEligibility(tx, nextOperatorId, { excludeAssignmentId: current.id,now:parsedDate,allowExpiredOverride:operator.overridden });
       }
 
       const closedSource = await tx.equipmentAssignment.update({
@@ -2657,6 +2636,7 @@ router.put("/assignments/:id", async (req, res) => {
     if (clientId !== undefined) dataToUpdate.clientId = clientId || null;
     if (operatorWorkerId !== undefined) {
       if (operatorWorkerId) {
+        await dispatchEligibility(prisma,"fleet",{workerId:String(operatorWorkerId)},existing.endDate??new Date(),{operator:true,code:"OPERATOR_CERT_EXPIRED"});
         await validateOperatorEligibility(prisma, String(operatorWorkerId), { excludeAssignmentId: existing.id });
         dataToUpdate.operatorWorkerId = String(operatorWorkerId);
       } else {
@@ -2707,10 +2687,9 @@ router.put("/assignments/:id", async (req, res) => {
         if (isTransitioningToActive || complianceFieldsChanged) {
           // 5a: Evaluate compliance gate against assignment end date (when present) and fail closed on missing expiry dates
           const evalDate = new Date(Math.max(Date.now(), from.getTime(), end ? end.getTime() : 0));
-          const gate = evaluateDispatchComplianceGate(asset, evalDate, { requireExpiryDates: !asset.isInternalYardUse });
-          if (!gate.allowed) {
-            throw Object.assign(new Error(`Compliance gate failed: ${gate.blockingReasons.join("; ")}`), { statusCode: 409, code: "COMPLIANCE_GATE_BLOCKED" });
-          }
+          await dispatchEligibility(tx,"fleet",{equipment:asset},evalDate,{code:"COMPLIANCE_GATE_BLOCKED"});
+          const operatorId=operatorWorkerId===undefined?existing.operatorWorkerId:operatorWorkerId;
+          if(operatorId) await dispatchEligibility(tx,"fleet",{workerId:operatorId},evalDate,{operator:true,code:"OPERATOR_CERT_EXPIRED"});
         }
         const conflict = await tx.equipmentAssignment.findFirst({
           where: {

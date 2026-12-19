@@ -33,7 +33,7 @@ describe('legacy document migration', () => {
     const { doc, file } = await legacy(); const put = vi.spyOn(DocumentStorage.prototype, 'put').mockResolvedValue(durable as any);
     expect(await migrateDocumentStorage(true)).toMatchObject({ migrated: 1, missingOrFailed: 0 });
     expect(JSON.parse((await prisma.document.findUniqueOrThrow({ where: { id: doc.id } })).uploadMetadata!)).toMatchObject(durable);
-    expect(await fs.readFile(file, 'utf8')).toBe('legacy source'); expect(await prisma.auditLog.count({ where: { entityId: doc.id, action: 'STORAGE_MIGRATED' } })).toBe(1);
+    expect(await fs.readFile(file, 'utf8')).toBe('legacy source'); expect(await prisma.auditLog.count({ where: { entityId: doc.id, action: 'STORAGE_MIGRATED', actorId: 'DOCUMENT_STORAGE_MIGRATION' } })).toBe(1);
     put.mockClear(); expect(await migrateDocumentStorage(true)).toMatchObject({ alreadyDurable: 1, migrated: 0 }); expect(put).not.toHaveBeenCalled();
   });
   it('restores original metadata and compensates the staged object if migration audit fails', async () => {

@@ -1,3 +1,4 @@
+import {catalogueError} from "../services/quotation-catalogue";
 import {checkCustomerCreditLimit} from "../services/customer-credit";
 import express from "express";
 import {
@@ -639,6 +640,8 @@ router.post("/orders/from-proposal/:proposalId", async (req, res) => {
     ];
 
     if (linkedQuote && linkedQuote.lineItems.length > 0) {
+      const issue=catalogueError(linkedQuote.lineItems);
+      if(issue) return res.status(400).json(issue);
       subtotal = 0;
       vatTotal = 0;
       orderItemsCreate = linkedQuote.lineItems.map((li) => {

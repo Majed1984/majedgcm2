@@ -611,6 +611,7 @@ router.put("/pdcs/:id/transition", async (req, res) => {
                 bankAccountId: pdc.bankAccountId || null,
                 amount: pdc.amount,
                 paymentMethod: "PDC",
+                journalEntryId: jv.id,
                 reference: pdc.chequeNumber,
                 paymentDate: payDate,
                 status: "POSTED",

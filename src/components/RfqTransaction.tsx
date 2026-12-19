@@ -15,6 +15,11 @@ export default function LinkedTransaction() {
   const [formError, setFormError] = useState<string | null>(null);
 
   // Line item form
+  const [materialId,setMaterialId]=useState("");
+  const [catalogue,setCatalogue]=useState<{id:string,name:string,code:string}[]>([]);
+  React.useEffect(()=>{
+    axios.get("/api/sales/catalogue").then(r=>setCatalogue(r.data)).catch(()=>setFormError("Catalogue unavailable. Reload before adding a line."));
+  },[]);
   const [description, setDescription] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [unit, setUnit] = useState("EA");
@@ -74,7 +79,7 @@ export default function LinkedTransaction() {
     setFormError(null);
     try {
       await axios.post(`/api/transactions/${transaction.id}/line-items`, {
-        description: description.trim(),
+        materialId, description: description.trim(),
         quantity: Number(quantity),
         costPricePerUnitExVat: Number(costPrice),
         sellingPricePerUnitExVat: Number(sellingPrice),
@@ -82,7 +87,7 @@ export default function LinkedTransaction() {
         unit,
         itemNumber: (transaction?.lineItems?.length || 0) + 1
       });
-      setDescription("");
+      setMaterialId(""); setDescription("");
       setQuantity(1);
       setCostPrice(0);
       setSellingPrice(0);
@@ -196,6 +201,15 @@ export default function LinkedTransaction() {
             <span className="text-xs font-semibold text-slate-700 block">
               + Append New BoQ Quotation Line Item
             </span>
+            <label className="text-xs">Catalogue item *
+              <select required className="block w-full rounded border p-2" value={materialId} onChange={e=>{
+                setMaterialId(e.target.value);
+                setDescription(catalogue.find(m=>m.id===e.target.value)?.name || "");
+              }}>
+                <option value="">Select product or service</option>
+                {catalogue.map(m=><option key={m.id} value={m.id}>{m.code} · {m.name}</option>)}
+              </select>
+            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end text-xs">
               <div className="lg:col-span-4">
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">Item Description *</label>
