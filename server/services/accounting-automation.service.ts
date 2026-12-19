@@ -1159,7 +1159,12 @@ export class AccountingAutomationService {
 
     let penaltyIncomeAcc: any = null;
     if (totalPenaltyDeduction > 0) {
-      penaltyIncomeAcc = await db.account.findUnique({ where: { code: "4095" } });
+      const code = (await getSystemSettings(db)).payrollPenaltyAccountCode ?? "4095";
+      penaltyIncomeAcc = await db.account.findUnique({ where: { code } });
+      if ((!penaltyIncomeAcc && code !== "4095") || (penaltyIncomeAcc &&
+          (!penaltyIncomeAcc.isActive || penaltyIncomeAcc.type !== "REVENUE" || penaltyIncomeAcc.isControl))) {
+        throw new Error("Invalid payroll penalty income account.");
+      }
       if (!penaltyIncomeAcc) {
         penaltyIncomeAcc = await db.account.create({
           data: {

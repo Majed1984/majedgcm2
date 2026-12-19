@@ -50,6 +50,8 @@ describe("Manpower Waves M4 & M5 (Migrations M34-M35): P0 Security, Payroll GL I
   const createdInvoiceIds: string[] = [];
 
   beforeAll(async () => {
+    const value = JSON.stringify({ payrollProrateAllowancesWithHours: false });
+    await prisma.systemSetting.upsert({ where: { key: "global_settings" }, create: { key: "global_settings", value }, update: { value } });
     await AccountingAutomationService.ensureChartOfAccounts();
 
     // Ensure an approved active PayrollPolicy exists for EXPAT cohort covering 2027-01
@@ -208,7 +210,7 @@ describe("Manpower Waves M4 & M5 (Migrations M34-M35): P0 Security, Payroll GL I
 
     equipment = await prisma.equipment.create({
       data: {
-        code: `EQ-${suffix}`,
+        istimaraExpiry: new Date("2035-01-01"), insuranceExpiry: new Date("2035-01-01"), tuvCertExpiry: new Date("2035-01-01"), fahasExpiry: new Date("2035-01-01"), code: `EQ-${suffix}`,
         name: `50T Mobile Crane ${suffix}`,
         type: "Crane",
         status: "AVAILABLE",
@@ -442,7 +444,7 @@ describe("Manpower Waves M4 & M5 (Migrations M34-M35): P0 Security, Payroll GL I
 
     // Bidirectional check: Fleet dispatch MUST block salariedWorker who is active in Manpower Crew!
     const eq2 = await prisma.equipment.create({
-      data: { code: `EQ2-${suffix}`, name: "Forklift 5T", type: "Forklift", dailyRate: 800, status: "AVAILABLE", ownershipType: "OWNED" },
+      data: { istimaraExpiry: new Date("2035-01-01"), insuranceExpiry: new Date("2035-01-01"), tuvCertExpiry: new Date("2035-01-01"), fahasExpiry: new Date("2035-01-01"), code: `EQ2-${suffix}`, name: "Forklift 5T", type: "Forklift", dailyRate: 800, status: "AVAILABLE", ownershipType: "OWNED" },
     });
     try {
       const fleetAssignRes = await fetch(`${baseUrl}/fleet/assignments`, {

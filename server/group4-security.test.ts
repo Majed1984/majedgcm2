@@ -1,3 +1,4 @@
+import { reserveGeminiRequest } from "./services/gemini-budget";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -74,7 +75,12 @@ describe("Group 4 Regression Suite — Security Hardening (4a–4g)", () => {
     });
   });
 
+  let testPdf: string | undefined;
   afterAll(async () => {
+    if (testPdf && path.dirname(path.resolve(testPdf)) === path.resolve("uploads/documents") &&
+        fs.existsSync(testPdf) && fs.readFileSync(testPdf,"utf8") === "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF") {
+      fs.unlinkSync(testPdf);
+    }
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -112,6 +118,13 @@ describe("Group 4 Regression Suite — Security Hardening (4a–4g)", () => {
     }
   });
 
+  it("shares a durable per-user AI budget across concurrent calls and resets it at UTC midnight", async () => {
+    const when = new Date("2026-01-01T23:59:00Z");
+    const results = await Promise.all([1, 2].map(() => reserveGeminiRequest(loginTestUser.id, when, 1)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await reserveGeminiRequest(loginTestUser.id, new Date("2026-01-02"), 1)).toBe(true);
+  });
+
   it("4b. Login caps password at 200 chars, enforces DB-backed per-account lockout, and deduplicates failed-login audit rows", async () => {
     // Seed 3 prior failed attempts so 2 bad attempts hit the 5-attempt DB lockout without hitting the 5/IP limiter first
     await prisma.user.update({ where: { id: loginTestUser.id }, data: { failedLoginAttempts: 3 } });
@@ -137,14 +150,24 @@ describe("Group 4 Regression Suite — Security Hardening (4a–4g)", () => {
     expect(updatedUser.lockedUntil).toBeTruthy();
     expect(new Date(updatedUser.lockedUntil!).getTime()).toBeGreaterThan(Date.now());
 
-    // Subsequent attempt while locked -> 429 ACCOUNT_LOCKED from DB lockout
+    // A correct password clears the cooldown and may proceed to MFA
     const lockedRes = await fetch(`${baseUrl}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: loginTestUser.email, password: "ValidPass!2026" }),
     });
-    expect(lockedRes.status).toBe(429);
-    expect((await lockedRes.json()).code).toBe("ACCOUNT_LOCKED");
+    expect(lockedRes.status).toBe(200);
+    expect((await prisma.user.findUniqueOrThrow({where:{id:loginTestUser.id}})).failedLoginAttempts).toBe(0);
+
+    const old = new Date(Date.now() - 20 * 60000);
+    await prisma.user.update({ where: { id: loginTestUser.id },
+      data: { failedLoginAttempts: 6, lockedUntil: old, lastFailedLoginAt: old } });
+    const afterExpiry = await fetch(`${baseUrl}/auth/login`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: loginTestUser.email, password: "bad" }) });
+    expect(afterExpiry.status).toBe(401);
+    const decayed = await prisma.user.findUniqueOrThrow({where:{id:loginTestUser.id}});
+    expect(decayed.failedLoginAttempts).toBe(1);
+    expect(decayed.lockedUntil).toBeNull();
 
     // Password > 200 chars -> 400 PASSWORD_TOO_LONG
     const longRes = await fetch(`${baseUrl}/auth/login`, {
@@ -207,6 +230,8 @@ describe("Group 4 Regression Suite — Security Hardening (4a–4g)", () => {
     });
     expect(okUp.status).toBe(201);
     const createdDoc = await okUp.json();
+    const stored = await prisma.document.findUniqueOrThrow({ where: {id:createdDoc.id} });
+    testPdf = JSON.parse(stored.uploadMetadata || "{}").storagePath;
     expect(createdDoc.classification).toBe("GENERAL");
 
     // Attempt to mutate classification on PUT -> 409 CLASSIFICATION_IMMUTABLE
@@ -384,4 +409,15 @@ describe("Group 4 Regression Suite — Security Hardening (4a–4g)", () => {
       expect(dRes.status).toBe(200);
     }
   });
+});
+
+it("guards cookie MFA and download requests against missing CSRF and tolerates malformed cookies",async()=>{
+  const {cookieCsrf,parseCookieHeader}=await import("./utils");
+  expect(parseCookieHeader("bad=%xx; valid=yes")).toEqual({valid:"yes"});
+  for(const path of ["/auth/mfa/disable","/auth/download-token"]){
+    let status=0;
+    cookieCsrf({path,method:"POST",headers:{cookie:"gcm_session=test; gcm_csrf=expected"}},
+      {status:(n:number)=>{status=n;return {json:()=>{}}}},()=>{throw Error("allowed");});
+    expect(status).toBe(403);
+  }
 });

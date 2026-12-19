@@ -81,7 +81,7 @@ export function computeKsaWorkerRates(worker: any, policy?: PayrollPolicyRuleSet
     // 5d: Single canonical overtime divisor (default 240h per KSA Labor Law Art. 107: Actual hourly + 50% basic hourly)
     const actualHourly = (baseSalary + totalAllowances) / otDivisor;
     const basicHourly = baseSalary / otDivisor;
-    overtimeRate = roundHalala(actualHourly + 0.5 * basicHourly);
+    overtimeRate = roundHalala(Math.max(1.5 * baseSalary / 176, actualHourly + 0.5 * basicHourly));
   }
 
   const holidayRate = overtimeRate;

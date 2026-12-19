@@ -1,3 +1,5 @@
+import { hasPermission } from "../lib/erp-engines";
+import { useSessionRole } from "../lib/roleContext";
 import { partnerDirectoryType } from "../lib/navigation";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
@@ -18,6 +20,12 @@ import {
 export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const finance = hasPermission(useSessionRole(), "finance", "approve");
+  const [collectors, setCollectors] = useState<{id:string; name:string}[]>([]);
+  const [financeChanged, setFinanceChanged] = useState(false);
+  useEffect(() => {
+    if (finance) axios.get("/api/clients/finance/collectors").then(r => setCollectors(r.data)).catch(() => setCollectors([]));
+  }, [finance]);
   const [searchParams] = useSearchParams();
   const initialType = searchParams.get("type") || "CLIENT";
   
@@ -33,6 +41,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
     address: "",
     city: "Riyadh",
     paymentTerms: "Net 30 Days",
+    creditUnlimited: false, collectorUserId: "",
     creditLimit: "500000",
     accountManager: "Commercial Director"
   });
@@ -58,6 +67,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             address: res.data.address || "King Fahd Road, Business District",
             city: res.data.city || "Riyadh",
             paymentTerms: res.data.paymentTerms || "Net 30 Days",
+            creditUnlimited: res.data.creditUnlimited === true, collectorUserId: res.data.collectorUserId || "",
             creditLimit:
               res.data.creditLimit !== undefined && res.data.creditLimit !== null
                 ? String(res.data.creditLimit).replace(/,/g, "")
@@ -103,6 +113,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
     try {
       const payload = {
+        ...(finance && financeChanged ? { creditUnlimited: formData.creditUnlimited, collectorUserId: formData.collectorUserId || null } : {}),
         name: formData.name.trim(),
         type: formData.type,
         email: formData.email.trim(),
@@ -513,6 +524,17 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
               </select>
             </div>
 
+            {finance && <div className="space-y-3 text-sm">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={formData.creditUnlimited}
+                onChange={e => {setFinanceChanged(true); setFormData({...formData, creditUnlimited: e.target.checked});}} />Unlimited credit</label>
+              <label className="block">Assigned collector
+                <select className="mt-1 block w-full rounded-lg border p-2" value={formData.collectorUserId}
+                  onChange={e => {setFinanceChanged(true); setFormData({...formData, collectorUserId:e.target.value});}}>
+                  <option value="">Unassigned</option>
+                  {collectors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+            </div>}
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 Approved Credit Limit (SAR)

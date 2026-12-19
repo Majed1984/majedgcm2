@@ -981,6 +981,7 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
         }
 
         // Valid intended AI Studio hosted-preview startup via compiled dist/server.cjs
+        const isolatedPreview = fs.mkdtempSync(path.join(os.tmpdir(), "hosted-test-"));
         const port = 18194;
         const proc = spawn(process.execPath, [serverBundlePath], {
           cwd: process.cwd(),
@@ -991,6 +992,7 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
             PORT: String(port),
             PRISMA_QUERY_ENGINE_LIBRARY: process.env.PRISMA_QUERY_ENGINE_LIBRARY,
             PRISMA_SCHEMA_ENGINE_BINARY: process.env.PRISMA_SCHEMA_ENGINE_BINARY,
+            TMPDIR: isolatedPreview,
             K_SERVICE: "ais-pre-matrix123",
             K_CONFIGURATION: "ais-pre-matrix123",
             K_REVISION: "ais-pre-matrix123-00001-abc",
@@ -1018,7 +1020,7 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
           expect(healthy).toBe(true);
 
           const readyRes = await fetch(`http://127.0.0.1:${port}/ready`);
-          expect(readyRes.status).toBe(200);
+          expect(readyRes.status, stderrBuf).toBe(200);
           const setupStatusRes = await fetch(`http://127.0.0.1:${port}/api/auth/setup-status`);
           expect(setupStatusRes.status).toBe(200);
           const setupStatus = await setupStatusRes.json();
@@ -1040,6 +1042,7 @@ describe("Secure Initial Admin Provisioning & Explicit Preview Mode Regressions"
               resolveStop();
             }, 3000).unref();
           });
+          fs.rmSync(isolatedPreview, {recursive:true, force:true});
         }
       }
     }, 45000);

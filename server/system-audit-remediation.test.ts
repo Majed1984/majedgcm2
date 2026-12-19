@@ -596,6 +596,7 @@ describe("System Architecture & QA Audit Remediation (Sprints 1-3)", () => {
     expect(flCreate.status).toBe(201);
     const flBody = await flCreate.json();
     fuelLogId = flBody.id;
+    expect((await fetch(`${baseUrl}/fleet/fuel-logs/${fuelLogId}/approve`, { method: "POST", headers: { Authorization: financeAuth } })).status).toBe(200);
     const flDel = await fetch(`${baseUrl}/fleet/fuel-logs/${fuelLogId}`, {
       method: "DELETE",
       headers: { Authorization: adminAuth },

@@ -20,6 +20,59 @@ import { AccountingAutomationService } from "../services/accounting-automation.s
 
 const router = express.Router();
 
+// Approve one external bank settlement. The processor reference is the retry key.
+router.post("/pos-settlements/approve", async (req, res) => {
+  const actor = (req as any).user;
+  if (!actor?.id || !hasPermission(actor.role, "finance", "approve")) return res.sendStatus(403);
+  const { amount, bankAccountId, reference } = req.body || {};
+  if (typeof reference !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$/.test(reference) ||
+      typeof bankAccountId !== "string" || !bankAccountId ||
+      !Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount*100)) || roundHalala(amount) !== amount)
+    return res.status(400).json({ error: "Supply a bank, processor reference and positive settlement amount in SAR." });
+  const referenceId = reference.toUpperCase();
+  const conflict = (message: string) => Object.assign(new Error(message), { httpStatus: 409 });
+  try {
+    const entry = await withSerializableTransaction(async tx => {
+      const referenceType = "POS_SETTLEMENT";
+      const description = `POS settlement ${referenceId} to bank ${bankAccountId}`;
+      const existing = await tx.journalEntry.findUnique({
+        where: { referenceType_referenceId: { referenceType, referenceId } }
+      });
+      if (existing) {
+        if (existing.description !== description || existing.totalDebit !== amount || existing.status !== "POSTED")
+          throw conflict("Processor reference already used for a different settlement.");
+        return existing;
+      }
+      const now = new Date();
+      await AccountingAutomationService.assertAccountingPeriodOpen(now, tx);
+      const bank = await tx.bankAccount.findUnique({ where: { id: bankAccountId }, include: { glAccount: true } });
+      const clearing = await tx.account.findUnique({ where: { code: "1025" } });
+      const gl = bank?.glAccount;
+      if (!bank?.isActive || !gl?.isActive || gl.type !== "ASSET" || !clearing?.isActive ||
+          clearing.id === gl.id || [bank, gl, clearing].some(row => row.currency !== "SAR"))
+        throw conflict("An active SAR bank and distinct clearing account are required.");
+      const reserved = await tx.account.updateMany({
+        where: { id: clearing.id, balance: { gte: amount } }, data: { balance: { decrement: amount } }
+      });
+      if (reserved.count !== 1) throw conflict("Settlement exceeds the available clearing balance.");
+      const posted = await tx.journalEntry.create({ data: {
+        code: await AccountingAutomationService.generateJvCode("JV-POS-SET", tx),
+        referenceType, referenceId, entryDate: now, description, status: "POSTED", totalDebit: amount, totalCredit: amount,
+        lines: { create: [{ accountId: gl.id, debit: amount, credit: 0 }, { accountId: clearing.id, debit: 0, credit: amount }] }
+      } });
+      await tx.account.update({ where: { id: gl.id }, data: { balance: { increment: amount } } });
+      await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: amount } } });
+      await logAudit("APPROVE", "JournalEntry", posted.id, description, actor, tx);
+      return posted;
+    });
+    res.json(entry);
+  } catch (e: any) {
+    if ([409,423].includes(e.httpStatus)) return res.status(e.httpStatus).json({ error: e.message });
+    if (e.code === "P2002") return res.sendStatus(409);
+    res.status(500).json({ error: "Unable to post settlement", requestId: res.getHeader("X-Request-Id") });
+  }
+});
+
 export interface DurableIssuanceOutcome {
   httpStatus: number;
   ok: boolean;
@@ -762,7 +815,7 @@ router.get("/export", async (req, res) => {
     return res.send(csvData);
   } catch (e: any) {
     console.error(e);
-    return res.status(500).json({ error: e.message });
+    return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -928,7 +981,7 @@ router.get("/aging", async (req, res) => {
       },
     });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to compute AR/AP aging", details: e.message });
+    res.status(500).json({ error: "Failed to compute AR/AP aging", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -1371,7 +1424,7 @@ router.post("/invoices", async (req, res) => {
     if (e.httpStatus) {
       return res.status(e.httpStatus).json({ error: e.message, code: e.code });
     }
-    res.status(500).json({ error: "Failed to create Invoice", details: e.message });
+    res.status(500).json({ error: "Failed to create Invoice", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -1409,7 +1462,7 @@ router.get("/invoicing/approved-timesheets", async (req, res) => {
     });
     res.json(maskEntity(timesheets, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load billable group timesheets", message: e.message });
+    res.status(500).json({ error: "Failed to load billable group timesheets", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -1689,17 +1742,17 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
     }
     if (e.message?.includes("GL_ACCOUNT_MISSING")) {
       return res.status(500).json({
-        error: e.message,
+        error: "Required invoice posting account is unavailable", requestId: res.getHeader("X-Request-Id"),
         code: "GL_ACCOUNT_MISSING",
       });
     }
     if (e.message?.includes("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE")) {
       return res.status(500).json({
-        error: e.message,
+        error: "Unable to persist the gateway response", requestId: res.getHeader("X-Request-Id"),
         code: "POST_GATEWAY_PERSISTENCE_FAILED",
       });
     }
-    return res.status(500).json({ error: "Failed to issue invoice", details: e.message });
+    return res.status(500).json({ error: "Failed to issue invoice", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -2560,7 +2613,7 @@ router.get("/accounts", async (req, res) => {
 
     res.json(maskEntity(accountsWithBalance, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch Chart of Accounts", message: e.message });
+    res.status(500).json({ error: "Failed to fetch Chart of Accounts", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -2608,13 +2661,23 @@ router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) =>
       const reversalDate = new Date();
       await AccountingAutomationService.assertAccountingPeriodOpen(reversalDate, tx);
 
-      // Reverse original PAYMENT journal entry
+      const cheque = await tx.postDatedCheque.findFirst({where:{paymentId:payment.id,status:"CLEARED"}});
+      const conflict = (msg:string) => Object.assign(new Error(msg), {httpStatus:409});
+      if (payment.paymentMethod === "PDC" && !cheque) throw conflict("Missing cleared cheque.");
+      // Use the recorded clearing entry, never an unrelated invoice journal.
       const origJv = await tx.journalEntry.findFirst({
-        where: { referenceType: "PAYMENT", referenceId: payment.id, status: "POSTED" },
+        where: { status:"POSTED", ...(cheque ? {
+          referenceType:"PDC_CLEAR",referenceId:cheque.id, ...(cheque.clearedJvId ? {id:cheque.clearedJvId}:{})
+        } : {referenceType:"PAYMENT",referenceId:payment.id}) },
         include: { lines: { include: { account: true } } },
         orderBy: { createdAt: "desc" },
       });
 
+      if (!origJv || !origJv.lines.length) throw conflict("Original payment posting is missing.");
+      if (await tx.bankReconciliationLine.findFirst({where:{journalEntryId:origJv.id,isMatched:true}}))
+        throw conflict("Remove the bank reconciliation match before voiding.");
+      if (cheque) await tx.postDatedCheque.update({where:{id:cheque.id,status:"CLEARED",paymentId:payment.id},
+        data:{status:"DEPOSITED",paymentId:null,clearedJvId:null}});
       let reversalJv: any = null;
       if (origJv && origJv.lines.length > 0) {
         const revCode = await AccountingAutomationService.generateJvCode("JV-PAY-VOID", tx);
@@ -2683,13 +2746,11 @@ router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) =>
         where: { invoiceId: payment.invoiceId, status: { not: "VOIDED" } },
       });
       const remainingPaid = roundHalala(remainingPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
-      const invGross = roundHalala(payment.invoice.grossAmount ?? (Number(payment.invoice.amount || 0) + Number(payment.invoice.vatAmount || 0)));
-      const restoredStatus =
-        remainingPaid <= 0.005
-          ? "UNPAID"
-          : remainingPaid >= invGross - 0.005
-            ? "PAID"
-            : "PARTIAL";
+      const notes = await tx.financeInvoice.findMany({where:{originalInvoiceId:payment.invoiceId,isIssued:true,status:{not:"CANCELLED"}}});
+      const gross = (row:typeof payment.invoice) => Number(row.grossAmount ?? (row.amount+row.vatAmount));
+      const due = roundHalala(gross(payment.invoice)+notes.reduce((total,n)=>total+(n.invoiceTypeCode==="381"?-1:1)*gross(n),0));
+      const restoredStatus = ["CANCELLED","CREDITED","FULLY_CREDITED"].includes(payment.invoice.status)
+        ? payment.invoice.status : due<=0 ? "CREDITED" : remainingPaid>=due ? "PAID" : remainingPaid>0 ? "PARTIAL" : "UNPAID";
 
       const updatedInvoice = await tx.financeInvoice.update({
         where: { id: payment.invoiceId },
@@ -2709,12 +2770,13 @@ router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) =>
         payment: voidedPayment,
         invoice: updatedInvoice,
         reversalJournalEntry: reversalJv,
-        restoredBalanceDue: roundHalala(Math.max(0, invGross - remainingPaid)),
+        restoredBalanceDue: roundHalala(Math.max(0, due - remainingPaid)),
       };
     });
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
+    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
     res.status(e.httpStatus || 500).json({ error: e.message || "Failed to void payment", ...(e.code ? { code: e.code } : {}) });
   }
 });
@@ -2756,7 +2818,7 @@ router.get("/journal-entries", async (req, res) => {
 
     res.json(maskEntity(entries, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch Journal Entries", message: e.message });
+    res.status(500).json({ error: "Failed to fetch Journal Entries", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -2821,14 +2883,14 @@ router.post("/journal-entries", async (req, res) => {
       "FISCAL_CLOSE",
     ];
     const sanitizedRefType = referenceType ? String(referenceType).trim().toUpperCase() : "MANUAL";
-    if (RESERVED_REF_TYPES.includes(sanitizedRefType) || sanitizedRefType.startsWith("PDC_")) {
+    if (RESERVED_REF_TYPES.includes(sanitizedRefType) || !["MANUAL","ADJUSTMENT"].includes(sanitizedRefType)) {
       return res.status(400).json({
         error: `Reference type '${sanitizedRefType}' is reserved for automated sub-ledger postings. Use 'MANUAL' or 'ADJUSTMENT'.`,
         code: "RESERVED_REFERENCE_TYPE",
       });
     }
 
-    const CONTROL_ACCOUNT_CODES = new Set(["1010", "1200", "2010", "2050", "1300"]);
+    const CONTROL_ACCOUNT_CODES = new Set(["1010", "1025", "1200", "2010", "2050", "1300"]);
     const accountIds = Array.from(new Set(lines.map((l: any) => String(l.accountId || "")).filter(Boolean)));
     if (accountIds.length === 0) {
       return res.status(400).json({ error: "Each journal line must reference a valid accountId." });
@@ -2845,7 +2907,7 @@ router.post("/journal-entries", async (req, res) => {
       if (!acc.isActive) {
         return res.status(400).json({ error: `Account '${acc.code} - ${acc.name}' is inactive.` });
       }
-      if (sanitizedRefType === "MANUAL" && (CONTROL_ACCOUNT_CODES.has(acc.code) || acc.isControl)) {
+      if (CONTROL_ACCOUNT_CODES.has(acc.code) || acc.isControl) {
         return res.status(400).json({
           error: `Control account '${acc.code} - ${acc.name}' cannot be posted via MANUAL journal entries. Use the appropriate sub-ledger module.`,
           code: "CONTROL_ACCOUNT_MANUAL_POSTING_BLOCKED",
@@ -2915,7 +2977,7 @@ router.post("/journal-entries", async (req, res) => {
     if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
       return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
     }
-    res.status(500).json({ error: "Failed to create Journal Entry", message: e.message });
+    res.status(500).json({ error: "Failed to create Journal Entry", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -2960,7 +3022,7 @@ router.post("/accounts", async (req, res) => {
     await logAudit("CREATE", "Account", account.id, `Created GL Account ${account.code} - ${account.name} (${account.type})`, user || role);
     res.status(201).json(maskEntity(account, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create GL Account", message: e.message });
+    res.status(500).json({ error: "Failed to create GL Account", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -3001,6 +3063,7 @@ router.put("/accounts/:id", async (req, res) => {
     });
     res.json(maskEntity(updated, role));
   } catch (e: any) {
+    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
     res.status(e.httpStatus || 500).json({ error: "Failed to update GL Account", message: e.message, ...(e.code ? { code: e.code } : {}) });
   }
 });
@@ -3099,6 +3162,7 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
+    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
     res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reverse journal entry" });
   }
 });
@@ -3194,7 +3258,7 @@ router.get("/statements/trial-balance", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Trial Balance", message: e.message });
+    res.status(500).json({ error: "Failed to generate Trial Balance", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -3276,7 +3340,7 @@ router.get("/statements/profit-loss", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Profit & Loss Statement", message: e.message });
+    res.status(500).json({ error: "Failed to generate Profit & Loss Statement", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -3351,7 +3415,7 @@ router.get("/statements/balance-sheet", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Balance Sheet", message: e.message });
+    res.status(500).json({ error: "Failed to generate Balance Sheet", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -3435,7 +3499,7 @@ router.get("/statements/cash-flow", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Cash Flow Statement", message: e.message });
+    res.status(500).json({ error: "Failed to generate Cash Flow Statement", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -3596,7 +3660,7 @@ router.get("/statements/vat-return", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate VAT Return & Zakat report", message: e.message });
+    res.status(500).json({ error: "Failed to generate VAT Return & Zakat report", requestId: res.getHeader("X-Request-Id") });
   }
 });
 

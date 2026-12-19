@@ -199,7 +199,7 @@ const router = express.Router();
         if (requisitionId) {
           const conflict = (message:string) => Object.assign(new Error(message),{httpStatus:409});
           const claimed = await tx.siteMaterialRequisition.updateMany({
-            where:{id:requisitionId, status:"APPROVED",projectId:projectId || "",purchaseOrders:{none:{}}},
+            where:{id:requisitionId, status:"APPROVED",projectId:projectId || "",purchaseOrders:{none:{status:{notIn:["REJECTED","CANCELLED"]}}}},
             data:{status:"PO_CREATED"},
           });
           if (claimed.count !== 1) throw conflict("Requisition no longer available for this project.");
@@ -219,6 +219,7 @@ const router = express.Router();
             code,
             projectId: projectId || null,
             requisitionId: requisitionId || null,
+            createdById: user.id,
             salesOrderId: req.body.salesOrderId || null,
             rfqId: req.body.rfqId || null,
             vendorId: resolvedVendorId,
@@ -329,16 +330,17 @@ const router = express.Router();
         }
         if (
           ["APPROVED", "ORDERED", "ISSUED"].includes(validation.data.status) &&
-          Number(current.totalAmount || 0) > HIGH_VALUE_PO_SOD_THRESHOLD
+          Number(current.totalAmount || 0) >= HIGH_VALUE_PO_SOD_THRESHOLD
         ) {
           const creatorAudit = await prisma.auditLog.findFirst({
             where: { entity: "PurchaseOrder", entityId: current.id, action: { in: ["CREATE", "create"] } },
             orderBy: { createdAt: "asc" },
-            select: { details: true },
+            select: { actorId: true, details: true },
           });
-          if (creatorAudit?.details && isSameActor(creatorAudit.details, user, role)) {
+          const maker = current.createdById || creatorAudit?.actorId;
+          if (!maker || !user?.id || maker === user.id) {
             return res.status(403).json({
-              error: `Separation of Duties violation: High-value Purchase Orders exceeding SAR ${HIGH_VALUE_PO_SOD_THRESHOLD.toLocaleString()} require an independent approver.`,
+              error: `Separation of Duties violation: High-value Purchase Orders at or above SAR ${HIGH_VALUE_PO_SOD_THRESHOLD.toLocaleString()} require an independent approver.`,
             });
           }
         }
@@ -351,17 +353,21 @@ const router = express.Router();
         if (validation.data.totalAmount !== current.totalAmount) return res.status(400).json({error:"PO totals are derived from order lines."});
       }
 
-      const po = await projectOperation(prisma,'purchaseOrder','update',{
-        where: { id: req.params.id },
-        data: safeUpdate
+      const po = await withSerializableTransaction(async tx => {
+        const updated = await projectOperation(tx, 'purchaseOrder', 'update', {
+          where: { id: req.params.id, status: current.status }, data: safeUpdate
+        });
+        if (updated.requisitionId && ["REJECTED", "CANCELLED"].includes(updated.status)) {
+          await tx.siteMaterialRequisition.updateMany({
+            where: { id: updated.requisitionId, status: "PO_CREATED",
+              purchaseOrders: { none: { status: { notIn: ["REJECTED", "CANCELLED"] } } } },
+            data: { status: "APPROVED" }
+          });
+        }
+        await logAudit("UPDATE", "PurchaseOrder", updated.id,
+          `Updated Purchase Order ${updated.code} status to ${updated.status}`, user, tx);
+        return updated;
       });
-      await logAudit(
-        "UPDATE",
-        "PurchaseOrder",
-        po.id,
-        `Updated Purchase Order ${po.code} status to ${po.status}`,
-        user || role
-      );
       if (po.status === "PENDING_APPROVAL" && current.status !== "PENDING_APPROVAL") {
         await notifyApproverRoles(
           APPROVAL_ROUTING_MATRIX.purchase_order.requiredRoles,

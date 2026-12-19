@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { loadOptions } from "../lib/loadOptions";
 import { loadProjectOptions } from "../lib/projectOptions";
 import React, { useState, useEffect, useMemo } from "react";
@@ -32,7 +33,7 @@ import VendorBillsTab from "./procurement/VendorBillsTab";
 export default function ProcurementModule() {
   const location = useLocation();
   const navigate = useNavigate();
-  const currentRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const currentRole = sessionRoleValue();
 
   const [pos, setPos] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
@@ -2022,7 +2023,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
   const [loading, setLoading] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const detailRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const detailRole = sessionRoleValue() || "Viewer";
   const canApproveOverride = hasPermission(detailRole, "finance", "approve");
   const canEditBill = hasPermission(detailRole, "finance", "edit") || canApproveOverride;
   const [discrepancyActionBusyId, setDiscrepancyActionBusyId] = useState<string | null>(null);

@@ -7,6 +7,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "backfill:payroll-identities": "tsx scripts/backfill-payroll-legacy-identities.ts",
+    "unlock:user": "tsx scripts/unlock-user.ts",
     "postinstall": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const bin=n=>path.join('node_modules','.bin',process.platform==='win32'?n+'.cmd':n);if(!fs.existsSync('prisma/schema.prisma')||!fs.existsSync(bin('prisma')))process.exit(0);cp.execFileSync(bin('prisma'),['generate'],{stdio:'inherit'});if(fs.existsSync('scripts/generate-postgres-client.ts')&&fs.existsSync(bin('tsx'))){cp.execFileSync(bin('tsx'),['scripts/generate-postgres-client.ts','--if-needed'],{stdio:'inherit'});}\"",
     "generate:pg-client": "tsx scripts/generate-postgres-client.ts",
     "dev": "node --import tsx server.ts --port 3000",

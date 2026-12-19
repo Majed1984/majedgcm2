@@ -382,7 +382,7 @@ describe("Revision 5 End-to-End Workflow Hardening Regressions", () => {
     const createdAcc = await accRes.json();
     expect(createdAcc.code).toBe(uniqueCode);
 
-    const cashAcc = await prisma.account.findUnique({ where: { code: "1010" } });
+    const cashAcc = await prisma.account.findUnique({ where: { code: "4010" } });
     expect(cashAcc).toBeTruthy();
 
     const jvRes = await fetch(`${baseUrl}/finance/journal-entries`, {
@@ -393,7 +393,7 @@ describe("Revision 5 End-to-End Workflow Hardening Regressions", () => {
         entryDate: "2026-06-15",
         lines: [
           { accountId: createdAcc.id, debit: 500, credit: 0, description: "Debit test expense" },
-          { accountId: cashAcc!.id, debit: 0, credit: 500, description: "Credit cash" },
+          { accountId: cashAcc!.id, debit: 0, credit: 500, description: "Credit revenue reclassification" },
         ],
       }),
     });

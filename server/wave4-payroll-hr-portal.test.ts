@@ -33,6 +33,8 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
 
   beforeAll(async () => {
     await seedOwnedWorkflowFixtures(prisma, "wave4-payroll-hr-portal");
+    const value = JSON.stringify({ payrollProrateAllowancesWithHours: false });
+    await prisma.systemSetting.upsert({ where: { key: "global_settings" }, create: { key: "global_settings", value }, update: { value } });
     await AccountingAutomationService.ensureChartOfAccounts();
 
     const adminUser = await prisma.user.findFirstOrThrow({ where: { role: "Admin" } });
@@ -143,7 +145,7 @@ describe("Phase 1 Wave 4: Saudi Payroll (GOSI, EOSB, Freelancers, Loans, Penalti
         ...gosiFixture(), isSaudiNational: false,
         employmentType: "FREELANCER",
         allowanceEligible: false,
-        hireDate: new Date(),
+        hireDate: threeYearsAgo,
         iqama_number: `21${Date.now().toString().slice(-8)}`,
         iban: "SA4410000001234567899012",
         hourly_rate: 100,

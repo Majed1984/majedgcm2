@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { Plus, X, DollarSign, AlertCircle, CheckCircle2, TrendingUp, TrendingDown, Trash2, FileDiff, Activity, Check, XCircle, Printer } from "lucide-react";
@@ -5,7 +6,7 @@ import { ActionButton, EmptyState, StatusBadge } from "../../SharedComponents";
 import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 import { apiFetch } from "../../../lib/api";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function CostsTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();

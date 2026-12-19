@@ -165,7 +165,10 @@ describe("End-to-End Verification Across All 9 ERP Approval Workflows", () => {
     // ------------------------------------------------------------------
     // 2. CONTRACT (Creator blocked by SoD, Viewer blocked 403, Sales Manager approves)
     // ------------------------------------------------------------------
-    const createCon = await reqJson("salesRep", "POST", "/api/contracts", {
+    expect((await reqJson("salesRep", "POST", "/api/contracts", {
+      clientId: client.id, title: "Unlinked contract", value: 450000, status: "PENDING_APPROVAL"
+    })).status).toBe(403);
+    const createCon = await reqJson("admin", "POST", "/api/contracts", {
       clientId: client.id,
       title: "MEP Maintenance Contract",
       value: 450000,
@@ -186,7 +189,7 @@ describe("End-to-End Verification Across All 9 ERP Approval Workflows", () => {
     // 3. PURCHASE ORDER (Sales Rep blocked 403, Finance Manager approves)
     // ------------------------------------------------------------------
     const po = await prisma.purchaseOrder.create({
-      data: { code: "PO-9WF-01", supplierName: "Riyadh Steel Works", totalAmount: 85000, status: "PENDING_APPROVAL", projectId: project.id },
+      data: { code: "PO-9WF-01", createdById: users.admin.id, supplierName: "Riyadh Steel Works", totalAmount: 85000, status: "PENDING_APPROVAL", projectId: project.id },
     });
     expect((await reqJson("salesRep", "PUT", `/api/procurement/pos/${po.id}`, { status: "APPROVED" })).status).toBe(403);
     expect((await reqJson("finMgr", "PUT", `/api/procurement/pos/${po.id}`, { status: "APPROVED" })).status).toBe(200);

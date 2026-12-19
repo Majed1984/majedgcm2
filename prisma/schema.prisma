@@ -16,6 +16,7 @@ model User {
   role         String
   isActive     Boolean  @default(true)
   failedLoginAttempts Int @default(0)
+  lastFailedLoginAt DateTime?
   lockedUntil  DateTime?
   lastFailedLoginAuditAt DateTime?
   lastFailedLoginIp String?
@@ -876,6 +877,7 @@ model EquipmentDepreciationRun {
 }
 
 model PurchaseOrder {
+  createdById String?
   id            String   @id @default(uuid())
   code          String   @unique
   projectId     String?
@@ -1049,6 +1051,7 @@ model NumberingSequence {
 }
 
 model PayrollBatch {
+  legacyBackfilled Boolean?
   paidByUserId String?
   statutoryClaims StatutoryPayrollClaim[]
   id                    String   @id @default(uuid())

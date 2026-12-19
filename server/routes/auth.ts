@@ -4,7 +4,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { authenticateToken, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, JWT_SECRET, sendNotification, ai, Type, createScopedDownloadToken, normalizeRole, parseCookieHeader, setAuthCookies, clearAuthCookies } from "../utils";
+import { authenticateToken, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, JWT_SECRET, sendNotification, ai, Type, createScopedDownloadToken, normalizeRole, cookieCsrf, parseCookieHeader, setAuthCookies, clearAuthCookies } from "../utils";
 import { isEphemeralPreviewMode } from "../init-env";
 import {
   AdminProvisioningError,
@@ -25,6 +25,17 @@ import {
 
 const router = express.Router();
 router.use("/mfa", mfaRouter);
+router.post("/unlock/:id",authenticateToken,async(req,res)=>{
+  const actor=(req as any).user;
+  if (!actor?.id || !["Admin","System Admin"].includes(actor.role)) return res.sendStatus(403);
+  try {
+    await prisma.$transaction(async tx=>{
+      await tx.user.update({where:{id:req.params.id},data:{lockedUntil:null,lastFailedLoginAt:null,failedLoginAttempts:0}});
+      await logAudit("UNLOCK","User",req.params.id,"Login cooldown cleared",actor,tx);
+    });
+    res.sendStatus(204);
+  } catch {res.status(409).json({error:"Unable to unlock account."});}
+});
 router.post("/logout", authenticateToken, async (req,res) => {
   const actor = (req as any).user;
   try {
@@ -158,7 +169,7 @@ router.get("/setup-status", async (_req, res) => {
     const browserBootstrapEnabled = needsInitialAdmin && policy.enabled;
 
     // 4d: In production, return only the minimal flags the login page needs
-    if (process.env.NODE_ENV === "production") {
+    if (process.env.NODE_ENV === "production" && !previewMode) {
       return res.json({
         needsInitialAdmin,
         browserBootstrapEnabled,
@@ -372,41 +383,29 @@ router.post("/login", loginLimiter, async (req, res) => {
         return res.status(401).json({ error: "Invalid credentials" });
       }
 
-      // 4b: DB-backed per-account lockout check
       const now = new Date();
-      if (user.lockedUntil && new Date(user.lockedUntil).getTime() > now.getTime()) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((new Date(user.lockedUntil).getTime() - now.getTime()) / 1000));
-        res.setHeader("Retry-After", String(retryAfterSeconds));
-        return res.status(429).json({
-          error: `Account temporarily locked due to repeated failed login attempts. Try again in ${retryAfterSeconds} seconds.`,
-          code: "ACCOUNT_LOCKED",
-          retryAfterSeconds,
-        });
-      }
-
       const isMatch = await bcrypt.compare(password, user.passwordHash);
       if (!isMatch) {
-        const nextAttempts = (user.failedLoginAttempts || 0) + 1;
-        // Exponential backoff lockout starting at 5th failed attempt: 60s, 120s, 240s... capped at 30 min
-        let nextLockedUntil: Date | null = null;
-        if (nextAttempts >= 5) {
-          const backoffSeconds = Math.min(1800, 60 * Math.pow(2, nextAttempts - 5));
-          nextLockedUntil = new Date(now.getTime() + backoffSeconds * 1000);
-        }
-
+        // Never extend a live cooldown. A valid password still proceeds to MFA.
+        if (user.lockedUntil && user.lockedUntil > now) return res.status(401).json({error:"Invalid credentials"});
         const shouldAudit =
           !user.lastFailedLoginAuditAt ||
           user.lastFailedLoginIp !== clientIp ||
           now.getTime() - new Date(user.lastFailedLoginAuditAt).getTime() >= AUDIT_DEDUP_WINDOW_MS;
 
         try {
-          await prisma.user.update({
-            where: { id: user.id },
-            data: {
-              failedLoginAttempts: nextAttempts,
-              lockedUntil: nextLockedUntil,
-              ...(shouldAudit ? { lastFailedLoginAuditAt: now, lastFailedLoginIp: clientIp } : {}),
-            },
+          const {nextAttempts,nextLockedUntil} = await prisma.$transaction(async tx => {
+            const available = {id:user.id, OR:[{lockedUntil:null},{lockedUntil:{lte:now}}]};
+            await tx.user.updateMany({where:{...available,lastFailedLoginAt:{lt:new Date(now.getTime()-900000)}},data:{failedLoginAttempts:0}});
+            const applied = await tx.user.updateMany({where:available,data:{
+              failedLoginAttempts:{increment:1},lastFailedLoginAt:now,
+              ...(shouldAudit ? {lastFailedLoginAuditAt:now,lastFailedLoginIp:clientIp}:{})
+            }});
+            const row=await tx.user.findUniqueOrThrow({where:{id:user.id}});
+            const nextAttempts=row.failedLoginAttempts;
+            const nextLockedUntil=nextAttempts>=5 ? new Date(now.getTime()+Math.min(1800000,60000*2**(nextAttempts-5))):null;
+            if (applied.count) await tx.user.update({where:{id:user.id},data:{lockedUntil:nextLockedUntil}});
+            return {nextAttempts,nextLockedUntil};
           });
           if (shouldAudit) {
             await prisma.auditLog.create({
@@ -436,7 +435,7 @@ router.post("/login", loginLimiter, async (req, res) => {
       if ((user.failedLoginAttempts || 0) > 0 || user.lockedUntil) {
         await prisma.user.update({
           where: { id: user.id },
-          data: { failedLoginAttempts: 0, lockedUntil: null },
+          data: { failedLoginAttempts: 0, lockedUntil: null,lastFailedLoginAt:null },
         }).catch(() => {});
       }
 
@@ -506,7 +505,7 @@ const ALLOWED_DOWNLOAD_PATH_PATTERNS: RegExp[] = [
   /^\/api\/hr\/gosi-report$/i,
 ];
 
-router.post("/download-token", async (req, res) => {
+router.post("/download-token", cookieCsrf, async (req, res) => {
   try {
     const authHeader = req.headers["authorization"];
     const cookies = parseCookieHeader(req.headers["cookie"]);

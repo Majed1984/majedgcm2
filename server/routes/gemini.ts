@@ -1,3 +1,4 @@
+import { reserveGeminiRequest } from "../services/gemini-budget";
 import rateLimit from "express-rate-limit";
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -60,6 +61,9 @@ Generate your response in standard JSON format matching this schema:
   ]
 }`;
 
+      if (!await reserveGeminiRequest((req as any).user?.id)) {
+        return res.status(429).json({ error: "Daily AI request budget exhausted", code: "AI_DAILY_LIMIT" });
+      }
       const response = await ai.models.generateContent({
         model: "gemini-3.1-pro-preview",
         contents: prompt,
@@ -187,6 +191,9 @@ CRITICAL SECURITY DIRECTIVES:
         { role: "user", parts: [{ text: String(message || "") }] }
       ];
 
+      if (!await reserveGeminiRequest((req as any).user?.id)) {
+        return res.status(429).json({ error: "Daily AI request budget exhausted", code: "AI_DAILY_LIMIT" });
+      }
       const response = await ai.models.generateContent({
         model: "gemini-3.1-pro-preview",
         contents: formattedContents,

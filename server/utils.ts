@@ -1,3 +1,4 @@
+import { applyNumericAccess } from "./services/money-field-access";
 import { validateMfaSession } from "./services/mfa";
 import { withProjectAccess } from "./services/project-access";
 import { roundHalala } from "../src/lib/money";
@@ -237,6 +238,15 @@ export function stopConsumedTokenCleanupScheduler(): void {
   }
 }
 
+export function cookieCsrf(req:any,res:any,next:()=>void) {
+  const cookies=parseCookieHeader(req.headers.cookie);
+  if (!["GET","HEAD","OPTIONS"].includes(req.method) && cookies.gcm_session &&
+      !/^Bearer [^\s]+$/i.test(req.headers.authorization || "") &&
+      (!cookies.gcm_csrf || cookies.gcm_csrf !== req.headers["x-csrf-token"]))
+    return res.status(403).json({error:"Invalid or missing CSRF token.",code:"CSRF_TOKEN_INVALID"});
+  next();
+}
+
 export function parseCookieHeader(header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
@@ -245,7 +255,7 @@ export function parseCookieHeader(header: string | undefined): Record<string, st
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
+    if (k) { try { out[k] = decodeURIComponent(v); } catch { delete out[k]; } }
   }
   return out;
 }
@@ -693,6 +703,7 @@ export const ai = new GoogleGenAI({
     }
 
     const copy = { ...entity };
+    applyNumericAccess(copy,role);
     delete copy.pricingSnapshot;
     delete copy.paymentIdentityHash;
     seen.set(entity, copy);
@@ -756,7 +767,7 @@ export const ai = new GoogleGenAI({
         "totalGosiEmployee", "totalGosiEmployer", "totalEosbAccrual", "netPay", "grossPay",
         "gosiRegisteredWage", "leaveSalary", "penaltyDeduction", "statutorySnapshot",
         "vendorHourlyCostRate", "burdenedHourlyCost", "burdened_cost_total", "holidaySalary",
-        "iban", "bank_account", "passport_number"
+        "iban", "bank_name", "pendingIban", "pendingIbanBankName", "pendingIbanRequestedById", "bank_account", "passport_number"
       ];
       for (const f of payrollFields) {
         if (f in copy) {
@@ -860,6 +871,11 @@ export interface PersistedSystemSettings {
   insuranceExpiryWarningDays: number;
   maxCommissionRatePct: number;
   stockAdjustmentApprovalThreshold: number;
+  payrollRamadanStart?: string;
+  payrollRamadanEnd?: string;
+  payrollSickPeriodStart?: string;
+  payrollSickPeriodEnd?: string;
+  payrollPenaltyAccountCode?: string;
   payrollDeductionCapPct: number;
   payrollProrateAllowancesWithHours: boolean;
   payrollProrateJoinersByDays: boolean;
@@ -897,6 +913,7 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
   insuranceExpiryWarningDays: 30,
   maxCommissionRatePct: 15,
   stockAdjustmentApprovalThreshold: 5000,
+  payrollPenaltyAccountCode: "4095",
   payrollDeductionCapPct: 50,
   payrollProrateAllowancesWithHours: true,
   payrollProrateJoinersByDays: true,
@@ -938,12 +955,17 @@ export const SystemSettingsUpdateSchema = z
     insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     maxCommissionRatePct: z.coerce.number().min(0).max(100).optional(),
     stockAdjustmentApprovalThreshold: z.coerce.number().min(0).optional(),
+    payrollRamadanStart: z.string().date().optional(),
+    payrollRamadanEnd: z.string().date().optional(),
+    payrollSickPeriodStart: z.string().date().optional(),
+    payrollSickPeriodEnd: z.string().date().optional(),
+    payrollPenaltyAccountCode: z.string().regex(/^[0-9]{3,12}$/).optional(),
     payrollDeductionCapPct: z.coerce.number().min(0).max(100).optional(),
     payrollProrateAllowancesWithHours: z.boolean().optional(),
     payrollProrateJoinersByDays: z.boolean().optional(),
     payrollTieredSickLeaveEnabled: z.boolean().optional(),
     payrollRamadanReducedHoursPerDay: z.coerce.number().min(1).max(12).optional(),
-    payrollOvertimeDivisorHours: z.coerce.number().min(100).max(360).optional(),
+    payrollOvertimeDivisorHours: z.coerce.number().int().min(176).max(240).optional(),
   })
   .passthrough();
 
@@ -986,6 +1008,33 @@ export async function updateSystemSettings(
   return await withSerializableTransaction(
     async (tx: any) => {
       const current = await getSystemSettings(tx);
+
+      const keys = ["payrollRamadanStart", "payrollRamadanEnd", "payrollRamadanReducedHoursPerDay",
+        "payrollSickPeriodStart", "payrollSickPeriodEnd", "payrollTieredSickLeaveEnabled", "payrollDeductionCapPct", "payrollOvertimeDivisorHours", "payrollPenaltyAccountCode"] as const;
+      const changes = keys.filter(k => updates[k] !== undefined && String(current[k]) !== String(updates[k]));
+      if (changes.length) {
+        for (const [from,to] of [["payrollRamadanStart","payrollRamadanEnd"],["payrollSickPeriodStart","payrollSickPeriodEnd"]] as const) {
+          const start = updates[from] ?? current[from], end = updates[to] ?? current[to];
+          if ((start || end) && (!start || !end || start > end || Date.parse(end) - Date.parse(start) > 365 * 86400000))
+            throw Object.assign(new Error("Provide an ordered payroll date range within a year."), {httpStatus:400});
+        }
+        const requester = typeof actor === "object" ? actor : null;
+        const reason = String((updates as any).payrollApprovalReference || "").trim();
+        if (!requester?.id || !hasPermission(requester.role, "payroll", "approve") || reason.length < 6 ||
+            (changes.includes("payrollDeductionCapPct") && Number(updates.payrollDeductionCapPct) > 50 && requester.role !== "Admin")) {
+          throw Object.assign(new Error("Payroll approval and a documented reference are required."), { httpStatus: 403 });
+        }
+        if (changes.includes("payrollPenaltyAccountCode")) {
+          const account = await tx.account.findUnique({ where: { code: updates.payrollPenaltyAccountCode } });
+          if (!account?.isActive || account.isControl || account.type !== "REVENUE") {
+            throw Object.assign(new Error("Select an active non-control revenue account."), { httpStatus: 400 });
+          }
+        }
+        await logAudit("APPROVE", "SystemSettings", "GLOBAL",
+          JSON.stringify({ reason, changes: changes.map(key => ({ key, before: current[key], after: updates[key] })) }), actor, tx);
+      }
+      updates = { ...parsedValidation.data } as Partial<PersistedSystemSettings>;
+      delete (updates as any).payrollApprovalReference;
 
       const rawVat = updates.vatRate !== undefined ? Number(updates.vatRate) : current.vatRate;
       const normalizedVatRate = rawVat > 1 ? rawVat / 100 : rawVat;
@@ -1065,13 +1114,10 @@ export const RfqUpdateSchema = z.object({
   priority: z.string().optional(),
   submissionDeadline: z.string().optional().nullable(),
   status: z.string().optional(),
-  clientId: z.string().optional(),
   notes: z.string().optional().nullable(),
   declineReason: z.string().optional().nullable(),
-  adminApproved: z.boolean().optional(),
-  teamLeadApproved: z.boolean().optional(),
   revisionCount: z.number().optional(),
-}).passthrough();
+}).strip();
 
 export const ProposalUpdateSchema = z.object({
   targetMargin: z.number().finite().min(0).max(100).nullable().optional(),

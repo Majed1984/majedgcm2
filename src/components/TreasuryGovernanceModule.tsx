@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { hasPermission, shouldMask } from "../lib/erp-engines";
 import { exportCsvSafe } from "../lib/csvExport";
 import React, { useState, useEffect, useCallback } from "react";
@@ -41,7 +42,7 @@ const formatSAR = (val: unknown) => {
 };
 
 export default function TreasuryGovernanceModule() {
-  const role = localStorage.getItem("gcm_user_role") || "Viewer";
+  const role = sessionRoleValue() || "Viewer";
   const isFinanceMasked = shouldMask(role, "finance_totals");
   const canEditReconciliation = hasPermission(role, "finance", "edit");
   const canApproveReconciliation = hasPermission(role, "finance", "approve");

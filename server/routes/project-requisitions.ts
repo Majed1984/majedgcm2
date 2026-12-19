@@ -224,7 +224,7 @@ fleetRequisitionsRouter.post("/requisitions/:id/dispatch", async (req, res) => {
       if (overrideRequested && overrideReason.length < 10) throw err("A compliance override requires complianceReason of at least 10 characters.");
       const allowOverride = overrideRequested && hasPermission(actor.role, "fleet", "approve");
       if (!allowOverride) {
-        const complianceGate = evaluateDispatchComplianceGate(equipment);
+        const complianceGate = evaluateDispatchComplianceGate(equipment, new Date(), { requireExpiryDates: true });
         if (!complianceGate.allowed) {
           throw Object.assign(new Error(complianceGate.blockingReasons.join("; ")), { httpStatus: 409, code: "FLEET_COMPLIANCE_BLOCKED" });
         }

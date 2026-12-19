@@ -73,10 +73,17 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20261224000000_project_planning_execution_claims",
     "20261225000000_payroll_payment_bank",
     "20261226000000_project_integrity_backstops",
-    "20261227000000_erp_review_integrity"
+    "20261227000000_erp_review_integrity",
+    "20261228000000_payroll_legacy_approval_safety",
+    "20261229000000_finance_controls_hardening",
+    "20261230000000_sales_procurement_contract_controls",
+    "20261231000000_security_auth_documents_hardening",
+    "20270101000000_fleet_manpower_payroll_policy_rules",
+    "20270102000000_data_model_indexes_restrict_checks",
+    "20270103000000_reconcile_status_and_fuel"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 44 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 51 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -1001,6 +1008,13 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20261223000000_contract_metadata_workflow_recorrection": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b",
       "20261226000000_project_integrity_backstops": "e5f3042f27cef329a9a9b4a5f4d4e39fb874a48b2dd75dbf1310842f78ba87ed",
       "20261227000000_erp_review_integrity": "19d15ffdc258760f053b67a15bc5a29870b11df6fbcd3cfe945b21bce8ad6fdd",
+      "20261228000000_payroll_legacy_approval_safety": "f2077b7d1d0bdc41faca01a1d6d5f21beb7853b51c0c14236da16298c994a553",
+      "20261229000000_finance_controls_hardening": "4cd2a1262b555e99fab5be515159bb89dde5daa10628cc36d0b957b2e88d8403",
+      "20261230000000_sales_procurement_contract_controls": "576ac9605ac45591ac9e72d4a4b4e2166c9beb9ebdf4f8c1b8edac12f5c5686e",
+      "20261231000000_security_auth_documents_hardening": "d602e8cfde7147f8ec1b90f3b8040627f7474082825345faa891df6ad759ee9b",
+      "20270101000000_fleet_manpower_payroll_policy_rules": "007d8913701556f38f97680ce6bc966f694b4297b4d2d5dea55f23ec461904b1",
+      "20270102000000_data_model_indexes_restrict_checks": "042e4eb86f2a4b7c73022ee418d8aa3ff887dd2ee669c126d293b743c25aee63",
+      "20270103000000_reconcile_status_and_fuel": "a9f0734aabcf575c0db0b68934c4d837c6feb47fd7361a2f19bfa9f25d3cdc48",
       "20261225000000_payroll_payment_bank": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f",
       "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
 

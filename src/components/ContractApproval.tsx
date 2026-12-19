@@ -1,3 +1,5 @@
+import {getAuthenticatedUser} from "../lib/authUtils";
+import {useSessionRole} from "../lib/roleContext";
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { 
@@ -22,16 +24,9 @@ import {
 } from "./SharedComponents";
 import { shouldMask, hasPermission } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
 
-function getLoggedInUser(): { id?: string; email?: string; name?: string; role?: string } | null {
-  try {
-    const raw = localStorage.getItem("gcm_user");
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
+
+const getLoggedInUser = getAuthenticatedUser;
 
 function isSameActorAsTag(
   creatorTag: string | null | undefined,
@@ -59,7 +54,7 @@ function isSameActorAsTag(
 export default function ContractApproval({ role: propRole }: { role?: string } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const role = propRole || getRole();
+  const role = useSessionRole();
   const isMasked = shouldMask(role, "finance_totals");
 
   const [contract, setContract] = useState<any>(null);

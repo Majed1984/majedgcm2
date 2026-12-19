@@ -1,13 +1,13 @@
 /**
  * End-to-End Enterprise Workflow Smoke Test Pipeline
- * 
+ *
  * Simulates a complete GCM company lifecycle programmatically:
  * 1. Create Client -> Create RFQ -> Submit Proposal -> Approve & Convert to Contract.
  * 2. Route Scope to Project -> Add Milestones & Stages.
  * 3. Log Timesheet & Fleet Usage -> Generate Invoice Request.
  * 4. Issue Finance Invoice -> Trigger Simulated ZATCA Clearance -> Verify TLV QR Output.
  * 5. Record Client Payment -> Verify Accounts Receivable reconciliation.
- * 
+ *
  * Usage:
  *   npm run smoke-test
  */
@@ -433,7 +433,7 @@ async function runSmokeTestPipeline() {
 
     // Audit Log Entry
     await prisma.auditLog.create({
-      data: {
+      data: { actorId: "SYSTEM_SMOKE_TEST",
         code: `AUD-SMK-${runId}`,
         action: "SMOKE_TEST_PIPELINE",
         entity: "FullLifecycle",

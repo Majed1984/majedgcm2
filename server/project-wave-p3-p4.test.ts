@@ -123,6 +123,7 @@ describe("Projects Waves P3 & P4 (Migrations M30-M31): Stabilizer, SOCPA IPC GL,
         const invIds = invoices.map((i) => i.id);
         if (invIds.length) {
           await prisma.contractBillingLedger.deleteMany({ where: { invoiceId: { in: invIds } } });
+          await prisma.journalEntryLine.deleteMany({ where: { journalEntry: { referenceType: "INVOICE", referenceId: { in: invIds } } } });
           await prisma.journalEntry.deleteMany({ where: { referenceType: "INVOICE", referenceId: { in: invIds } } });
           await prisma.financeInvoiceLine.deleteMany({ where: { invoiceId: { in: invIds } } });
           await prisma.financeInvoice.deleteMany({ where: { id: { in: invIds } } });

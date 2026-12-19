@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import { loadOptions } from "../../lib/loadOptions";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
@@ -43,7 +44,7 @@ export default function MatchWorkers() {
   const [supervisorName, setSupervisorName] = useState("Eng. Tariq Al-Ghamdi");
   const [coordinatorName, setCoordinatorName] = useState("Eng. Fahad Al-Otaibi");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = sessionRoleValue();
 
   useEffect(() => {
     Promise.all([

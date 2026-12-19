@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
@@ -29,7 +30,7 @@ import {
 import { shouldMask } from "../lib/erp-engines";
 import { useLanguage } from "../lib/i18n";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function ContractsList() {
   const { isRtl } = useLanguage();

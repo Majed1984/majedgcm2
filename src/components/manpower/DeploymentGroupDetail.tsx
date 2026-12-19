@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import { loadOptions } from "../../lib/loadOptions";
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
@@ -59,7 +60,7 @@ export default function DeploymentGroupDetail() {
   const [transferTargetGroupId, setTransferTargetGroupId] = useState("");
   const [allGroups, setAllGroups] = useState<any[]>([]);
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
 
   useEffect(() => {
     loadOptions("/api/manpower/deployment-groups").then(setAllGroups).catch(error => setErrorMessage(error.message));

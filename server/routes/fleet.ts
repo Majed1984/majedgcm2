@@ -118,7 +118,7 @@ router.get("/", async (req, res) => {
     orderBy: { createdAt: "desc" },
   });
   const enriched = items.map((eq) => {
-    const gate = evaluateDispatchComplianceGate(eq, now);
+    const gate = evaluateDispatchComplianceGate(eq, now, { requireExpiryDates: true });
     return {
       ...eq,
       complianceStatus: gate.status,
@@ -643,7 +643,7 @@ router.get("/analytics", async (req, res) => {
       });
       const trueTotalCost = roundHalala(totalOpCost + capexEff.depreciationCost + capexEff.hireInCost);
       const trueNetContribution = roundHalala(usageRevenue - trueTotalCost);
-      const complianceGate = evaluateDispatchComplianceGate(eq, now);
+      const complianceGate = evaluateDispatchComplianceGate(eq, now, { requireExpiryDates: true });
       const roiPct =
         totalOpCost > 0
           ? Math.round((netContribution / totalOpCost) * 100)
@@ -949,14 +949,6 @@ router.post("/fuel-logs", async (req, res) => {
         },
       });
 
-      // Advance Equipment.meterHours if meterReading is higher than current meterHours
-      if (parsedMeter !== null && !Number.isNaN(parsedMeter) && parsedMeter > Number(eq.meterHours || 0)) {
-        await tx.equipment.update({
-          where: { id: eq.id },
-          data: { meterHours: roundHalala(parsedMeter) },
-        });
-      }
-
       // 5a: Fuel logs are created as PENDING; GL & ProjectCost are posted ONLY on independent approval
       await logAudit(
         "CREATE",
@@ -1005,7 +997,10 @@ router.post("/fuel-logs/:id/approve", async (req, res) => {
       if (fuelLog.status !== "PENDING") {
         throw Object.assign(new Error(`Fuel log ${fuelLog.code} is not PENDING (current: ${fuelLog.status}).`), { httpStatus: 409, code: "FUEL_LOG_NOT_PENDING" });
       }
-      if (fuelLog.submittedById && user?.id && fuelLog.submittedById === user.id) {
+      const maker = fuelLog.submittedById || (await tx.auditLog.findFirst({
+        where:{entity:"EquipmentFuelLog",entityId:fuelLog.id,action:{in:["CREATE","create"]}},orderBy:{createdAt:"asc"}
+      }))?.actorId;
+      if (!maker || !user?.id || maker === user.id) {
         throw Object.assign(new Error("Segregation of Duties: a different approver must approve this fuel log."), { httpStatus: 403, code: "FUEL_LOG_SELF_APPROVAL_DENIED" });
       }
 
@@ -1053,6 +1048,9 @@ router.post("/fuel-logs/:id/approve", async (req, res) => {
         await recalculateCosts(tx, fuelLog.projectId);
       }
 
+      if (fuelLog.meterReading != null) await tx.equipment.updateMany({
+        where:{id:fuelLog.equipmentId,meterHours:{lt:fuelLog.meterReading}}, data:{meterHours:fuelLog.meterReading}
+      });
       const approved = await tx.equipmentFuelLog.update({
         where: { id: fuelLog.id },
         data: {
@@ -1087,7 +1085,8 @@ router.post("/fuel-logs/:id/approve", async (req, res) => {
   }
 });
 
-router.post("/fuel-logs/:id/reverse", async (req, res) => {
+router.post(["/fuel-logs/:id/reverse","/fuel-logs/:id/reject"], async (req, res) => {
+  const rejecting = req.path.endsWith("/reject");
   const user = (req as any).user;
   const role = user?.role as string;
   if (!hasPermission(role, "fleet", "edit")) {
@@ -1105,6 +1104,11 @@ router.post("/fuel-logs/:id/reverse", async (req, res) => {
       if (!existing) {
         throw Object.assign(new Error("Fuel log not found."), { httpStatus: 404, code: "NOT_FOUND" });
       }
+      if (rejecting && !hasPermission(role,"fleet","approve"))
+        throw Object.assign(new Error("Fleet approval required."),{httpStatus:403});
+      if (existing.status !== (rejecting ? "PENDING" : "APPROVED") ||
+          (rejecting ? !!existing.journalEntryId : existing.totalCost > 0 && !existing.journalEntryId))
+        throw Object.assign(new Error("Invalid fuel log state."),{httpStatus:409});
       if (String(existing.notes || "").includes("[REVERSED]")) {
         throw Object.assign(new Error(`Fuel log ${existing.code} has already been reversed.`), {
           httpStatus: 409,
@@ -1113,7 +1117,7 @@ router.post("/fuel-logs/:id/reverse", async (req, res) => {
       }
 
       const reversalJv =
-        existing.totalCost > 0
+        !rejecting && existing.totalCost > 0
           ? await reverseFleetFuelGl(tx, {
               fuelLogId: existing.id,
               fuelLogCode: existing.code,
@@ -1157,10 +1161,11 @@ router.post("/fuel-logs/:id/reverse", async (req, res) => {
         await recalculateCosts(tx, existing.projectId);
       }
 
-      const reverseMarker = `[REVERSED: ${existing.liters}L / SAR ${Number(existing.totalCost || 0).toFixed(2)}]`;
+      const reverseMarker = `[${rejecting ? "REJECTED" : "REVERSED"}: ${existing.liters}L / SAR ${Number(existing.totalCost || 0).toFixed(2)}]`;
       const updated = await projectOperation(tx, "equipmentFuelLog", "update", {
         where: { id: existing.id },
         data: {
+          status: rejecting ? "REJECTED" : "REVERSED",
           liters: 0,
           totalCost: 0,
           notes: existing.notes ? `${reverseMarker} ${existing.notes}` : reverseMarker,
@@ -1172,10 +1177,10 @@ router.post("/fuel-logs/:id/reverse", async (req, res) => {
       });
 
       await logAudit(
-        "REVERSE",
+        rejecting ? "REJECT" : "REVERSE",
         "EquipmentFuelLog",
         existing.id,
-        `Reversed fuel log ${existing.code} (${existing.liters}L, SAR ${Number(existing.totalCost || 0).toFixed(2)})${reversalJv ? ` and posted ${reversalJv.code}` : ""}`,
+        `${rejecting ? "Rejected" : "Reversed"} fuel log ${existing.code} (${existing.liters}L, SAR ${Number(existing.totalCost || 0).toFixed(2)})${reversalJv ? ` and posted ${reversalJv.code}` : ""}`,
         user || role,
         tx
       );
@@ -1188,7 +1193,7 @@ router.post("/fuel-logs/:id/reverse", async (req, res) => {
     if (e?.statusCode || e?.httpStatus) {
       return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
     }
-    res.status(500).json({ error: "Failed to reverse fuel log", details: e.message });
+    res.status(500).json({ error: "Failed to update fuel log", requestId: res.getHeader("X-Request-Id") });
   }
 });
 
@@ -1201,7 +1206,7 @@ router.delete("/fuel-logs/:id", async (req, res) => {
   try {
     const existing = await prisma.equipmentFuelLog.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: "Fuel log not found." });
-    if (existing.journalEntryId || existing.sourceType === "YARD_STOCK") {
+    if (existing.status !== "PENDING" || existing.journalEntryId || existing.sourceType === "YARD_STOCK") {
       return res.status(409).json({
         error: "Cannot hard-delete a fuel log with posted General Ledger entries or yard stock deductions. Post a reversing journal entry instead.",
         code: "FUEL_LOG_GL_LOCKED",
@@ -1209,7 +1214,7 @@ router.delete("/fuel-logs/:id", async (req, res) => {
     }
 
     await withSerializableTransaction(async tx=>{
-      await projectOperation(tx,'equipmentFuelLog','delete',{where:{id:existing.id}});
+      await projectOperation(tx,'equipmentFuelLog','delete',{where:{id:existing.id,status:'PENDING',journalEntryId:null}});
       await projectOperation(tx,'projectCost','deleteMany',{where:{sourceKey:`FLEET-FUEL-${existing.id}`}});
       if(existing.projectId)await recalculateCosts(tx,existing.projectId);
       await logAudit('DELETE','EquipmentFuelLog',existing.id,`Deleted fleet fuel log ${existing.code} and reconciled project totals.`,user||role,tx);
@@ -2256,7 +2261,7 @@ router.post("/assignments", async (req, res) => {
       }
 
       // Wave F3: KSA Pre-Dispatch Compliance Gate
-      const complianceGate = evaluateDispatchComplianceGate(eq, new Date());
+      const complianceGate = evaluateDispatchComplianceGate(eq, new Date(), { requireExpiryDates: true });
       let recordedOverrideReason: string | null = null;
       if (!complianceGate.allowed) {
         const canOverride = hasPermission(role, "fleet", "approve");
@@ -2476,7 +2481,7 @@ router.post("/assignments/:id/transfer", async (req, res) => {
         (req.body?.complianceOverride === true || Boolean(String(req.body?.complianceOverrideReason || "").trim())) &&
         hasPermission(role, "fleet", "approve");
       if (!allowTransferComplianceOverride && current.equipment) {
-        const complianceGate = evaluateDispatchComplianceGate(current.equipment);
+        const complianceGate = evaluateDispatchComplianceGate(current.equipment, new Date(), { requireExpiryDates: true });
         if (!complianceGate.allowed) {
           throw Object.assign(
             new Error(`Transfer blocked by KSA Fleet Compliance Gate: ${complianceGate.blockingReasons.join("; ")}`),

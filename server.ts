@@ -434,6 +434,11 @@ export async function checkReadiness(): Promise<{
   try {
     await prisma.$queryRawUnsafe("SELECT 1");
 
+    if (process.env.NODE_ENV==="production" && process.env.MFA_REQUIRED_ROLES !== undefined && !resolvePreviewModePolicy(process.env).active) {
+      const {computeDefaultMfaRequiredRoles,getMfaRequiredRoles}=await import("./server/services/mfa");
+      const configured=getMfaRequiredRoles();
+      if (computeDefaultMfaRequiredRoles().some(r=>!configured.includes(r))) throw new Error("Incomplete production MFA role coverage");
+    }
     const migStatus = await checkPendingPostgresMigrations();
     if (!migStatus.inventoryValid || migStatus.migrationsPending) {
       return {
@@ -542,6 +547,10 @@ async function startServer() {
   const HOST = listenConfig.host;
 
   const app = express();
+  app.use((_req, res, next) => {
+    res.setHeader("X-Request-Id", crypto.randomUUID());
+    next();
+  });
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
   const httpRuntime = createHttpRuntime();
@@ -740,7 +749,7 @@ async function startServer() {
 
   // Graceful termination handling for containerized lifecycle (SIGTERM, SIGINT)
   let isShuttingDown = false;
-  const gracefulShutdown = async (signal: string) => {
+  const gracefulShutdown = async (signal: string, exitCode = 0) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
     console.log(`\n[SHUTDOWN] Received ${signal}. Initiating graceful termination...`);
@@ -758,7 +767,7 @@ async function startServer() {
         }
         await prisma.$disconnect();
         console.log("[SHUTDOWN] Prisma connection pool closed cleanly.");
-        process.exit(0);
+        process.exit(exitCode);
       } catch (err) {
         console.error("[SHUTDOWN ERROR] Failure closing database connections:", err);
         process.exit(1);
@@ -776,11 +785,11 @@ async function startServer() {
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
   process.on("uncaughtException", (err) => {
     console.error("[FATAL] uncaughtException:", err);
-    void gracefulShutdown("uncaughtException");
+    void gracefulShutdown("uncaughtException",1);
   });
   process.on("unhandledRejection", (reason) => {
     console.error("[FATAL] unhandledRejection:", reason);
-    void gracefulShutdown("unhandledRejection");
+    void gracefulShutdown("unhandledRejection",1);
   });
 }
 

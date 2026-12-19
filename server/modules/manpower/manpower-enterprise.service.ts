@@ -1172,7 +1172,7 @@ export async function getWorker360Profile(workerId: string) {
   });
   if (!worker) throw mpFault("Worker not found.", 404);
 
-  const complianceGate = await evaluateWorkerComplianceGate(prisma, workerId);
+  const complianceGate = await evaluateWorkerComplianceGate(prisma, workerId, new Date(), { requireExpiryDates: true });
   const base = Number(worker.base_salary || 0) > 0 ? Number(worker.base_salary) : roundHalala(Number(worker.hourly_rate || 0) * 176);
   const allowances =
     worker.allowanceEligible !== false

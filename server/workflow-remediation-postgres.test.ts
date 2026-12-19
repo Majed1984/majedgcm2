@@ -66,7 +66,7 @@ it(`${process.env.NATIVE_TEST_POSTGRES_URL?'Native':'Embedded (not native)'} Pos
 
 it("binds concurrent receipt retries to one bank, date and ledger across processes",async()=>{
   const client=await db.client.create({data:{code:"PG-REC-C",name:"Receipt fixture"}});
-  const inv=await db.financeInvoice.create({data:{code:"PG-REC-INV",clientId:client.id,amount:1000,grossAmount:1150,vatAmount:150,isIssued:true,status:"UNPAID"}});
+  const inv=await db.financeInvoice.create({data:{code:"PG-REC-INV",createdAt:new Date("2026-01-01"),clientId:client.id,amount:1000,grossAmount:1150,vatAmount:150,isIssued:true,status:"UNPAID"}});
   const ledger=await db.account.create({data:{code:"PG-REC-GL",name:"Bank",nameAr:"بنك",type:"ASSET",category:"CURRENT_ASSETS"}});
   const bank=await db.bankAccount.create({data:{code:"PG-REC-B",bankName:"Fixture",accountName:"Bank",accountNumber:"123",glAccountId:ledger.id}});
   const payload={amount:100,paymentDate:"2026-06-01",bankAccountId:bank.id,idempotencyKey:"one-receipt"};

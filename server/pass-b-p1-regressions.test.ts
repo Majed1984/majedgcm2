@@ -17,6 +17,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
   let server: http.Server;
   let baseUrl = "";
   let adminAuth = "";
+  let reviewerAuth = "";
   let salesMgrAuth = "";
   let pmAuth = "";
   let viewerAuth = "";
@@ -44,6 +45,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
       return `Bearer ${jwt.sign({ id: u.id, email: u.email, name: u.name, role: u.role }, secret, { expiresIn: "1h" })}`;
     };
 
+    reviewerAuth = await ensureUser(`reviewer.${suffix}@gcm.test`, "Finance PB", "Finance Manager");
     adminAuth = await ensureUser(`admin.${suffix}@gcm.test`, "Admin PB", "Admin");
     salesMgrAuth = await ensureUser(`salesmgr.${suffix}@gcm.test`, "Sales Manager PB", "Sales Manager");
     pmAuth = await ensureUser(`pm.${suffix}@gcm.test`, "Project Manager PB", "Project Manager");
@@ -141,26 +143,26 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
   });
 
   it("B1. Enforces HTTP 423 Accounting Period Lock across Payments, POS, Delivery Note COGS, Inventory Adjustments & Worker Loans", async () => {
-    // Create an isolated locked period for March 2088
-    const existingFy = await prisma.fiscalYear.findFirst({ where: { code: "FY-2088" } });
+    // Create an isolated locked period for March 2018
+    const existingFy = await prisma.fiscalYear.findFirst({ where: { code: "FY-2018" } });
     if (existingFy) {
       await prisma.accountingPeriod.deleteMany({ where: { fiscalYearId: existingFy.id } });
       await prisma.fiscalYear.delete({ where: { id: existingFy.id } });
     }
     const fy = await prisma.fiscalYear.create({
       data: {
-        code: "FY-2088",
-        name: "Fiscal Year 2088",
-        startDate: new Date("2088-01-01T00:00:00.000Z"),
-        endDate: new Date("2088-12-31T23:59:59.999Z"),
+        code: "FY-2018",
+        name: "Fiscal Year 2018",
+        startDate: new Date("2018-01-01T00:00:00.000Z"),
+        endDate: new Date("2018-12-31T23:59:59.999Z"),
         status: "OPEN",
         periods: {
           create: [
             {
               periodNumber: 3,
-              name: "2088-03",
-              startDate: new Date("2088-03-01T00:00:00.000Z"),
-              endDate: new Date("2088-03-31T23:59:59.999Z"),
+              name: "2018-03",
+              startDate: new Date("2018-03-01T00:00:00.000Z"),
+              endDate: new Date("2018-03-31T23:59:59.999Z"),
               isLocked: true,
             },
           ],
@@ -168,12 +170,12 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
       },
     });
     lockedFyId = fy.id;
-    const lockedDate = "2088-03-15T12:00:00.000Z";
+    const lockedDate = "2018-03-15T12:00:00.000Z";
 
     // 1. Invoice Payment -> 423
     const inv = await prisma.financeInvoice.create({
       data: {
-        code: `INV-LCK-${suffix}`,
+        code: `INV-LCK-${suffix}`, createdAt: new Date("2018-01-01"),
         clientId,
         amount: 1000,
         vatAmount: 150,
@@ -229,6 +231,11 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
     expect(openPosRes.status).toBe(201);
     const posSession = await openPosRes.json();
 
+    // POS ignores the client date. Lock the actual server posting window.
+    const serverPeriod = await prisma.accountingPeriod.create({ data: {
+      fiscalYearId: fy.id, periodNumber: 4, name: "Server time lock",
+      startDate: new Date(Date.now()-60000), endDate: new Date(Date.now()+60000), isLocked: true
+    } });
     const posSaleRes = await fetch(`${baseUrl}/pos/sales`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
@@ -239,12 +246,13 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
         payments: [{ paymentMethod: "CASH", amount: 172.5 }],
       }),
     });
+    await prisma.accountingPeriod.delete({ where: {id:serverPeriod.id} });
     expect(posSaleRes.status).toBe(423);
 
     // Close the shift cleanly
     await fetch(`${baseUrl}/pos/sessions/${posSession.id}/close`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: reviewerAuth },
       body: JSON.stringify({ countedCash: 200 }),
     });
 
@@ -423,7 +431,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
 
     const shiftClose = await fetch(`${baseUrl}/pos/sessions/${shift.id}/close`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      headers: { "Content-Type": "application/json", Authorization: reviewerAuth },
       body: JSON.stringify({ countedCash: 500 }),
     });
     expect(shiftClose.status).toBe(200);

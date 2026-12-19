@@ -1038,140 +1038,144 @@ router.delete("/simulate-pipeline/:runId", async (req, res) => {
   const runId = `-SIM-${rawRunId}`;
 
   try {
-    // 1. Delete payments associated with the simulation invoices
-    const invoices = await prisma.financeInvoice.findMany({
-      where: { code: { contains: runId } },
-      select: { id: true }
-    });
-    const invoiceIds = invoices.map(i => i.id);
-
-    if (invoiceIds.length > 0) {
-      await prisma.payment.deleteMany({
-        where: { invoiceId: { in: invoiceIds } }
-      });
-    }
-
-    // Also delete any payments matching code
-    await prisma.payment.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 2. Delete finance invoices
-    await prisma.financeInvoice.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 3. Delete invoice requests
-    await prisma.invoiceRequest.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 4. Delete invoice ready records
-    await prisma.invoiceReadyRecord.deleteMany({
-      where: {
-        OR: [
-          { code: { contains: runId } },
-          { source_key: { contains: runId } }
-        ]
-      }
-    });
-
-    // 5. Delete equipment usages & equipments
-    await prisma.equipmentUsage.deleteMany({
-      where: { code: { contains: runId } }
-    });
-    await prisma.equipment.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 6. Delete project child records: stages, milestones, projectScope
-    const projects = await prisma.project.findMany({
-      where: { code: { contains: runId } },
-      select: { id: true }
-    });
-    const projectIds = projects.map(p => p.id);
-
-    if (projectIds.length > 0) {
-      await prisma.projectScope.deleteMany({
-        where: { projectId: { in: projectIds } }
-      });
-      const milestones = await prisma.milestone.findMany({
-        where: { projectId: { in: projectIds } },
+    await prisma.$transaction(async tx => {
+      // 1. Delete payments associated with the simulation invoices
+      const invoices = await tx.financeInvoice.findMany({
+        where: { code: { contains: runId } },
         select: { id: true }
       });
-      const milestoneIds = milestones.map(m => m.id);
+      const invoiceIds = invoices.map(i => i.id);
 
-      if (milestoneIds.length > 0) {
-        await prisma.stage.deleteMany({
-          where: { milestoneId: { in: milestoneIds } }
+      if (invoiceIds.length > 0) {
+        await tx.financeInvoiceLine.deleteMany({where:{invoiceId:{in:invoiceIds}}});
+        await tx.payment.deleteMany({
+          where: { invoiceId: { in: invoiceIds } }
         });
       }
 
-      await prisma.milestone.deleteMany({
-        where: { projectId: { in: projectIds } }
+      // Also delete any payments matching code
+      await tx.payment.deleteMany({
+        where: { code: { contains: runId } }
       });
-    }
 
-    // Direct deletion by code if any remain
-    await prisma.stage.deleteMany({
-      where: { code: { contains: runId } }
-    });
-    await prisma.milestone.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 7. Delete projects
-    await prisma.project.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 8. Delete contract scope routes & contracts
-    const contracts = await prisma.contract.findMany({
-      where: { code: { contains: runId } },
-      select: { id: true }
-    });
-    const contractIds = contracts.map(c => c.id);
-
-    if (contractIds.length > 0) {
-      await prisma.contractScopeRoute.deleteMany({
-        where: { contractId: { in: contractIds } }
+      // 2. Delete finance invoices
+      await tx.financeInvoice.deleteMany({
+        where: { code: { contains: runId } }
       });
-    }
 
-    await prisma.contract.deleteMany({
-      where: { code: { contains: runId } }
+      // 3. Delete invoice requests
+      await tx.invoiceRequest.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 4. Delete invoice ready records
+      await tx.invoiceReadyRecord.deleteMany({
+        where: {
+          OR: [
+            { code: { contains: runId } },
+            { source_key: { contains: runId } }
+          ]
+        }
+      });
+
+      // 5. Delete equipment usages & equipments
+      await tx.equipmentUsage.deleteMany({
+        where: { code: { contains: runId } }
+      });
+      await tx.equipment.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 6. Delete project child records: stages, milestones, projectScope
+      const projects = await tx.project.findMany({
+        where: { code: { contains: runId } },
+        select: { id: true }
+      });
+      const projectIds = projects.map(p => p.id);
+
+      if (projectIds.length > 0) {
+        await tx.projectScope.deleteMany({
+          where: { projectId: { in: projectIds } }
+        });
+        const milestones = await tx.milestone.findMany({
+          where: { projectId: { in: projectIds } },
+          select: { id: true }
+        });
+        const milestoneIds = milestones.map(m => m.id);
+
+        if (milestoneIds.length > 0) {
+          await tx.stage.deleteMany({
+            where: { milestoneId: { in: milestoneIds } }
+          });
+        }
+
+        await tx.milestone.deleteMany({
+          where: { projectId: { in: projectIds } }
+        });
+      }
+
+      // Direct deletion by code if any remain
+      await tx.stage.deleteMany({
+        where: { code: { contains: runId } }
+      });
+      await tx.milestone.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 7. Delete projects
+      await tx.project.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 8. Delete contract scope routes & contracts
+      const contracts = await tx.contract.findMany({
+        where: { code: { contains: runId } },
+        select: { id: true }
+      });
+      const contractIds = contracts.map(c => c.id);
+
+      if (contractIds.length > 0) {
+        await tx.contractScopeRoute.deleteMany({
+          where: { contractId: { in: contractIds } }
+        });
+      }
+
+      await tx.contract.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 9. Delete proposals
+      await tx.proposal.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 10. Delete RFQs
+      await tx.rfq.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // 11. Delete clients
+      await tx.client.deleteMany({
+        where: { code: { contains: runId } }
+      });
+
+      // SOCPA Compliance: AuditLog records are immutable and are never deleted.
+      await logAudit(
+        "SIMULATION_PIPELINE_PRUNED",
+        "FullLifecycle",
+        rawRunId,
+        `Successfully pruned all generated records for simulation Run ID ${rawRunId} (${runId})`,
+        actor || role, tx
+      );
+
     });
-
-    // 9. Delete proposals
-    await prisma.proposal.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 10. Delete RFQs
-    await prisma.rfq.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // 11. Delete clients
-    await prisma.client.deleteMany({
-      where: { code: { contains: runId } }
-    });
-
-    // SOCPA Compliance: AuditLog records are immutable and are never deleted.
-    await logAudit(
-      "SIMULATION_PIPELINE_PRUNED",
-      "FullLifecycle",
-      rawRunId,
-      `Successfully pruned all generated records for simulation Run ID ${rawRunId} (${runId})`,
-      actor || role
-    );
-
     res.json({
       success: true,
       prunedRunId: rawRunId,
       message: `Simulation records for Run ID ${rawRunId} have been pruned.`
     });
   } catch (err: any) {
+    if (err.code === "P2003") return res.status(409).json({error:"Linked records prevent pruning. No simulation data was removed."});
     return safeAdminError(req, res, err, "Failed to prune simulation records");
   }
 });

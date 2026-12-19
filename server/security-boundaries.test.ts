@@ -661,7 +661,10 @@ describe("Security Boundaries — Reconciled Revision 19/20 Safeguards", () => {
           const builtin = (process as any).getBuiltinModule("node:sqlite");
           const db = new builtin.DatabaseSync(walDbPath);
           db.exec("PRAGMA journal_mode = WAL;");
-          db.exec("CREATE TABLE User (id TEXT PRIMARY KEY);");
+          db.exec("CREATE TABLE User (id TEXT PRIMARY KEY, lastFailedLoginAt DATETIME);");
+          db.exec("CREATE TABLE Account (id TEXT PRIMARY KEY, isControl BOOLEAN);");
+          db.exec("CREATE TABLE PayrollBatch (id TEXT PRIMARY KEY, legacyBackfilled BOOLEAN);");
+          db.exec("CREATE TABLE PurchaseOrder (id TEXT PRIMARY KEY, createdById TEXT);");
           db.exec("CREATE TABLE SystemSetting (key TEXT PRIMARY KEY);");
           db.exec("CREATE TABLE Client (id TEXT PRIMARY KEY);");
           db.exec("CREATE TABLE NumberingSequence (id TEXT PRIMARY KEY);");

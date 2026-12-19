@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { 
@@ -70,7 +71,7 @@ export default function DocumentsModule() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  const activeRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
 
   const resolveEntityRoute = (entityType?: string | null, entityId?: string | null): string | null => {
     if (!entityType || !entityId) return null;

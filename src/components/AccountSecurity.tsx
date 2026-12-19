@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import AuthenticatorFlow, { mfaRequest } from './AuthenticatorFlow';
 export default function AccountSecurity() {
-  const token = localStorage.getItem('gcm_token') || '';
+  const token = '';
   const [status,setStatus] = useState<any>(null), [setup,setSetup] = useState(false), [password,setPassword] = useState(''), [code,setCode] = useState(''), [error,setError] = useState(''), [busy,setBusy] = useState(false);
   useEffect(()=>{ mfaRequest('status',token).then(setStatus).catch(e=>setError(e.message)); },[token]);
-  function finish(nextToken: string,user: any) { localStorage.setItem('gcm_token',nextToken); localStorage.setItem('gcm_user',JSON.stringify(user)); localStorage.setItem('gcm_user_role',user.role); localStorage.setItem('activeRole',user.role); window.location.assign('/account/security'); }
-  async function disable(e: React.FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { const data = await mfaRequest('disable',token,{password,code}); finish(data.token,data.user); } catch(e: any) { setError(e.message); } finally { setBusy(false); } }
+  function finish() { window.location.assign('/account/security'); }
+  async function disable(e: React.FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { const data = await mfaRequest('disable',token,{password,code}); finish(); } catch(e: any) { setError(e.message); } finally { setBusy(false); } }
   if (setup) return <AuthenticatorFlow token={token} enrollment requirePassword onComplete={finish} onCancel={()=>setSetup(false)} />;
   return (
     <section className="max-w-xl bg-white p-6 border border-brand-border rounded-xl shadow-xs space-y-4 animate-fade-in">

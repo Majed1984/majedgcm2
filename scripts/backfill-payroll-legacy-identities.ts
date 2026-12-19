@@ -8,16 +8,13 @@ export interface PayrollLegacyBackfillResult {
   payslipsUpdated: number;
 }
 
-/**
- * Idempotently backfills Payslip.paymentIdentityHash, PayrollBatch.approvedByUserId,
- * PayrollBatch.approverUserIds, and PayrollBatch.paidByUserId for legacy batches
- * already in APPROVED or PAID status so existing batches are not blocked at
- * disbursement or WPS SIF export.
- */
+// Report only by default. Never infer approval from an ordinary edit.
 export async function backfillPayrollLegacyIdentities(
-  db: any = prisma
+  db: any = prisma, acceptCurrent = false, report = (line: string) => console.log(line)
 ): Promise<PayrollLegacyBackfillResult> {
-  const batches = await db.payrollBatch.findMany({
+  return db.$transaction(async (tx: any) => {
+  report("batch_id,payslip_id,identity_review");
+  const batches = await tx.payrollBatch.findMany({
     where: { status: { in: ["APPROVED", "PAID"] } },
     include: {
       payslips: {
@@ -43,30 +40,40 @@ export async function backfillPayrollLegacyIdentities(
   for (const batch of batches) {
     for (const slip of batch.payslips || []) {
       if (!slip.paymentIdentityHash && slip.worker) {
-        await db.payslip.update({
-          where: { id: slip.id },
-          data: { paymentIdentityHash: paymentIdentity(slip.worker) },
+        const audit = await tx.auditLog.findFirst({
+          where: { entity: "Worker", entityId: slip.worker.id, action: { in: ["APPROVE", "UPDATE"] },
+            details: { contains: 'iban: "' } }, orderBy: { createdAt: "desc" }, select: { details: true }
         });
-        payslipsUpdated++;
+        const last = audit?.details?.match(/iban: ".*?" -> "([^"]*)"/i)?.[1];
+        const state = last === undefined ? "UNVERIFIED" : last === (slip.worker.iban ?? "") ? "MATCH" : "CHANGED";
+        report([batch.id, slip.id, state].map(v => JSON.stringify(v)).join(","));
       }
     }
-
+    if (!acceptCurrent) continue;
     const batchPatch: Record<string, any> = {};
 
     let resolvedApproverId = batch.approvedByUserId || null;
     if (!resolvedApproverId) {
-      const approveAudit = await db.auditLog.findFirst({
+      const approveAudit = await tx.auditLog.findFirst({
         where: {
           entity: "PayrollBatch",
           entityId: batch.id,
           actorId: { not: null },
-          action: { in: ["APPROVE", "UPDATE", "approve", "update"] },
+          action: { in: ["APPROVE", "approve", "REOPEN", "REJECT"] },
         },
         orderBy: { createdAt: "desc" },
-        select: { actorId: true },
+        select: { actorId: true, action: true },
       });
-      resolvedApproverId = approveAudit?.actorId || "LEGACY_BACKFILL";
+      if (approveAudit?.action?.toUpperCase() !== "APPROVE") continue;
+      resolvedApproverId = approveAudit.actorId;
       batchPatch.approvedByUserId = resolvedApproverId;
+    }
+    if (!resolvedApproverId || !(await tx.user.findUnique({where:{id:resolvedApproverId}}))) continue;
+    for (const slip of batch.payslips) {
+      if (slip.paymentIdentityHash || !slip.worker) continue;
+      await tx.payslip.update({ where: { id: slip.id }, data: { paymentIdentityHash: paymentIdentity(slip.worker) } });
+      batchPatch.legacyBackfilled = true;
+      payslipsUpdated++;
     }
 
     if (!batch.approverUserIds && resolvedApproverId) {
@@ -74,23 +81,23 @@ export async function backfillPayrollLegacyIdentities(
     }
 
     if (batch.status === "PAID" && !batch.paidByUserId) {
-      const payAudit = await db.auditLog.findFirst({
+      const payAudit = await tx.auditLog.findFirst({
         where: {
           entity: "PayrollBatch",
           entityId: batch.id,
           actorId: { not: null },
-          details: { contains: "PAID" },
+          action: { in: ["PAY", "pay"] },
         },
         orderBy: { createdAt: "desc" },
         select: { actorId: true },
       });
-      batchPatch.paidByUserId = payAudit?.actorId || "LEGACY_BACKFILL";
+      if (payAudit?.actorId && payAudit.actorId !== resolvedApproverId && await tx.user.findUnique({where:{id:payAudit.actorId}})) batchPatch.paidByUserId = payAudit.actorId;
     }
 
     if (Object.keys(batchPatch).length > 0) {
-      await db.payrollBatch.update({
+      await tx.payrollBatch.update({
         where: { id: batch.id },
-        data: batchPatch,
+        data: { ...batchPatch, legacyBackfilled: true },
       });
       batchesUpdated++;
     }
@@ -101,15 +108,16 @@ export async function backfillPayrollLegacyIdentities(
     batchesUpdated,
     payslipsUpdated,
   };
+  }, { isolationLevel: "Serializable", timeout: 120000 });
 }
 
 const isDirectRun =
   process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 
 if (isDirectRun) {
-  backfillPayrollLegacyIdentities()
+  backfillPayrollLegacyIdentities(prisma, process.argv.includes("--accept-current"))
     .then((result) => {
-      console.log(
+      console.error(
         `✅ Payroll legacy backfill complete: inspected ${result.batchesInspected} batches, updated ${result.batchesUpdated} batches and ${result.payslipsUpdated} payslips.`
       );
     })

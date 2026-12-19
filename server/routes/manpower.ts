@@ -1,3 +1,20 @@
+import { attendanceHours } from "../services/payroll-calendar";
+import { validSaudiIban } from "../services/payroll-identity";
+
+function pendingBankChange(input: any, actor: any, worker?: any) {
+  const bank = input.bank_name === undefined || input.bank_name === "Restricted"
+    ? worker?.bank_name ?? null : String(input.bank_name ?? "").trim() || null;
+  const iban = input.iban === undefined || input.iban === "Restricted"
+    ? worker?.iban ?? null : String(input.iban ?? "").replace(/\s/g, "").toUpperCase() || null;
+  if (iban === (worker?.iban ?? null) && bank === (worker?.bank_name ?? null)) return {};
+  if (!actor?.id || shouldMask(actor.role, "payroll_salaries") ||
+      !(hasPermission(actor.role, "payroll", "edit") || hasPermission(actor.role, "hr", "edit") ||
+        ["Admin", "System Admin", "MD / Executive Director"].includes(actor.role))) {
+    throw Object.assign(new Error("Banking permission required"), { httpStatus: 403 });
+  }
+  if (iban && !validSaudiIban(iban)) throw Object.assign(new Error("Invalid Saudi IBAN"), { httpStatus: 400 });
+  return { pendingIban: iban, pendingIbanBankName: bank, pendingIbanRequestedAt: new Date(), pendingIbanRequestedById: actor.id };
+}
 import { datedCrewMember } from "../services/crew-dates";
 import {createManpowerTimesheet, assertUnclaimedManpowerWork, lockManpowerWork} from '../services/manpower-timesheets';
 import {recalculateCosts, lockProject} from '../services/project-controls';
@@ -1047,7 +1064,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         data.full_name = `${data.first_name || ""} ${data.last_name || ""}`.trim();
       }
       
-      const newWorker = await prisma.worker.create({
+      const actor = (req as any).user;
+      const banking = pendingBankChange(data, actor);
+      const newWorker = await withSerializableTransaction(async tx => {
+        const created = await tx.worker.create({
         data: {
           personnelDomain: MANPOWER_DOMAIN,
           code: data.code,
@@ -1076,8 +1096,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           phone: data.phone,
           emergency_contact_name: data.emergency_contact_name ?? null,
           emergency_contact_phone: data.emergency_contact_phone ?? null,
-          bank_name: data.bank_name ?? null,
-          iban: data.iban ?? null,
+          ...banking,
           accommodation_location: data.accommodation_location ?? null,
           transport_route: data.transport_route ?? null,
           payroll_eligibility: data.payroll_eligibility !== undefined ? Boolean(data.payroll_eligibility) : true,
@@ -1097,9 +1116,14 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           notes: data.notes
         }
       });
+        if (banking.pendingIbanRequestedById) await logAudit("CREATE", "Worker", created.id,
+          `iban: "" -> pending "${banking.pendingIban ?? ""}"; bank_name: "" -> pending "${banking.pendingIbanBankName ?? ""}"`, actor, tx);
+        return created;
+      });
       res.status(201).json(maskEntity(newWorker, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      if ([400,403].includes(e.httpStatus)) return res.status(e.httpStatus).json({error:e.message});
       res.status(500).json({ error: "Failed to create worker" });
     }
   });
@@ -1115,7 +1139,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try {
       const data = req.body || {};
       const existing = await prisma.worker.findUnique({ where: { id: req.params.id } });
-      if (!existing) return res.status(404).json({ error: "Worker not found" });
+      if (!existing || existing.personnelDomain !== MANPOWER_DOMAIN) return res.status(404).json({ error: "Worker not found" });
 
       // Wave M4 (P0-1): Strict Compensation & Banking Write Guard (prevents Supervisor/PM/Manpower Manager IBAN or salary hijack)
       const canEditCompensation =
@@ -1179,8 +1203,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       const compPatch = canEditCompensation
         ? {
-            ...(data.bank_name !== undefined && data.bank_name !== "Restricted" ? { bank_name: data.bank_name } : {}),
-            ...(data.iban !== undefined && data.iban !== "Restricted" ? { iban: data.iban } : {}),
+            ...pendingBankChange(data, user, existing),
             ...(data.payroll_eligibility !== undefined ? { payroll_eligibility: Boolean(data.payroll_eligibility) } : {}),
             ...(data.employmentType !== undefined ? { employmentType: data.employmentType } : {}),
             ...(data.isSaudiNational !== undefined ? { isSaudiNational: Boolean(data.isSaudiNational) } : {}),
@@ -1195,8 +1218,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           }
         : {};
 
-      const updated = await prisma.worker.update({
-        where: { id: req.params.id },
+      const updated = await withSerializableTransaction(async tx => {
+      const updated = await tx.worker.update({
+        where: { id: req.params.id, personnelDomain: MANPOWER_DOMAIN, updatedAt: existing.updatedAt },
         data: {
           ...(data.first_name !== undefined ? { first_name: data.first_name } : {}),
           ...(data.last_name !== undefined ? { last_name: data.last_name } : {}),
@@ -1239,13 +1263,17 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           "Worker",
           updated.id,
           `Updated worker ${updated.code} compensation/banking fields: [${Object.keys(compPatch).join(", ")}]`,
-          user || role
+          user || role, tx
         );
+        if ("pendingIban" in compPatch) await logAudit("UPDATE", "Worker", updated.id,
+          `iban: "${existing.iban ?? ""}" -> pending "${updated.pendingIban ?? ""}"; bank_name: "${existing.bank_name ?? ""}" -> pending "${updated.pendingIbanBankName ?? ""}"`, user, tx);
       }
-
+      return updated;
+      });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      if ([400,403].includes(e.httpStatus)) return res.status(e.httpStatus).json({error:e.message});
       res.status(500).json({ error: "Failed to update worker" });
     }
   });
@@ -1911,6 +1939,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
       res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to create assignments", code: e.code });
     }
   });
@@ -1996,7 +2025,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       let complianceOverrideAt = existingMob.complianceOverrideAt || null;
 
       if (isComplete) {
-        const gate = await evaluateWorkerComplianceGate(prisma, existingMob.worker_id);
+        const gate = await evaluateWorkerComplianceGate(prisma, existingMob.worker_id, new Date(), { requireExpiryDates: true });
         if (gate.status === "BLOCKED") {
           const canOverride = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
           const wantOverride = Boolean(data.overrideComplianceGate);
@@ -2160,6 +2189,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         const correction = String(req.body.correctionReason || "").trim();
         if (correction && !hasPermission(role,"manpower","approve"))
           throw makeHttpError(403,"An approver is required for a historical correction.","CORRECTION_FORBIDDEN");
+        const payrollCalendar = await getSystemSettings(tx);
         const savedAttendance = [];
         const workerDays = new Set<string>();
         for (const row of attendance_rows) {
@@ -2224,8 +2254,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             if (typeof value === "number") return value;
             return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
           };
-          const regHours = hours(row.regular_hours, existing?.regular_hours ?? (attStatus === "HALF_DAY" ? NaN : 8));
-          const otHours = hours(row.overtime_hours, existing?.overtime_hours ?? 0);
+          const defaultHours = attendanceHours(dayStart, 8, 0, payrollCalendar).regular;
+          let regHours = hours(row.regular_hours, existing?.regular_hours ?? (attStatus === "HALF_DAY" ? NaN : defaultHours));
+          let otHours = hours(row.overtime_hours, existing?.overtime_hours ?? 0);
           const holidayHours = hours(row.holiday_hours, existing?.holiday_hours ?? 0);
           const nightShiftHours = hours(row.night_shift_hours, existing?.night_shift_hours ?? 0);
 
@@ -2240,6 +2271,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             throw makeHttpError(400, "Enter valid daily hours between 0 and 24.", "INVALID_ATTENDANCE_HOURS");
           }
 
+          ({ regular: regHours, overtime: otHours } = attendanceHours(dayStart, regHours, otHours, payrollCalendar));
           if (existing) {
             const record = await tx.attendance.update({
               where: { id: existing.id },
@@ -2342,7 +2374,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(mapped, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      console.error(e); res.status(500).json({ error: "Failed to fetch timesheets", details: String(e) });
+      console.error(e); res.status(500).json({ error: "Failed to fetch timesheets", requestId: res.getHeader("X-Request-Id") });
     }
   };
 
@@ -3531,7 +3563,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (action === "MOBILIZE_SELECTED" || action === "MOBILIZE_ELIGIBLE") {
         const blockedWorkers: Array<{ workerId: string; reasons: string[] }> = [];
         for (const mob of targetMobs) {
-          const gate = await evaluateWorkerComplianceGate(prisma, mob.worker_id);
+          const gate = await evaluateWorkerComplianceGate(prisma, mob.worker_id, new Date(), { requireExpiryDates: true });
           if (gate.status === "BLOCKED") {
             blockedWorkers.push({ workerId: mob.worker_id, reasons: gate.blockingReasons });
           }
@@ -4246,7 +4278,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
 
         if (!allowComplianceOverride) {
-          const gate = await evaluateWorkerComplianceGate(tx, replacement_worker_id);
+          const gate = await evaluateWorkerComplianceGate(tx, replacement_worker_id, new Date(), { requireExpiryDates: true });
           if (gate.status === "BLOCKED") {
             const err: any = new Error(
               `Replacement blocked by KSA Mobilization Compliance Gate: ${gate.blockingReasons.join("; ")}`
@@ -4424,7 +4456,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         }
 
         if (!allowComplianceOverride) {
-          const gate = await evaluateWorkerComplianceGate(tx, workerId);
+          const gate = await evaluateWorkerComplianceGate(tx, workerId, new Date(), { requireExpiryDates: true });
           if (gate.status === "BLOCKED") {
             const err: any = new Error(
               `Transfer blocked by KSA Mobilization Compliance Gate: ${gate.blockingReasons.join("; ")}`
@@ -4561,7 +4593,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             await lockCrewWorkers(tx,ids);
             const failedWorkers = [];
             if (!override) for (const workerId of ids) {
-              const gate = await evaluateWorkerComplianceGate(tx,workerId);
+              const gate = await evaluateWorkerComplianceGate(tx,workerId, new Date(), { requireExpiryDates: true });
               if (gate.status === "BLOCKED") failedWorkers.push({workerId,blockers:gate.blockingReasons});
             }
             if (failedWorkers.length) throw makeHttpError(409,"Crew activation blocked by compliance checks.","COMPLIANCE_GATE_BLOCKED",{failedWorkers});
@@ -5015,7 +5047,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "manpower", "view")) return res.status(403).json({ error: "Access denied" });
     try {
-      const result = await evaluateWorkerComplianceGate(prisma, req.params.id);
+      const result = await evaluateWorkerComplianceGate(prisma, req.params.id, new Date(), { requireExpiryDates: true });
       res.json(result);
     } catch (e: any) {
       res.status(500).json({ error: "Failed to evaluate compliance gate" });
@@ -5067,7 +5099,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           patch[field] = normalizeCheckpointStatus(value || "CLEARED");
         }
         if (deploy) {
-          const gate = await evaluateWorkerComplianceGate(prisma, mob.worker_id);
+          const gate = await evaluateWorkerComplianceGate(prisma, mob.worker_id, new Date(), { requireExpiryDates: true });
           if (gate.status === "BLOCKED") {
             blocked.push({ id: mob.id, workerId: mob.worker_id, reasons: gate.blockingReasons });
             continue;

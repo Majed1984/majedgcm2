@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
@@ -59,7 +60,7 @@ export default function AssignmentTab({
   onActionConsumed,
 }: AssignmentTabProps) {
   const [searchParams] = useSearchParams();
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = sessionRoleValue();
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canEdit = hasPermission(currentRole, 'fleet', 'edit');

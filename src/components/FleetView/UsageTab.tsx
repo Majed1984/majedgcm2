@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect } from 'react';
 import {
   Clock,
@@ -29,7 +30,7 @@ interface UsageTabProps {
 }
 
 export default function UsageTab({ initialAction, onActionConsumed }: UsageTabProps) {
-  const currentRole = localStorage.getItem('gcm_user_role') || 'Admin';
+  const currentRole = sessionRoleValue();
   const isRateMasked = shouldMask(currentRole, 'fleet_rates');
   const canCreate = hasPermission(currentRole, 'fleet', 'create');
   const canApprove =

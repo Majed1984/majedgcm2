@@ -215,13 +215,13 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
       },
     });
 
-    for (const controlCode of ["1010", "1200", "2010", "2050", "1300", customControl.code]) {
+    for (const referenceType of ["MANUAL","ADJUSTMENT"]) for (const controlCode of ["1010", "1200", "2010", "2050", "1300", customControl.code]) {
       const ctrlAcc = await prisma.account.findUniqueOrThrow({ where: { code: controlCode } });
       const res = await fetch(`${baseUrl}/finance/journal-entries`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: adminAuth },
         body: JSON.stringify({
-          referenceType: "MANUAL",
+          referenceType,
           description: `Illegal manual posting to ${controlCode}`,
           lines: [
             { accountId: ctrlAcc.id, debit: 500, credit: 0 },
@@ -234,7 +234,7 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
     }
 
     // Reserved reference types must be blocked from manual spoofing
-    for (const reserved of [
+    for (const reserved of ["UNKNOWN_MANUAL_TYPE","POS_REFUND","PDC_CLEAR","SETTLEMENT",
       "CUSTOMER_REFUND",
       "POS_SALE",
       "PDC_CLEAR",
@@ -525,6 +525,16 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
 
     const invAfterClear = await prisma.financeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
     expect(invAfterClear.status).toBe("PAID");
+    const voided = await fetch(`${baseUrl}/finance/payments/${cleared.payment.id}/void`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: fmAuth },
+      body: JSON.stringify({ reason: "Cheque returned after bank clearance" })
+    });
+    expect(voided.status).toBe(200);
+    expect(await prisma.postDatedCheque.findUnique({where:{id:cleared.pdc.id}})).toMatchObject({
+      status: "DEPOSITED", paymentId: null, clearedJvId: null
+    });
+    expect((await prisma.journalEntry.findUniqueOrThrow({where:{id:cleared.journalEntry.id}})).status).toBe("REVERSED");
+    expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:inv.id}})).status).toBe("UNPAID");
   });
 
   it("2f. POS posts card/mada/transfer to clearing (1025), ignores client entryDate on sales & refunds, requires supervisor close, and posts cash variance", async () => {
@@ -580,6 +590,18 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
     // Client entryDate ignored: journal date is current year, not 2020
     expect(new Date(sale.salesJournalEntry.entryDate).getUTCFullYear()).toBeGreaterThanOrEqual(2026);
 
+    const bankGl = await prisma.account.findUniqueOrThrow({where:{code:"1010"}});
+    const bank = await prisma.bankAccount.create({data:{code:`POS-${suffix}`, bankName:"Test", accountName:"Settlements",
+      accountNumber:"123456", glAccountId:bankGl.id, currentBalance:0}});
+    const settle = (amount: number) => fetch(`${baseUrl}/finance/pos-settlements/approve`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: fmAuth },
+      body: JSON.stringify({ reference: "MADA-G2", amount, bankAccountId:bank.id })
+    });
+    expect((await settle(130)).status).toBe(200);
+    expect((await settle(130)).status).toBe(200);
+    expect((await settle(120)).status).toBe(409);
+    expect((await prisma.bankAccount.findUniqueOrThrow({where:{id:bank.id}})).currentBalance).toBe(130);
+
     // Refund with spoofed client entryDate -> ignored
     const refundRes = await fetch(`${baseUrl}/pos/sales/${sale.id}/refund`, {
       method: "POST",
@@ -588,22 +610,26 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
     });
     expect(refundRes.status).toBe(200);
     const refund = await refundRes.json();
+    expect(refund.refundJournalEntry.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ account: expect.objectContaining({ code: "1010" }), credit: 100 }),
+      expect.objectContaining({ account: expect.objectContaining({ code: "1025" }), credit: 130 }),
+    ]));
     expect(new Date(refund.refundJournalEntry.entryDate).getUTCFullYear()).toBeGreaterThanOrEqual(2026);
 
     // Same cashier (Admin) cannot close own session -> 403
     const selfClose = await fetch(`${baseUrl}/pos/sessions/${session.id}/close`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ countedCash: 165 }),
+      body: JSON.stringify({ countedCash: 295 }),
     });
     expect(selfClose.status).toBe(403);
 
     // Different supervisor (Finance Manager) closes session with -5 cash shortage -> posts 5095 variance JV
-    // Expected cash = 300 opening + 100 cash sale - 230 cash refund = 170; counted = 165 -> variance = -5
+    // Expected cash = 300 opening + 100 cash sale - 100 cash refund = 300; counted = 295 -> variance = -5
     const supClose = await fetch(`${baseUrl}/pos/sessions/${session.id}/close`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: fmAuth },
-      body: JSON.stringify({ countedCash: 165 }),
+      body: JSON.stringify({ countedCash: 295 }),
     });
     expect(supClose.status).toBe(200);
     const closed = await supClose.json();

@@ -1,3 +1,4 @@
+import manpowerRouter from "./routes/manpower";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const isolatedFixture = await vi.hoisted(async () => {
   const { createIsolatedTestDatabase } = await import("./lib/test-isolated-database");
@@ -89,6 +90,7 @@ describe("Group 1 — Payroll legacy backfill, audit-log SoD fallback, multi-app
     app.use("/api/payroll", payrollRouter);
     app.use("/api/fleet", fleetRouter);
     app.use("/api/hr", hrPortalRouter);
+    app.use("/api/manpower", manpowerRouter);
 
     await new Promise<void>((resolve) => {
       server = app.listen(0, "127.0.0.1", () => {
@@ -103,6 +105,25 @@ describe("Group 1 — Payroll legacy backfill, audit-log SoD fallback, multi-app
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
     await prisma.$disconnect();
     isolatedFixture.cleanup();
+  });
+
+  it("keeps worker banking changes pending and separate from employee files", async () => {
+    const iban = makeValidSaudiIban("80", "000000608010111111");
+    const path = "/manpower/workers";
+    expect((await req("POST", path, "admin1", {iban:"SA123"})).status).toBe(400);
+    const created = await req("POST", path, "admin1", {first_name:"Hourly", last_name:"Worker", iban, bank_name:"Bank A"});
+    expect(created.status).toBe(201);
+    const id = created.data.id;
+    const read = () => prisma.worker.findUniqueOrThrow({where:{id}});
+    expect(await read()).toMatchObject({iban:null,bank_name:null,pendingIban:iban});
+    const review = (role:string) => req("POST", `/hr/workers/${id}/iban-approval`, role, {decision:"APPROVED"});
+    expect((await review("admin1")).status).toBe(403);
+    expect((await review("fin1")).status).toBe(200);
+    expect(await read()).toMatchObject({iban,bank_name:"Bank A",pendingIban:null});
+    expect((await req("PUT", path+"/"+id, "admin1", {bank_name:"Bank B"})).status).toBe(200);
+    expect(await read()).toMatchObject({iban,bank_name:"Bank A",pendingIbanBankName:"Bank B"});
+    expect((await review("fin1")).status).toBe(200);
+    expect((await read()).bank_name).toBe("Bank B");
   });
 
   it("1a: backfills Payslip.paymentIdentityHash and PayrollBatch.paidByUserId so legacy APPROVED/PAID batches are unblocked for payment and WPS export", async () => {
@@ -191,12 +212,20 @@ describe("Group 1 — Payroll legacy backfill, audit-log SoD fallback, multi-app
     expect(wpsBefore.status).toBe(422);
 
     // Run backfill script helper
-    const summary = await backfillPayrollLegacyIdentities(prisma);
+    const rows: string[] = [];
+    const preview = await backfillPayrollLegacyIdentities(prisma, false, row => rows.push(row));
+    expect(preview.payslipsUpdated).toBe(0);
+    expect(rows.some(row => row.includes("UNVERIFIED"))).toBe(true);
+    await prisma.auditLog.createMany({ data: [
+      { code: "LEG-APP-AUDIT", entity: "PayrollBatch", entityId: legacyApproved.id, action: "APPROVE", actorId: users.fin1.id },
+      { code: "LEG-PAID-AUDIT", entity: "PayrollBatch", entityId: legacyPaid.id, action: "PAY", actorId: users.admin1.id },
+    ] });
+    const summary = await backfillPayrollLegacyIdentities(prisma, true);
     expect(summary.payslipsUpdated).toBeGreaterThanOrEqual(2);
     expect(summary.batchesUpdated).toBeGreaterThanOrEqual(2);
 
     const paidAfter = await prisma.payrollBatch.findUniqueOrThrow({ where: { id: legacyPaid.id } });
-    expect(paidAfter.paidByUserId).toBeTruthy();
+    expect(paidAfter.paidByUserId).toBe(users.admin1.id);
 
     // After backfill: WPS export and payment succeed cleanly
     const wpsAfter = await req("GET", `/payroll/batches/${legacyApproved.id}/sif`, "fin1");

@@ -1,3 +1,5 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
+import {sessionEpoch} from "../lib/authUtils";
 import HrCompensationReview from "./HrCompensationReview";
 import HrEmployeeRegistry from "./HrEmployeeRegistry";
 import { Link, Navigate, useLocation } from "react-router-dom";
@@ -46,9 +48,9 @@ const formatSAR = (val: unknown) => {
 };
 
 export default function HrPortalModule() {
-  const currentRole = localStorage.getItem("gcm_user_role") || localStorage.getItem("activeRole") || "Viewer";
+  const currentRole = sessionRoleValue() || "Viewer";
   const requestVersion = useRef(0);
-  const sessionToken = localStorage.getItem("gcm_token") || "";
+  const sessionToken = sessionEpoch();
   const location = useLocation();
   const requestedSection = resolveHrSection(location.pathname);
   const isWorkspaceRoot = location.pathname === "/hr" || location.pathname === "/hr/";
@@ -122,7 +124,7 @@ export default function HrPortalModule() {
 
   const loadAll = useCallback(async () => {
     const version = ++requestVersion.current;
-    const ownsResponse = () => requestVersion.current === version && (localStorage.getItem("gcm_token") || "") === sessionToken;
+    const ownsResponse = () => requestVersion.current === version && (sessionEpoch()) === sessionToken;
     setLoading(true);
     setError(null);
     try {

@@ -167,7 +167,7 @@ describe("Phase 1 Wave 3: Point of Sale (POS), Cashier Sessions, Split Payments,
     expect(report.cashierSummary.some((c: any) => c.cashier === `Cashier ${suffix}`)).toBe(true);
 
     // F. Close Cashier Session & verify cash variance reconciliation (supervisor approval by a different user)
-    // Expected Cash = 500 (opening) + 160 (net cash sale) - 460 (cash refund) = 200
+    // Expected Cash = 500 (opening) + 160 (net cash sale) - 160 (cash refund) = 500
     const supervisor = await prisma.user.findFirstOrThrow({ where: { role: "Finance Manager" } });
     const secret = process.env.JWT_SECRET || "test-suite-ephemeral-jwt-secret-for-vitest-only";
     const supervisorAuth = `Bearer ${jwt.sign(
@@ -178,13 +178,13 @@ describe("Phase 1 Wave 3: Point of Sale (POS), Cashier Sessions, Split Payments,
     const closeRes = await fetch(`${baseUrl}/pos/sessions/${session.id}/close`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: supervisorAuth },
-      body: JSON.stringify({ countedCash: 195 }),
+      body: JSON.stringify({ countedCash: 495 }),
     });
     expect(closeRes.status).toBe(200);
     const closed = await closeRes.json();
     expect(closed.status).toBe("CLOSED");
-    expect(closed.expectedCash).toBe(200);
-    expect(closed.countedCash).toBe(195);
+    expect(closed.expectedCash).toBe(500);
+    expect(closed.countedCash).toBe(495);
     expect(closed.cashVariance).toBe(-5);
     expect(closed.varianceJournalEntry).toBeTruthy();
   });

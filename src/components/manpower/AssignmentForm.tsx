@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import { loadOptions } from "../../lib/loadOptions";
 import { loadProjectOptions } from "../../lib/projectOptions";
 import React, { useState, useEffect } from "react";
@@ -40,7 +41,7 @@ export default function AssignmentForm() {
   const [errorMessage, setErrorMessage] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const activeRole = localStorage.getItem("gcm_user_role") || "Admin";
+  const activeRole = sessionRoleValue();
 
   useEffect(() => {
     setLoading(true);

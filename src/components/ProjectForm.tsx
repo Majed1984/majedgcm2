@@ -1,3 +1,5 @@
+import {getAuthenticatedUser} from "../lib/authUtils";
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { 
@@ -19,7 +21,7 @@ import {
 } from "./SharedComponents";
 import { shouldMask, hasPermission } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit?: boolean; role?: string }) {
   const { id } = useParams();
@@ -77,7 +79,7 @@ export default function ProjectForm({ isEdit = false, role: propRole }: { isEdit
         setContracts(contractList);
         const available=Array.isArray(managersRes.data) ? managersRes.data : [];
         let me:any={};
-        try{me=JSON.parse(localStorage.getItem("gcm_user")||"{}")||{};}catch{me={};}
+        me = getAuthenticatedUser() || {};
         setManagers(!isEdit && role==="Project Manager" ? available.filter((m:any)=>m.id===me.id) : available);
 
         if (isEdit && id) {

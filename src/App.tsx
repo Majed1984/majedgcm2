@@ -1,3 +1,6 @@
+import {RoleContext} from "./lib/roleContext";
+import {bindUser} from "./lib/authUtils";
+import {apiFetch as cookieFetch} from "./lib/apiFetch";
 import { navigationGroups, searchNavigation, visibleNavigation, NAVIGATION_GROUPS, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
 import React, { useState, useEffect, useRef, Suspense, useCallback } from "react";
@@ -940,6 +943,7 @@ export default function App() {
     const normalizedUser = { ...newUser, role: assignedRole };
     delete axios.defaults.headers.common["Authorization"];
     setToken("cookie-session");
+    bindUser(normalizedUser);
     setUser(normalizedUser);
   };
 
@@ -966,6 +970,7 @@ export default function App() {
           const authoritativeRole = res.data.user.role || "Viewer";
           const refreshedUser = { ...res.data.user, role: authoritativeRole };
           setToken("cookie-session");
+          bindUser(refreshedUser);
           setUser(refreshedUser);
         }
       })
@@ -1000,10 +1005,10 @@ export default function App() {
       {!token || !user ? (
         <Login onLogin={handleLogin} />
       ) : (
-        <BrowserRouter>
+        <RoleContext.Provider value={role}><BrowserRouter key={user.id}>
           <Layout role={role} user={user} onLogout={() => {
             const current = activeTokenRef.current;
-            if (current) void fetch("/api/auth/logout", {method:"POST", keepalive:true, headers:{Authorization:"Bearer "+current}})
+            if (current) void cookieFetch("/api/auth/logout", {method:"POST", keepalive:true})
               .then(response => { if (!response.ok) throw new Error(); })
               .catch(() => console.warn("Signed out locally. Server session revocation could not be confirmed."));
             handleLogout();
@@ -1159,7 +1164,7 @@ export default function App() {
           </Routes>
           </Suspense>
         </Layout>
-      </BrowserRouter>
+      </BrowserRouter></RoleContext.Provider>
       )}
     </LanguageProvider>
   );

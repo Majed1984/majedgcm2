@@ -653,6 +653,8 @@ function registerTask2Suite(label: string, createHarness: () => Promise<DbHarnes
 
     beforeAll(async () => {
       harness = await createHarness();
+      const value = JSON.stringify({ payrollProrateAllowancesWithHours: false });
+      await harness.client.systemSetting.upsert({ where: { key: "global_settings" }, create: { key: "global_settings", value }, update: { value } });
     }, 60000);
 
     afterAll(async () => {

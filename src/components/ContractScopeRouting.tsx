@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { 
@@ -36,7 +37,7 @@ import {
 } from "./SharedComponents";
 import { shouldMask } from "../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Admin";
+const getRole = () => sessionRoleValue();
 
 function formatSafeDate(val?: string) {
   if (!val) return "-";

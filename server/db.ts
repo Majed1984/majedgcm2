@@ -34,15 +34,11 @@ export function resolveDatasourceUrl(inputUrl?: string): string | undefined {
   const raw = (inputUrl ?? process.env.DATABASE_URL ?? "file:./dev.db").trim();
   if (raw.startsWith("postgres://") || raw.startsWith("postgresql://")) {
     let pgUrl = raw;
-    if (!/[?&]connection_limit=/i.test(pgUrl)) {
-      const sep = pgUrl.includes("?") ? "&" : "?";
-      const limit = Math.max(1, Number(process.env.DB_CONNECTION_LIMIT || 10));
-      pgUrl = `${pgUrl}${sep}connection_limit=${limit}`;
-    }
-    if (!/[?&]pool_timeout=/i.test(pgUrl)) {
-      const sep = pgUrl.includes("?") ? "&" : "?";
-      const timeout = Math.max(1, Number(process.env.DB_POOL_TIMEOUT || 15));
-      pgUrl = `${pgUrl}${sep}pool_timeout=${timeout}`;
+    for (const [param,name,fallback] of [["connection_limit","DB_CONNECTION_LIMIT","10"],["pool_timeout","DB_POOL_TIMEOUT","15"]]) {
+      const supplied = new URL(pgUrl).searchParams.get(param);
+      const value = supplied ?? process.env[name] ?? fallback;
+      if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error(name+" must be a positive integer");
+      if (supplied===null) pgUrl += (pgUrl.includes("?")?"&":"?")+param+"="+value;
     }
     return pgUrl;
   }

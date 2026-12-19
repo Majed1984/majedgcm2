@@ -143,6 +143,7 @@ describe("Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real
       headers: { Authorization: fleetMgrAuth, "Content-Type": "application/json" },
       body: JSON.stringify({
         code: customCode,
+        istimaraExpiry: new Date("2035-01-01"), insuranceExpiry: new Date("2035-01-01"), tuvCertExpiry: new Date("2035-01-01"), fahasExpiry: new Date("2035-01-01"),
         name: `Tadano 50T Mobile Crane ${suffix}`,
         type: "Mobile Crane",
         dailyRate: 2000,
@@ -172,6 +173,7 @@ describe("Fleet Phase F1 & F2 — Commercial Rentals, ProjectCost, Masking, Real
       method: "POST",
       headers: { Authorization: fleetMgrAuth, "Content-Type": "application/json" },
       body: JSON.stringify({
+        istimaraExpiry: new Date("2035-01-01"), insuranceExpiry: new Date("2035-01-01"), tuvCertExpiry: new Date("2035-01-01"), fahasExpiry: new Date("2035-01-01"),
         name: `CAT 330 Excavator ${suffix}`,
         type: "Crawler Excavator",
         dailyRate: 1800,

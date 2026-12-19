@@ -5,6 +5,31 @@ import { prisma, generateCode, hasPermission, validateApprover, shouldMask, mask
 
 const router = express.Router();
 
+router.get("/finance/collectors", async (req, res) => {
+  if (!hasPermission((req as any).user.role, "finance", "approve")) return res.sendStatus(403);
+  try {
+    res.json(await prisma.user.findMany({ where: { role: "Collector", isActive: true },
+      select: { id: true, name: true }, orderBy: { name: "asc" } }));
+  } catch { res.sendStatus(500); }
+});
+
+// Resolve the finance fields on the server, independently of the form controls.
+router.use(async (req, res, next) => {
+  if (!["POST", "PUT"].includes(req.method) || !(req.path === "/" || /^\/[^/]+$/.test(req.path))) return next();
+  const { creditUnlimited, collectorUserId } = req.body || {};
+  if (creditUnlimited === undefined && collectorUserId === undefined) return next();
+  const actor = (req as any).user;
+  if (!actor?.id || !hasPermission(actor.role, "finance", "approve")) return res.sendStatus(403);
+  if (creditUnlimited !== undefined && typeof creditUnlimited !== "boolean") return res.sendStatus(400);
+  try {
+    if (collectorUserId !== undefined && collectorUserId !== null &&
+        (typeof collectorUserId !== "string" || !await prisma.user.findFirst({ where: { id: collectorUserId, isActive: true, role: "Collector" } })))
+      return res.status(400).json({error: "Select an active collector"});
+    res.locals.financeFields = { creditUnlimited, collectorUserId };
+    next();
+  } catch { res.sendStatus(500); }
+});
+
   router.get("/", async (req, res) => {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "crm", "view")) {
@@ -137,8 +162,10 @@ const router = express.Router();
         ? Math.max(0, Number(String(creditLimit).replace(/,/g, "")) || 0)
         : 0;
 
-      const client = await prisma.client.create({
+      const client = await prisma.$transaction(async tx => {
+      const client = await tx.client.create({
         data: {
+          ...res.locals.financeFields,
           code,
           name: String(name).trim(),
           type: clientType,
@@ -163,8 +190,12 @@ const router = express.Router();
         "Client",
         client.id,
         `Created client ${client.name} (${code})`,
-        role
+        (req as any).user, tx
       );
+      if (res.locals.financeFields) await logAudit("UPDATE", "Client", client.id,
+        "Finance controls " + JSON.stringify(res.locals.financeFields), (req as any).user, tx);
+      return client;
+      });
       
       res.json(maskEntity(client, role));
     } catch (e) {
@@ -270,9 +301,11 @@ const router = express.Router();
         }
       }
 
-      const client = await prisma.client.update({
+      const client = await prisma.$transaction(async tx => {
+      const client = await tx.client.update({
         where: { id: req.params.id },
         data: {
+          ...res.locals.financeFields,
           ...(name !== undefined ? { name } : {}),
           ...(type !== undefined ? { type } : {}),
           ...(email !== undefined ? { email } : {}),
@@ -296,8 +329,12 @@ const router = express.Router();
         "Client",
         client.id,
         `Updated client ${client.name}`,
-        role
+        (req as any).user, tx
       );
+      if (res.locals.financeFields) await logAudit("UPDATE", "Client", client.id,
+        "Finance controls " + JSON.stringify(res.locals.financeFields), (req as any).user, tx);
+      return client;
+      });
       
       res.json(maskEntity(client, role));
     } catch(e) {

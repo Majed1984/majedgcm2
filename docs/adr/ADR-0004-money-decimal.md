@@ -51,7 +51,7 @@ Because live production databases cannot tolerate an in-place `ALTER COLUMN TYPE
 ### Phase 3 — Per-Module Read Cutover
 Cut over one bounded domain at a time behind a per-module feature flag (`MONEY_HALALAS_READ_<MODULE>=true`), in order of accounting criticality:
 1. **Wave A (General Ledger & Treasury):** `Account`, `JournalEntry`, `JournalEntryLine`, `BankAccount`, `BankReconciliation`, `PostDatedCheque`.
-2. **Wave B (AR/AP & ZATCA):** `FinanceInvoice`, `FinanceInvoiceLine`, `Payment`, `CustomerRefund`, `VendorBill`, `VendorBillItem`, `PosSale`, `PosPayment`.
+2. **Wave B (AR/AP & ZATCA):** `FinanceInvoice`, `FinanceInvoiceLine`, `Payment`, `VendorBill`, `VendorBillItem`, `PosSale`, `PosPayment`.
 3. **Wave C (Payroll & Statutory):** `PayrollBatch`, `Payslip`, `WorkerLoan`, `PayrollLoanRecovery`, `FinalSettlement`, `GosiRemittance`.
 4. **Wave D (Commercial, Inventory & Projects):** `Proposal`, `Contract`, `SalesOrder`, `PurchaseOrder`, `Material`, `MaterialMovement`, `Project`, `ProjectCost`, `BoqItem`, `InvoiceRequest`, `Subcontract`, `SubcontractIpc`, `SubcontractBackcharge`.
 5. **Wave E (Fleet & Manpower Billing):** `Equipment`, `EquipmentUsage`, `EquipmentFuelLog`, `ManpowerVendorAccrual`, `InvoiceReadyRecord`, `PayrollReadyRecord`.
@@ -75,7 +75,7 @@ Only after all waves have completed at least two clean monthly financial closes 
 | **Phase 1 (Expand / Dual-Write)** | Roll back Cloud Run revision to previous image. Leave nullable `*Halalas` columns in place (additive schema is backward-compatible). | Zero | None |
 | **Phase 2 (Backfill)** | Stop backfill script. Existing application reads only legacy `Float` columns. | Zero | None |
 | **Phase 3 (Read Cutover)** | Toggle `MONEY_HALALAS_READ_<MODULE>=false` (or roll back Cloud Run revision). Because dual-write kept legacy `Float` columns synchronized, prior code resumes reading exact values immediately. | Zero | None |
-| **Phase 4 (Post-Drop)** | Point-in-time recovery (PITR) from pre-migration Cloud SQL backup created by `cloudbuild.yaml` Step `backup-db-pre-migrate`. | Maintenance window | Bounded to PITR target |
+| **Phase 4 (Post-Drop)** | Restore the on-demand pre-migration Cloud SQL backup created by `cloudbuild.yaml` Step `backup-db-pre-migrate`. | Maintenance window | Changes after the backup require reconciliation |
 
 ---
 

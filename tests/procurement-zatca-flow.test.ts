@@ -600,7 +600,7 @@ describe("GCM Smart ERP3 — Procurement, 3-Way Matching, IPC & ZATCA Phase 2 Fl
       const decodedTags = decodeZatcaPhase2Tlv(qrResult.base64Tlv);
 
       // Tag 1: Seller Name
-      expect(decodedTags[1].toString("utf-8")).toBe("Gulf Contracting & Manpower Co. (AMOAGC)");
+      expect(decodedTags[1].toString("utf-8")).toBe("Gulf Contracting & Manpower Co. (AMOAGC) [SIMULATED]");
       // Tag 2: VAT Number
       expect(decodedTags[2].toString("utf-8")).toBe("300000000000003");
       // Tag 3: Timestamp

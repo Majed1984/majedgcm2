@@ -289,14 +289,13 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
       });
 
       if (!isDryRun) {
-        await prismaClient.journalEntry.deleteMany({
-          where: {
-            referenceType: "VENDOR_BILL",
-            referenceId: sb.id,
-          },
-        });
-        await prismaClient.vendorBill.delete({
-          where: { id: sb.id },
+        await prismaClient.$transaction(async tx => {
+          const entries = await tx.journalEntry.findMany({where:{referenceType:"VENDOR_BILL",referenceId:sb.id},select:{id:true}});
+          const ids = entries.map(entry => entry.id);
+          await tx.journalEntryLine.deleteMany({where:{journalEntryId:{in:ids}}});
+          await tx.journalEntry.deleteMany({where:{id:{in:ids}}});
+          await tx.vendorBillItem.deleteMany({where:{billId:sb.id}});
+          await tx.vendorBill.delete({where:{id:sb.id}});
         });
       }
     }
@@ -721,7 +720,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
               },
             });
             await tx.auditLog.create({
-              data: {
+              data: { actorId: "SYSTEM_RECONCILIATION",
                 code: `AUD-DISC-${candidate.id.replace(/[^a-zA-Z0-9-]/g, '')}-${i}-${Date.now()}`,
                 action: "DISCREPANCY_FLAGGED",
                 entity: "JournalEntry",
@@ -760,7 +759,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
                 },
               });
               await tx.auditLog.create({
-                data: {
+                data: { actorId: "SYSTEM_RECONCILIATION",
                   code: `AUD-QUAR-${candidate.id.replace(/[^a-zA-Z0-9-]/g, '')}-${i}-${Date.now()}`,
                   action: "DEDUPLICATE_ARCHIVE",
                   entity: "JournalEntry",
@@ -784,9 +783,10 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
 
           if (!isDryRun) {
             await prismaClient.$transaction(async (tx) => {
+              await tx.journalEntryLine.deleteMany({where:{journalEntryId:candidate.id}});
               await tx.journalEntry.delete({ where: { id: candidate.id } });
               await tx.auditLog.create({
-                data: {
+                data: { actorId: "SYSTEM_RECONCILIATION",
                   code: `AUD-DEDUP-${candidate.id.replace(/[^a-zA-Z0-9-]/g, '')}-${i}-${Date.now()}`,
                   action: "DEDUPLICATE_ARCHIVE",
                   entity: "JournalEntry",
@@ -865,7 +865,7 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
             data: { balance: expectedBalance },
           });
           if (updated.count !== 1) throw new Error(`Account ${acc.code} changed during reconciliation; retry from a fresh dry run.`);
-          await tx.auditLog.create({ data: { code: `AUD-BALANCE-${randomUUID()}`, action: "ACCOUNT_BALANCE_RECONCILED", entity: "Account", entityId: acc.id, details: JSON.stringify({ policy: "POSTED_ONLY", before: acc.balance, after: expectedBalance, discrepancyReview: accountsWithDiscrepancies.has(acc.id), journalEvidenceRetained: true, actor: "SYSTEM_RECONCILIATION" }) } });
+          await tx.auditLog.create({ data: { actorId: "SYSTEM_RECONCILIATION",  code: `AUD-BALANCE-${randomUUID()}`, action: "ACCOUNT_BALANCE_RECONCILED", entity: "Account", entityId: acc.id, details: JSON.stringify({ policy: "POSTED_ONLY", before: acc.balance, after: expectedBalance, discrepancyReview: accountsWithDiscrepancies.has(acc.id), journalEvidenceRetained: true, actor: "SYSTEM_RECONCILIATION" }) } });
         });
       }
     }

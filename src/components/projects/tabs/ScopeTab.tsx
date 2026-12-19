@@ -1,10 +1,11 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import { Plus, X, Layers, CheckCircle2, AlertCircle, Trash2, Ruler, Receipt, MapPin } from "lucide-react";
 import { ActionButton, EmptyState } from "../../SharedComponents";
 import { shouldMask, hasPermission } from "../../../lib/erp-engines";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 export default function ScopeTab({ project, onUpdate }: { project: any, onUpdate: () => void }) {
   const role = getRole();

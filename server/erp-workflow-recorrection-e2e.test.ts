@@ -369,10 +369,12 @@ describe("End-to-End ERP Workflow Recorrection (Waves R1-R3 & M40)", () => {
     expect(soFromProp.data.items).toHaveLength(1);
     expect(soFromProp.data.items[0].description).toBe("Concrete Foundation Lot");
 
+    const lot = await prisma.material.create({data:{code:`LOT-${suffix}`,name:"Contract Material Supply Lot",unitCost:500}});
+    cleanup.materialIds.push(lot.id);
     const soDirectContract = await api("POST", "/api/sales/orders", {
       clientId: client.id,
       contractId: contract.id,
-      items: [{ description: "Contract Material Supply Lot", quantity: 2, unitPrice: 1000 }],
+      items: [{ materialId: lot.id, description: "Contract Material Supply Lot", quantity: 2, unitPrice: 1000 }],
     }, salesAuth);
     expect(soDirectContract.status).toBe(201);
     cleanup.salesOrderIds.push(soDirectContract.data.id);

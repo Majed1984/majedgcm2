@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../lib/authUtils";
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -49,7 +50,7 @@ export default function ManpowerAnalyticsHub({
 }: {
   initialTab?: HubTab;
 }) {
-  const activeRole = localStorage.getItem("gcm_user_role") || "Viewer";
+  const activeRole = sessionRoleValue() || "Viewer";
   const [activeTab, setActiveTab] = useState<HubTab>(initialTab);
   const [dimension, setDimension] = useState<MarginDimension>("client");
   const [analytics, setAnalytics] = useState<any>(null);

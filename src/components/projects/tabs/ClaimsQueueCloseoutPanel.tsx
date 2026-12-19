@@ -1,3 +1,4 @@
+import {getAuthenticatedRole as sessionRoleValue} from "../../../lib/authUtils";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -17,7 +18,7 @@ import { ActionButton, StatusBadge } from "../../SharedComponents";
 import { hasPermission, shouldMask } from "../../../lib/erp-engines";
 import { useLanguage } from "../../../lib/i18n";
 
-const getRole = () => localStorage.getItem("gcm_user_role") || "Viewer";
+const getRole = () => sessionRoleValue() || "Viewer";
 
 function deriveHoldCodes(item: any): Array<"UNPRICED_BOQ" | "BLOCKED_GATE" | "NOT_ELIGIBLE"> {
   const codes = new Set<"UNPRICED_BOQ" | "BLOCKED_GATE" | "NOT_ELIGIBLE">();

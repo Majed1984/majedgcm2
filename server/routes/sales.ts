@@ -1,3 +1,4 @@
+import {checkCustomerCreditLimit} from "../services/customer-credit";
 import express from "express";
 import {
   prisma,
@@ -58,57 +59,7 @@ async function ensureDefaultWarehouse(tx: any) {
   return wh;
 }
 
-async function checkCustomerCreditLimit(
-  db: any,
-  client: { id: string; creditLimit?: number | null; creditUnlimited?: boolean | null },
-  additionalOrderGross: number,
-  excludeOrderId?: string
-): Promise<{ ok: boolean; creditLimit: number; currentExposure: number; projectedExposure: number; unlimited?: boolean }> {
-  if (client.creditUnlimited === true) {
-    return { ok: true, creditLimit: 0, currentExposure: 0, projectedExposure: additionalOrderGross, unlimited: true };
-  }
-  const limit = Number(client.creditLimit || 0);
 
-  const [unpaidInvoices, openOrders] = await Promise.all([
-    db.financeInvoice.findMany({
-      where: { clientId: client.id, isIssued: true, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
-      include: { payments: true },
-    }),
-    db.salesOrder.findMany({
-      where: {
-        clientId: client.id,
-        status: { in: ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"] },
-        ...(excludeOrderId ? { id: { not: excludeOrderId } } : {}),
-      },
-    }),
-  ]);
-
-  let openAr = 0;
-  for (const inv of unpaidInvoices) {
-    const gross = inv.grossAmount ?? roundHalala(inv.amount * 1.15);
-    const paid = inv.payments.reduce((pSum: number, p: any) => pSum + Number(p.amount || 0), 0);
-    const remaining = Math.max(0, gross - paid);
-    if (inv.invoiceTypeCode === "381") {
-      openAr = roundHalala(openAr - remaining);
-    } else {
-      openAr = roundHalala(openAr + remaining);
-    }
-  }
-  openAr = Math.max(0, openAr);
-
-  const unbilledOrders = openOrders.reduce(
-    (sum: number, o: any) => sum + Math.max(0, Number(o.grossTotal || 0) - Number(o.invoicedAmount || 0)),
-    0
-  );
-  const currentExposure = roundHalala(openAr + unbilledOrders);
-  const projectedExposure = roundHalala(currentExposure + additionalOrderGross);
-  return {
-    ok: projectedExposure <= limit,
-    creditLimit: limit,
-    currentExposure,
-    projectedExposure,
-  };
-}
 
 // ============================================================================
 // 1. UNIFIED PRODUCT & SERVICE CATALOGUE + EFFECTIVE PRICE RESOLUTION
@@ -454,36 +405,6 @@ router.post("/orders", async (req, res) => {
       const unitPrice = roundHalala(rawPrice);
       const discountPct = rawDiscountPct;
 
-      // 3a: Validate unitPrice against floor price and price list / client override
-      if (raw.materialId) {
-        const mat = matMap.get(String(raw.materialId));
-        if (mat && mat.floorPrice != null && unitPrice < roundHalala(mat.floorPrice) - 0.001) {
-          throw Object.assign(
-            new Error(`Line ${idx + 1} (${mat.code}): unitPrice SAR ${unitPrice.toFixed(2)} is below floor price SAR ${mat.floorPrice.toFixed(2)}.`),
-            { httpStatus: 400, code: "BELOW_FLOOR_PRICE" }
-          );
-        }
-        const override = overrideMap.get(String(raw.materialId));
-        const plItem = plItemMap.get(String(raw.materialId));
-        if (override) {
-          const minOverride = roundHalala(override.unitPrice * (1 - (override.discountPct || 0) / 100));
-          if (unitPrice < minOverride - 0.01) {
-            throw Object.assign(
-              new Error(`Line ${idx + 1}: unitPrice SAR ${unitPrice.toFixed(2)} is below client agreed price SAR ${minOverride.toFixed(2)}.`),
-              { httpStatus: 400, code: "BELOW_PRICE_LIST" }
-            );
-          }
-        } else if (plItem) {
-          const minPl = roundHalala(plItem.unitPrice * (1 - (plItem.discountPct || 0) / 100));
-          if (unitPrice < minPl - 0.01) {
-            throw Object.assign(
-              new Error(`Line ${idx + 1}: unitPrice SAR ${unitPrice.toFixed(2)} is below price list minimum SAR ${minPl.toFixed(2)}.`),
-              { httpStatus: 400, code: "BELOW_PRICE_LIST" }
-            );
-          }
-        }
-      }
-
       const grossBeforeDiscount = roundHalala(qty * unitPrice);
       let discountAmount: number;
       if (raw.discountAmount !== undefined && raw.discountAmount !== null && raw.discountAmount !== "") {
@@ -499,6 +420,40 @@ router.post("/orders", async (req, res) => {
         discountAmount = roundHalala(grossBeforeDiscount * (discountPct / 100));
       }
       const lineTotal = roundHalala(Math.max(0, grossBeforeDiscount - discountAmount));
+      // 3a: Validate unitPrice against floor price and price list / client override
+      if (!raw.materialId || !matMap.has(String(raw.materialId))) {
+        throw Object.assign(new Error(`Select a valid product or service on line ${idx+1}.`), { httpStatus: 400, code: "INVALID_MATERIAL" });
+      }
+      {
+        const effectivePrice = roundHalala(lineTotal / qty);
+        const mat = matMap.get(String(raw.materialId));
+        if (mat && mat.floorPrice != null && effectivePrice < roundHalala(mat.floorPrice) - 0.001) {
+          throw Object.assign(
+            new Error(`Line ${idx + 1} (${mat.code}): unitPrice SAR ${effectivePrice.toFixed(2)} is below floor price SAR ${mat.floorPrice.toFixed(2)}.`),
+            { httpStatus: 400, code: "BELOW_FLOOR_PRICE" }
+          );
+        }
+        const override = overrideMap.get(String(raw.materialId));
+        const plItem = plItemMap.get(String(raw.materialId));
+        if (override) {
+          const minOverride = roundHalala(override.unitPrice * (1 - (override.discountPct || 0) / 100));
+          if (effectivePrice < minOverride - 0.001) {
+            throw Object.assign(
+              new Error(`Line ${idx + 1}: unitPrice SAR ${effectivePrice.toFixed(2)} is below client agreed price SAR ${minOverride.toFixed(2)}.`),
+              { httpStatus: 400, code: "BELOW_PRICE_LIST" }
+            );
+          }
+        } else if (plItem) {
+          const minPl = roundHalala(plItem.unitPrice * (1 - (plItem.discountPct || 0) / 100));
+          if (effectivePrice < minPl - 0.001) {
+            throw Object.assign(
+              new Error(`Line ${idx + 1}: unitPrice SAR ${effectivePrice.toFixed(2)} is below price list minimum SAR ${minPl.toFixed(2)}.`),
+              { httpStatus: 400, code: "BELOW_PRICE_LIST" }
+            );
+          }
+        }
+      }
+
       if (raw.vatRate !== undefined && raw.vatRate !== null && !Number.isFinite(Number(raw.vatRate))) {
         throw Object.assign(new Error(`Invalid vatRate on line ${idx + 1}.`), { httpStatus: 400, code: "INVALID_NUMERIC_INPUT" });
       }

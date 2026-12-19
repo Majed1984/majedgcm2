@@ -920,7 +920,7 @@ function registerManpowerOutputSecuritySuite(
       expect(dbTs.total_approved_regular_hours).toBe(16);
       expect(dbTs.total_approved_overtime_hours).toBe(4);
       expect(dbTs.payroll_records.length).toBe(2);
-      expect(dbTs.invoice_records.length).toBe(2);
+      expect(dbTs.invoice_records.map((row: any) => row.worker_id)).toEqual([fix.workers[0].id]);
 
       const prW1 = dbTs.payroll_records.find((r: any) => r.worker_id === fix.workers[0].id);
       const prW2 = dbTs.payroll_records.find((r: any) => r.worker_id === fix.workers[1].id);

@@ -157,15 +157,41 @@ describe("Group 6 — Data Model, Ops & Docs Regression Suite (6a–6e)", () => 
     expect(adr).toContain("Rollback");
 
     const migGuide = fs.readFileSync(path.join(repoRoot, "MIGRATION_AND_ROLLBACK_GUIDE.md"), "utf8");
-    expect(migGuide).toContain("50 immutable PostgreSQL migrations");
+    expect(migGuide).toContain("51 immutable PostgreSQL migrations");
     expect(migGuide).toContain("154 Prisma models");
 
     const verification = fs.readFileSync(path.join(repoRoot, "docs", "ENTERPRISE-VERIFICATION.md"), "utf8");
-    expect(verification).toContain("50 PostgreSQL migrations");
+    expect(verification).toContain("51 PostgreSQL migrations");
     expect(verification).toContain("154 Prisma models");
 
     const remediation = fs.readFileSync(path.join(repoRoot, "docs", "ERP-REVIEW-REMEDIATION.md"), "utf8");
-    expect(remediation).toContain("50 PostgreSQL migrations");
+    expect(remediation).toContain("51 PostgreSQL migrations");
     expect(remediation).toContain("154 Prisma models");
   });
+});
+
+it("classifies every numeric field on core money models and enforces role visibility", async () => {
+  const { numericFields, applyNumericAccess } = await import("./services/money-field-access");
+  const { ROLES, shouldMask } = await import("../src/lib/erp-engines");
+  const schema = fs.readFileSync(schemaPath, "utf8");
+  for (const [name, entries] of Object.entries(numericFields)) {
+    const body = schema.split("model " + name + " {")[1].split("\n}")[0];
+    const fields = [...body.matchAll(/^\s*(\w+)\s+(?:Int|Float|Decimal|BigInt)\b/gm)].map(m=>m[1]);
+    expect(Object.values(entries).flat().sort(),name).toEqual(fields.sort());
+    for (const role of [...ROLES, "Unknown"]) {
+      const row = Object.fromEntries(fields.map(f=>[f,123]));
+      applyNumericAccess(row,role);
+      for (const [category, keys] of Object.entries(entries)) {
+        const hidden = category !== "public" && shouldMask(role,category as "finance_totals"|"payroll_salaries");
+        for (const key of keys) expect(row[key],name+"."+key+" "+role).toBe(hidden ? "Restricted" : 123);
+      }
+    }
+  }
+});
+
+it("does not expose raw exception details in literal 5xx JSON responses on audited routes", () => {
+  for (const name of ["finance","projects","manpower"]) {
+    const source = fs.readFileSync(path.join(repoRoot,"server/routes",name+".ts"),"utf8");
+    expect(source,name).not.toMatch(/res\.status\(5\d\d\)\.json\(\{[^}]*?(?:\b(?:err|error|e)\??\.message|String\(e\))/);
+  }
 });
