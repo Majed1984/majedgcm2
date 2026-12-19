@@ -1,7 +1,11 @@
+function isExplicitSimulationEnabled(): boolean {
+  return process.env.ZATCA_SIMULATION_MODE === "true" || process.env.NODE_ENV === "test";
+}
+
 function requireSimulation() {
-  if (process.env.ZATCA_SIMULATION_MODE === "false" ||
-      (process.env.NODE_ENV === "production" && process.env.ZATCA_SIMULATION_MODE !== "true"))
-    throw new Error("Live QR generation requires a valid signing certificate and complete fiscal stamp.");
+  if (process.env.ZATCA_SIMULATION_MODE === "false" || !isExplicitSimulationEnabled()) {
+    throw new Error("Live QR generation requires a valid signing certificate and complete fiscal stamp (set ZATCA_SIMULATION_MODE=true only for explicit simulation).");
+  }
 }
 import crypto from "crypto";
 import QRCode from "qrcode";
@@ -24,6 +28,8 @@ export interface ZatcaPhase2QrResult {
   tlvBuffer: Buffer;
   svg: string;
   dataUrl: string;
+  isSimulated: boolean;
+  simulationMarker?: string;
   tags: {
     tag1_sellerName: string;
     tag2_vatNumber: string;
@@ -76,6 +82,7 @@ export function extractCertCryptoDetails(certificateBase64: string): {
   cleanBase64: string;
   certDer: Buffer;
   isValidDer: boolean;
+  isSimulated: boolean;
   publicKeyDer?: Buffer;
   signatureBytes?: Buffer;
 } {
@@ -93,6 +100,7 @@ export function extractCertCryptoDetails(certificateBase64: string): {
       cleanBase64,
       certDer,
       isValidDer,
+      isSimulated: details.isSimulated,
       publicKeyDer: details.publicKeyDer,
       signatureBytes: details.signatureBytes,
     };
@@ -103,6 +111,7 @@ export function extractCertCryptoDetails(certificateBase64: string): {
       cleanBase64,
       certDer,
       isValidDer,
+      isSimulated: true,
       publicKeyDer: hash,
       signatureBytes: hash,
     };
@@ -115,6 +124,7 @@ export function extractCertCryptoDetails(certificateBase64: string): {
 export function extractX509CertDetails(certificatePem: string): {
   publicKeyDer: Buffer;
   signatureBytes: Buffer;
+  isSimulated: boolean;
 } {
   try {
     const cert = new crypto.X509Certificate(certificatePem);
@@ -142,13 +152,14 @@ export function extractX509CertDetails(certificatePem: string): {
       throw new Error("Invalid certificate signature");
     const signatureBytes = rawDer.subarray(signature.offset + 1, signature.end);
 
-    return { publicKeyDer, signatureBytes };
+    return { publicKeyDer, signatureBytes, isSimulated: false };
   } catch {
     requireSimulation();
     const hash = crypto.createHash("sha256").update(certificatePem).digest();
     return {
       publicKeyDer: hash,
       signatureBytes: hash,
+      isSimulated: true,
     };
   }
 }
@@ -275,11 +286,13 @@ export class ZatcaQrTlvService {
     let signatureBuf: Buffer | undefined;
     let publicKeyBuf: Buffer | undefined;
     let certSigBuf: Buffer | undefined;
+    let simulated = false;
 
     if (certificatePem) {
       const extracted = extractX509CertDetails(certificatePem);
       publicKeyBuf = extracted.publicKeyDer;
       certSigBuf = extracted.signatureBytes;
+      if (extracted.isSimulated) simulated = true;
     }
 
     if (params.publicKey) {
@@ -301,14 +314,17 @@ export class ZatcaQrTlvService {
     // If any cryptographic field is absent, generate simulation ECDSA stamp
     if (!signatureBuf || !publicKeyBuf || !certSigBuf) {
       requireSimulation();
+      simulated = true;
       const sim = generateEphemeralCryptoStamp(hashBuf);
       signatureBuf = signatureBuf || sim.signature;
       publicKeyBuf = publicKeyBuf || sim.publicKeyDer;
       certSigBuf = certSigBuf || sim.certSignature;
     }
 
-    // Build the 9 Tags
-    const tag1 = encodeTlvTag(1, sellerName);
+    // Build the 9 Tags (marking simulated seller name when simulation stamp was used)
+    const markedSellerName =
+      simulated && !sellerName.includes("[SIMULATED]") ? `${sellerName} [SIMULATED]` : sellerName;
+    const tag1 = encodeTlvTag(1, markedSellerName);
     const tag2 = encodeTlvTag(2, vatNumber);
     const tag3 = encodeTlvTag(3, formattedTimestamp);
     const tag4 = encodeTlvTag(4, formattedInvoiceTotal);
@@ -353,14 +369,18 @@ export class ZatcaQrTlvService {
     ]);
 
     const decoded = decodeZatcaPhase2Tlv(base64Tlv);
+    const decodedSeller = decoded[1]?.toString("utf-8") || params.sellerName;
+    const isSimulated = decodedSeller.includes("[SIMULATED]");
 
     return {
       base64Tlv,
       tlvBuffer,
       svg,
       dataUrl,
+      isSimulated,
+      ...(isSimulated ? { simulationMarker: "SIMULATED_ZATCA_QR" } : {}),
       tags: {
-        tag1_sellerName: decoded[1]?.toString("utf-8") || params.sellerName,
+        tag1_sellerName: decodedSeller,
         tag2_vatNumber: decoded[2]?.toString("utf-8") || params.vatNumber,
         tag3_timestamp: decoded[3]?.toString("utf-8") || params.timestamp,
         tag4_invoiceTotal: decoded[4]?.toString("utf-8") || params.invoiceTotal,

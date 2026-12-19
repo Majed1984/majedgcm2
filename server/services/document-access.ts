@@ -10,15 +10,45 @@ function deletionPending(doc: { uploadMetadata?: string | null }): boolean {
   }
 }
 
+export function deriveDocumentClassification(doc: { entityType?: string | null; name?: string | null }): string {
+  const lowerType = typeof doc.entityType === "string" ? doc.entityType.trim().toLowerCase() : "";
+  const lowerName = typeof doc.name === "string" ? doc.name.toLowerCase() : "";
+
+  if (lowerType === "payroll" || lowerType === "payslip" || lowerName.includes("salary") || lowerName.includes("payslip") || lowerName.includes("payroll")) {
+    return "PAYROLL";
+  }
+  if (lowerType === "finance" || lowerType === "financeinvoice" || lowerType === "invoice" || lowerName.includes("invoice") || lowerName.includes("financial")) {
+    return "FINANCE";
+  }
+  if (
+    (lowerType === "proposal" || lowerType === "contract" || lowerName.includes("proposal") || lowerName.includes("contract")) &&
+    !["worker", "hremployee", "employee", "employeecontract", "workercontract", "workercertification"].includes(lowerType)
+  ) {
+    return "COMMERCIAL";
+  }
+  if (lowerType === "procurement" || lowerType === "purchaseorder" || lowerType === "vendorbill" || lowerName.includes("purchase order") || lowerName.includes("vendor bill")) {
+    return "PROCUREMENT";
+  }
+  if (["hremployee", "employee", "employeecontract"].includes(lowerType)) {
+    return "HR";
+  }
+  if (["project", "stage", "milestone", "subcontract", "variationorder", "amendment", "projectcontrol", "projectdlp", "projectrfi", "projectsnag"].includes(lowerType)) {
+    return "PROJECT";
+  }
+  return "GENERAL";
+}
+
 export function checkDocumentAccess(
   role: string,
-  doc: { entityType?: string | null; name?: string | null }
+  doc: { entityType?: string | null; name?: string | null; classification?: string | null }
 ): { allowed: boolean; reason?: string } {
   const entityType = typeof doc.entityType === "string" ? doc.entityType.trim() : "";
   const lowerType = entityType.toLowerCase();
   const lowerName = typeof doc.name === "string" ? doc.name.toLowerCase() : "";
+  const classification = typeof doc.classification === "string" ? doc.classification.trim().toUpperCase() : "";
 
   const isPayrollDoc =
+    classification === "PAYROLL" ||
     lowerType === "payroll" ||
     lowerType === "payslip" ||
     lowerName.includes("salary") ||
@@ -34,6 +64,7 @@ export function checkDocumentAccess(
   }
 
   const isFinanceDoc =
+    classification === "FINANCE" ||
     lowerType === "finance" ||
     lowerType === "financeinvoice" ||
     lowerType === "invoice" ||
@@ -49,6 +80,7 @@ export function checkDocumentAccess(
   }
 
   const isProposalOrContractDoc =
+    classification === "COMMERCIAL" ||
     lowerType === "proposal" ||
     lowerType === "contract" ||
     lowerName.includes("proposal") ||
@@ -64,6 +96,7 @@ export function checkDocumentAccess(
   }
 
   const isProcurementDoc =
+    classification === "PROCUREMENT" ||
     lowerType === "procurement" ||
     lowerType === "purchaseorder" ||
     lowerType === "vendorbill" ||

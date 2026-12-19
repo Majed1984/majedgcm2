@@ -2313,7 +2313,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
           : roundHalala(netAmount + vatAmount);
 
       const [allPayments, issuedAdjustments] = await Promise.all([
-        tx.payment.findMany({ where: { invoiceId: inv.id } }),
+        tx.payment.findMany({ where: { invoiceId: inv.id, status: { not: "VOIDED" } } }),
         tx.financeInvoice.findMany({
           where: { originalInvoiceId: inv.id, isIssued: true, status: { not: "CANCELLED" } },
           select: { invoiceTypeCode: true, amount: true, vatAmount: true, grossAmount: true },
@@ -2356,6 +2356,42 @@ router.post("/invoices/:id/payments", async (req, res) => {
       }
 
       const paymentDate = givenDate ?? new Date();
+      const endOfTodayUtc = new Date();
+      endOfTodayUtc.setUTCHours(23, 59, 59, 999);
+      if (paymentDate.getTime() > endOfTodayUtc.getTime()) {
+        throw Object.assign(
+          new Error("Payment date cannot be in the future."),
+          { httpStatus: 400, code: "FUTURE_PAYMENT_DATE" }
+        );
+      }
+      const invoiceRefDate = new Date(inv.zatcaSubmittedAt ?? inv.createdAt);
+      const startOfInvoiceDayUtc = new Date(invoiceRefDate);
+      startOfInvoiceDayUtc.setUTCHours(0, 0, 0, 0);
+      if (paymentDate.getTime() < startOfInvoiceDayUtc.getTime()) {
+        throw Object.assign(
+          new Error("Payment date cannot precede the invoice date."),
+          { httpStatus: 400, code: "PAYMENT_BEFORE_INVOICE_DATE" }
+        );
+      }
+
+      if (role === "Collector") {
+        const invClient = await tx.client.findUnique({ where: { id: inv.clientId } });
+        if (!invClient || !user?.id || invClient.collectorUserId !== user.id) {
+          throw Object.assign(
+            new Error("Collector role is restricted to collecting payments for assigned clients only."),
+            { httpStatus: 403, code: "COLLECTOR_CLIENT_FORBIDDEN" }
+          );
+        }
+        const allowedCollectorMethods = new Set(["CASH", "BANK_TRANSFER", "CHEQUE", "MADA", "CARD"]);
+        const normalizedMethod = method.trim().toUpperCase().replace(/\s+/g, "_");
+        if (!allowedCollectorMethods.has(normalizedMethod) || (cashAccount.code !== "1010" && !selectedBank)) {
+          throw Object.assign(
+            new Error("Collector role is restricted to cash and active bank accounts."),
+            { httpStatus: 403, code: "COLLECTOR_ACCOUNT_FORBIDDEN" }
+          );
+        }
+      }
+
       await AccountingAutomationService.assertAccountingPeriodOpen(paymentDate, tx);
 
       const year = paymentDate.getFullYear();
@@ -2372,6 +2408,8 @@ router.post("/invoices/:id/payments", async (req, res) => {
           paymentMethod: method,
           reference,
           paymentDate,
+          status: "POSTED",
+          recordedById: user?.id || null,
         },
         include: {
           bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } },
@@ -2526,6 +2564,161 @@ router.get("/accounts", async (req, res) => {
   }
 });
 
+router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: finance approval permission is required to void or reverse a payment." });
+    }
+    const reason = String(req.body?.reason || "").trim();
+    if (!reason) {
+      return res.status(400).json({ error: "A reversal reason is required to void a payment.", code: "REASON_REQUIRED" });
+    }
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const payment = await tx.payment.findUnique({
+        where: { id: req.params.id },
+        include: { invoice: true, bankAccount: true },
+      });
+      if (!payment) {
+        throw Object.assign(new Error("Payment not found."), { httpStatus: 404 });
+      }
+      if (payment.status === "VOIDED") {
+        throw Object.assign(new Error(`Payment ${payment.code} has already been voided.`), { httpStatus: 409, code: "PAYMENT_ALREADY_VOIDED" });
+      }
+
+      // Segregation of Duties: a different authorized approver must void/reverse the payment
+      let recorderId = payment.recordedById || null;
+      if (!recorderId) {
+        const createAudit = await tx.auditLog.findFirst({
+          where: { entity: "Payment", entityId: payment.id, action: { in: ["CREATE", "create"] } },
+          orderBy: { createdAt: "asc" },
+          select: { actorId: true, details: true },
+        });
+        if (createAudit?.actorId) recorderId = createAudit.actorId;
+        else if (createAudit?.details && ((actor?.id && createAudit.details.includes(actor.id)) || (actor?.email && createAudit.details.includes(actor.email)))) {
+          throw Object.assign(new Error("Segregation of Duties violation: a different approver must void this payment."), { httpStatus: 403, code: "PAYMENT_VOID_SELF_APPROVAL_DENIED" });
+        }
+      }
+      if (recorderId && actor?.id && recorderId === actor.id) {
+        throw Object.assign(new Error("Segregation of Duties violation: a different approver must void this payment."), { httpStatus: 403, code: "PAYMENT_VOID_SELF_APPROVAL_DENIED" });
+      }
+
+      const reversalDate = new Date();
+      await AccountingAutomationService.assertAccountingPeriodOpen(reversalDate, tx);
+
+      // Reverse original PAYMENT journal entry
+      const origJv = await tx.journalEntry.findFirst({
+        where: { referenceType: "PAYMENT", referenceId: payment.id, status: "POSTED" },
+        include: { lines: { include: { account: true } } },
+        orderBy: { createdAt: "desc" },
+      });
+
+      let reversalJv: any = null;
+      if (origJv && origJv.lines.length > 0) {
+        const revCode = await AccountingAutomationService.generateJvCode("JV-PAY-VOID", tx);
+        reversalJv = await tx.journalEntry.create({
+          data: {
+            code: revCode,
+            entryDate: reversalDate,
+            description: `Void/Reversal of Payment ${payment.code} (${payment.invoice.code}) — ${reason}`,
+            referenceType: "REVERSAL",
+            referenceId: payment.id,
+            status: "POSTED",
+            totalDebit: origJv.totalCredit,
+            totalCredit: origJv.totalDebit,
+            lines: {
+              create: origJv.lines.map((l) => ({
+                accountId: l.accountId,
+                debit: roundHalala(l.credit),
+                credit: roundHalala(l.debit),
+                description: `Reversal: ${l.description || payment.code}`,
+              })),
+            },
+          },
+          include: { lines: { include: { account: true } } },
+        });
+
+        await tx.journalEntry.update({
+          where: { id: origJv.id },
+          data: { status: "REVERSED" },
+        });
+
+        for (const l of origJv.lines) {
+          const isDebitNormal = ["ASSET", "EXPENSE"].includes(String(l.account.type || "").toUpperCase());
+          // Swapped debit/credit: new debit = l.credit, new credit = l.debit
+          const delta = isDebitNormal ? roundHalala(l.credit - l.debit) : roundHalala(l.debit - l.credit);
+          if (Math.abs(delta) > 0.0001) {
+            await tx.account.update({
+              where: { id: l.accountId },
+              data: { balance: { increment: delta } },
+            });
+          }
+        }
+      }
+
+      // Restore bank account balance
+      if (payment.bankAccountId) {
+        await tx.bankAccount.update({
+          where: { id: payment.bankAccountId },
+          data: { currentBalance: { decrement: payment.amount } },
+        });
+      }
+
+      // Mark payment VOIDED
+      const voidedPayment = await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: "VOIDED",
+          reversedById: actor?.id || null,
+          reversedAt: reversalDate,
+          reversalJournalEntryId: reversalJv?.id || null,
+          reversalReason: reason,
+        },
+      });
+
+      // Recalculate invoice paid total & status
+      const remainingPayments = await tx.payment.findMany({
+        where: { invoiceId: payment.invoiceId, status: { not: "VOIDED" } },
+      });
+      const remainingPaid = roundHalala(remainingPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
+      const invGross = roundHalala(payment.invoice.grossAmount ?? (Number(payment.invoice.amount || 0) + Number(payment.invoice.vatAmount || 0)));
+      const restoredStatus =
+        remainingPaid <= 0.005
+          ? "UNPAID"
+          : remainingPaid >= invGross - 0.005
+            ? "PAID"
+            : "PARTIAL";
+
+      const updatedInvoice = await tx.financeInvoice.update({
+        where: { id: payment.invoiceId },
+        data: { status: restoredStatus },
+      });
+
+      await logAudit(
+        "VOID",
+        "Payment",
+        payment.id,
+        `Voided payment ${payment.code} (SAR ${payment.amount.toFixed(2)}) on invoice ${payment.invoice.code}; restored status to ${restoredStatus}; reason: ${reason}`,
+        actor || role,
+        tx
+      );
+
+      return {
+        payment: voidedPayment,
+        invoice: updatedInvoice,
+        reversalJournalEntry: reversalJv,
+        restoredBalanceDue: roundHalala(Math.max(0, invGross - remainingPaid)),
+      };
+    });
+
+    res.json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to void payment", ...(e.code ? { code: e.code } : {}) });
+  }
+});
+
 router.get("/journal-entries", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
@@ -2615,15 +2808,27 @@ router.post("/journal-entries", async (req, res) => {
       });
     }
 
-    const RESERVED_REF_TYPES = ["INVOICE", "GRN", "PAYROLL_BATCH", "PAYMENT", "VENDOR_BILL"];
+    const RESERVED_REF_TYPES = [
+      "INVOICE",
+      "GRN",
+      "PAYROLL_BATCH",
+      "PAYMENT",
+      "VENDOR_BILL",
+      "CUSTOMER_REFUND",
+      "POS_SALE",
+      "POS_COGS",
+      "REVERSAL",
+      "FISCAL_CLOSE",
+    ];
     const sanitizedRefType = referenceType ? String(referenceType).trim().toUpperCase() : "MANUAL";
-    if (RESERVED_REF_TYPES.includes(sanitizedRefType)) {
+    if (RESERVED_REF_TYPES.includes(sanitizedRefType) || sanitizedRefType.startsWith("PDC_")) {
       return res.status(400).json({
         error: `Reference type '${sanitizedRefType}' is reserved for automated sub-ledger postings. Use 'MANUAL' or 'ADJUSTMENT'.`,
         code: "RESERVED_REFERENCE_TYPE",
       });
     }
 
+    const CONTROL_ACCOUNT_CODES = new Set(["1010", "1200", "2010", "2050", "1300"]);
     const accountIds = Array.from(new Set(lines.map((l: any) => String(l.accountId || "")).filter(Boolean)));
     if (accountIds.length === 0) {
       return res.status(400).json({ error: "Each journal line must reference a valid accountId." });
@@ -2639,6 +2844,12 @@ router.post("/journal-entries", async (req, res) => {
       }
       if (!acc.isActive) {
         return res.status(400).json({ error: `Account '${acc.code} - ${acc.name}' is inactive.` });
+      }
+      if (sanitizedRefType === "MANUAL" && (CONTROL_ACCOUNT_CODES.has(acc.code) || acc.isControl)) {
+        return res.status(400).json({
+          error: `Control account '${acc.code} - ${acc.name}' cannot be posted via MANUAL journal entries. Use the appropriate sub-ledger module.`,
+          code: "CONTROL_ACCOUNT_MANUAL_POSTING_BLOCKED",
+        });
       }
     }
 

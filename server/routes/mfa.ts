@@ -2,12 +2,23 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../db';
 import { mfaActor, mfaRequired, startEnrollment, completeFactor, disableMfa } from '../services/mfa';
+import { parseCookieHeader, setAuthCookies } from '../utils';
 export const mfaRouter = express.Router();
 mfaRouter.use((_req,res,next) => { res.setHeader('Cache-Control','no-store'); next(); });
 mfaRouter.use(rateLimit({ windowMs: 15*60*1000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false, validate: { trustProxy: false, xForwardedForHeader: false, forwardedHeader: false } }));
-const token = (req: express.Request) => req.get('Authorization')?.replace(/^Bearer /,'') || '';
+const token = (req: express.Request) => req.get('Authorization')?.replace(/^Bearer /,'') || parseCookieHeader(req.headers.cookie)['gcm_session'] || '';
 function endpoint(handler: (req: express.Request, actor: any) => Promise<any>, allowSession = true): express.RequestHandler {
-  return async (req,res) => { try { const actor = await mfaActor(token(req),allowSession); res.json(await handler(req,actor)); } catch (e: any) { res.status(e.httpStatus || 503).json({ error: e.httpStatus ? e.message : 'Authenticator service unavailable.', code: 'MFA_ACTION_FAILED' }); } };
+  return async (req,res) => {
+    try {
+      const actor = await mfaActor(token(req),allowSession);
+      const out = await handler(req,actor);
+      if (out && typeof out === 'object' && typeof out.token === 'string') {
+        const csrfToken = setAuthCookies(req, res, out.token);
+        return res.json({ ...out, csrfToken });
+      }
+      res.json(out);
+    } catch (e: any) { res.status(e.httpStatus || 503).json({ error: e.httpStatus ? e.message : 'Authenticator service unavailable.', code: 'MFA_ACTION_FAILED' }); }
+  };
 }
 mfaRouter.get('/status',endpoint(async (_req,{user,claims}) => {
   if (claims.purpose) throw Object.assign(new Error('Complete authentication first.'),{httpStatus:401});

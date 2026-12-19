@@ -31,6 +31,10 @@ export interface UserIdentityRecord {
   passwordHash: string;
   sessionVersion?: number;
   isActive: boolean;
+  failedLoginAttempts?: number;
+  lockedUntil?: Date | null;
+  lastFailedLoginAuditAt?: Date | null;
+  lastFailedLoginIp?: string | null;
   createdAt: Date;
 }
 
@@ -40,6 +44,10 @@ export interface SafeUserConflictSummary {
   name: string;
   role: string;
   isActive: boolean;
+  failedLoginAttempts?: number;
+  lockedUntil?: Date | null;
+  lastFailedLoginAuditAt?: Date | null;
+  lastFailedLoginIp?: string | null;
   createdAt: Date;
 }
 
@@ -143,6 +151,10 @@ export async function findUsersByNormalizedEmail(
       passwordHash: true,
       sessionVersion: true,
       isActive: true,
+      failedLoginAttempts: true,
+      lockedUntil: true,
+      lastFailedLoginAuditAt: true,
+      lastFailedLoginIp: true,
       createdAt: true,
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -196,6 +208,10 @@ export async function findEmailIdentityConflicts(dbClient: any): Promise<EmailCo
       name: true,
       role: true,
       isActive: true,
+      failedLoginAttempts: true,
+      lockedUntil: true,
+      lastFailedLoginAuditAt: true,
+      lastFailedLoginIp: true,
       createdAt: true,
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],

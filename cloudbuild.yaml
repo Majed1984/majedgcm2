@@ -43,6 +43,18 @@ steps:
       - 'push'
       - 'me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA'
 
+  # Step 3b: Create an on-demand Cloud SQL backup before running schema migrations
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: 'backup-db-pre-migrate'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        gcloud sql backups create \
+          --instance=gcm-postgres \
+          --description="Pre-migration backup for commit $COMMIT_SHA"
+
   # Step 4: Run Prisma Database Migrations against Cloud SQL (me-central2:gcm-postgres)
   # Uses bash entrypoint so $$DATABASE_URL from secretEnv is expanded before invoking exec-wrapper
   - name: 'gcr.io/google-appengine/exec-wrapper'

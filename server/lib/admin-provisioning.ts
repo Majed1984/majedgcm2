@@ -296,6 +296,7 @@ export async function claimInitialAdminAtomically(
         await tx.auditLog.create({
           data: {
             code: auditCode,
+            actorId: user.id,
             action: method === "CLI_INIT" ? "INIT_PRODUCTION_ADMIN" : "INITIAL_ADMIN_BOOTSTRAPPED",
             entity: "User",
             entityId: user.id,

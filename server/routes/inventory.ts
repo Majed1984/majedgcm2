@@ -8,6 +8,7 @@ import {
   maskEntity,
   logAudit,
   roundHalala,
+  getSystemSettings,
   withSerializableTransaction,
   isSameActor,
 } from "../utils";
@@ -528,11 +529,57 @@ router.post("/adjustments", async (req, res) => {
       }
 
       const oldCost = existingWs?.avgUnitCost ?? material.unitCost;
-      if (customUnitCost != null && (!Number.isFinite(Number(customUnitCost)) || Number(customUnitCost)<0))
-        throw Object.assign(new Error("Invalid unit cost."),{httpStatus:400});
-      const effectiveUnitCost = roundHalala(Number(delta>0 ? (customUnitCost ?? oldCost) : oldCost));
-      const blendedCost = delta>0 ? roundHalala((currentWhQty*oldCost + delta*effectiveUnitCost)/(currentWhQty+delta)) : oldCost;
+      const hasCustomUnitCost = customUnitCost !== undefined && customUnitCost !== null && customUnitCost !== "";
+      if (hasCustomUnitCost && (!Number.isFinite(Number(customUnitCost)) || Number(customUnitCost) < 0))
+        throw Object.assign(new Error("Invalid unit cost."), { httpStatus: 400 });
+
+      // 3e: Positive stock adjustment with custom unit cost requires finance:approve + reason, and maker-checker above configurable threshold
+      if (delta > 0 && hasCustomUnitCost) {
+        if (!hasPermission(role, "finance", "approve")) {
+          throw Object.assign(
+            new Error("Positive stock adjustment with a custom unit cost requires finance:approve authority."),
+            { httpStatus: 403, code: "STOCK_ADJUSTMENT_FINANCE_APPROVAL_REQUIRED" }
+          );
+        }
+      }
+
+      const effectiveUnitCost = roundHalala(Number(delta > 0 ? (hasCustomUnitCost ? customUnitCost : oldCost) : oldCost));
+      const blendedCost = delta > 0 ? roundHalala((currentWhQty * oldCost + delta * effectiveUnitCost) / (currentWhQty + delta)) : oldCost;
       const totalValue = roundHalala(Math.abs(delta) * effectiveUnitCost);
+
+      const sysSettings = await getSystemSettings(tx);
+      const approvalThreshold = Number.isFinite(Number(sysSettings.stockAdjustmentApprovalThreshold))
+        ? Number(sysSettings.stockAdjustmentApprovalThreshold)
+        : 5000;
+
+      if (delta > 0 && hasCustomUnitCost && totalValue > approvalThreshold) {
+        const pendingAdj = await tx.stockAdjustment.create({
+          data: {
+            code: adjCode,
+            materialId,
+            warehouseId: wh.id,
+            adjustmentType: type,
+            quantityDelta: delta,
+            unitCost: effectiveUnitCost,
+            totalValue,
+            reason: String(reason).trim(),
+            status: "PENDING_APPROVAL",
+            journalEntryId: null,
+            createdBy: user?.email || role,
+            createdById: user?.id || null,
+          },
+          include: { material: true, warehouse: true },
+        });
+        await logAudit(
+          "CREATE",
+          "StockAdjustment",
+          pendingAdj.id,
+          `Submitted PENDING_APPROVAL ${type} stock adjustment ${adjCode} (+${delta} @ custom cost SAR ${effectiveUnitCost.toFixed(2)}, total SAR ${totalValue.toFixed(2)} > threshold SAR ${approvalThreshold.toFixed(2)})`,
+          user || role,
+          tx
+        );
+        return { ...pendingAdj, journalEntry: null, requiresApproval: true, threshold: approvalThreshold };
+      }
 
       await tx.warehouseStock.upsert({
         where: { warehouseId_materialId: { warehouseId: wh.id, materialId } },
@@ -623,6 +670,7 @@ router.post("/adjustments", async (req, res) => {
           status: "POSTED",
           journalEntryId: journalEntry?.id || null,
           createdBy: user?.email || role,
+          createdById: user?.id || null,
         },
         include: { material: true, warehouse: true },
       });
@@ -646,9 +694,126 @@ router.post("/adjustments", async (req, res) => {
       return { ...adjustment, journalEntry };
     });
 
-    res.status(201).json(maskEntity(result, role));
+    res.status((result as any)?.requiresApproval ? 202 : 201).json(maskEntity(result, role));
   } catch (e: any) {
     res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to post stock adjustment", ...(e.code ? { code: e.code } : {}) });
+  }
+});
+
+// 3e: Maker-checker approval for high-value positive custom-unit-cost stock adjustments
+router.post("/adjustments/:id/approve", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Finance approval permission required to approve stock adjustments.", code: "STOCK_ADJUSTMENT_FINANCE_APPROVAL_REQUIRED" });
+    }
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const adj = await tx.stockAdjustment.findUnique({
+        where: { id: req.params.id },
+        include: { material: true, warehouse: true },
+      });
+      if (!adj) throw Object.assign(new Error("Stock adjustment not found."), { httpStatus: 404 });
+      if (adj.status !== "PENDING_APPROVAL") {
+        throw Object.assign(new Error(`Stock adjustment ${adj.code} is not pending approval (current: ${adj.status}).`), { httpStatus: 409 });
+      }
+      if (adj.createdById && user?.id && adj.createdById === user.id) {
+        throw Object.assign(
+          new Error("Maker-checker violation: a different finance approver must approve this stock adjustment."),
+          { httpStatus: 403, code: "STOCK_ADJUSTMENT_SELF_APPROVAL_DENIED" }
+        );
+      }
+
+      const entryDate = new Date();
+      await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
+
+      const whId = adj.warehouseId!;
+      const existingWs = await tx.warehouseStock.findUnique({
+        where: { warehouseId_materialId: { warehouseId: whId, materialId: adj.materialId } },
+      });
+      const currentWhQty = existingWs ? existingWs.quantity : 0;
+      const oldCost = existingWs?.avgUnitCost ?? adj.material.unitCost;
+      const blendedCost = roundHalala((currentWhQty * oldCost + adj.quantityDelta * adj.unitCost) / (currentWhQty + adj.quantityDelta));
+
+      await tx.warehouseStock.upsert({
+        where: { warehouseId_materialId: { warehouseId: whId, materialId: adj.materialId } },
+        update: { quantity: roundHalala(currentWhQty + adj.quantityDelta), avgUnitCost: blendedCost },
+        create: { warehouseId: whId, materialId: adj.materialId, quantity: roundHalala(currentWhQty + adj.quantityDelta), reservedQuantity: 0, avgUnitCost: blendedCost },
+      });
+      await tx.material.update({
+        where: { id: adj.materialId },
+        data: { quantity: roundHalala(Math.max(0, adj.material.quantity + adj.quantityDelta)) },
+      });
+
+      let journalEntry = null;
+      if (adj.totalValue > 0) {
+        await AccountingAutomationService.ensureChartOfAccounts(tx);
+        const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
+        const offsetAcc = await tx.account.findUnique({ where: { code: adj.adjustmentType === "OPENING_BALANCE" ? "3010" : "5010" } });
+        if (invAcc && offsetAcc) {
+          const jvCode = await AccountingAutomationService.generateJvCode("JV-ADJ", tx);
+          journalEntry = await tx.journalEntry.create({
+            data: {
+              code: jvCode,
+              entryDate,
+              description: `Approved Inventory Stock Adjustment ${adj.code} (${adj.adjustmentType}): ${adj.reason}`,
+              referenceType: "STOCK_ADJUSTMENT",
+              referenceId: adj.code,
+              status: "POSTED",
+              totalDebit: adj.totalValue,
+              totalCredit: adj.totalValue,
+              lines: {
+                create: [
+                  { accountId: invAcc.id, debit: adj.totalValue, credit: 0, description: `Debit Inventory (1300) for ${adj.code}` },
+                  { accountId: offsetAcc.id, debit: 0, credit: adj.totalValue, description: `Credit ${offsetAcc.name} (${offsetAcc.code}) for ${adj.code}` },
+                ],
+              },
+            },
+            include: { lines: { include: { account: true } } },
+          });
+          await tx.account.update({ where: { id: invAcc.id }, data: { balance: { increment: adj.totalValue } } });
+          const offsetIsDebit = ["ASSET", "EXPENSE"].includes(offsetAcc.type);
+          await tx.account.update({
+            where: { id: offsetAcc.id },
+            data: { balance: offsetIsDebit ? { decrement: adj.totalValue } : { increment: adj.totalValue } },
+          });
+        }
+      }
+
+      const posted = await tx.stockAdjustment.update({
+        where: { id: adj.id },
+        data: {
+          status: "POSTED",
+          journalEntryId: journalEntry?.id || null,
+          approvedById: user?.id || null,
+          approvedAt: entryDate,
+        },
+        include: { material: true, warehouse: true },
+      });
+
+      await tx.materialMovement.create({
+        data: {
+          code: `MOV-ADJ-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
+          materialId: adj.materialId,
+          warehouseId: whId,
+          type: "ADJUSTMENT",
+          quantity: Math.abs(adj.quantityDelta),
+          unitCost: adj.unitCost,
+          journalEntryId: journalEntry?.id || null,
+          reference: adj.code,
+          notes: `Approved ${adj.adjustmentType} (+${adj.quantityDelta}): ${adj.reason}`,
+          createdBy: user?.email || role,
+        },
+      });
+
+      await logAudit("APPROVE", "StockAdjustment", posted.id, `Approved & posted ${posted.adjustmentType} stock adjustment ${posted.code} (+${posted.quantityDelta}, SAR ${posted.totalValue.toFixed(2)})`, user || role, tx);
+      return { ...posted, journalEntry };
+    });
+
+    res.json(maskEntity(result, role));
+  } catch (e: any) {
+    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to approve stock adjustment", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

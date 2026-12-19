@@ -71,10 +71,10 @@ router.use(async (req, res, next) => {
   if (req.method !== "POST") return next();
   const job = req.path.slice(1), runId = randomUUID(), startedAt = new Date();
   try {
-    await prisma.auditLog.create({ data: { code: `CRON-${runId}-START`, action: "CRON_JOB_STATE", entity: "CronJob", entityId: job,
+    await prisma.auditLog.create({ data: { code: `CRON-${runId}-START`, actorId: "SYSTEM_CRON", action: "CRON_JOB_STATE", entity: "CronJob", entityId: job,
       details: JSON.stringify({ runId, state: "RUNNING", startedAt: startedAt.toISOString() }) } });
     res.on("finish", () => {
-      void prisma.auditLog.create({ data: { code: `CRON-${runId}-END`, action: "CRON_JOB_STATE", entity: "CronJob", entityId: job,
+      void prisma.auditLog.create({ data: { code: `CRON-${runId}-END`, actorId: "SYSTEM_CRON", action: "CRON_JOB_STATE", entity: "CronJob", entityId: job,
         details: JSON.stringify({ runId, state: res.statusCode < 400 && res.statusCode !== 207 ? "SUCCEEDED" : "FAILED", startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), httpStatus: res.statusCode }) } })
         .catch(error => console.error("Cron completion telemetry could not be persisted", error));
     });
@@ -170,6 +170,7 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
     await prisma.auditLog.create({
       data: {
         code: auditCode,
+        actorId: "SYSTEM_CRON",
         action: "CRON_DAILY_BACKUP",
         entity: "DatabaseBackup",
         entityId: path.basename(finalArchive),
@@ -279,6 +280,7 @@ router.post("/fleet-maintenance-check", async (req: Request, res: Response) => {
     await prisma.auditLog.create({
       data: {
         code: auditCode,
+        actorId: "SYSTEM_CRON",
         action: "CRON_FLEET_MAINTENANCE",
         entity: "Equipment",
         entityId: `${equipmentList.length}_units`,
@@ -322,6 +324,7 @@ router.post("/reconcile-dry-run", async (_req: Request, res: Response) => {
     await prisma.auditLog.create({
       data: {
         code: auditCode,
+        actorId: "SYSTEM_CRON",
         action: "CRON_RECONCILE_DRY_RUN",
         entity: "Account",
         entityId: "LEDGER_RECONCILIATION",

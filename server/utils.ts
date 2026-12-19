@@ -214,7 +214,7 @@ export function startConsumedTokenCleanupScheduler(
     const record = async (state: string) => {
       // Lightweight injected clients remain usable in deterministic scheduler tests.
       if (customPrisma !== prisma) return;
-      await customPrisma.auditLog.create({data:{code:`CRON-CLEANUP-${runId}-${state}`,action:"CRON_JOB_STATE",entity:"CronJob",entityId:"cleanup-consumed-tokens",details:JSON.stringify({runId,state,startedAt,...(state !== "RUNNING" ? {finishedAt:new Date().toISOString()} : {})})}});
+      await customPrisma.auditLog.create({data:{code:`CRON-CLEANUP-${runId}-${state}`,actorId:"SYSTEM_CRON",action:"CRON_JOB_STATE",entity:"CronJob",entityId:"cleanup-consumed-tokens",details:JSON.stringify({runId,state,startedAt,...(state !== "RUNNING" ? {finishedAt:new Date().toISOString()} : {})})}});
     };
     try {
       await record("RUNNING");
@@ -237,15 +237,60 @@ export function stopConsumedTokenCleanupScheduler(): void {
   }
 }
 
+export function parseCookieHeader(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+export function setAuthCookies(req: any, res: any, token: string): string {
+  const csrfToken = crypto.randomBytes(32).toString("hex");
+  const isSecure = process.env.NODE_ENV === "production" || req?.secure === true || req?.headers?.["x-forwarded-proto"] === "https";
+  const secureFlag = isSecure ? "; Secure" : "";
+  const maxAge = 8 * 60 * 60; // 8 hours matching JWT expiry
+  res.setHeader("Set-Cookie", [
+    `gcm_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureFlag}`,
+    `gcm_csrf=${encodeURIComponent(csrfToken)}; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureFlag}`,
+  ]);
+  return csrfToken;
+}
+
+export function clearAuthCookies(req: any, res: any): void {
+  const isSecure = process.env.NODE_ENV === "production" || req?.secure === true || req?.headers?.["x-forwarded-proto"] === "https";
+  const secureFlag = isSecure ? "; Secure" : "";
+  res.setHeader("Set-Cookie", [
+    `gcm_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureFlag}`,
+    `gcm_csrf=; SameSite=Strict; Path=/; Max-Age=0${secureFlag}`,
+  ]);
+}
+
 export const authenticateToken = (req: any, res: any, next: any) => {
   const authHeader = req.headers["authorization"];
   const bearerToken = authHeader && authHeader.split(" ")[1];
+  const cookies = parseCookieHeader(req.headers["cookie"]);
+  const cookieToken = !bearerToken ? cookies["gcm_session"] : undefined;
   const queryToken = (req.query?.downloadToken || req.query?.token) as string | undefined;
-  const isFromQuery = !bearerToken && Boolean(queryToken);
-  const token = bearerToken || queryToken;
+  const isFromQuery = !bearerToken && !cookieToken && Boolean(queryToken);
+  const token = bearerToken || cookieToken || queryToken;
 
   if (!token) {
     return res.status(401).json({ error: "Unauthorized", code: "NO_TOKEN" });
+  }
+
+  // 4f: Enforce double-submit CSRF protection when authenticating via session cookie on mutating requests
+  if (cookieToken && !bearerToken && !["GET", "HEAD", "OPTIONS"].includes(String(req.method || "GET").toUpperCase())) {
+    const csrfCookie = cookies["gcm_csrf"] || "";
+    const csrfHeader = String(req.headers["x-csrf-token"] || "");
+    if (!csrfCookie || !csrfHeader || csrfCookie !== csrfHeader) {
+      return res.status(403).json({ error: "Invalid or missing CSRF token.", code: "CSRF_TOKEN_INVALID" });
+    }
   }
 
   jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }, async (err: any, decoded: any) => {
@@ -813,6 +858,14 @@ export interface PersistedSystemSettings {
   iqamaExpiryWarningDays: number;
   contractExpiryWarningDays: number;
   insuranceExpiryWarningDays: number;
+  maxCommissionRatePct: number;
+  stockAdjustmentApprovalThreshold: number;
+  payrollDeductionCapPct: number;
+  payrollProrateAllowancesWithHours: boolean;
+  payrollProrateJoinersByDays: boolean;
+  payrollTieredSickLeaveEnabled: boolean;
+  payrollRamadanReducedHoursPerDay: number;
+  payrollOvertimeDivisorHours: number;
   updatedAt?: string;
   updatedBy?: string;
   [key: string]: any;
@@ -841,7 +894,15 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
     : process.env.NODE_ENV !== "production",
   iqamaExpiryWarningDays: 60,
   contractExpiryWarningDays: 30,
-  insuranceExpiryWarningDays: 30
+  insuranceExpiryWarningDays: 30,
+  maxCommissionRatePct: 15,
+  stockAdjustmentApprovalThreshold: 5000,
+  payrollDeductionCapPct: 50,
+  payrollProrateAllowancesWithHours: true,
+  payrollProrateJoinersByDays: true,
+  payrollTieredSickLeaveEnabled: true,
+  payrollRamadanReducedHoursPerDay: 6,
+  payrollOvertimeDivisorHours: 240
 };
 
 import { z } from "zod";
@@ -875,6 +936,14 @@ export const SystemSettingsUpdateSchema = z
     iqamaExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     contractExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
+    maxCommissionRatePct: z.coerce.number().min(0).max(100).optional(),
+    stockAdjustmentApprovalThreshold: z.coerce.number().min(0).optional(),
+    payrollDeductionCapPct: z.coerce.number().min(0).max(100).optional(),
+    payrollProrateAllowancesWithHours: z.boolean().optional(),
+    payrollProrateJoinersByDays: z.boolean().optional(),
+    payrollTieredSickLeaveEnabled: z.boolean().optional(),
+    payrollRamadanReducedHoursPerDay: z.coerce.number().min(1).max(12).optional(),
+    payrollOvertimeDivisorHours: z.coerce.number().min(100).max(360).optional(),
   })
   .passthrough();
 

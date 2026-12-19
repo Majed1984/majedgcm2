@@ -131,6 +131,13 @@ const router = express.Router();
           throw err;
         }
 
+        if (!cleanProposalId && !hasPermission(role, "contracts", "approve")) {
+          const err: any = new Error("Contracts without a linked awarded proposal require contract approval authority to set the contractual value.");
+          err.httpStatus = 403;
+          err.code = "CONTRACT_PROPOSAL_OR_APPROVER_REQUIRED";
+          throw err;
+        }
+
         if (cleanProposalId) {
           const awardCheck = await validateProposalAwardForContract(cleanProposalId, clientId, tx);
           if (!awardCheck.valid) {
@@ -186,7 +193,7 @@ const router = express.Router();
         return res.status(409).json({ error: msg, code: "CONFLICT" });
       }
       if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message });
+        return res.status(e.httpStatus).json({ error: e.message, code: e.code });
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       res.status(500).json({ error: "Failed to create Contract" });
@@ -214,13 +221,27 @@ const router = express.Router();
           }
         }
         if (requestedStatus === "APPROVED" || requestedStatus === "ACTIVE") {
-          // Check: requester cannot approve own request (unconditional, including executives)
-          const firstLog = await prisma.auditLog.findFirst({
-            where: { entity: "Contract", entityId: original.id, action: { in: ["create", "CREATE"] } },
-            orderBy: { createdAt: "asc" }
-          });
+          // 3f: Check SoD against BOTH creator and last editor (unconditional, including executives)
+          const [firstLog, lastEditLog] = await Promise.all([
+            prisma.auditLog.findFirst({
+              where: { entity: "Contract", entityId: original.id, action: { in: ["create", "CREATE"] } },
+              orderBy: { createdAt: "asc" }
+            }),
+            prisma.auditLog.findFirst({
+              where: {
+                entity: "Contract",
+                entityId: original.id,
+                action: { in: ["create", "CREATE", "edit", "EDIT", "update", "UPDATE"] },
+                NOT: { details: { contains: "status to APPROVED" } },
+              },
+              orderBy: { createdAt: "desc" }
+            }),
+          ]);
           if (firstLog && (firstLog.actorId ? firstLog.actorId === user.id : isSameActor(firstLog.details, user, role))) {
-            return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own Contract request." });
+            return res.status(403).json({ error: "Separation of duties: Requester cannot approve their own Contract request.", code: "CONTRACT_SOD_VIOLATION" });
+          }
+          if (lastEditLog && (lastEditLog.actorId ? lastEditLog.actorId === user.id : isSameActor(lastEditLog.details, user, role))) {
+            return res.status(403).json({ error: "Separation of duties: The last editor of a contract cannot approve or activate their own edits.", code: "CONTRACT_LAST_EDITOR_SOD_VIOLATION" });
           }
         }
       }

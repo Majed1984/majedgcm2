@@ -302,7 +302,16 @@ const router = express.Router();
       });
       const initialValue = Number(linkedTx?.financialSummary?.totalRevenueExVat || 0);
 
-      const proposal = await prisma.$transaction(async (tx) => {
+      const { proposal, created } = await withSerializableTransaction(async (tx) => {
+        // 3c: Idempotent one-proposal-per-RFQ enforcement
+        const existingProposal = await tx.proposal.findFirst({
+          where: { rfqId: rfq.id },
+          orderBy: { createdAt: "asc" },
+        });
+        if (existingProposal) {
+          return { proposal: existingProposal, created: false };
+        }
+
         await tx.rfq.update({
           where: { id: req.params.id },
           data: { status: "Proposal Preparation" }
@@ -327,12 +336,19 @@ const router = express.Router();
           });
         }
 
-        return createdProposal;
+        return { proposal: createdProposal, created: true };
       });
 
-      await logAudit("create", "Proposal", proposal.id, `Created proposal from RFQ ${rfq.code}`, user || role);
+      if (created) {
+        await logAudit("create", "Proposal", proposal.id, `Created proposal from RFQ ${rfq.code}`, user || role);
+      }
       res.json(maskEntity(proposal, role));
-    } catch(e) {
+    } catch(e: any) {
+      // Concurrent race against partial unique index Proposal_rfqId_unique_nonnull_idx -> return existing idempotently
+      if (e?.code === "P2002") {
+        const existing = await prisma.proposal.findFirst({ where: { rfqId: req.params.id }, orderBy: { createdAt: "asc" } });
+        if (existing) return res.json(maskEntity(existing, role));
+      }
       res.status(500).json({ error: "Failed to create proposal" });
     }
   });
@@ -437,6 +453,21 @@ const router = express.Router();
         : nextCategory === 'PROJECT' ? rfq.projectDiscipline : null;
       const classificationIssue = classificationError(nextCategory, nextDiscipline);
       if (classificationIssue) return res.status(400).json({ error: classificationIssue });
+      // 3d: Once a proposal exists for this RFQ, governance/ownership fields become read-only
+      const proposalCount = await prisma.proposal.count({ where: { rfqId: rfq.id } });
+      if (proposalCount > 0) {
+        const readOnlyFieldsAfterProposal = ["adminApproved", "teamLeadApproved", "clientId", "declinedBy", "assignedBy"] as const;
+        for (const field of readOnlyFieldsAfterProposal) {
+          if (field in req.body && req.body[field] !== undefined && req.body[field] !== (rfq as any)[field]) {
+            return res.status(409).json({
+              error: `Field '${field}' is read-only once a proposal exists for RFQ ${rfq.code}.`,
+              code: "RFQ_LOCKED_BY_PROPOSAL",
+              field,
+            });
+          }
+        }
+      }
+
       const canApprove = hasPermission(role, "rfqs", "approve");
       const allowedRfqFields = [
         "enquiryCategory", "projectDiscipline", "type", "title", "description", "requestedScope", "priority", "submissionDeadline",

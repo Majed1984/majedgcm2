@@ -47,16 +47,27 @@ export function computeShiftFinancials(
   const breakdown = Math.max(0, Number(input.breakdownHours || 0));
   const totalShiftHours = roundHalala(working + overtime + standby + breakdown);
 
-  // Commercial / Billing Hourly Rate
-  const billingHourly =
+  // Commercial / Billing Hourly Rate — 5a: no hardcoded 50 SAR/h fallback; reject when no rate resolves
+  const hasExplicitRate =
     input.explicitHourlyRate !== undefined &&
     input.explicitHourlyRate !== null &&
     Number.isFinite(input.explicitHourlyRate) &&
-    input.explicitHourlyRate >= 0
-      ? input.explicitHourlyRate
-      : Number(input.billingDailyRate || 0) > 0
-        ? Number(input.billingDailyRate) / shiftDivisor
-        : 50.0;
+    input.explicitHourlyRate > 0;
+  const hasBillingDaily = Number(input.billingDailyRate || 0) > 0;
+  const hasInternalDaily = Number(input.internalCostDailyRate || 0) > 0;
+
+  if (!hasExplicitRate && !hasBillingDaily && !(isInternalProject && hasInternalDaily)) {
+    throw Object.assign(
+      new Error("No equipment rate resolved: configure a positive dailyRate, internalCostRate, or explicit hourly rate."),
+      { httpStatus: 400, code: "EQUIPMENT_RATE_UNRESOLVED" }
+    );
+  }
+
+  const billingHourly = hasExplicitRate
+    ? input.explicitHourlyRate!
+    : hasBillingDaily
+      ? Number(input.billingDailyRate) / shiftDivisor
+      : Number(input.internalCostDailyRate) / shiftDivisor;
 
   // Internal Cost Hourly Rate (falls back to billingHourly when internalCostDailyRate is 0/unset for 100% backwards compatibility)
   const hasDistinctInternalRate =

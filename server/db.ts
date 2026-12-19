@@ -30,10 +30,21 @@ export async function getActiveSqliteFilePath(dbClient: any = prisma): Promise<s
   return resolveSqliteDbFilePath(process.env.DATABASE_URL);
 }
 
-function resolveDatasourceUrl(): string | undefined {
-  const raw = (process.env.DATABASE_URL || "file:./dev.db").trim();
+export function resolveDatasourceUrl(inputUrl?: string): string | undefined {
+  const raw = (inputUrl ?? process.env.DATABASE_URL ?? "file:./dev.db").trim();
   if (raw.startsWith("postgres://") || raw.startsWith("postgresql://")) {
-    return raw;
+    let pgUrl = raw;
+    if (!/[?&]connection_limit=/i.test(pgUrl)) {
+      const sep = pgUrl.includes("?") ? "&" : "?";
+      const limit = Math.max(1, Number(process.env.DB_CONNECTION_LIMIT || 10));
+      pgUrl = `${pgUrl}${sep}connection_limit=${limit}`;
+    }
+    if (!/[?&]pool_timeout=/i.test(pgUrl)) {
+      const sep = pgUrl.includes("?") ? "&" : "?";
+      const timeout = Math.max(1, Number(process.env.DB_POOL_TIMEOUT || 15));
+      pgUrl = `${pgUrl}${sep}pool_timeout=${timeout}`;
+    }
+    return pgUrl;
   }
   const absSqlitePath = resolveSqliteDbFilePath(raw);
   const queryPart = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";

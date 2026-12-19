@@ -1,5 +1,5 @@
 import express from "express";
-import { checkDocumentAccess, personnelDocumentAccess } from "../services/document-access";
+import { checkDocumentAccess, deriveDocumentClassification, personnelDocumentAccess } from "../services/document-access";
 import { prisma, generateCode, hasPermission, shouldMask, logAudit, withSerializableTransaction } from "../utils";
 import { documentStorage, documentMetadata, deletionPending, storageError, type StorageReference } from "../services/document-storage";
 import { MAX_DOCUMENT_BYTES } from "../../src/lib/document-policy";
@@ -11,6 +11,69 @@ router.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   next();
 });
+const ALLOWED_EXTENSIONS = new Set([".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt", ".csv", ".json", ".xml", ".xlsx", ".docx", ".zip"]);
+const ALLOWED_MIME_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "text/plain",
+  "text/csv",
+  "application/json",
+  "application/xml",
+  "text/xml",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/zip",
+  "application/octet-stream",
+]);
+
+function validateUploadTypeAndMagicBytes(name: string, fileType: string, bytes: Buffer): void {
+  const lowerMime = fileType.toLowerCase().trim();
+  if (!ALLOWED_MIME_TYPES.has(lowerMime)) {
+    throw Object.assign(storageError(`Unsupported MIME type '${fileType}'.`, 400), { code: "UNSUPPORTED_FILE_TYPE" });
+  }
+  const dotIdx = name.lastIndexOf(".");
+  if (dotIdx > 0 && dotIdx < name.length - 1) {
+    const ext = name.slice(dotIdx).toLowerCase();
+    if (!ALLOWED_EXTENSIONS.has(ext)) {
+      throw Object.assign(storageError(`Unsupported file extension '${ext}'.`, 400), { code: "UNSUPPORTED_FILE_TYPE" });
+    }
+    // Check magic bytes for binary formats
+    if (ext === ".pdf" || lowerMime === "application/pdf") {
+      if (bytes.length < 5 || bytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
+        throw Object.assign(storageError("File content does not match PDF signature (%PDF-).", 400), { code: "INVALID_FILE_SIGNATURE" });
+      }
+    } else if (ext === ".png" || lowerMime === "image/png") {
+      if (bytes.length < 4 || !(bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)) {
+        throw Object.assign(storageError("File content does not match PNG signature.", 400), { code: "INVALID_FILE_SIGNATURE" });
+      }
+    } else if (ext === ".jpg" || ext === ".jpeg" || lowerMime === "image/jpeg") {
+      if (bytes.length < 3 || !(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) {
+        throw Object.assign(storageError("File content does not match JPEG signature.", 400), { code: "INVALID_FILE_SIGNATURE" });
+      }
+    } else if (ext === ".gif" || lowerMime === "image/gif") {
+      const hdr = bytes.subarray(0, 4).toString("ascii");
+      if (bytes.length < 4 || hdr !== "GIF8") {
+        throw Object.assign(storageError("File content does not match GIF signature.", 400), { code: "INVALID_FILE_SIGNATURE" });
+      }
+    } else if (ext === ".zip" || ext === ".docx" || ext === ".xlsx") {
+      if (bytes.length < 4 || !(bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 0x03 || bytes[2] === 0x05))) {
+        throw Object.assign(storageError("File content does not match ZIP/Office signature.", 400), { code: "INVALID_FILE_SIGNATURE" });
+      }
+    }
+  } else if (lowerMime === "application/pdf") {
+    if (bytes.length < 5 || bytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
+      throw Object.assign(storageError("File content does not match PDF signature (%PDF-).", 400), { code: "INVALID_FILE_SIGNATURE" });
+    }
+  } else if (lowerMime === "image/png") {
+    if (bytes.length < 4 || !(bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)) {
+      throw Object.assign(storageError("File content does not match PNG signature.", 400), { code: "INVALID_FILE_SIGNATURE" });
+    }
+  }
+}
+
 function documentLinks(doc: { id: string; code: string }) { return [doc.id, doc.code].map(value => `/api/documents/${encodeURIComponent(value)}/download?raw=true`); }
 function expiryDate(raw: unknown): Date | null {
   if (raw === undefined || raw === null || raw === "") return null;
@@ -98,11 +161,13 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
     if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES) throw storageError("Documents must contain 1 byte to 10 MiB.", 413);
     const expiry = expiryDate(req.body.expiry);
     const fileType = typeof req.body.fileType === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(req.body.fileType) ? req.body.fileType : "application/octet-stream";
+    validateUploadTypeAndMagicBytes(name, fileType, bytes);
+    const classification = deriveDocumentClassification({ entityType, name });
     code = await generateCode("Document", "documents");
     try { staged = await documentStorage.put(bytes, fileType); } catch (error: any) { throw error.httpStatus ? error : storageError("Document storage is unavailable. Try again later."); }
     const url = `/api/documents/${code}/download?raw=true`;
     const doc = await withSerializableTransaction(async tx => {
-      const created = await tx.document.create({ data: { code, name, fileType, fileSize: bytes.length, url, entityType, entityId, projectId: entityType === "Project" ? entityId : ownerProjectId, uploadMetadata: JSON.stringify(staged), signedUrl: url, expiry } });
+      const created = await tx.document.create({ data: { code, name, fileType, fileSize: bytes.length, url, entityType, entityId, classification, projectId: entityType === "Project" ? entityId : ownerProjectId, uploadMetadata: JSON.stringify(staged), signedUrl: url, expiry } });
       if (entityType === "Project") await tx.projectDocument.create({ data: { code: await generateCode("PDOC", "ProjectDocument", undefined, tx), projectId: entityId, category: req.body.category || "General", title: name, fileUrl: url, notes: req.body.notes || null } });
       await logAudit("document uploaded", "Document", created.id, `Uploaded document ${name} (${code})`, actor, tx);
       return created;
@@ -114,7 +179,7 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       try { await documentStorage.remove({ code, uploadMetadata: JSON.stringify(staged) }); }
       catch { console.error("Document upload compensation pending; inspect unreferenced storage objects.", { code }); }
     }
-    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to register/upload document" });
+    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to register/upload document", ...(error.code ? { code: error.code } : {}) });
   }
 };
 
@@ -139,14 +204,28 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       }
       if (req.query.entityId) where.entityId = String(req.query.entityId);
 
+      const isPaginated = req.query.page !== undefined || req.query.pageSize !== undefined || req.query.format === "paginated";
+      const page = Math.max(1, parseInt(String(req.query.page || "1"), 10) || 1);
+      const pageSize = Math.min(100, Math.max(1, parseInt(String(req.query.pageSize || "50"), 10) || 50));
+
       const docs = await prisma.document.findMany({
         where,
-        orderBy: { createdAt: "desc" }
+        orderBy: { createdAt: "desc" },
+        take: isPaginated ? 500 : 250,
       });
       const showPending = req.query.deletionState === "PENDING";
       if (showPending && !hasPermission(role, "documents", "delete")) return res.status(403).json({ error: "Document deletion authority required" });
       const visible = await Promise.all(docs.map(async d => deletionPending(d) === showPending && checkDocumentAccess(role, d).allowed && await personnelDocumentAccess(role, d) ? sanitizeDocumentRecord(d) : null));
       const filteredDocs = visible.filter(Boolean);
+      if (isPaginated) {
+        const start = (page - 1) * pageSize;
+        return res.json({
+          items: filteredDocs.slice(start, start + pageSize),
+          total: filteredDocs.length,
+          page,
+          pageSize,
+        });
+      }
       res.json(filteredDocs);
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
@@ -206,12 +285,21 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
         return res.status(403).json({ error: access.reason || "Access denied" });
       }
 
-      const { name, expiry, entityType, entityId } = req.body;
-      // A dossier cannot be moved between people or modules by relabeling metadata.
+      const { name, expiry, entityType, entityId, classification } = req.body;
+      // A dossier cannot be moved between people or modules by relabeling metadata, and classification is server-assigned immutable.
+      if (classification !== undefined && String(classification).toUpperCase() !== existing.classification) {
+        return res.status(409).json({ error: "Document classification is server-assigned and immutable.", code: "CLASSIFICATION_IMMUTABLE" });
+      }
       if ((entityType !== undefined && entityType !== existing.entityType) || (entityId !== undefined && entityId !== existing.entityId)) {
         return res.status(409).json({ error: "Document ownership is immutable; upload a separately authorized document instead" });
       }
       if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 255 || /[\r\n\0]/.test(name))) throw storageError("Provide a valid document name.", 400);
+      if (name !== undefined) {
+        const renameAccess = checkDocumentAccess(role, { ...existing, name: name.trim() });
+        if (!renameAccess.allowed) {
+          return res.status(403).json({ error: renameAccess.reason || "Access denied for renamed document classification.", code: "DOCUMENT_RENAME_ACCESS_DENIED" });
+        }
+      }
       const changes = { ...(name !== undefined ? { name: name.trim() } : {}), ...(expiry !== undefined ? { expiry: expiryDate(expiry) } : {}) };
       const doc = await withSerializableTransaction(async tx => {
         const claim = await tx.document.updateMany({ where: { id: existing.id, updatedAt: existing.updatedAt, uploadMetadata: existing.uploadMetadata }, data: changes });

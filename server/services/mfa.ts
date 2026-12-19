@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../db';
+import { PERMISSIONS } from '../../src/lib/erp-engines';
 const fail = (message: string, httpStatus = 401) => Object.assign(new Error(message), { httpStatus });
 import {totp, base32} from './totp';
 export {totp, base32};
@@ -16,10 +17,37 @@ function key() {
 }
 function encrypt(secret: string) { const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key(), iv); return Buffer.concat([iv, cipher.update(secret, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64'); }
 function decrypt(encrypted: string) { const bytes = Buffer.from(encrypted, 'base64'), decipher = crypto.createDecipheriv('aes-256-gcm', key(), bytes.subarray(0,12)); decipher.setAuthTag(bytes.subarray(-16)); return Buffer.concat([decipher.update(bytes.subarray(12,-16)), decipher.final()]).toString('utf8'); }
-export const mfaRequired = (role: string) =>
-  (process.env.NODE_ENV === 'production' && !isEphemeralPreviewMode() &&
-    ['Admin','System Admin','Finance Manager','MD / Executive Director'].includes(role)) ||
-  (process.env.MFA_REQUIRED_ROLES || '').split(',').map(r => r.trim()).includes(role);
+export function computeDefaultMfaRequiredRoles(): string[] {
+  const privileged = new Set<string>(['Admin', 'System Admin', 'Finance Manager', 'MD / Executive Director', 'HR / Payroll']);
+  const privilegedActions = new Set(['create', 'edit', 'delete', 'approve', 'manage', 'export', 'statutory']);
+  for (const [mod, actions] of Object.entries(PERMISSIONS as Record<string, Record<string, string[]>>)) {
+    for (const [action, roles] of Object.entries(actions || {})) {
+      if (action === 'approve' || ((mod === 'finance' || mod === 'payroll' || mod === 'admin') && privilegedActions.has(action))) {
+        for (const r of roles || []) {
+          privileged.add(r);
+        }
+      }
+    }
+  }
+  return Array.from(privileged);
+}
+
+export function getMfaRequiredRoles(): string[] {
+  if (process.env.MFA_REQUIRED_ROLES !== undefined) {
+    return process.env.MFA_REQUIRED_ROLES
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean);
+  }
+  return computeDefaultMfaRequiredRoles();
+}
+
+export const mfaRequired = (role: string) => {
+  if (process.env.MFA_REQUIRED_ROLES !== undefined) {
+    return getMfaRequiredRoles().includes(role);
+  }
+  return process.env.NODE_ENV === 'production' && !isEphemeralPreviewMode() && computeDefaultMfaRequiredRoles().includes(role);
+};
 export function publicUser(user: any) { return { id: user.id, email: user.email, role: user.role, name: user.name }; }
 export function session(user: any, version?: number, verified = false) {
   const token = jwt.sign({ ...publicUser(user), sessionVersion: user.sessionVersion ?? 0, ...(version === undefined ? {} : { mfaVersion: version }), amr: verified ? ['pwd','otp'] : ['pwd'] }, process.env.JWT_SECRET!, { algorithm: 'HS256', expiresIn: '8h' });
@@ -63,7 +91,7 @@ function factor(credential: any, code: string): any {
   }
   return null;
 }
-async function audit(tx: any, action: string, id: string) { await tx.auditLog.create({ data: { code: 'AUD-MFA-' + crypto.randomUUID(), action, entity: 'User', entityId: id, details: JSON.stringify({ action, userId: id, secretsExcluded: true }) } }); }
+async function audit(tx: any, action: string, id: string) { await tx.auditLog.create({ data: { code: 'AUD-MFA-' + crypto.randomUUID(), actorId: id, action, entity: 'User', entityId: id, details: JSON.stringify({ action, userId: id, secretsExcluded: true }) } }); }
 export async function startEnrollment(user: any, claims: any, password?: unknown) {
   if (claims.purpose === 'mfa_challenge') throw fail('Verify the existing authenticator first.');
   if (!claims.purpose) await verifyPassword(user,password);

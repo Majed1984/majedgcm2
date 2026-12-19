@@ -15,6 +15,10 @@ model User {
   name         String
   role         String
   isActive     Boolean  @default(true)
+  failedLoginAttempts Int @default(0)
+  lockedUntil  DateTime?
+  lastFailedLoginAuditAt DateTime?
+  lastFailedLoginIp String?
   createdAt    DateTime @default(now())
 
   mfaCredential MfaCredential?
@@ -39,8 +43,10 @@ model Client {
   postalZone     String?
   country        String?  @default("SA")
   creditLimit    Float    @default(0)
+  creditUnlimited Boolean @default(false)
   paymentTerms   String?  @default("Net 30 Days")
   defaultDiscountPct Float @default(0)
+  collectorUserId    String?
   status         String   @default("ACTIVE") // ACTIVE, ARCHIVED
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -82,6 +88,7 @@ model Contact {
   updatedAt DateTime @updatedAt
 
   client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  @@index([clientId])
 }
 
 model Rfq {
@@ -121,6 +128,7 @@ model Rfq {
   vendorBids     VendorQuoteBid[]
   salesOrders    SalesOrder[]
   purchaseOrders PurchaseOrder[]
+  @@index([clientId])
 }
 
 model VendorQuoteBid {
@@ -174,6 +182,8 @@ model Proposal {
   approvals   ProposalApproval[]
   followUps   ProposalFollowUp[]
   salesOrders SalesOrder[]
+  @@index([rfqId])
+  @@index([clientId])
 }
 
 model Contract {
@@ -202,6 +212,7 @@ model Contract {
   scopeRoutes          ContractScopeRoute[]
   equipmentAssignments EquipmentAssignment[]
   salesOrders          SalesOrder[]
+  @@index([clientId])
 }
 
 model Project {
@@ -280,6 +291,8 @@ model Project {
   closeoutChecklist        ProjectCloseoutChecklist?
 
   @@index([projectManagerId])
+  @@index([contractId])
+  @@index([clientId])
 }
 
 model Milestone {
@@ -358,6 +371,7 @@ model Stage {
   subcontracts             Subcontract[]
   rfis                     ProjectRfi[]
   snagItems                ProjectSnagItem[]
+  @@index([milestoneId])
 }
 
 model StageCostLineItem {
@@ -464,6 +478,10 @@ model FinanceInvoice {
 
   @@index([groupTimesheetId])
   @@index([clientId])
+  @@index([requestId])
+  @@index([salesOrderId])
+  @@index([deliveryNoteId])
+  @@index([originalInvoiceId])
 }
 
 model FinanceInvoiceLine {
@@ -487,8 +505,10 @@ model FinanceInvoiceLine {
   createdAt              DateTime       @default(now())
   updatedAt              DateTime       @updatedAt
 
-  invoice  FinanceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice  FinanceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   material Material?      @relation(fields: [materialId], references: [id])
+  @@index([invoiceId])
+  @@index([materialId])
 }
 
 model Payment {
@@ -500,6 +520,12 @@ model Payment {
   paymentMethod String?
   reference     String?
   paymentDate   DateTime @default(now())
+  status        String   @default("POSTED") // POSTED, VOIDED
+  recordedById  String?
+  reversedById  String?
+  reversedAt    DateTime?
+  reversalJournalEntryId String?
+  reversalReason String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -574,6 +600,7 @@ model Equipment {
   plateNumber        String?
   chassisVin         String?
   ownershipType      String    @default("OWNED") // OWNED, RENTED_IN
+  isInternalYardUse  Boolean   @default(false)
   vendorId           String?   // Hire-in supplier FK when ownershipType = RENTED_IN
   vendorDailyRate    Float     @default(0) // Supplier daily hire-in rate for RENTED_IN margin tracking
   acquisitionDate    DateTime?
@@ -621,6 +648,10 @@ model EquipmentFuelLog {
   operatorName     String?
   stationRef       String?
   notes            String?
+  status           String   @default("PENDING") // PENDING, APPROVED, REVERSED
+  submittedById    String?
+  approvedById     String?
+  approvedAt       DateTime?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -633,6 +664,7 @@ model EquipmentFuelLog {
   @@index([assignmentId])
   @@index([projectId])
   @@index([logDate])
+  @@index([operatorWorkerId])
 }
 
 model EquipmentInspection {
@@ -697,6 +729,7 @@ model EquipmentMaintenance {
   partIssues MaintenancePartIssue[]
 
   @@index([vendorId])
+  @@index([equipmentId])
 }
 
 model EquipmentUsage {
@@ -732,6 +765,7 @@ model EquipmentUsage {
   @@index([assignmentId])
   @@index([timesheetId])
   @@index([equipmentId, date])
+  @@index([operatorWorkerId])
 }
 
 model EquipmentTimesheet {
@@ -772,6 +806,8 @@ model EquipmentTimesheet {
   @@index([assignmentId])
   @@index([equipmentId, periodStart, periodEnd])
   @@index([status])
+  @@index([projectId])
+  @@index([clientId])
 }
 
 model EquipmentPmPlan {
@@ -865,6 +901,7 @@ model PurchaseOrder {
   @@index([vendorId])
   @@index([salesOrderId])
   @@index([rfqId])
+  @@index([requisitionId])
 }
 
 model PoItem {
@@ -886,6 +923,8 @@ model PoItem {
 
   @@index([salesOrderItemId])
   @@index([poId])
+  @@index([requisitionItemId])
+  @@index([materialId])
 }
 
 model Grn {
@@ -898,6 +937,7 @@ model Grn {
   createdAt    DateTime @default(now())
 
   po PurchaseOrder @relation(fields: [poId], references: [id])
+  @@index([poId])
 }
 
 model SiteMaterialRequisition {
@@ -917,6 +957,8 @@ model SiteMaterialRequisition {
   items          SiteMaterialRequisitionItem[]
   purchaseOrders PurchaseOrder[]
   projectRequisition ProjectRequisition?
+  @@index([projectId])
+  @@index([stageId])
 }
 
 model SiteMaterialRequisitionItem {
@@ -931,6 +973,8 @@ model SiteMaterialRequisitionItem {
   requisition SiteMaterialRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
   material    Material?               @relation(fields: [materialId], references: [id])
   poItems     PoItem[]
+  @@index([requisitionId])
+  @@index([materialId])
 }
 
 model VendorBill {
@@ -971,6 +1015,7 @@ model VendorBillItem {
   bill   VendorBill @relation(fields: [billId], references: [id], onDelete: Cascade)
   poItem PoItem     @relation(fields: [poItemId], references: [id])
   @@index([poItemId])
+  @@index([billId])
 }
 
 model Document {
@@ -984,6 +1029,7 @@ model Document {
   url            String    @default("https://example.com/mock-file.pdf")
   entityType     String // maps to source_module
   entityId       String // maps to source_record_id
+  classification String    @default("GENERAL") // Server-assigned immutable: PAYROLL, FINANCE, COMMERCIAL, PROCUREMENT, HR, PROJECT, GENERAL
   uploadMetadata String? // upload metadata json string
   expiry         DateTime? // link expiry date
   signedUrl      String? // signed URL placeholder
@@ -1021,6 +1067,7 @@ model PayrollBatch {
   createdBy             String    @default("SYSTEM")
   createdByUserId       String?
   approvedByUserId      String?
+  approverUserIds       String?
   approvedAt            DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
@@ -1042,7 +1089,7 @@ model PayrollBatchSource {
   consumedBy         String         @default("SYSTEM")
   consumedAt         DateTime       @default(now())
 
-  payrollBatch   PayrollBatch   @relation(fields: [payrollBatchId], references: [id], onDelete: Cascade)
+  payrollBatch   PayrollBatch   @relation(fields: [payrollBatchId], references: [id], onDelete: Restrict)
   groupTimesheet GroupTimesheet @relation(fields: [groupTimesheetId], references: [id], onDelete: Restrict)
 
   @@index([payrollBatchId])
@@ -1077,7 +1124,7 @@ model Payslip {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  batch  PayrollBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batch  PayrollBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
   worker Worker       @relation(fields: [workerId], references: [id])
 
   @@index([batchId])
@@ -1095,9 +1142,9 @@ model PayrollLoanRecovery {
   createdAt      DateTime  @default(now())
   reversedAt     DateTime?
 
-  payrollBatch PayrollBatch @relation(fields: [payrollBatchId], references: [id], onDelete: Cascade)
-  workerLoan   WorkerLoan   @relation(fields: [workerLoanId], references: [id], onDelete: Cascade)
-  worker       Worker       @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  payrollBatch PayrollBatch @relation(fields: [payrollBatchId], references: [id], onDelete: Restrict)
+  workerLoan   WorkerLoan   @relation(fields: [workerLoanId], references: [id], onDelete: Restrict)
+  worker       Worker       @relation(fields: [workerId], references: [id], onDelete: Restrict)
 
   @@index([payrollBatchId])
   @@index([workerLoanId])
@@ -1115,6 +1162,7 @@ model Material {
   minStock             Float                         @default(10)
   unitCost             Float
   sellingPrice         Float                         @default(0)
+  floorPrice           Float?
   unit                 String                        @default("PCS")
   taxCategoryCode      String                        @default("S") // S, Z, E, O
   vatRate              Float                         @default(0.15)
@@ -1159,9 +1207,11 @@ model MaterialMovement {
   createdBy      String   @default("SYSTEM")
   createdAt      DateTime @default(now())
 
-  material  Material   @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  material  Material   @relation(fields: [materialId], references: [id], onDelete: Restrict)
   warehouse Warehouse? @relation(fields: [warehouseId], references: [id])
   @@index([projectId, createdAt])
+  @@index([materialId])
+  @@index([warehouseId])
 }
 
 model RfqMessage {
@@ -1174,6 +1224,7 @@ model RfqMessage {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   rfq          Rfq      @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  @@index([rfqId])
 }
 
 model ProposalVersion {
@@ -1188,6 +1239,7 @@ model ProposalVersion {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   proposal       Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  @@index([proposalId])
 }
 
 model ProposalApproval {
@@ -1201,6 +1253,7 @@ model ProposalApproval {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   proposal       Proposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  @@index([proposalId])
 }
 
 model ProposalFollowUp {
@@ -1216,6 +1269,7 @@ model ProposalFollowUp {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   proposal        Proposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  @@index([proposalId])
 }
 
 model TransactionHeader {
@@ -1244,6 +1298,7 @@ model TransactionHeader {
   salesOrders      SalesOrder[]
 
   client Client @relation(fields: [clientId], references: [id])
+  @@index([clientId])
 }
 
 model TransactionParty {
@@ -1260,6 +1315,7 @@ model TransactionParty {
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
   transaction   TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  @@index([transactionId])
 }
 
 model TransactionLineItem {
@@ -1290,6 +1346,7 @@ model TransactionLineItem {
 
   @@index([materialId])
   @@index([preferredVendorId])
+  @@index([transactionId])
 }
 
 model TransactionFinancialSummary {
@@ -1334,6 +1391,7 @@ model TransactionClientResponsibility {
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
   transaction        TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  @@index([transactionId])
 }
 
 model TransactionVersion {
@@ -1348,6 +1406,7 @@ model TransactionVersion {
   createdBy      String
   createdAt      DateTime          @default(now())
   transaction    TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  @@index([transactionId])
 }
 
 // --- MANPOWER MODULE (REORGANIZED) ---
@@ -1385,6 +1444,8 @@ model Worker {
   ajeerPermitNumber        String?
   vendorId                 String?
   vendorHourlyCostRate     Float?
+  vendorOvertimeCostRate   Float?
+  vendorHolidayCostRate    Float?
   isSaudiNational          Boolean   @default(false)
   gosiCohort String?
   gosiReviewReference String?
@@ -1406,6 +1467,10 @@ model Worker {
   other_allowances         Decimal?  @default(0)
   bank_name                String?
   iban                     String?
+  pendingIban              String?
+  pendingIbanBankName      String?
+  pendingIbanRequestedById String?
+  pendingIbanRequestedAt   DateTime?
   accommodation_location   String?
   transport_route          String?
   notes                    String?
@@ -1512,6 +1577,9 @@ model ManpowerRequirement {
   mobilization_records     MobilizationRecord[]
   deployment_group_workers DeploymentGroupWorker[]
   projectRequisition ProjectRequisition?
+  @@index([client_id])
+  @@index([contract_id])
+  @@index([project_id])
 }
 
 model ManpowerRequirementLine {
@@ -1628,6 +1696,9 @@ model DeploymentGroupWorker {
 
   @@index([worker_id, status])
   @@index([deployment_group_id, status])
+  @@index([manpower_requirement_id])
+  @@index([manpower_requirement_line_id])
+  @@index([worker_assignment_id])
 }
 
 model WorkerAssignment {
@@ -1666,6 +1737,10 @@ model WorkerAssignment {
   @@index([worker_id, status])
   @@index([deployment_group_id])
   @@index([projectId])
+  @@index([manpower_requirement_id])
+  @@index([manpower_requirement_line_id])
+  @@index([clientId])
+  @@index([contractId])
 }
 
 model MobilizationRecord {
@@ -1702,6 +1777,8 @@ model MobilizationRecord {
 
   @@index([worker_id])
   @@index([deployment_group_id])
+  @@index([manpower_requirement_id])
+  @@index([worker_assignment_id])
 }
 
 model Attendance {
@@ -1734,6 +1811,8 @@ model Attendance {
   @@unique([deployment_group_id, worker_id, work_date])
   @@index([deployment_group_id, work_date])
   @@index([worker_id, work_date])
+  @@index([manpower_requirement_id])
+  @@index([worker_assignment_id])
 }
 
 model GroupTimesheet {
@@ -1812,6 +1891,8 @@ model GroupTimesheetWorker {
   payroll_records PayrollReadyRecord[]
 
   @@unique([group_timesheet_id, worker_id])
+  @@index([deployment_group_worker_id])
+  @@index([worker_id])
 }
 
 model PayrollReadyRecord {
@@ -1869,6 +1950,13 @@ model PayrollReadyRecord {
   payroll_batch           PayrollBatch?     @relation(fields: [payroll_batch_id], references: [id], onDelete: SetNull)
 
   @@index([payroll_batch_id])
+  @@index([manpower_requirement_id])
+  @@index([manpower_requirement_line_id])
+  @@index([deployment_group_id])
+  @@index([group_timesheet_id])
+  @@index([group_timesheet_worker_id])
+  @@index([worker_id])
+  @@index([workerAssignmentId])
 }
 
 model InvoiceReadyRecord {
@@ -1925,6 +2013,13 @@ model InvoiceReadyRecord {
   financeInvoice   FinanceInvoice? @relation("InvoiceReadyRecordInvoice", fields: [financeInvoiceId], references: [id], onDelete: SetNull)
 
   @@index([financeInvoiceId])
+  @@index([manpower_requirement_id])
+  @@index([deployment_group_id])
+  @@index([group_timesheet_id])
+  @@index([client_id])
+  @@index([worker_id])
+  @@index([contractId])
+  @@index([projectId])
 }
 
 model EquipmentAssignment {
@@ -1965,6 +2060,9 @@ model EquipmentAssignment {
 
   @@index([equipmentId, status])
   @@index([operatorWorkerId, status])
+  @@index([projectId])
+  @@index([clientId])
+  @@index([contractId])
 }
 
 model ContractScopeRoute {
@@ -1979,6 +2077,7 @@ model ContractScopeRoute {
   updatedAt      DateTime @updatedAt
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  @@index([contractId])
 }
 
 model ProjectScope {
@@ -1994,6 +2093,7 @@ model ProjectScope {
   updatedAt     DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@index([projectId])
 }
 
 model ProjectCost {
@@ -2016,7 +2116,7 @@ model ProjectCost {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   stage   Stage?  @relation(fields: [stageId], references: [id])
   requisitionDispatch ProjectEquipmentDispatch?
   @@index([stageId])
@@ -2066,7 +2166,7 @@ model BoqItem {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  project              Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project              Project                    @relation(fields: [projectId], references: [id], onDelete: Restrict)
   stage                Stage?                     @relation(fields: [stageId], references: [id], onDelete: SetNull)
   measurements         BoqMeasurement[]
   allocations          BoqLocationAllocation[]
@@ -2158,8 +2258,8 @@ model SubcontractIpc {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Cascade)
-  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Restrict)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Restrict)
 
   @@index([subcontractId])
   @@index([projectId])
@@ -2178,8 +2278,8 @@ model SubcontractBackcharge {
   createdBy       String
   createdAt       DateTime @default(now())
 
-  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Cascade)
-  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  subcontract Subcontract @relation(fields: [subcontractId], references: [id], onDelete: Restrict)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Restrict)
 
   @@index([subcontractId])
   @@index([projectId])
@@ -2202,7 +2302,7 @@ model ProjectWipRun {
   postedAt             DateTime @default(now())
   createdAt            DateTime @default(now())
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
 
   @@unique([projectId, periodMonth])
   @@index([periodMonth])
@@ -2251,6 +2351,7 @@ model ProjectRfi {
   stage   Stage?  @relation(fields: [stageId], references: [id], onDelete: SetNull)
 
   @@index([projectId, status])
+  @@index([stageId])
 }
 
 model ProjectSnagItem {
@@ -2276,6 +2377,7 @@ model ProjectSnagItem {
   stage   Stage?  @relation(fields: [stageId], references: [id], onDelete: SetNull)
 
   @@index([projectId, status])
+  @@index([stageId])
 }
 
 model ProjectDlpRecord {
@@ -2310,6 +2412,7 @@ model ProjectDocument {
   updatedAt DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@index([projectId])
 }
 
 model ProjectAudit {
@@ -2321,7 +2424,8 @@ model ProjectAudit {
   performedBy String
   createdAt   DateTime @default(now())
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  @@index([projectId])
 }
 
 model Account {
@@ -2334,6 +2438,7 @@ model Account {
   currency  String             @default("SAR")
   balance   Float              @default(0)
   isActive     Boolean            @default(true)
+  isControl    Boolean            @default(false)
   createdAt    DateTime           @default(now())
   lines        JournalEntryLine[]
   bankAccounts BankAccount[]
@@ -2359,7 +2464,7 @@ model JournalEntry {
 model JournalEntryLine {
   id             String       @id @default(uuid())
   journalEntryId String
-  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
   accountId      String
   account        Account      @relation(fields: [accountId], references: [id])
   debit          Float        @default(0)
@@ -2424,6 +2529,7 @@ model WarehouseStock {
   material  Material  @relation(fields: [materialId], references: [id], onDelete: Cascade)
 
   @@unique([warehouseId, materialId])
+  @@index([materialId])
 }
 
 model StockTransfer {
@@ -2447,6 +2553,9 @@ model StockTransfer {
   salesOrder    SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
 
   @@index([salesOrderId])
+  @@index([materialId])
+  @@index([fromWarehouseId])
+  @@index([toWarehouseId])
 }
 
 model StockAdjustment {
@@ -2459,13 +2568,18 @@ model StockAdjustment {
   unitCost       Float    @default(0)
   totalValue     Float    @default(0)
   reason         String
-  status         String   @default("POSTED") // DRAFT, POSTED
+  status         String   @default("POSTED") // DRAFT, PENDING_APPROVAL, POSTED
   journalEntryId String?
   createdBy      String   @default("SYSTEM")
+  createdById    String?
+  approvedById   String?
+  approvedAt     DateTime?
   createdAt      DateTime @default(now())
 
   material  Material   @relation(fields: [materialId], references: [id])
   warehouse Warehouse? @relation(fields: [warehouseId], references: [id])
+  @@index([materialId])
+  @@index([warehouseId])
 }
 
 model CycleCount {
@@ -2481,6 +2595,7 @@ model CycleCount {
 
   warehouse Warehouse        @relation(fields: [warehouseId], references: [id])
   items     CycleCountItem[]
+  @@index([warehouseId])
 }
 
 model CycleCountItem {
@@ -2495,6 +2610,8 @@ model CycleCountItem {
 
   cycleCount CycleCount @relation(fields: [cycleCountId], references: [id], onDelete: Cascade)
   material   Material   @relation(fields: [materialId], references: [id])
+  @@index([cycleCountId])
+  @@index([materialId])
 }
 
 model PriceList {
@@ -2522,6 +2639,7 @@ model PriceListItem {
   material  Material  @relation(fields: [materialId], references: [id], onDelete: Cascade)
 
   @@unique([priceListId, materialId])
+  @@index([materialId])
 }
 
 model ClientPriceOverride {
@@ -2535,6 +2653,7 @@ model ClientPriceOverride {
   material Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
 
   @@unique([clientId, materialId])
+  @@index([materialId])
 }
 
 model SalesOrder {
@@ -2581,6 +2700,10 @@ model SalesOrder {
   @@index([rfqId])
   @@index([transactionId])
   @@index([contractId])
+  @@index([clientId])
+  @@index([proposalId])
+  @@index([priceListId])
+  @@index([warehouseId])
 }
 
 model SalesOrderItem {
@@ -2615,6 +2738,7 @@ model SalesOrderItem {
 
   @@index([preferredVendorId])
   @@index([salesOrderId])
+  @@index([materialId])
 }
 
 model DeliveryNote {
@@ -2638,6 +2762,9 @@ model DeliveryNote {
   warehouse  Warehouse?         @relation(fields: [warehouseId], references: [id])
   items      DeliveryNoteItem[]
   invoices   FinanceInvoice[]
+  @@index([salesOrderId])
+  @@index([clientId])
+  @@index([warehouseId])
 }
 
 model DeliveryNoteItem {
@@ -2657,6 +2784,7 @@ model DeliveryNoteItem {
   material       Material?       @relation(fields: [materialId], references: [id])
   @@index([deliveryNoteId])
   @@index([salesOrderItemId])
+  @@index([materialId])
 }
 
 // ============================================================================
@@ -2680,12 +2808,15 @@ model PosSession {
   totalTransferSales  Float     @default(0)
   totalRefunds        Float     @default(0)
   status              String    @default("OPEN") // OPEN, CLOSED
+  closedByUserId      String?
+  varianceJournalEntryId String?
   notes               String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
   warehouse Warehouse @relation(fields: [warehouseId], references: [id])
   sales     PosSale[]
+  @@index([warehouseId])
 }
 
 model PosSale {
@@ -2725,6 +2856,11 @@ model PosSale {
   refundCreditNote FinanceInvoice? @relation("PosRefundCreditNote", fields: [refundCreditNoteId], references: [id])
   items            PosSaleItem[]
   payments         PosPayment[]
+  @@index([sessionId])
+  @@index([warehouseId])
+  @@index([clientId])
+  @@index([invoiceId])
+  @@index([refundCreditNoteId])
 }
 
 model PosSaleItem {
@@ -2746,6 +2882,8 @@ model PosSaleItem {
 
   posSale  PosSale   @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
   material Material? @relation(fields: [materialId], references: [id])
+  @@index([posSaleId])
+  @@index([materialId])
 }
 
 model PosPayment {
@@ -2757,6 +2895,7 @@ model PosPayment {
   createdAt     DateTime @default(now())
 
   posSale PosSale @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+  @@index([posSaleId])
 }
 
 // ============================================================================
@@ -2871,6 +3010,7 @@ model BankAccount {
   codShipments    CodShipment[]
   payments        Payment[]
   vendorBills     VendorBill[]
+  @@index([glAccountId])
 }
 
 model BankReconciliation {
@@ -2888,8 +3028,9 @@ model BankReconciliation {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  bankAccount BankAccount              @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  bankAccount BankAccount              @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
   lines       BankReconciliationLine[]
+  @@index([bankAccountId])
 }
 
 model BankReconciliationLine {
@@ -2904,6 +3045,7 @@ model BankReconciliationLine {
   createdAt        DateTime @default(now())
 
   reconciliation BankReconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Cascade)
+  @@index([reconciliationId])
 }
 
 model PostDatedCheque {
@@ -2914,6 +3056,8 @@ model PostDatedCheque {
   bankName       String
   bankAccountId  String?
   clientId       String?
+  invoiceId      String?
+  paymentId      String?
   partyName      String
   amount         Float
   issueDate      DateTime
@@ -2926,6 +3070,7 @@ model PostDatedCheque {
   updatedAt      DateTime  @updatedAt
 
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id])
+  @@index([bankAccountId])
 }
 
 model CodShipment {
@@ -2953,6 +3098,7 @@ model CodShipment {
   updatedAt           DateTime  @updatedAt
 
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id])
+  @@index([bankAccountId])
 }
 
 model FinancialAdjustment {
@@ -3009,6 +3155,8 @@ model FiscalYear {
   endDate               DateTime
   status                String    @default("OPEN") // OPEN, CLOSED
   closingJournalEntryId String?
+  closeRequestedById    String?
+  closeReason           String?
   closedBy              String?
   closedAt              DateTime?
   createdAt             DateTime  @default(now())
@@ -3028,6 +3176,8 @@ model AccountingPeriod {
   isLocked     Boolean   @default(false)
   lockedBy     String?
   lockedAt     DateTime?
+  unlockRequestedById String?
+  unlockReason String?
 
   fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
 
@@ -3047,6 +3197,7 @@ model GlBudget {
   account    Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@unique([fiscalYearId, accountId])
+  @@index([accountId])
 }
 
 model TaxCode {
@@ -3130,6 +3281,8 @@ model ProjectRequisition {
   @@index([projectId, createdAt])
   @@index([kind, status])
   @@index([projectId, status])
+  @@index([stageId])
+  @@index([requesterId])
 }
 model ProjectEquipmentDispatch {
   id String @id @default(uuid())
@@ -3168,6 +3321,8 @@ model ProjectTimeEntry {
   nativeTimesheet GroupTimesheet? @relation(fields: [nativeTimesheetId], references: [id], onDelete: Restrict)
   @@unique([projectId, workerId, workDate])
   @@index([workerId, workDate])
+  @@index([assignmentId])
+  @@index([nativeTimesheetId])
 }
 
 model ProjectMembership {
@@ -3240,6 +3395,8 @@ model StatutoryPayrollClaim {
   policy PayrollPolicy @relation(fields:[policyId],references:[id])
   @@unique([workerId,payrollBatchId,period])
   @@index([workerId,period,active])
+  @@index([payrollBatchId])
+  @@index([policyId])
 }
 
 // Audited project planning, operational and closeout records. Original payloads are retained on approval.
@@ -3345,7 +3502,7 @@ model FinalSettlement {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Restrict)
 
   @@index([workerId])
   @@index([status])
@@ -3537,6 +3694,7 @@ model ScheduleBaseline {
 
   @@unique([projectId, versionNo])
   @@index([projectId, status])
+  @@index([calendarId])
 }
 
 model ScheduleImportBatch {
@@ -3617,6 +3775,9 @@ model ProjectActivity {
 
   @@unique([projectId, sourceActivityId])
   @@index([projectId, sortOrder])
+  @@index([locationId])
+  @@index([sectorId])
+  @@index([calendarId])
 }
 
 model ActivityDependency {
@@ -3640,6 +3801,8 @@ model ActivityDependency {
 
   @@unique([projectId, predecessorId, successorId])
   @@index([projectId])
+  @@index([predecessorId])
+  @@index([successorId])
 }
 
 model ActivityBoqLink {
@@ -3664,6 +3827,8 @@ model ActivityBoqLink {
   @@index([projectId])
   @@index([activityId])
   @@index([boqItemId])
+  @@index([locationId])
+  @@index([sectorId])
 }
 
 model BoqLocationAllocation {
@@ -3687,6 +3852,9 @@ model BoqLocationAllocation {
   sector   ProjectSector?   @relation(fields: [sectorId], references: [id], onDelete: SetNull)
 
   @@index([projectId, boqItemId])
+  @@index([boqItemId])
+  @@index([locationId])
+  @@index([sectorId])
 }
 
 model ProjectReadinessGate {
@@ -3723,6 +3891,9 @@ model ProjectReadinessGate {
 
   @@index([projectId, activityId])
   @@index([projectId, sectorId])
+  @@index([activityId])
+  @@index([locationId])
+  @@index([sectorId])
 }
 
 model ProgressMeasurementEntry {
@@ -3767,6 +3938,8 @@ model ProgressMeasurementEntry {
   @@index([projectId, status])
   @@index([activityId])
   @@index([boqItemId])
+  @@index([locationId])
+  @@index([sectorId])
 }
 
 model ProjectDelayEvent {
@@ -3796,6 +3969,7 @@ model ProjectDelayEvent {
   sector  ProjectSector? @relation(fields: [sectorId], references: [id], onDelete: SetNull)
 
   @@index([projectId])
+  @@index([sectorId])
 }
 
 model ClaimQuantityReservation {
@@ -3825,6 +3999,9 @@ model ClaimQuantityReservation {
   @@index([projectId, status])
   @@index([measurementEntryId, status])
   @@index([invoiceRequestId])
+  @@index([boqItemId])
+  @@index([locationId])
+  @@index([sectorId])
 }
 
 model ProjectCloseoutChecklist {

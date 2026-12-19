@@ -6,12 +6,12 @@ import { useLanguage, translateTerm } from "../lib/i18n";
 import { validateCanonicalEmail } from "../lib/emailValidation";
 
 const DEMO_ACCOUNTS = [
-  { label: "Admin", email: "admin@gcm.com", password: "Password123!", role: "Admin" },
-  { label: "Executive Director", email: "director@gcm.com", password: "Password123!", role: "MD / Executive Director" },
-  { label: "Finance Manager", email: "finance@gcm.com", password: "Password123!", role: "Finance Manager" },
-  { label: "HR / Payroll", email: "hr@gcm.com", password: "Password123!", role: "HR / Payroll" },
-  { label: "Procurement", email: "procurement@gcm.com", password: "Password123!", role: "Procurement Manager" },
-  { label: "Manpower Lead", email: "manpower@gcm.com", password: "Password123!", role: "Manpower Manager" },
+  { label: "Admin", email: "admin@gcm.com", role: "Admin" },
+  { label: "Executive Director", email: "director@gcm.com", role: "MD / Executive Director" },
+  { label: "Finance Manager", email: "finance@gcm.com", role: "Finance Manager" },
+  { label: "HR / Payroll", email: "hr@gcm.com", role: "HR / Payroll" },
+  { label: "Procurement", email: "procurement@gcm.com", role: "Procurement Manager" },
+  { label: "Manpower Lead", email: "manpower@gcm.com", role: "Manpower Manager" },
 ];
 
 export default function Login({ onLogin }: { onLogin: (token: string, user: any) => void }) {
@@ -219,7 +219,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
 
   const selectDemoAccount = (acc: typeof DEMO_ACCOUNTS[0]) => {
     setEmail(acc.email);
-    setPassword(acc.password);
+    setPassword("");
     setError("");
   };
 
@@ -454,7 +454,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any)
                     {isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}
                   </span>
                   <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded-md border border-brand-border whitespace-nowrap shrink-0">
-                    {isRtl ? "كلمة المرور: Password123!" : "Password: Password123!"}
+                    {isRtl ? "أدخل كلمة المرور المخصصة لهذا الحساب" : "Enter the configured account password"}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

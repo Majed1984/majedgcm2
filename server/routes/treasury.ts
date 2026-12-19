@@ -226,7 +226,24 @@ router.post("/reconciliations", async (req, res) => {
 
     if (!Number.isFinite(Number(statementBalance)) || !Number.isFinite(new Date(statementDate).getTime()) || (Array.isArray(lines) && lines.some((line: any) => !Number.isFinite(Number(line.amount)) || !Number.isFinite(new Date(line.transactionDate || statementDate).getTime())))) throw Object.assign(new Error("Finite balances, line amounts, and valid dates are required."), { httpStatus: 400 });
     const stmtBal = roundHalala(Number(statementBalance));
-    const bookBal = roundHalala(Number(bank.currentBalance || 0));
+    const cutoff = new Date(statementDate);
+    cutoff.setUTCHours(23, 59, 59, 999);
+    let bookBal = roundHalala(Number(bank.currentBalance || 0));
+    if (bank.glAccountId) {
+      const glLinesAsOf = await prisma.journalEntryLine.findMany({
+        where: {
+          accountId: bank.glAccountId,
+          journalEntry: {
+            status: "POSTED",
+            entryDate: { lte: cutoff },
+          },
+        },
+        select: { debit: true, credit: true },
+      });
+      bookBal = roundHalala(
+        glLinesAsOf.reduce((sum: number, l: any) => sum + Number(l.debit || 0) - Number(l.credit || 0), 0)
+      );
+    }
     const diff = roundHalala(stmtBal - bookBal);
     const code = await generateCode("BankRecon", "treasury", undefined, tx);
 
@@ -436,11 +453,14 @@ router.post("/pdcs", async (req, res) => {
     const role = actor?.role as string;
     if (!hasPermission(role, "finance", "edit")) return res.status(403).json({ error: "Access denied" });
 
-    const { direction, chequeNumber, bankName, bankAccountId, clientId, partyName, amount, issueDate, maturityDate, notes } = req.body;
+    const { direction, chequeNumber, bankName, bankAccountId, clientId, invoiceId, partyName, amount, issueDate, maturityDate, notes } = req.body;
     const dir = String(direction || "RECEIVABLE").toUpperCase();
     const amt = roundHalala(Number(amount || 0));
     if (!["RECEIVABLE", "PAYABLE"].includes(dir) || !chequeNumber || !bankName || !partyName || !Number.isSafeInteger(Math.round(amt*100)) || amt <= 0 || !maturityDate) {
       return res.status(400).json({ error: "direction (RECEIVABLE/PAYABLE), chequeNumber, bankName, partyName, positive amount, and maturityDate are required." });
+    }
+    if (dir === "RECEIVABLE" && !invoiceId) {
+      return res.status(400).json({ error: "Receivable PDC must be linked to an issued invoice (invoiceId).", code: "PDC_INVOICE_REQUIRED" });
     }
 
     const code = await generateCode("PDC", "treasury");
@@ -450,6 +470,23 @@ router.post("/pdcs", async (req, res) => {
         await validateActiveBankAccount(tx, resolvedBankAccountId);
       }
 
+      let resolvedInvoiceId: string | null = null;
+      let resolvedClientId: string | null = clientId ? String(clientId) : null;
+      if (dir === "RECEIVABLE") {
+        const inv = await tx.financeInvoice.findUnique({ where: { id: String(invoiceId) } });
+        if (!inv) {
+          throw Object.assign(new Error("Linked invoice not found for receivable PDC."), { httpStatus: 404, code: "PDC_INVOICE_NOT_FOUND" });
+        }
+        if (!inv.isIssued || inv.status === "CANCELLED" || inv.invoiceTypeCode === "381") {
+          throw Object.assign(new Error("Receivable PDC must link to an active, issued customer invoice."), { httpStatus: 400, code: "PDC_INVALID_INVOICE" });
+        }
+        if (resolvedClientId && inv.clientId !== resolvedClientId) {
+          throw Object.assign(new Error("Linked invoice does not belong to the specified client."), { httpStatus: 400, code: "PDC_CLIENT_MISMATCH" });
+        }
+        resolvedInvoiceId = inv.id;
+        resolvedClientId = inv.clientId;
+      }
+
       const pdc = await tx.postDatedCheque.create({
         data: {
           code,
@@ -457,7 +494,8 @@ router.post("/pdcs", async (req, res) => {
           chequeNumber: String(chequeNumber).trim(),
           bankName: String(bankName).trim(),
           bankAccountId: resolvedBankAccountId,
-          clientId: clientId ? String(clientId) : null,
+          clientId: resolvedClientId,
+          invoiceId: resolvedInvoiceId,
           partyName: String(partyName).trim(),
           amount: amt,
           issueDate: issueDate ? new Date(issueDate) : new Date(),
@@ -467,32 +505,30 @@ router.post("/pdcs", async (req, res) => {
         },
       });
 
-      // Register PDC GL:
-      // RECEIVABLE: Dr 1120 PDC Receivable / Cr 1200 AR
-      // PAYABLE:    Dr 2010 AP / Cr 2120 PDC Payable
-      const jv = await postBalancedGlInTx({
-        tx,
-        jvPrefix: "JV-PDC",
-        entryDate: pdc.issueDate,
-        description: `${dir} PDC ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-        referenceType: "PDC_INIT",
-        referenceId: pdc.id,
-        lines:
-          dir === "RECEIVABLE"
-            ? [
-                { accountCode: "1120", debit: amt, credit: 0, description: `PDC Receivable ${pdc.chequeNumber}` },
-                { accountCode: "1200", debit: 0, credit: amt, description: `AR Settled by PDC ${pdc.chequeNumber}` },
-              ]
-            : [
-                { accountCode: "2010", debit: amt, credit: 0, description: `AP Settled by PDC ${pdc.chequeNumber}` },
-                { accountCode: "2120", debit: 0, credit: amt, description: `PDC Payable ${pdc.chequeNumber}` },
-              ],
-        actor: actor || role,
-      });
+      // Group 2e: For RECEIVABLE PDCs, do NOT credit AR (1200) before the cheque clears and allocates to the invoice.
+      // For PAYABLE PDCs, retain Dr 2010 AP / Cr 2120 PDC Payable registration.
+      let jv: any = null;
+      if (dir === "PAYABLE") {
+        jv = await postBalancedGlInTx({
+          tx,
+          jvPrefix: "JV-PDC",
+          entryDate: pdc.issueDate,
+          description: `${dir} PDC ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+          referenceType: "PDC_INIT",
+          referenceId: pdc.id,
+          lines: [
+            { accountCode: "2010", debit: amt, credit: 0, description: `AP Settled by PDC ${pdc.chequeNumber}` },
+            { accountCode: "2120", debit: 0, credit: amt, description: `PDC Payable ${pdc.chequeNumber}` },
+          ],
+          actor: actor || role,
+        });
+      } else {
+        await logAudit("CREATE", "PostDatedCheque", pdc.id, `Registered Receivable PDC ${pdc.code} (#${pdc.chequeNumber}) linked to invoice ${resolvedInvoiceId}; AR untouched until clearance`, actor || role, tx);
+      }
 
       const updated = await tx.postDatedCheque.update({
         where: { id: pdc.id },
-        data: { journalEntryId: jv.id },
+        data: { ...(jv ? { journalEntryId: jv.id } : {}) },
         include: { bankAccount: true },
       });
       return { pdc: updated, journalEntry: jv };
@@ -529,27 +565,79 @@ router.put("/pdcs/:id/transition", async (req, res) => {
       }
 
       let jv: any = null;
+      let createdPayment: any = null;
       if (nextStatus === "CLEARED") {
         const clearedBank = pdc.bankAccountId ? await validateActiveBankAccount(tx, pdc.bankAccountId) : null;
         const bankGlCode = resolveBankGlCode(clearedBank);
-        jv = await postBalancedGlInTx({
-          tx,
-          jvPrefix: "JV-PDCC",
-          description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-          referenceType: "PDC_CLEAR",
-          referenceId: pdc.id,
-          lines:
-            pdc.direction === "RECEIVABLE"
-              ? [
-                  { accountCode: bankGlCode, debit: pdc.amount, credit: 0, description: `Bank Deposit from Cleared PDC ${pdc.chequeNumber}` },
-                  { accountCode: "1120", debit: 0, credit: pdc.amount, description: `Clear PDC Receivable ${pdc.chequeNumber}` },
-                ]
-              : [
-                  { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Clear PDC Payable ${pdc.chequeNumber}` },
-                  { accountCode: bankGlCode, debit: 0, credit: pdc.amount, description: `Bank Disbursement for Cleared PDC ${pdc.chequeNumber}` },
-                ],
-          actor: actor || role,
-        });
+
+        if (pdc.direction === "RECEIVABLE") {
+          const arCreditCode = pdc.journalEntryId ? "1120" : "1200";
+          jv = await postBalancedGlInTx({
+            tx,
+            jvPrefix: "JV-PDCC",
+            description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+            referenceType: "PDC_CLEAR",
+            referenceId: pdc.id,
+            lines: [
+              { accountCode: bankGlCode, debit: pdc.amount, credit: 0, description: `Bank Deposit from Cleared PDC ${pdc.chequeNumber}` },
+              { accountCode: arCreditCode, debit: 0, credit: pdc.amount, description: `AR Settlement on Cleared PDC ${pdc.chequeNumber}` },
+            ],
+            actor: actor || role,
+          });
+
+          if (pdc.invoiceId) {
+            const inv = await tx.financeInvoice.findUnique({ where: { id: pdc.invoiceId } });
+            if (!inv || inv.status === "CANCELLED") {
+              throw Object.assign(new Error("Linked invoice is missing or cancelled."), { httpStatus: 409, code: "PDC_INVOICE_INVALID" });
+            }
+            const existingPayments = await tx.payment.findMany({
+              where: { invoiceId: inv.id, status: { not: "VOIDED" } },
+            });
+            const paidBefore = roundHalala(existingPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
+            const invGross = roundHalala(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0)));
+            const remaining = roundHalala(Math.max(0, invGross - paidBefore));
+            if (pdc.amount > remaining + 0.005) {
+              throw Object.assign(
+                new Error(`PDC amount (SAR ${pdc.amount.toFixed(2)}) exceeds remaining invoice balance (SAR ${remaining.toFixed(2)}).`),
+                { httpStatus: 409, code: "PDC_OVERPAYMENT_REJECTED" }
+              );
+            }
+            const payDate = new Date();
+            const payCode = `PAYM-PDC-${payDate.getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+            createdPayment = await tx.payment.create({
+              data: {
+                code: payCode,
+                invoiceId: inv.id,
+                bankAccountId: pdc.bankAccountId || null,
+                amount: pdc.amount,
+                paymentMethod: "PDC",
+                reference: pdc.chequeNumber,
+                paymentDate: payDate,
+                status: "POSTED",
+                recordedById: actor?.id || null,
+              },
+            });
+            const newTotalPaid = roundHalala(paidBefore + pdc.amount);
+            const nextInvStatus = newTotalPaid >= invGross - 0.005 ? "PAID" : "PARTIAL";
+            await tx.financeInvoice.update({
+              where: { id: inv.id },
+              data: { status: nextInvStatus },
+            });
+          }
+        } else {
+          jv = await postBalancedGlInTx({
+            tx,
+            jvPrefix: "JV-PDCC",
+            description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+            referenceType: "PDC_CLEAR",
+            referenceId: pdc.id,
+            lines: [
+              { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Clear PDC Payable ${pdc.chequeNumber}` },
+              { accountCode: bankGlCode, debit: 0, credit: pdc.amount, description: `Bank Disbursement for Cleared PDC ${pdc.chequeNumber}` },
+            ],
+            actor: actor || role,
+          });
+        }
 
         if (clearedBank && pdc.bankAccountId) {
           await tx.bankAccount.update({
@@ -561,34 +649,42 @@ router.put("/pdcs/:id/transition", async (req, res) => {
           });
         }
       } else if (nextStatus === "BOUNCED" || nextStatus === "CANCELLED") {
-        // Re-instate AR or AP and reverse PDC sub-ledger
-        jv = await postBalancedGlInTx({
-          tx,
-          jvPrefix: "JV-PDCB",
-          description: `PDC ${nextStatus} Reversal ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-          referenceType: "PDC_REVERSE",
-          referenceId: pdc.id,
-          lines:
-            pdc.direction === "RECEIVABLE"
-              ? [
-                  { accountCode: "1200", debit: pdc.amount, credit: 0, description: `Reinstate AR on ${nextStatus} PDC ${pdc.chequeNumber}` },
-                  { accountCode: "1120", debit: 0, credit: pdc.amount, description: `Reverse PDC Receivable ${pdc.chequeNumber}` },
-                ]
-              : [
-                  { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Reverse PDC Payable ${pdc.chequeNumber}` },
-                  { accountCode: "2010", debit: 0, credit: pdc.amount, description: `Reinstate AP on ${nextStatus} PDC ${pdc.chequeNumber}` },
-                ],
-          actor: actor || role,
-        });
+        // Only post GL reversal if an initial GL registration entry was posted (PAYABLE or legacy RECEIVABLE)
+        if (pdc.direction === "PAYABLE" || pdc.journalEntryId) {
+          jv = await postBalancedGlInTx({
+            tx,
+            jvPrefix: "JV-PDCB",
+            description: `PDC ${nextStatus} Reversal ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+            referenceType: "PDC_REVERSE",
+            referenceId: pdc.id,
+            lines:
+              pdc.direction === "RECEIVABLE"
+                ? [
+                    { accountCode: "1200", debit: pdc.amount, credit: 0, description: `Reinstate AR on ${nextStatus} PDC ${pdc.chequeNumber}` },
+                    { accountCode: "1120", debit: 0, credit: pdc.amount, description: `Reverse PDC Receivable ${pdc.chequeNumber}` },
+                  ]
+                : [
+                    { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Reverse PDC Payable ${pdc.chequeNumber}` },
+                    { accountCode: "2010", debit: 0, credit: pdc.amount, description: `Reinstate AP on ${nextStatus} PDC ${pdc.chequeNumber}` },
+                  ],
+            actor: actor || role,
+          });
+        } else {
+          await logAudit("UPDATE", "PostDatedCheque", pdc.id, `Marked Receivable PDC ${pdc.code} (#${pdc.chequeNumber}) as ${nextStatus}; AR remained unallocated`, actor || role, tx);
+        }
       }
 
       const updated = await tx.postDatedCheque.update({
         where: { id: pdc.id },
-        data: { status: nextStatus, ...(jv ? { clearedJvId: jv.id } : {}) },
+        data: {
+          status: nextStatus,
+          ...(jv ? { clearedJvId: jv.id } : {}),
+          ...(createdPayment ? { paymentId: createdPayment.id } : {}),
+        },
         include: { bankAccount: true },
       });
 
-      return { pdc: updated, journalEntry: jv };
+      return { pdc: updated, journalEntry: jv, payment: createdPayment };
     });
 
     res.json(maskEntity(result, role));
@@ -1144,6 +1240,41 @@ router.post("/fiscal-years", async (req, res) => {
   }
 });
 
+const EXECUTIVE_FISCAL_ROLES = new Set(["Admin", "System Admin", "MD", "MD / Executive Director"]);
+
+router.post("/periods/:id/unlock-request", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!EXECUTIVE_FISCAL_ROLES.has(role)) {
+      return res.status(403).json({ error: "Only Admin or MD / Executive Director may request unlocking an accounting period.", code: "ADMIN_OR_MD_REQUIRED" });
+    }
+    const reason = String(req.body?.reason || "").trim();
+    if (!reason) {
+      return res.status(400).json({ error: "A reason is required to request unlocking an accounting period.", code: "REASON_REQUIRED" });
+    }
+    const period = await prisma.accountingPeriod.findUnique({
+      where: { id: req.params.id },
+      include: { fiscalYear: true },
+    });
+    if (!period) return res.status(404).json({ error: "Accounting period not found." });
+    if (period.fiscalYear.status === "CLOSED") {
+      return res.status(409).json({ error: `Cannot unlock period ${period.name}: Fiscal Year ${period.fiscalYear.code} is permanently CLOSED.` });
+    }
+    if (!period.isLocked) {
+      return res.status(409).json({ error: `Period ${period.name} is already unlocked.` });
+    }
+    const updated = await prisma.accountingPeriod.update({
+      where: { id: period.id },
+      data: { unlockRequestedById: actor?.id || role, unlockReason: reason },
+    });
+    await logAudit("UPDATE", "AccountingPeriod", updated.id, `Requested unlock of Accounting Period ${updated.name}; reason: ${reason}`, actor || role);
+    res.json(updated);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to request accounting period unlock", message: e.message });
+  }
+});
+
 router.put("/periods/:id/lock", async (req, res) => {
   try {
     const actor = (req as any).user;
@@ -1159,22 +1290,78 @@ router.put("/periods/:id/lock", async (req, res) => {
     if (!period) return res.status(404).json({ error: "Accounting period not found." });
 
     const lock = req.body?.isLocked !== undefined ? Boolean(req.body.isLocked) : true;
-    if (!lock && period.fiscalYear.status === "CLOSED") {
-      return res.status(409).json({ error: `Cannot unlock period ${period.name}: Fiscal Year ${period.fiscalYear.code} is permanently CLOSED.` });
+    if (!lock) {
+      if (period.fiscalYear.status === "CLOSED") {
+        return res.status(409).json({ error: `Cannot unlock period ${period.name}: Fiscal Year ${period.fiscalYear.code} is permanently CLOSED.` });
+      }
+      if (!EXECUTIVE_FISCAL_ROLES.has(role)) {
+        return res.status(403).json({ error: "Only Admin or MD / Executive Director may unlock an accounting period.", code: "ADMIN_OR_MD_REQUIRED" });
+      }
+      const reason = String(req.body?.reason || period.unlockReason || "").trim();
+      if (!reason) {
+        return res.status(400).json({ error: "A reason is required to unlock an accounting period.", code: "REASON_REQUIRED" });
+      }
+      if (!period.unlockRequestedById) {
+        return res.status(403).json({ error: "Period unlock requires an independent unlock request and second approver.", code: "PERIOD_UNLOCK_SECOND_APPROVER_REQUIRED" });
+      }
+      if (actor?.id && period.unlockRequestedById === actor.id) {
+        return res.status(403).json({ error: "Segregation of Duties violation: a different Admin or MD approver must approve period unlock.", code: "PERIOD_UNLOCK_SECOND_APPROVER_REQUIRED" });
+      }
+
+      const updated = await prisma.accountingPeriod.update({
+        where: { id: period.id },
+        data: {
+          isLocked: false,
+          lockedBy: null,
+          lockedAt: null,
+          unlockRequestedById: null,
+          unlockReason: null,
+        },
+      });
+      await logAudit("UPDATE", "AccountingPeriod", updated.id, `Approved unlock of Accounting Period ${updated.name} (requestedBy: ${period.unlockRequestedById}); reason: ${reason}`, actor || role);
+      return res.json(updated);
     }
 
     const updated = await prisma.accountingPeriod.update({
       where: { id: period.id },
       data: {
-        isLocked: lock,
-        lockedBy: lock ? actor?.name || actor?.email || role : null,
-        lockedAt: lock ? new Date() : null,
+        isLocked: true,
+        lockedBy: actor?.name || actor?.email || role,
+        lockedAt: new Date(),
+        unlockRequestedById: null,
+        unlockReason: null,
       },
     });
-    await logAudit("UPDATE", "AccountingPeriod", updated.id, `${lock ? "Locked" : "Unlocked"} Accounting Period ${updated.name}`, actor || role);
+    await logAudit("UPDATE", "AccountingPeriod", updated.id, `Locked Accounting Period ${updated.name}`, actor || role);
     res.json(updated);
   } catch (e: any) {
     res.status(500).json({ error: "Failed to update accounting period lock", message: e.message });
+  }
+});
+
+router.post("/fiscal-years/:id/close-request", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!EXECUTIVE_FISCAL_ROLES.has(role)) {
+      return res.status(403).json({ error: "Only Admin or MD / Executive Director may initiate fiscal year close.", code: "ADMIN_OR_MD_REQUIRED" });
+    }
+    const reason = String(req.body?.reason || "").trim();
+    if (!reason) {
+      return res.status(400).json({ error: "A closing reason is required to initiate fiscal year close.", code: "REASON_REQUIRED" });
+    }
+    const fy = await prisma.fiscalYear.findUnique({ where: { id: req.params.id } });
+    if (!fy) return res.status(404).json({ error: "Fiscal year not found." });
+    if (fy.status === "CLOSED") return res.status(409).json({ error: `Fiscal year ${fy.code} is already CLOSED.` });
+
+    const updated = await prisma.fiscalYear.update({
+      where: { id: fy.id },
+      data: { closeRequestedById: actor?.id || role, closeReason: reason },
+    });
+    await logAudit("UPDATE", "FiscalYear", updated.id, `Requested close of Fiscal Year ${updated.code}; reason: ${reason}`, actor || role);
+    res.json(updated);
+  } catch (e: any) {
+    res.status(500).json({ error: "Failed to request fiscal year close", message: e.message });
   }
 });
 
@@ -1182,8 +1369,8 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
   try {
     const actor = (req as any).user;
     const role = actor?.role as string;
-    if (!hasPermission(role, "finance", "approve") && !hasPermission(role, "finance", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
+    if (!EXECUTIVE_FISCAL_ROLES.has(role)) {
+      return res.status(403).json({ error: "Only Admin or MD / Executive Director may execute fiscal year close.", code: "ADMIN_OR_MD_REQUIRED" });
     }
 
     const result = await withSerializableTransaction(async (tx) => {
@@ -1200,6 +1387,16 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
         const err: any = new Error(`Fiscal year ${fy.code} is already CLOSED.`);
         err.httpStatus = 409;
         throw err;
+      }
+      const closeReason = String(req.body?.reason || fy.closeReason || "").trim();
+      if (!closeReason) {
+        throw Object.assign(new Error("A reason is required to close a fiscal year."), { httpStatus: 400, code: "REASON_REQUIRED" });
+      }
+      if (!fy.closeRequestedById) {
+        throw Object.assign(new Error("Fiscal year close requires an independent close request and second approver."), { httpStatus: 403, code: "FISCAL_CLOSE_SECOND_APPROVER_REQUIRED" });
+      }
+      if (actor?.id && fy.closeRequestedById === actor.id) {
+        throw Object.assign(new Error("Segregation of Duties violation: a different Admin or MD approver must approve fiscal year close."), { httpStatus: 403, code: "FISCAL_CLOSE_SECOND_APPROVER_REQUIRED" });
       }
 
       await AccountingAutomationService.ensureChartOfAccounts(tx);
@@ -1321,13 +1518,13 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
         include: { periods: { orderBy: { periodNumber: "asc" } } },
       });
 
-      await logAudit("UPDATE", "FiscalYear", fy.id, `Closed Fiscal Year ${fy.code} (Revenue: ${totalRevenue}, Expense: ${totalExpense}, Net Income: ${netIncome})`, actor || role, tx);
+      await logAudit("UPDATE", "FiscalYear", fy.id, `Closed Fiscal Year ${fy.code} (requestedBy: ${fy.closeRequestedById}, reason: ${closeReason}, Revenue: ${totalRevenue}, Expense: ${totalExpense}, Net Income: ${netIncome})`, actor || role, tx);
       return { fiscalYear: closedFy, summary: { totalRevenue, totalExpense, netIncome }, closingJournalEntry: closingJv };
     });
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to close fiscal year" });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to close fiscal year", ...(e.code ? { code: e.code } : {}) });
   }
 });
 

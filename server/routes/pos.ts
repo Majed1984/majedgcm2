@@ -173,8 +173,11 @@ router.post("/sessions/:id/close", async (req, res) => {
   try {
     const user = (req as any).user;
     const role = user?.role as string;
-    if (!hasPermission(role, "finance", "edit") && !hasPermission(role, "rfqs", "edit")) {
-      return res.status(403).json({ error: "Access denied" });
+    const isSupervisorApprover =
+      hasPermission(role, "finance", "approve") ||
+      ["Supervisor", "Admin", "System Admin", "Finance Manager", "MD / Executive Director"].includes(role);
+    if (!isSupervisorApprover) {
+      return res.status(403).json({ error: "Supervisor or Finance approval is required to close a POS session.", code: "POS_CLOSE_SUPERVISOR_REQUIRED" });
     }
 
     const countedCash = roundHalala(Math.max(0, Number(req.body?.countedCash ?? 0)));
@@ -191,15 +194,81 @@ router.post("/sessions/:id/close", async (req, res) => {
         err.httpStatus = 409;
         throw err;
       }
+      if (session.cashierUserId && user?.id && session.cashierUserId === user.id) {
+        throw Object.assign(
+          new Error("A different supervisor must approve closing this POS session."),
+          { httpStatus: 403, code: "POS_CLOSE_DIFFERENT_SUPERVISOR_REQUIRED" }
+        );
+      }
 
       const cashVariance = roundHalala(countedCash - session.expectedCash);
+      let varianceJv: any = null;
+      if (Math.abs(cashVariance) >= 0.01) {
+        const closeDate = new Date();
+        await AccountingAutomationService.assertAccountingPeriodOpen(closeDate, tx);
+        await AccountingAutomationService.ensureChartOfAccounts(tx);
+        const cashAcc = await tx.account.findUnique({ where: { code: "1010" } });
+        const overShortAcc = await tx.account.upsert({
+          where: { code: "5095" },
+          update: {},
+          create: {
+            code: "5095",
+            name: "POS Cash Over/Short",
+            nameAr: "فروقات صندوق نقاط البيع",
+            type: "EXPENSE",
+            category: "OPEX",
+            currency: "SAR",
+            isActive: true,
+          },
+        });
+        if (cashAcc && overShortAcc) {
+          const absVar = roundHalala(Math.abs(cashVariance));
+          const varJvCode = await AccountingAutomationService.generateJvCode("JV-POS-VAR", tx);
+          const isShortage = cashVariance < 0;
+          varianceJv = await tx.journalEntry.create({
+            data: {
+              code: varJvCode,
+              entryDate: closeDate,
+              description: `POS Session ${session.code} Cash ${isShortage ? "Shortage" : "Overage"} (Expected ${session.expectedCash.toFixed(2)}, Counted ${countedCash.toFixed(2)})`,
+              referenceType: "POS_CASH_VARIANCE",
+              referenceId: session.id,
+              status: "POSTED",
+              totalDebit: absVar,
+              totalCredit: absVar,
+              lines: {
+                create: isShortage
+                  ? [
+                      { accountId: overShortAcc.id, debit: absVar, credit: 0, description: `Cash shortage expense for ${session.code}` },
+                      { accountId: cashAcc.id, debit: 0, credit: absVar, description: `Cash drawer shortage adjustment for ${session.code}` },
+                    ]
+                  : [
+                      { accountId: cashAcc.id, debit: absVar, credit: 0, description: `Cash drawer overage for ${session.code}` },
+                      { accountId: overShortAcc.id, debit: 0, credit: absVar, description: `Cash overage credit for ${session.code}` },
+                    ],
+              },
+            },
+            include: { lines: { include: { account: true } } },
+          });
+          await tx.account.update({
+            where: { id: cashAcc.id },
+            data: { balance: isShortage ? { decrement: absVar } : { increment: absVar } },
+          });
+          await tx.account.update({
+            where: { id: overShortAcc.id },
+            data: { balance: isShortage ? { increment: absVar } : { decrement: absVar } },
+          });
+        }
+      }
+
       const updated = await tx.posSession.update({
         where: { id: session.id },
         data: {
           status: "CLOSED",
           closedAt: new Date(),
+          closedByUserId: user?.id || null,
           countedCash,
           cashVariance,
+          varianceJournalEntryId: varianceJv?.id || null,
           notes: req.body?.notes ? String(req.body.notes).trim() : session.notes,
         },
         include: { warehouse: true },
@@ -209,16 +278,16 @@ router.post("/sessions/:id/close", async (req, res) => {
         "UPDATE",
         "PosSession",
         session.id,
-        `Closed POS Session ${session.code}. Expected Cash: SAR ${session.expectedCash.toFixed(2)}, Counted: SAR ${countedCash.toFixed(2)}, Variance: SAR ${cashVariance.toFixed(2)}.`,
+        `Closed POS Session ${session.code}. Expected Cash: SAR ${session.expectedCash.toFixed(2)}, Counted: SAR ${countedCash.toFixed(2)}, Variance: SAR ${cashVariance.toFixed(2)}${varianceJv ? ` (JV ${varianceJv.code})` : ""}.`,
         user || role,
         tx
       );
-      return updated;
+      return { ...updated, varianceJournalEntry: varianceJv };
     });
 
     res.json(maskEntity(closed, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to close POS session" });
+    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to close POS session", ...(e.code ? { code: e.code } : {}) });
   }
 });
 
@@ -298,13 +367,9 @@ router.post("/sales", async (req, res) => {
     const totalPaid = roundHalala(cleanPayments.reduce((s, p) => s + p.amount, 0));
 
     // Step 1: Atomic DB Checkout (Inventory Deduction + Simplified Invoice + Sales GL + COGS GL + Session Counters)
+    // Always use server timestamp (ignore client-supplied entryDate)
     const txResult = await withSerializableTransaction(async (tx) => {
       await AccountingAutomationService.assertAccountingPeriodOpen(entryDate, tx);
-      if (req.body.entryDate) {
-        const requested = new Date(req.body.entryDate);
-        if (!Number.isFinite(requested.getTime())) throw new Error("Invalid entry date.");
-        await AccountingAutomationService.assertAccountingPeriodOpen(requested,tx);
-      }
 
       const session = await tx.posSession.findUnique({
         where: { id: sessionId },
@@ -483,16 +548,41 @@ router.post("/sales", async (req, res) => {
         include: { lines: true, client: true },
       });
 
-      // Post Balanced POS Revenue & Cash/Card Settlement GL Entry
+      // Post Balanced POS Revenue & Split Cash / Electronic Clearing GL Entry
       await AccountingAutomationService.ensureChartOfAccounts(tx);
       const cashAcc = await tx.account.findUnique({ where: { code: "1010" } });
+      const clearingAcc = await tx.account.upsert({
+        where: { code: "1025" },
+        update: {},
+        create: {
+          code: "1025",
+          name: "POS Card & Electronic Clearing",
+          nameAr: "حساب تسوية البطاقات والتحويلات (نقاط البيع)",
+          type: "ASSET",
+          category: "CURRENT_ASSETS",
+          currency: "SAR",
+          isActive: true,
+        },
+      });
       const revAcc = await tx.account.findUnique({ where: { code: "4010" } });
       const vatAcc = await tx.account.findUnique({ where: { code: "2050" } });
       const cogsAcc = await tx.account.findUnique({ where: { code: "5010" } });
       const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
 
+      // Compute net payment allocations by tender (changeDue reduces cash kept in drawer)
+      const netCashCollected = roundHalala(Math.max(0, rawCashTendered - changeDue));
+      const nonCashCollected = roundHalala(Math.max(0, grossTotal - netCashCollected));
+
       let salesJv = null;
-      if (cashAcc && revAcc && vatAcc) {
+      if (cashAcc && clearingAcc && revAcc && vatAcc) {
+        const debitLines = [
+          ...(netCashCollected > 0
+            ? [{ accountId: cashAcc.id, debit: netCashCollected, credit: 0, description: `Debit Cash Drawer (1010) for ${saleCode}` }]
+            : []),
+          ...(nonCashCollected > 0
+            ? [{ accountId: clearingAcc.id, debit: nonCashCollected, credit: 0, description: `Debit POS Card/Mada/Transfer Clearing (1025) for ${saleCode}` }]
+            : []),
+        ];
         salesJv = await tx.journalEntry.create({
           data: {
             code: saleJvCode,
@@ -505,7 +595,7 @@ router.post("/sales", async (req, res) => {
             totalCredit: grossTotal,
             lines: {
               create: [
-                { accountId: cashAcc.id, debit: grossTotal, credit: 0, description: `Debit Cash/POS Settlement (1010) for ${saleCode}` },
+                ...debitLines,
                 ...(subtotal > 0 ? [{ accountId: revAcc.id, debit: 0, credit: subtotal, description: `Credit Retail Sales Revenue (4010) for ${saleCode}` }] : []),
                 ...(vatTotal > 0 ? [{ accountId: vatAcc.id, debit: 0, credit: vatTotal, description: `Credit ZATCA B2C VAT Output (2050) for ${saleCode}` }] : []),
               ],
@@ -513,7 +603,8 @@ router.post("/sales", async (req, res) => {
           },
           include: { lines: { include: { account: true } } },
         });
-        await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { increment: grossTotal } } });
+        if (netCashCollected > 0) await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { increment: netCashCollected } } });
+        if (nonCashCollected > 0) await tx.account.update({ where: { id: clearingAcc.id }, data: { balance: { increment: nonCashCollected } } });
         if (subtotal > 0) await tx.account.update({ where: { id: revAcc.id }, data: { balance: { increment: subtotal } } });
         if (vatTotal > 0) await tx.account.update({ where: { id: vatAcc.id }, data: { balance: { increment: vatTotal } } });
       }
@@ -543,8 +634,6 @@ router.post("/sales", async (req, res) => {
         await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalCogs } } });
       }
 
-      // Compute net payment allocations by tender (changeDue reduces cash kept in drawer)
-      const netCashCollected = roundHalala(Math.max(0, rawCashTendered - changeDue));
       const cardCollected = roundHalala(cleanPayments.filter((p) => ["CARD", "MADA", "APPLE_PAY"].includes(p.paymentMethod)).reduce((s, p) => s + p.amount, 0));
       const transferCollected = roundHalala(cleanPayments.filter((p) => p.paymentMethod === "BANK_TRANSFER").reduce((s, p) => s + p.amount, 0));
 
@@ -710,10 +799,8 @@ router.post("/sales/:id/refund", async (req, res) => {
       return res.status(400).json({ error: "A refund/return reason is required for ZATCA Credit Note (381) compliance." });
     }
 
-    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
-    if (Number.isNaN(entryDate.getTime())) {
-      return res.status(400).json({ error: "Invalid entryDate provided." });
-    }
+    // Always use server timestamp on POS refunds (ignore client-supplied entryDate)
+    const entryDate = new Date();
     const requestedRefundMethod = req.body?.refundMethod ? String(req.body.refundMethod).trim().toUpperCase() : null;
 
     const settings = await getSystemSettings();

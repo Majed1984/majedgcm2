@@ -41,8 +41,10 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Verify all migration checksums
-        run: npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
+      - name: Verify all migration checksums & foreign-key indexes
+        run: |
+          npx tsx scripts/verify-native-postgres-helpers.ts verify-manifest
+          npx tsx scripts/check-unindexed-fks.ts
 
       - name: TypeScript check, production build & dependency audit
         run: |
@@ -252,6 +254,15 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Verify Prisma schema parity (prisma migrate diff --exit-code)
+        env:
+          NATIVE_TEST_POSTGRES_URL: postgresql://gcm:ci-disposable-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/gcm_native_concurrency_ci
+        run: |
+          set -euo pipefail
+          npm run prepare-prod-schema
+          DATABASE_URL="$NATIVE_TEST_POSTGRES_URL" npx prisma migrate deploy
+          DATABASE_URL="$NATIVE_TEST_POSTGRES_URL" npx prisma migrate diff --from-url "$NATIVE_TEST_POSTGRES_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
       - name: Verify payroll, project, fiscal and receipt concurrency on native PostgreSQL
         env:
           NATIVE_TEST_POSTGRES_URL: postgresql://gcm:ci-disposable-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/gcm_native_concurrency_ci

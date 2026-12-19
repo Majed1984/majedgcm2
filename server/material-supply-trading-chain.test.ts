@@ -117,6 +117,7 @@ describe("Material Supply & Back-to-Back Trading End-to-End Chain (M39)", () => 
         city: "Yanbu",
         postalZone: "46421",
         country: "SA",
+        creditLimit: 5000000,
         status: "ACTIVE",
       },
     });

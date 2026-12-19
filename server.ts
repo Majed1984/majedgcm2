@@ -765,15 +765,23 @@ async function startServer() {
       }
     });
 
-    // Forced termination watchdog timeout (15s)
+    // Forced termination watchdog timeout (8s, strictly below Cloud Run's 10s SIGTERM grace period)
     setTimeout(() => {
-      console.error("[SHUTDOWN TIMEOUT] Forced shutdown deadline reached. Terminating process.");
+      console.error("[SHUTDOWN TIMEOUT] Forced shutdown deadline reached (8s). Terminating process.");
       process.exit(1);
-    }, 15000).unref();
+    }, 8000).unref();
   };
 
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+  process.on("uncaughtException", (err) => {
+    console.error("[FATAL] uncaughtException:", err);
+    void gracefulShutdown("uncaughtException");
+  });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[FATAL] unhandledRejection:", reason);
+    void gracefulShutdown("unhandledRejection");
+  });
 }
 
 startServer();

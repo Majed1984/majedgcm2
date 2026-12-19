@@ -221,6 +221,35 @@
       "id": "M44",
       "name": "20261227000000_erp_review_integrity",
       "sha256": "19d15ffdc258760f053b67a15bc5a29870b11df6fbcd3cfe945b21bce8ad6fdd"
+    },
+    {
+      "id": "M45",
+      "name": "20261228000000_payroll_legacy_approval_safety",
+      "sha256": "f2077b7d1d0bdc41faca01a1d6d5f21beb7853b51c0c14236da16298c994a553"
+    },
+    {
+      "id": "M46",
+      "name": "20261229000000_finance_controls_hardening",
+      "sha256": "4cd2a1262b555e99fab5be515159bb89dde5daa10628cc36d0b957b2e88d8403"
+    },
+    {
+      "id": "M47",
+      "name": "20261230000000_sales_procurement_contract_controls",
+      "sha256": "576ac9605ac45591ac9e72d4a4b4e2166c9beb9ebdf4f8c1b8edac12f5c5686e"
+    },
+    {
+      "id": "M48",
+      "name": "20261231000000_security_auth_documents_hardening",
+      "sha256": "d602e8cfde7147f8ec1b90f3b8040627f7474082825345faa891df6ad759ee9b"
+    },
+    {
+      "id": "M49",
+      "name": "20270101000000_fleet_manpower_payroll_policy_rules",
+      "sha256": "007d8913701556f38f97680ce6bc966f694b4297b4d2d5dea55f23ec461904b1"
+    },
+    {
+      "name": "20270102000000_data_model_indexes_restrict_checks",
+      "sha256": "042e4eb86f2a4b7c73022ee418d8aa3ff887dd2ee669c126d293b743c25aee63"
     }
   ],
   "historicalMigrationCompatibility": {
