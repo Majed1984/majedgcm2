@@ -492,13 +492,13 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
                           {selectedDemoAccount.email}
                         </span>
                         {isRtl
-                          ? " — أدخل كلمة المرور المخصصة لهذا الحساب أدناه لتسجيل الدخول."
-                          : " — enter the configured account password below to sign in."}
+                          ? " — أدخل كلمة المرور أدناه لتسجيل الدخول."
+                          : " — enter its password below to sign in."}
                       </>
                     ) : isRtl ? (
-                      "انقر على أي حساب لتعبئة البريد الإلكتروني، ثم أدخل كلمة المرور المخصصة لهذا الحساب."
+                      "انقر على أي حساب لتعبئة البريد الإلكتروني، ثم أدخل كلمة المرور أدناه."
                     ) : (
-                      "Click an account to fill its email, then enter the configured account password below."
+                      "Click an account to fill its email, then enter its password below."
                     )}
                   </p>
                 </div>
@@ -526,7 +526,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
                         </div>
                         <div
                           dir="ltr"
-                          className={`text-[11px] mt-0.5 font-mono truncate text-start ${isSelected ? "text-indigo-100" : "text-slate-500"}`}
+                          className={`text-[11px] mt-0.5 font-mono truncate ${isRtl ? "text-right" : "text-left"} ${isSelected ? "text-indigo-100" : "text-slate-500"}`}
                         >
                           {acc.email}
                         </div>

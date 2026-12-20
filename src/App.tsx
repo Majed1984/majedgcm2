@@ -1,5 +1,5 @@
 import {RoleContext} from "./lib/roleContext";
-import {beginPreviewSession, bindUser, sessionEpoch} from "./lib/authUtils";
+import {beginPreviewSession, bindUser, hasSessionCsrfCookie, sessionEpoch} from "./lib/authUtils";
 import {apiFetch as cookieFetch} from "./lib/apiFetch";
 import { navigationGroups, searchNavigation, visibleNavigation, NAVIGATION_GROUPS, activeNavigationPath } from "./lib/navigation";
 import Login from "./components/Login";
@@ -963,8 +963,8 @@ export default function App() {
     const isStillActiveSession = () =>
       !cancelled && authSessionGenRef.current === sessionGen;
 
-    // Hydrate on initial mount or sign-in only. Do not restore a retiring session.
-    if (!token && signingOut) return () => controller.abort();
+    // Hydrate on initial mount or sign-in only. Do not restore a retiring session or probe without a session cookie.
+    if (!token && (signingOut || !hasSessionCsrfCookie())) return () => controller.abort();
     // Validate HttpOnly cookie session and hydrate authoritative server-side user & role into React state
     axios
       .get("/api/auth/me", {
