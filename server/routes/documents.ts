@@ -134,7 +134,7 @@ router.get("/:id/download", async (req, res) => {
     }
     res.json({ document: sanitizeDocumentRecord(doc), sha256Checksum: metadata.sha256, rawDownloadUrl: `/api/documents/${doc.id}/download?raw=true`, codeDownloadUrl: `/api/documents/${doc.code}/download?raw=true`, signedUrl: `/api/documents/${doc.id}/download?raw=true`, expiry: doc.expiry, status: "Download through the authenticated document endpoint." });
   } catch (error: any) {
-    sendRouteError(res, req, error, error?.httpStatus, "Document storage is unavailable. Try again later.", () => ({ error: error.httpStatus ? error.message : "Document storage is unavailable. Try again later." }));
+    sendRouteError(res, req, error, error?.httpStatus, "Document storage is unavailable. Try again later.", () => ({ error: error.message }), { preserveUnavailable: true });
   }
 });
 

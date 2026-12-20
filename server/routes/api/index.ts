@@ -10,7 +10,7 @@ import { SiteRequisitionService } from "../../modules/procurement/site-requisiti
 import { ZatcaQrTlvService } from "../../modules/zatca/zatca-qr-tlv.service";
 import { ZatcaUblBuilderService, UblInvoiceLineInput } from "../../modules/zatca/zatca-ubl-builder.service";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
-import { executeDurableInvoiceIssuance } from "../finance";
+import { executeDurableInvoiceIssuance, sendIssuanceError } from "../finance";
 
 const apiRouter = express.Router();
 
@@ -580,7 +580,7 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
     });
 
     if (!outcome.ok) {
-      return res.status(outcome.httpStatus).json(outcome.errorBody);
+      return sendIssuanceError(res, req, outcome);
     }
 
     const persistedQr = outcome.qrCode || "";

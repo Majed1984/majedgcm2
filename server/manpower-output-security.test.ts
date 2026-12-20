@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -574,7 +575,7 @@ async function installAbortTrigger(
 ) {
   if (harness.engine === "SQLITE") {
     await harness.client.$executeRawUnsafe(
-      `CREATE TRIGGER "${triggerName}" BEFORE INSERT ON "${tableName}" BEGIN SELECT RAISE(ABORT, 'SIMULATED_DB_FAILURE_${tableName}'); END;`
+      `CREATE TRIGGER "${triggerName}" BEFORE INSERT ON "${tableName}" BEGIN SELECT abs(-9223372036854775808) /* SIMULATED_DB_FAILURE_${tableName} */; END;`
     );
   } else {
     const fnName = `${triggerName}_fn`;

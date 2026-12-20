@@ -1642,6 +1642,10 @@ router.use(companyPayrollRouter);
       }
 
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
+      if (e?.code === "GL_ACCOUNT_MISSING") {
+        // Stable configuration signal for disbursement recovery, never a provider code.
+        return res.status(500).json({ error: "Failed to update payroll batch.", code: "GL_ACCOUNT_MISSING", requestId: res.getHeader("X-Request-ID") });
+      }
       return sendServerError(res, req, e, "Failed to update payroll batch.");
     }
   });

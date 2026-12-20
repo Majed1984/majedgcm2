@@ -76,6 +76,7 @@ export function createHttpRuntime(options: { preview?:boolean; production?: bool
     const status = [400, 401, 403, 404, 409, 413, 422, 429, 503].includes(error?.httpStatus) ? error.httpStatus : error?.type === 'entity.too.large' ? 413 : error instanceof SyntaxError && 'body' in error ? 400 : 500;
     const code = status === 500 ? 'INTERNAL_ERROR' : status === 403 ? 'ACCESS_DENIED' : 'REQUEST_REJECTED';
     write(JSON.stringify({ event: 'http_error', requestId, status, code }));
+    if (status === 500) return sendServerError(res, _req, error, 'Unable to complete the request.');
     res.status(status).json({ error: status >= 500 ? 'Unable to complete the request.' : status === 403 ? 'Access denied.' : 'Request could not be accepted.', code, requestId });
   };
   return { middleware, metrics, errorHandler };
@@ -98,6 +99,10 @@ function databaseConflict(err: unknown) {
 }
 
 export function sendServerError(res: Response, req: Request, err: unknown, publicMessage: string) {
+  return sendPublicFailure(res, req, err, publicMessage, 500);
+}
+
+function sendPublicFailure(res: Response, req: Request, err: unknown, publicMessage: string, status: 500 | 503) {
   const supplied = requestContext()?.requestId ?? res.getHeader('X-Request-ID') ?? req?.headers?.['x-request-id'];
   const requestId = typeof supplied === 'string' && /^[A-Za-z0-9_.-]{8,80}$/.test(supplied) ? supplied : randomUUID();
   console.error('[http_error]', {requestId, method:req?.method, route:req?.route?.path}, err);
@@ -107,17 +112,18 @@ export function sendServerError(res: Response, req: Request, err: unknown, publi
   res.setHeader('X-Request-ID',requestId);
   res.removeHeader('Content-Disposition');
   res.removeHeader('Content-Length');
-  return res.status(conflict?.status ?? 500).type('application/json').json(body);
+  return res.status(conflict?.status ?? status).type('application/json').json(body);
 }
 
 // Only explicit validation/business failures may construct a client-specific payload.
 // Never evaluate the callback for a database exception or an unknown/server failure.
 export function sendRouteError(res: Response, req: Request, err: unknown, status: unknown,
-  publicMessage: string, clientBody: () => unknown) {
+  publicMessage: string, clientBody: () => unknown, options?: { preserveUnavailable: true }) {
   const code = (err as {code?:unknown} | null)?.code;
   if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500 &&
       !(typeof code === 'string' && /^P\d{4}$/.test(code))) {
     return res.status(status).json(clientBody());
   }
-  return sendServerError(res,req,err,publicMessage);
+  if (status === 503 && options?.preserveUnavailable) return sendPublicFailure(res, req, err, publicMessage, 503);
+  return sendServerError(res, req, err, publicMessage);
 }

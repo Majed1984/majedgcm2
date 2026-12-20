@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 const fixture = await vi.hoisted(async () => {
   process.env.JWT_SECRET = 'document-storage-api-test-secret-2026';
@@ -51,7 +52,7 @@ describe('document storage HTTP lifecycle', () => {
   });
   it('compensates bytes and rolls back the document/mirror when audit posting fails', async () => {
     const filesBefore = (await fs.readdir(root)).sort(); const docsBefore = await prisma.document.count(); const mirrorsBefore = await prisma.projectDocument.count();
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER document_audit_failure BEFORE INSERT ON AuditLog WHEN NEW.action = 'document uploaded' BEGIN SELECT RAISE(ABORT, 'forced document audit failure'); END`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER document_audit_failure BEFORE INSERT ON AuditLog WHEN NEW.action = 'document uploaded' BEGIN SELECT abs(-9223372036854775808) /* forced document audit failure */; END`);
     try { expect((await request('Project Manager', '/upload', 'POST', payload())).status).toBe(500); }
     finally { await prisma.$executeRawUnsafe('DROP TRIGGER document_audit_failure'); }
     expect(await prisma.document.count()).toBe(docsBefore); expect(await prisma.projectDocument.count()).toBe(mirrorsBefore); expect((await fs.readdir(root)).sort()).toEqual(filesBefore);
@@ -69,14 +70,16 @@ describe('document storage HTTP lifecycle', () => {
   });
   it('retains original bytes when deletion audit cannot be committed', async () => {
     const doc = await upload();
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER document_delete_audit_failure BEFORE INSERT ON AuditLog WHEN NEW.action = 'DELETE_REQUESTED' BEGIN SELECT RAISE(ABORT, 'forced deletion audit failure'); END`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER document_delete_audit_failure BEFORE INSERT ON AuditLog WHEN NEW.action = 'DELETE_REQUESTED' BEGIN SELECT abs(-9223372036854775808) /* forced deletion audit failure */; END`);
     try { expect((await request('Admin', `/${doc.id}`, 'DELETE')).status).toBe(500); }
     finally { await prisma.$executeRawUnsafe('DROP TRIGGER document_delete_audit_failure'); }
     expect((await request('Project Manager', `/${doc.id}/download?raw=true`)).status).toBe(200);
   });
   it('reports missing/corrupt bytes as an error rather than returning a successful placeholder link', async () => {
     const doc = await upload(); const stored = await prisma.document.findUniqueOrThrow({ where: { id: doc.id } }); const metadata = JSON.parse(stored.uploadMetadata!);
-    await fs.writeFile(metadata.storagePath, 'tampered'); expect((await request('Admin', `/${doc.id}/download?raw=true`)).status).toBe(503);
+    await fs.writeFile(metadata.storagePath, 'tampered'); const unavailable = await request('Admin', `/${doc.id}/download?raw=true`);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual({ error: "Document storage is unavailable. Try again later.", requestId: expect.any(String) });
     await fs.unlink(metadata.storagePath); expect((await request('Admin', `/${doc.id}/download?raw=true`)).status).toBe(404);
   });
 });

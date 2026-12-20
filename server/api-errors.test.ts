@@ -4,7 +4,8 @@ import { once } from "node:events";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { prisma } from "./utils";
 import { apiBoundary } from "./lib/api-boundary";
-import { sendRouteError } from "./lib/http-runtime";
+import { createHttpRuntime, sendRouteError } from "./lib/http-runtime";
+import manpower from "./routes/manpower";
 import fleet from "./routes/fleet";
 import procurement from "./routes/procurement";
 import materials from "./routes/materials";
@@ -28,6 +29,15 @@ beforeAll(async () => {
     app.use("/" + name, router);
   }
   app.use("/boundary", apiBoundary, fleet);
+  app.use("/manpower", apiBoundary, manpower);
+  app.use("/uncaught", apiBoundary, () => { throw new Error(secret); });
+  app.post("/foreign-key", apiBoundary, async (_req, res, next) => {
+    try {
+      await prisma.projectMembership.create({data: {projectId: secret, userId: secret, assignedBy: "test"}});
+      res.sendStatus(201);
+    } catch (err) { next(err); }
+  });
+  app.use(createHttpRuntime().errorHandler);
   app.get("/business/:status", (req, res) => {
     const httpStatus = Number(req.params.status) || undefined;
     const err = Object.assign(new Error(httpStatus === 422 ? "Invalid quantity" : secret), { httpStatus });
@@ -51,11 +61,14 @@ const cases = [
   ["/rfqs/x/messages", prisma.rfqMessage, "findMany", "Failed to load messages"],
   ["/proposals/x/pdf", prisma.proposal, "findUnique", "Failed to generate proposal PDF"],
   ["/legacy/procurement/requisitions/x", prisma.siteMaterialRequisition, "findUnique", "Failed to fetch requisition"],
+  ["/manpower/workers/x", prisma.worker, "findUnique", "Failed to fetch worker details"],
   ["/boundary/operators", prisma.worker, "findMany", "Failed to load fleet operators"],
 ] as const;
 
 it.each(cases)("redacts a Prisma exception at %s", async (url, delegate, method, error) => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  // The worker domain guard checks membership before the detail query.
+  if (url === "/manpower/workers/x") vi.spyOn(prisma.worker, "findFirst").mockResolvedValueOnce({id:"x"} as any);
   const failure = new Error(secret);
   vi.spyOn(delegate as any, method).mockRejectedValueOnce(failure);
   const response = await fetch(base + url, url === "/materials" ? {
@@ -87,4 +100,21 @@ it.each(["missing","503","422"])("restricts business messages for status %s", as
   expect(response.status).toBe(status === "422" ? 422 : 500);
   expect(await response.json()).toEqual(status === "422" ? {error:"Invalid quantity"} :
     {error:"Request failed", requestId:expect.any(String)});
+});
+
+it("redacts unhandled exceptions through the API boundary", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const response = await fetch(base + "/uncaught");
+  expect(response.status).toBe(500);
+  const requestId = response.headers.get("x-request-id");
+  expect(requestId).toBeTruthy();
+  expect(await response.json()).toEqual({error:"Unable to complete the request.", requestId});
+});
+
+it("returns a safe 409 for a real foreign-key violation", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const response = await fetch(base + "/foreign-key", { method: "POST" });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({error:"This change conflicts with related records.", requestId:expect.any(String)});
+  expect(log).toHaveBeenCalledWith("[http_error]", expect.anything(), expect.objectContaining({code:"P2003"}));
 });

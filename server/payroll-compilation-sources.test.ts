@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import {gosiFixture,seedPayrollPolicyFixtures} from "./lib/test-payroll-policy";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -496,7 +497,7 @@ async function installFailTrigger(
       CREATE TRIGGER "${triggerName}"
       BEFORE INSERT ON "${tableName}"
       BEGIN
-        SELECT RAISE(ABORT, 'INJECTED_TASK2_${tableName.toUpperCase()}_FAILURE');
+        SELECT abs(-9223372036854775808) /* INJECTED_TASK2_${tableName.toUpperCase()}_FAILURE */;
       END;
     `);
   } else {

@@ -1,4 +1,4 @@
-import { requestContext, sendRouteError, sendServerError } from "../lib/http-runtime";
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { postingBank } from "../services/posting-bank";
 import { submitFiscalDocument } from "../services/fiscal-documents";
 import { sanitizeAuditLogsForRole } from "./audit";
@@ -74,7 +74,11 @@ router.post("/pos-settlements/approve", async (req, res) => {
   }
 });
 
+// A symbol keeps the original exception out of serialized issuance outcomes.
+const submissionFailure = Symbol("submissionFailure");
+const submissionMessage = "Fiscal submission did not complete locally. Inspect the durable document before retrying an uncertain gateway outcome.";
 export interface DurableIssuanceOutcome {
+  [submissionFailure]?: unknown;
   httpStatus: number;
   ok: boolean;
   errorBody?: Record<string, any>;
@@ -90,6 +94,11 @@ export interface DurableIssuanceOutcome {
   complianceStatus?: string;
   warnings?: string[];
   recoveredFromAcceptedSubmission?: boolean;
+}
+
+export function sendIssuanceError(res: express.Response, req: express.Request, outcome: DurableIssuanceOutcome, draftNote?: unknown) {
+  if (submissionFailure in outcome) return sendServerError(res, req, outcome[submissionFailure], submissionMessage);
+  return res.status(outcome.httpStatus).json(draftNote ? { ...outcome.errorBody, draftNote } : outcome.errorBody);
 }
 
 /**
@@ -633,14 +642,16 @@ export async function executeDurableInvoiceIssuance(params: {
       `ZATCA clearance provider failed for Invoice ${inv.code}: ${zatcaErr.message}. State set to FAILED_RETRYABLE.`,
       user || role
     );
-    console.error("[ZATCA submission]", requestContext()?.requestId, zatcaErr);
+    const status = zatcaErr?.httpStatus;
+    if (!Number.isInteger(status) || status < 400 || status >= 500 || /^P\d{4}$/.test(zatcaErr?.code)) {
+      return { ok: false, httpStatus: 500, [submissionFailure]: zatcaErr };
+    }
     return {
-      httpStatus: zatcaErr.httpStatus || 502,
+      httpStatus: status,
       ok: false,
       errorBody: {
-        error: "Fiscal submission did not complete locally. Inspect the durable document before retrying an uncertain gateway outcome.",
+        error: submissionMessage,
         code: zatcaErr.code || "ZATCA_PROVIDER_FAILURE",
-
       },
     };
   }
@@ -1725,7 +1736,7 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
     });
 
     if (!outcome.ok) {
-      return res.status(outcome.httpStatus).json(outcome.errorBody);
+      return sendIssuanceError(res, req, outcome);
     }
 
     const responsePayload = {
@@ -2069,7 +2080,7 @@ async function handleCreateAdjustmentNote(
         alreadyIssuedStatusCode: 409,
       });
       if (!outcome.ok) {
-        return res.status(outcome.httpStatus).json({ ...outcome.errorBody, draftNote: maskEntity(createdNote, role) });
+        return sendIssuanceError(res, req, outcome, maskEntity(createdNote, role));
       }
       return res.status(201).json({
         ...maskEntity(outcome.invoice, role),

@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import { vi, beforeAll, afterAll, describe, it, expect } from "vitest";
 
 const fixture = await vi.hoisted(async () => {
@@ -553,7 +554,7 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     const url = `/api/projects/${projectId}/boq/generate-ipc`;
     // This suite owns a disposable SQLite database. Fail the last write after claim creation.
     await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_measurement_link BEFORE UPDATE OF invoiceRequestId ON BoqMeasurement
-      WHEN OLD.code='SS611-CERT-TX' BEGIN SELECT RAISE(ABORT,'simulated measurement linkage failure'); END`);
+      WHEN OLD.code='SS611-CERT-TX' BEGIN SELECT abs(-9223372036854775808) /* simulated measurement linkage failure */; END`);
     try {
       expect((await api("POST",url,"admin",{})).status).toBe(500);
       expect(await prisma.invoiceRequest.count({where:{projectId}})).toBe(0);

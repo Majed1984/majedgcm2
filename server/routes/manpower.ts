@@ -1,4 +1,4 @@
-import { sendRouteError, sendServerError } from "../lib/http-runtime";
+import { isPublicServerError, sendRouteError, sendServerError } from "../lib/http-runtime";
 import {dispatchEligibility,requireCrewEligibility} from "../services/dispatch-eligibility";
 import { attendanceHours } from "../services/payroll-calendar";
 import { validSaudiIban } from "../services/payroll-identity";
@@ -84,7 +84,7 @@ function manpowerResponse(value: any): any {
 }
 router.use((_req, res, next) => {
   const json = res.json.bind(res);
-  res.json = ((value: any) => json(manpowerResponse(value))) as typeof res.json;
+  res.json = ((value: any) => json(isPublicServerError(value) ? value : manpowerResponse(value))) as typeof res.json;
   next();
 });
 

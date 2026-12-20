@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import {vi,beforeAll,afterAll,afterEach,it,expect} from 'vitest';
 const fixture=await vi.hoisted(async()=>{const {createIsolatedTestDatabase}=await import('./lib/test-isolated-database');return createIsolatedTestDatabase('workflow-remediation-dec05');});
 import express from 'express';
@@ -38,13 +39,13 @@ beforeAll(async()=>{
 afterEach(()=>vi.restoreAllMocks());
 afterAll(async()=>{if(server)await new Promise<void>(r=>server.close(()=>r()));await prisma.$disconnect();fixture.cleanup();});
 it('F13 rolls RFQ creation back when its mandatory audit fails',async()=>{
- await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_rfq BEFORE INSERT ON "AuditLog" WHEN NEW.entity='Rfq' BEGIN SELECT RAISE(ABORT,'audit injection'); END`);
+ await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_rfq BEFORE INSERT ON "AuditLog" WHEN NEW.entity='Rfq' BEGIN SELECT abs(-9223372036854775808) /* audit injection */; END`);
  try{expect((await request('/rfqs',{code:'FIX-RFQ',clientId:client.id,title:'RFQ rollback',enquiryCategory:'MANPOWER'})).status).toBe(500);}finally{await prisma.$executeRawUnsafe('DROP TRIGGER fail_rfq');}
  expect(await prisma.rfq.findUnique({where:{code:'FIX-RFQ'}})).toBeNull();
 });
 it('F07 rolls quotation summary, version, and header back on transition failure',async()=>{
  const t=await prisma.transactionHeader.create({data:{code:'FIX-Q',clientId:client.id,subject:'Fixture quotation',transactionType:'Proposal',createdBy:admin.email,lineItems:{create:{itemNumber:1,description:'Work',quantity:1,unit:'EA',costPricePerUnitExVat:50,sellingPricePerUnitExVat:100,totalCostExVat:50,totalSellingExVat:100,netProfitExVat:50,markupPercentage:100,grossMarginPercentage:50,vatRatePercentage:15,vatAmount:15,totalIncVat:115}}}});
- await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_quote BEFORE UPDATE ON "TransactionHeader" WHEN NEW.status='Pending Approval' BEGIN SELECT RAISE(ABORT,'header injection'); END`);
+ await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_quote BEFORE UPDATE ON "TransactionHeader" WHEN NEW.status='Pending Approval' BEGIN SELECT abs(-9223372036854775808) /* header injection */; END`);
  try{expect((await request('/transactions/'+t.id+'/workflow',{action:'SUBMIT'})).status).toBe(500);}finally{await prisma.$executeRawUnsafe('DROP TRIGGER fail_quote');}
  const saved=await prisma.transactionHeader.findUniqueOrThrow({where:{id:t.id},include:{versions:true,financialSummary:true}});
  expect(saved.status).toBe('Draft');expect(saved.versions).toHaveLength(0);expect(saved.financialSummary).toBeNull();
@@ -108,7 +109,7 @@ it('F02 refuses a locked period before gateway transmission',async()=>{
 });
 it('F03 recovers accepted outbox evidence when invoice projection persistence fails without resubmitting',async()=>{
  const inv=await invoice();const mock=vi.spyOn(zatcaProvider,'submitInvoiceForClearance').mockImplementation(async(p:any)=>prepared(p) as any);
- await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_accepted BEFORE UPDATE ON "FinanceInvoice" WHEN NEW.issuanceStatus='SUBMITTED_ACCEPTED' BEGIN SELECT RAISE(ABORT,'projection injection'); END`);
+ await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_accepted BEFORE UPDATE ON "FinanceInvoice" WHEN NEW.issuanceStatus='SUBMITTED_ACCEPTED' BEGIN SELECT abs(-9223372036854775808) /* projection injection */; END`);
  try{expect((await request('/finance/invoices/'+inv.id+'/issue',{})).status).toBe(500);}finally{await prisma.$executeRawUnsafe('DROP TRIGGER fail_accepted');}
  const document=await prisma.fiscalDocument.findFirstOrThrow({where:{invoiceId:inv.id}});expect(document.state).toBe('ACCEPTED');expect(document.signedXml).toBeTruthy();
  expect((await request('/finance/invoices/'+inv.id+'/issue',{})).status).toBe(200);expect(mock).toHaveBeenCalledTimes(1);
@@ -194,7 +195,7 @@ it('F02 retains gateway acceptance when the accounting period closes before fina
 it('F03 the real provider stops when preparation persistence fails and stores signed XML before simulated reporting succeeds',async()=>{
  const prior=process.env.ZATCA_SIMULATION_MODE;process.env.ZATCA_SIMULATION_MODE='true';
  const inv=await invoice();const input:any={id:inv.id,code:inv.code,clientId:client.id,amount:100,vatAmount:15,invoiceSubtype:'0200000',strictValidation:false,sellerName:'Fixture Seller',vatRegistrationNumber:'300000000000003'};
- await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_prepared BEFORE UPDATE ON "FiscalDocument" WHEN NEW.state='SUBMITTING' BEGIN SELECT RAISE(ABORT,'prepared persistence injection'); END`);
+ await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_prepared BEFORE UPDATE ON "FiscalDocument" WHEN NEW.state='SUBMITTING' BEGIN SELECT abs(-9223372036854775808) /* prepared persistence injection */; END`);
  try{await expect(submitFiscalDocument(input,true)).rejects.toThrow();const attempt=await prisma.fiscalDocument.findFirstOrThrow({where:{invoiceId:inv.id}});expect(attempt.state).toBe('PREPARATION_FAILED');expect(attempt.counter).toBeNull();expect(attempt.signedXml).toBeNull();expect(attempt.responseJson).toBeNull();}
  finally{await prisma.$executeRawUnsafe('DROP TRIGGER fail_prepared');}
  try{const result=await submitFiscalDocument(input,true);expect(result.status).toBe('REPORTED');const document=await prisma.fiscalDocument.findUniqueOrThrow({where:{id:result.uuid}});expect(document.signedXml).toContain('<Invoice');expect(document.invoiceHash).toBe(result.invoiceHash);expect(document.state).toBe('ACCEPTED');}
