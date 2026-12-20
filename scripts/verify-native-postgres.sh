@@ -473,6 +473,14 @@ grep -q '"migrationsPending":false' "${ARTIFACTS_DIR}/fresh-ready-after.json"
 grep -q '"inventoryValid":true' "${ARTIFACTS_DIR}/fresh-ready-after.json"
 echo "OK: /ready recovered to HTTP 200 after prisma migrate deploy."
 
+# Verify that the runner's own backup client works with the database server.
+docker run --rm --network "${NET_NAME}" -e "PGPASSWORD=${PG_PASS_RUNTIME}" \
+  "${APP_IMAGE_TAG}" pg_dump -h "${PG_CONTAINER}" -U gcm --schema-only -f /dev/null "${FRESH_DB_NAME}"
+
+# Run the exact production command after pruning, without a development TypeScript runtime.
+docker run --rm --network "${NET_NAME}" -e "DATABASE_URL=${FRESH_DB_URL}" \
+  "${APP_IMAGE_TAG}" node scripts/verify-cutover.cjs | tee "${ARTIFACTS_DIR}/cutover.log"
+
 # Repeat prisma migrate deploy (Run 2) and assert ZERO migrations applied
 docker run --rm --network "${NET_NAME}" \
   -e "DATABASE_URL=${FRESH_DB_URL}" \

@@ -76,6 +76,18 @@ spec:
                 secretKeyRef:
                   name: gcm-erp-gemini-key
                   key: latest
+            - name: ZATCA_ENVIRONMENT
+              value: "production"
+            - name: ZATCA_CSID
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-zatca-csid
+                  key: latest
+            - name: ZATCA_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcm-erp-zatca-private-key
+                  key: latest
             - name: ZATCA_SECRET
               valueFrom:
                 secretKeyRef:

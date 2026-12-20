@@ -1,3 +1,4 @@
+import { liveFiscalError } from "./lib/live-fiscal-config";
 import { resolveSqliteDbFilePath } from "./lib/sqlite-path";
 import "dotenv/config";
 import crypto from "crypto";
@@ -375,6 +376,10 @@ export function validateStartupEnv(env: NodeJS.ProcessEnv = process.env): void {
     const dbErr = validateProductionDatabaseUrl(env.DATABASE_URL);
     if (dbErr) failures.push(dbErr);
 
+    if (env.ZATCA_SIMULATION_MODE === "false" || env.ZATCA_ENVIRONMENT?.toLowerCase() === "production") {
+      const error = liveFiscalError(env);
+      if (error) failures.push(error);
+    }
     validateOptionalBootstrapConfig(env, failures);
 
     if (failures.length > 0) {

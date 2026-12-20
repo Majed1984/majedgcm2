@@ -190,8 +190,14 @@ router.get("/stock", async (req, res) => {
       }),
     ]);
 
+    const byMaterial = new Map<string,typeof stocks>();
+    for (const stock of stocks) {
+      const bucket = byMaterial.get(stock.materialId) || [];
+      bucket.push(stock);
+      byMaterial.set(stock.materialId,bucket);
+    }
     const rows = materials.map((m) => {
-      const matStocks = stocks.filter((s) => s.materialId === m.id);
+      const matStocks = byMaterial.get(m.id) || [];
       const warehouseTotal = matStocks.reduce((s, st) => s + Number(st.quantity || 0), 0);
       const reservedQty = matStocks.reduce((s, st) => s + Number(st.reservedQuantity || 0), 0);
       const onHandQty = warehouseId ? warehouseTotal : (matStocks.length > 0 ? warehouseTotal : Number(m.quantity || 0));
@@ -202,6 +208,9 @@ router.get("/stock", async (req, res) => {
       const valuation = roundHalala(onHandQty * wacCost);
       return {
         ...m,
+        reservationShortfall: roundHalala(matStocks.reduce((sum,st)=>sum+Math.max(0,st.reservedQuantity-st.quantity),0)),
+        ledgerDifference: !warehouseId && matStocks.length ? roundHalala(warehouseTotal-m.quantity) : null,
+        inactiveStock: matStocks.some(st=>st.quantity>0 && Date.now()-st.updatedAt.getTime()>=90*86400000),
         onHandQty: roundHalala(onHandQty),
         reservedQty: roundHalala(reservedQty),
         availableQty,

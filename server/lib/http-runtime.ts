@@ -14,8 +14,16 @@ export function authorizeOperationsMetrics(authenticate: RequestHandler): Reques
     });
   };
 }
-export function createHttpRuntime(options: { production?: boolean; logging?: boolean; write?: (line: string) => void } = {}) {
+export function previewParent(active:boolean, configured?:string) {
+  if (!active || !configured) return undefined;
+  const url = new URL(configured);
+  if (url.protocol !== 'https:' || url.origin !== configured || url.hostname.includes('*'))
+    throw new Error('PREVIEW_PARENT_ORIGIN must be one exact HTTPS origin.');
+  return url.origin;
+}
+export function createHttpRuntime(options: { preview?:boolean; production?: boolean; logging?: boolean; write?: (line: string) => void } = {}) {
   const production = options.production ?? process.env.NODE_ENV === 'production';
+  const parent = previewParent(options.preview === true,process.env.PREVIEW_PARENT_ORIGIN);
   const logging = options.logging ?? (production && process.env.HTTP_ACCESS_LOGS !== 'false');
   const write = options.write ?? (line => console.log(line));
   const buckets = [0.05, 0.1, 0.3, 1, 3, 10];
@@ -31,8 +39,8 @@ export function createHttpRuntime(options: { production?: boolean; logging?: boo
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (req.path.toLowerCase().startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     if (production) {
-      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+      if (!parent) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" + (parent ? " " + parent : ""));
       if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     }
     const start = performance.now(); inFlight++;

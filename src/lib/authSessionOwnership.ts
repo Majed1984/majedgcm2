@@ -1,4 +1,5 @@
 import {
+  sameOriginApi,
   sessionEpoch,
   getAuthenticatedUser,
   getInMemoryAuthToken,
@@ -91,9 +92,10 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
   eject: () => void;
 } {
   const reqId = axiosInstance.interceptors.request.use((config) => {
-    config.withCredentials = true;
+    const local = sameOriginApi(axiosInstance.getUri(config));
+    config.withCredentials = local;
     const method = String(config.method || "GET").toUpperCase();
-    if (!["GET", "HEAD", "OPTIONS"].includes(method) && typeof document !== "undefined") {
+    if (local && hasSessionCsrfCookie() && !["GET", "HEAD", "OPTIONS"].includes(method) && typeof document !== "undefined") {
       const prefix = "gcm_csrf=";
       for (const part of document.cookie.split(";")) {
         const trimmed = part.trim();
@@ -111,14 +113,12 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
         }
       }
     }
-    const isPublicAuthRoute = isPublicAuthUrl(config.url);
+    const isPublicAuthRoute = !local || isPublicAuthUrl(config.url);
     (config as any).__isPublicAuthRoute = isPublicAuthRoute;
     (config as any).__sessionEpoch = sessionEpoch();
-    if (isPublicAuthRoute) {
-      if (!String(config.url || "").includes("/api/auth/logout")) {
-        clearAuthorizationHeader(config.headers);
-      }
-    } else if (!hasSessionCsrfCookie()) {
+    if (local && isPublicAuthRoute && !String(config.url || "").includes("/api/auth/logout")) {
+      clearAuthorizationHeader(config.headers);
+    } else if (local && !hasSessionCsrfCookie()) {
       const fallbackToken = getInMemoryAuthToken();
       if (fallbackToken && !extractBearerToken(config.headers)) {
         config.headers = (config.headers || {}) as any;

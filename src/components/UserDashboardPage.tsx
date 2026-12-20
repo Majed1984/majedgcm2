@@ -147,7 +147,7 @@ export function UserDashboardEmpty() {
         <Info className="text-slate-400" size={24} />
       </div>
       <h4 className="text-sm font-bold text-slate-800">No Pending Actions</h4>
-      <p className="text-slate-500 text-xs mt-1">Your action queue is completely clear for today.</p>
+      <p className="text-slate-500 text-xs mt-1">No tasks are listed in this view.</p>
     </div>
   );
 }
@@ -538,17 +538,22 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [deadlines,setDeadlines] = useState<{late:number;soon:number}|null>(null);
   const [liveApprovalsCount, setLiveApprovalsCount] = useState<number | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
     let active = true;
+    let sequence = 0;
+    const owner = sessionEpoch();
     const syncCount = () => {
+      const request = ++sequence;
       axios
         .get("/api/dashboard/approvals-count")
         .then((res) => {
-          if (active && typeof res.data?.actionRequiredCount === "number") {
+          if (active && request===sequence && owner===sessionEpoch() && typeof res.data?.actionRequiredCount === "number") {
             setLiveApprovalsCount(res.data.actionRequiredCount);
+            setDeadlines({late:res.data.overdueCount||0,soon:res.data.atRiskCount||0});
           }
         })
         .catch(() => {});
@@ -603,6 +608,26 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
         showExecutiveToggle={isExecutiveAllowed}
         onDashboardToggle={() => navigate("/dashboard/executive")}
       />
+
+      {(data.indicators?.length > 0 || deadlines?.late || deadlines?.soon) ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="watch-title">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h2 id="watch-title" className="font-semibold text-slate-900">{isRtl ? "متابعة العمليات" : "Operations watch"}</h2>
+            {deadlines && <button type="button" onClick={()=>handleSelectTab("approvals")}
+              className="text-xs font-semibold text-indigo-700 underline underline-offset-4">
+              {isRtl ? `الموافقات المتأخرة ${deadlines.late} · المعرضة للتأخير ${deadlines.soon}` :
+                `Approvals · ${deadlines.late} overdue · ${deadlines.soon} at risk`}
+            </button>}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {data.indicators?.map((item:{label:string;ar:string;route:string;value:number;attention:boolean})=>
+              <Link key={item.label} to={item.route} className={`flex items-center gap-3 rounded-lg p-3 text-sm hover:underline ${item.attention ? 'bg-amber-50 text-amber-950' : 'bg-slate-50 text-slate-700'}`}>
+                <strong className="text-lg tabular-nums">{item.value.toLocaleString(isRtl?'ar-SA':'en')}</strong>
+                <span>{isRtl ? item.ar : item.label}</span>
+              </Link>)}
+          </div>
+        </section>
+      ) : null}
 
       {/* 2. Body Grid Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 items-start">
@@ -708,8 +733,8 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
                     <div className="w-11 h-11 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
                       <ShieldCheck className="text-slate-400" size={22} />
                     </div>
-                    <h4 className="text-sm font-semibold text-slate-800">No Regulatory Violations</h4>
-                    <p className="text-slate-500 text-xs mt-1">Your department compliance logs are 100% complete.</p>
+                    <h4 className="text-sm font-semibold text-slate-800">{isRtl ? "لا توجد تنبيهات معروضة" : "No alerts in this view"}</h4>
+                    <p className="text-slate-500 text-xs mt-1">{isRtl ? "راجع سجلات القسم للتحقق من الامتثال." : "Check department records for compliance evidence."}</p>
                   </div>
                 )
               )}

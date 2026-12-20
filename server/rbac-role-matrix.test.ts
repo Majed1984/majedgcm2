@@ -341,6 +341,12 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
       expect(myRes.status).toBe(200);
       const myBody = await myRes.json();
       expect(myBody.user.role).toBe(role);
+      expect(Array.isArray(myBody.indicators)).toBe(true);
+      for (const indicator of myBody.indicators) {
+        const module = indicator.route.split("/")[1];
+        expect(hasPermission(role, module, "view"), role + " must be able to open " + module).toBe(true);
+        expect(Number.isInteger(indicator.value) && indicator.value >= 0).toBe(true);
+      }
       for (const kpi of myBody.kpis || []) {
         if (kpi.permissionRequired && kpi.permissionRequired !== "dashboard") {
           expect(
@@ -381,30 +387,34 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
         args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
       });
 
-      const page = await browser.newPage();
-      await page.setViewport({ width: 1366, height: 900 });
       const pageErrors: string[] = [];
       const consoleRuntimeErrors: string[] = [];
-      page.on("pageerror", (err: any) => pageErrors.push(err?.message || String(err)));
-      page.on("console", (msg: any) => {
-        if (msg.type() === "error") {
-          const txt = msg.text() || "";
-          if (txt.includes("TypeError") || txt.includes("ReferenceError") || txt.includes("[ErrorBoundary]")) {
-            consoleRuntimeErrors.push(txt);
-          }
-        }
-      });
-
       for (let i = 0; i < ROLES.length; i++) {
         const role = ROLES[i];
         const creds = roleCredentials.get(role)!;
 
-        // Seed verified server-issued JWT + user from /api/auth/login and load root
-        await page.goto(appOrigin, { waitUntil: "domcontentloaded" });
-        await page.evaluate(()=>localStorage.clear());
-        await page.setCookie({url:appOrigin,name:"gcm_session",value:creds.token,httpOnly:true},
+        // Give each identity its own cookie jar and storage before the first app request.
+        const context = await browser.createBrowserContext();
+        const page = await context.newPage();
+        await page.setViewport({ width: 1366, height: 900 });
+        page.on("pageerror", (err: any) => pageErrors.push(err?.message || String(err)));
+        page.on("console", (msg: any) => {
+          if (msg.type() === "error") {
+            const txt = msg.text() || "";
+            if (txt.includes("TypeError") || txt.includes("ReferenceError") || txt.includes("[ErrorBoundary]")) {
+              consoleRuntimeErrors.push(txt);
+            }
+          }
+        });
+
+        await context.setCookie({url:appOrigin,name:"gcm_session",value:creds.token,httpOnly:true},
           {url:appOrigin,name:"gcm_csrf",value:"matrix-test"});
-        await page.goto(appOrigin, { waitUntil: "networkidle0" });
+        const [session] = await Promise.all([
+          page.waitForResponse((response:any) => response.url() === apiBase + "/auth/me"),
+          page.goto(appOrigin, { waitUntil: "networkidle0" }),
+        ]);
+        expect(session.status(), "Session hydration for " + role).toBe(200);
+        expect((await session.json()).user.role).toBe(role);
         await page.waitForSelector('[data-testid="authenticated-role-badge"]', { timeout: 15000 });
 
         const displayedRole = await page.$eval(
@@ -510,6 +520,7 @@ describe("17-Role Sidebar, Dashboard, Route, and Server Authorization Matrix", (
             { timeout: 10000 }
           );
         }
+        await context.close();
       }
 
       expect(pageErrors).toEqual([]);

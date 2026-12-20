@@ -1595,14 +1595,15 @@ function processPlaceholders(root: Element | Document, lang: Language) {
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
-    const saved = localStorage.getItem("gcm_erp_language");
+    let saved: string | null;
+    try { saved = localStorage.getItem("gcm_erp_language"); } catch { saved = null; }
     return (saved === "ar" || saved === "en") ? saved : "en";
   });
 
   const isRtl = language === "ar";
 
   useEffect(() => {
-    localStorage.setItem("gcm_erp_language", language);
+    try { localStorage.setItem("gcm_erp_language", language); } catch { /* Embedded session only. */ }
     document.documentElement.dir = isRtl ? "rtl" : "ltr";
     document.documentElement.lang = language;
     if (isRtl) {

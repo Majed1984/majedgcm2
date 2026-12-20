@@ -65,29 +65,41 @@ export default function InventoryHubModule() {
   const [whLocation, setWhLocation] = useState("");
   const [replenishingId, setReplenishingId] = useState<string | null>(null);
 
+  const generation=React.useRef(0);
+  const [readError,setReadError]=useState(false);
   const loadAll = async () => {
+    const request=++generation.current;
+    setReadError(false);
     setLoading(true);
     try {
       const qs = selectedWhFilter ? `?warehouseId=${encodeURIComponent(selectedWhFilter)}` : "";
       const [whRes, stRes, trRes, adjRes, ccRes] = await Promise.all([
         axios.get("/api/inventory/warehouses").catch(() => ({ data: [] })),
-        axios.get(`/api/inventory/stock${qs}`).catch(() => ({ data: { items: [], summary: {} } })),
+        axios.get(`/api/inventory/stock${qs}`),
         axios.get("/api/inventory/transfers").catch(() => ({ data: [] })),
         axios.get("/api/inventory/adjustments").catch(() => ({ data: [] })),
         axios.get("/api/inventory/cycle-counts").catch(() => ({ data: [] })),
       ]);
+      if (request!==generation.current) return;
+      if (!Array.isArray(stRes.data?.items) || !stRes.data?.summary) throw new Error('Incomplete stock response');
       setWarehouses(Array.isArray(whRes.data) ? whRes.data : []);
       setStockData(stRes.data || { items: [], summary: {} });
       setTransfers(Array.isArray(trRes.data) ? trRes.data : []);
       setAdjustments(Array.isArray(adjRes.data) ? adjRes.data : []);
       setCycleCounts(Array.isArray(ccRes.data) ? ccRes.data : []);
+    } catch {
+      if (request===generation.current) {
+        setStockData({items:[],summary:{}});
+        setReadError(true);
+      }
     } finally {
-      setLoading(false);
+      if (request===generation.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadAll();
+    return ()=>{ generation.current++; };
   }, [selectedWhFilter]);
 
   const handleCreateWarehouse = async (e: React.FormEvent) => {
@@ -211,6 +223,7 @@ export default function InventoryHubModule() {
 
   const summary = stockData.summary || {};
   const items = stockData.items || [];
+  const exceptions = items.filter((it:any)=>it.reservationShortfall>0 || Number(it.ledgerDifference)!==0 || it.inactiveStock);
 
   return (
     <div className="w-full space-y-6 animate-fade-in">
@@ -244,12 +257,24 @@ export default function InventoryHubModule() {
       <FormError message={error} />
       <FormSuccess message={success} />
 
-      <SummaryCardGrid>
+      {readError && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">Stock balances are unavailable. Refresh before using quantities or valuation.</p>}
+      {!readError && !loading && <SummaryCardGrid>
         <SummaryCard title="Active Warehouses" value={warehouses.length} icon={WarehouseIcon} color="blue" />
         <SummaryCard title="Unified Item SKUs" value={summary.totalSkus ?? items.length} icon={Package} color="purple" />
         <SummaryCard title="WAC Stock Valuation" value={formatSAR(summary.totalValuation || 0)} icon={DollarSign} color="green" />
         <SummaryCard title="Low Stock Alerts" value={summary.lowStockCount ?? 0} icon={AlertTriangle} color="amber" />
-      </SummaryCardGrid>
+      </SummaryCardGrid>}
+      {!loading && !readError && exceptions.length>0 && <details className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+        <summary className="cursor-pointer font-medium">Stock review · {exceptions.length} items</summary>
+        <ul className="mt-2 max-h-56 overflow-auto divide-y divide-amber-200">
+          {exceptions.map((it:any)=><li key={it.id} className="flex flex-wrap gap-3 py-2">
+            <strong>{it.code} · {it.name}</strong>
+            {it.reservationShortfall>0 && <span>Reservation shortfall {it.reservationShortfall} {it.unit}</span>}
+            {Number(it.ledgerDifference)!==0 && <span>Warehouse total minus item balance {it.ledgerDifference} {it.unit}</span>}
+            {it.inactiveStock && <span>Stock unchanged for 90+ days</span>}
+          </li>)}
+        </ul>
+      </details>}
 
       {showWhForm && (
         <form onSubmit={handleCreateWarehouse} className="bg-white border border-blue-200 rounded-xl p-5 flex flex-wrap gap-3 items-end">

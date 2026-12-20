@@ -1,3 +1,4 @@
+import {workspaceIndicators} from "../services/workspace-indicators";
 import { readableDocuments } from "../services/document-access";
 import { format } from "date-fns";
 import express from "express";
@@ -1881,6 +1882,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       let recentRecords: any[] = [];
 
       const normRole = role;
+      const indicators = await workspaceIndicators(prisma,allowedModules,role,!isFinanceMasked,now);
 
       // Helper function to build KPIs safely (strictly enforces module view permission)
       const addKpi = (title: string, val: any, desc: string, route: string, perm: string, isSensitive = false) => {
@@ -1968,9 +1970,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           break;
 
         case "Salesperson":
-          addKpi("My Expired Quotes", expiredTxCount, "Need attention", "/transactions", "transactions");
-          addKpi("My Assigned RFQs", assignedRfqsCount, "Assigned to me", "/rfqs", "rfqs");
-          addKpi("My Proposals", submittedProposalsCount, "Proposals made", "/proposals", "proposals");
+          addKpi("Expired Quotes", expiredTxCount, "Need attention", "/transactions", "transactions");
+          addKpi("Assigned RFQs", assignedRfqsCount, "Team queue", "/rfqs", "rfqs");
           addKpi("RFQs On Sourcing", sourcingRfqsCount, "Currently sourcing", "/rfqs", "rfqs");
           addKpi("Proposals Sent Back", revisionProposalsCount, "Needs revision", "/proposals", "proposals");
           addKpi("Submitted (Awaiting Client)", submittedProposalsCount, "Sent to client", "/proposals", "proposals");
@@ -2000,11 +2001,13 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
         case "Project Manager":
           addKpi("Active Projects", activeProjectsCount, "Under active management", "/projects", "projects");
-          addKpi("Delayed Projects", 0, "Overdue milestones", "/projects", "projects");
+          addKpi("Submitted Timesheets", await prisma.projectTimeEntry.count({where:{status:"SUBMITTED"}}), "Project hours awaiting review", "/projects", "projects");
           addKpi("Milestones Pending", milestonesPendingCount, "Deliverables", "/projects", "projects");
           addKpi("Stages Pending", stagesPendingCount, "Active execution steps", "/projects", "projects");
           addKpi("Progress Submissions", pendingInvoiceRequestsCount, "Awaiting review", "/projects", "projects");
-          addKpi("Cost Breakdown Status", isProcurementMasked ? "Restricted" : "On Track", "Aggregated actual costs", "/projects", "projects", isProcurementMasked);
+          addKpi("Projects Over Budget", isProcurementMasked ? "Restricted" : await prisma.project.count({
+            where:{estimatedCost:{gt:0},actualCost:{gt:prisma.project.fields.estimatedCost}}
+          }), "Actual cost above project estimate", "/projects", "projects", isProcurementMasked);
           addKpi("Invoice Requests Pending", pendingInvoiceRequestsCount, "Claims processing", "/projects", "projects");
           addKpi("Document Access Expiring", expiringDocsCount, "Access expires within 30 days", "/documents", "documents");
 
@@ -2019,8 +2022,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         case "Supervisor":
           addKpi("Assigned Projects", activeProjectsCount, "Field execution active", "/projects", "projects");
           addKpi("Assigned Stages", stagesPendingCount, "Direct tasks", "/projects", "projects");
-          addKpi("Daily Progress Tasks", activeWorkers, "Today's field targets", "/projects", "projects");
-          addKpi("Manpower Attendance", totalWorkers, "Timesheets to log", "/manpower", "manpower");
+          addKpi("Submitted Timesheets", await prisma.projectTimeEntry.count({where:{status:"SUBMITTED"}}), "Submitted project hours", "/projects", "projects");
+          addKpi("Active Assignments", activeWorkerAssignmentsCount, "Workers assigned to sites", "/manpower", "manpower");
           addKpi("Fleet Usage Logs", usagesPendingCount, "Machinery logs", "/fleet", "fleet");
           addKpi("Material Issue Alerts", lowStockMaterialsCount, "Required quantities", "/materials", "materials");
 
@@ -2034,10 +2037,10 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         case "Manpower Manager":
           addKpi("Active Workers", activeWorkers, "Direct workforce", "/manpower", "manpower");
           addKpi("Active Assignments", activeWorkerAssignmentsCount, "Client site allocations", "/manpower", "manpower");
-          addKpi("Timesheets Pending Submission", pendingTimesheetsCount, "Unsubmitted hours", "/manpower", "manpower");
+          addKpi("Timesheets Pending Submission", await prisma.groupTimesheet.count({where:{status:"DRAFT"}}), "Unsubmitted hours", "/manpower", "manpower");
           addKpi("Timesheets Pending Approval", pendingTimesheetsCount, "Submitted waiting review", "/manpower", "manpower");
           addKpi("Payroll-Ready Records", payrollReadyTimesheetsCount, "Sent to HR/Payroll", "/manpower", "manpower");
-          addKpi("Manpower Invoice-Ready", invoiceReadyCount, "Billable manpower", "/manpower", "manpower");
+          addKpi("Manpower Invoice-Ready", await prisma.invoiceReadyRecord.count({where:{source_module:"MANPOWER",status:{in:["PENDING","READY"]}}}), "Billable manpower", "/manpower", "manpower");
           addKpi("Manpower Hours This Week", isPayrollMasked ? "Restricted" : `${manpowerHoursThisWeekRaw} hrs`, "Logged regular + OT", "/manpower", "manpower", isPayrollMasked);
 
           addAction("Add Worker", "UserPlus", "/manpower/workers/new", "manpower");
@@ -2070,15 +2073,17 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           break;
 
         case "Fleet Manager":
-          addKpi("Project Equipment Requests", await prisma.projectRequisition.count({ where: { kind: "EQUIPMENT", status: "SUBMITTED" } }), "Awaiting Fleet acceptance", "/fleet?tab=requisitions", "fleet");
+          addKpi("Project Equipment Requests", await prisma.projectRequisition.count({ where: { kind: "EQUIPMENT", fulfilmentMode:"DEPARTMENT", status: "SUBMITTED" } }), "Awaiting Fleet acceptance", "/fleet?tab=requisitions", "fleet");
           addAction("Review Project Equipment Requests", "Truck", "/fleet?tab=requisitions", "fleet");
-          addKpi("Active Assets", totalAssets - maintenanceAssets, "Operational assets", "/fleet", "fleet");
+          addKpi("Active Assets", availableAssets + assignedAssets, "Operational assets", "/fleet", "fleet");
           addKpi("Assigned Assets", assignedAssets, "Allocated to projects", "/fleet", "fleet");
           addKpi("Available Assets", availableAssets, "Yard reserve", "/fleet", "fleet");
           addKpi("Under Maintenance", maintenanceAssets, "Workshop records", "/fleet", "fleet");
           addKpi("Usage Logs Pending", usagesPendingCount, "Draft logs needing review", "/fleet", "fleet");
           addKpi("Fleet Invoice-Ready", fleetInvoiceReadyCount, "Billable machinery hours", "/fleet", "fleet");
-          addKpi("Maintenance Due Alerts", maintenanceAssets, "Schedule limits reached", "/fleet", "fleet");
+          addKpi("Expired Fleet Documents", await prisma.equipment.count({where:{OR:[
+            {istimaraExpiry:{lt:now}},{insuranceExpiry:{lt:now}},{tuvCertExpiry:{lt:now}},{fahasExpiry:{lt:now}}
+          ]}}), "Assets with expired documents", "/fleet", "fleet");
 
           addAction("Create Asset", "PlusCircle", "/fleet", "fleet");
           addAction("Assign Asset", "Link", "/fleet", "fleet");
@@ -2090,8 +2095,12 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
         case "Procurement Manager":
           addKpi("Purchase Requests Pending", pendingSmrCount, "Needs sourcing", "/procurement", "procurement");
-          addKpi("Supplier Quotes Pending", pendingSmrCount, "Needs quotes input", "/procurement", "procurement");
-          addKpi("Quote Comparisons", orderedPoCount, "Analysis stage", "/procurement", "procurement");
+          if (hasPermission(role,"rfqs","view")) addKpi("RFQs Awaiting Supplier Bids", await prisma.rfq.count({where:{
+            status:"On Sourcing",vendorBids:{none:{}}
+          }}), "Sourcing requests without bids", "/rfqs", "rfqs");
+          if (hasPermission(role,"rfqs","view")) addKpi("RFQs With Bids", await prisma.rfq.count({where:{
+            status:"On Sourcing",vendorBids:{some:{}}
+          }}), "Supplier bids available for review", "/rfqs", "rfqs");
           addKpi("POs Pending Approval", pendingPoCount, "Sourcing sign-off", "/procurement", "procurement");
           addKpi("POs Issued", orderedPoCount, "Active orders", "/procurement", "procurement");
           addKpi("GRNs Pending", grnPendingCount, "Awaiting delivery", "/procurement", "procurement");
@@ -2182,9 +2191,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         case "Viewer":
         default:
           addKpi("Allowed Modules", allowedModules.length, "Viewable areas", "/dashboard", "dashboard");
-          addKpi("Read-Only Records", activeRfqsCount + activeProjectsCount, "CRM & Projects data", "/rfqs", "dashboard");
-          addKpi("Restricted Finance", 3, "Accounts Receivable/Payable hidden", "/finance", "dashboard");
-          addKpi("Restricted Costs", 2, "Buying costs/salaries hidden", "/procurement", "dashboard");
+          addKpi("Open RFQs", activeRfqsCount, "Enquiry register", "/rfqs", "rfqs");
+          addKpi("Active Projects", activeProjectsCount, "Project portfolio", "/projects", "projects");
 
           addAction("Open CRM", "Users", "/clients", "crm");
           addAction("View RFQs", "FileText", "/rfqs", "rfqs");
@@ -2195,11 +2203,12 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       // 4. Gather Tasks, Approvals, Alerts & Recent Records
       // Active Rfqs
-      const activeRfqs = await prisma.rfq.findMany({
+      const activeRfqs = hasPermission(role,"rfqs","view") ? await prisma.rfq.findMany({
         where: { status: "Pending Review" },
-        include: { client: true },
+        orderBy: [{createdAt:"asc"},{id:"asc"}],
+        select: { id:true,code:true,title:true,submissionDeadline:true,sourcingDeadline:true },
         take: 3
-      });
+      }) : [];
 
       // Tasks - only visible if role has permission to view RFQs
       if (hasPermission(role, "rfqs", "view")) {
@@ -2210,7 +2219,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
             sourceModule: "rfqs",
             sourceRecordCode: rfq.code,
             title: rfq.title,
-            dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            dueDate: (rfq.sourcingDeadline ?? rfq.submissionDeadline)?.toISOString() ?? null,
             priority: "HIGH",
             route: `/rfqs/${rfq.id}`,
             actionRequired: "Review scope and details"
@@ -2265,6 +2274,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
       const authUser = (req as any).user;
       res.json({
+        indicators,
         user: {
           id: authUser?.id || (role.replace(/\s+/g, "_").toLowerCase() + "_user"),
           name: authUser?.name || `${role} Officer`,
@@ -2583,6 +2593,8 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       const actionRequiredCount = actionRequired.length;
       res.json({
         actionRequiredCount,
+        overdueCount: actionRequired.filter(item=>item.slaStatus==="BREACHED").length,
+        atRiskCount: actionRequired.filter(item=>item.slaStatus==="AT_RISK").length,
         totalPending: actionRequiredCount,
       });
     } catch (e: any) {
@@ -2611,7 +2623,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       // Active Rfqs
       const activeRfqs = hasPermission(role, "rfqs", "view") ? await prisma.rfq.findMany({
         where: { status: "Pending Review" }, orderBy: { createdAt: "asc" }, take: 100,
-        select: { id: true, code: true, title: true }
+        select: { id: true, code: true, title: true, submissionDeadline:true, sourcingDeadline:true }
       }) : [];
 
       // Regular Tasks - only visible if role has permission to view RFQs
@@ -2623,7 +2635,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
             sourceModule: "rfqs",
             sourceRecordCode: rfq.code,
             title: `Analyze client inquiry: ${rfq.title}`,
-            dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            dueDate: (rfq.sourcingDeadline ?? rfq.submissionDeadline)?.toISOString() ?? null,
             priority: "HIGH",
             route: `/rfqs/${rfq.id}`,
             actionRequired: "Sourcing & cost verification"

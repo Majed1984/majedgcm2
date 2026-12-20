@@ -80,3 +80,21 @@ describe('document storage HTTP lifecycle', () => {
     await fs.unlink(metadata.storagePath); expect((await request('Admin', `/${doc.id}/download?raw=true`)).status).toBe(404);
   });
 });
+
+it('records authorized edits, mirrors project names and respects a configured retention window',async()=>{
+  const doc=await upload();
+  const edited=await request('Admin','/'+doc.id,'PUT',{name:'Drawing revision.txt'});
+  expect(edited.status).toBe(200);
+  const mirror=await prisma.projectDocument.findFirst({where:{projectId:project.id,title:'Drawing revision.txt'}});
+  expect(mirror).not.toBeNull();
+  const detail:any=await (await request('Admin','/'+doc.id)).json();
+  expect(detail.revisions.map((r:any)=>r.action)).toContain('edit');
+  expect(detail.revisions.every((r:any)=>!('details' in r))).toBe(true);
+  vi.stubEnv('DOCUMENT_RETENTION_DAYS','30');
+  try {
+    const deletion=await request('Admin','/'+doc.id,'DELETE');
+    expect(deletion.status).toBe(409);
+    expect(await deletion.json()).toMatchObject({code:'DOCUMENT_RETAINED'});
+    expect((await request('Admin','/'+doc.id+'/download?raw=true')).status).toBe(200);
+  } finally {vi.unstubAllEnvs()}
+});

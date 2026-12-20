@@ -162,6 +162,24 @@ function createMemoryStorage(initial: Record<string, string> = {}): ErrorRecover
   };
 }
 
+// An opaque identifier can randomly contain the same digits as a payroll fixture.
+// Exclude only complete UUIDs in ID fields. Retain nested amounts, notes and numeric IDs.
+function payrollLeakSurface(payload: unknown) {
+  return JSON.stringify(payload, (key, value) => {
+    const identifier = key === "id" || key.endsWith("_id") || key.endsWith("Id");
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    return identifier && typeof value === "string" && uuid.test(value) ? "[uuid]" : value;
+  });
+}
+
+it("distinguishes UUID digits from real payroll values, including nested and textual amounts", () => {
+  const id = "8cf8f137-d940-4849-9944-899193e061a3";
+  expect(payrollLeakSurface({contract_id:id, rows:[{workerId:id}]})).not.toContain("9919");
+  for (const row of [{netSalary:9919}, {notes:"SAR 9919.00"}, {id:"9919"}, {amount:id}]) {
+    expect(payrollLeakSurface({contract_id:id, rows:[row]})).toContain("9919");
+  }
+});
+
 describe("Security Boundaries — Reconciled Revision 19/20 Safeguards", () => {
   describe("1. Exact Role Aliases & Fail-Closed Normalization", () => {
     it("1a. Maps canonical roles and documented exact aliases only; rejects MD/EXECUTIVE substring traps and malformed inputs", () => {
@@ -562,7 +580,7 @@ describe("Security Boundaries — Reconciled Revision 19/20 Safeguards", () => {
         expect(target.payslips[0].worker.housing_allowance).toBe("Restricted");
         expect(target.payslips[0].worker.transportation_allowance).toBe("Restricted");
         expect(target.payslips[0].worker.other_allowances).toBe("Restricted");
-        const serialized = JSON.stringify(target);
+        const serialized = payrollLeakSurface(target);
         for (const sentinel of sentinelValues) {
           expect(serialized, `${restrictedKey} /api/payroll/batches leaked ${sentinel}`).not.toContain(sentinel);
         }
@@ -581,7 +599,7 @@ describe("Security Boundaries — Reconciled Revision 19/20 Safeguards", () => {
             headers: { Authorization: `Bearer ${tokens[restrictedKey]}` },
           });
           expect(res.status, `${restrictedKey} -> ${epPath}`).toBe(200);
-          const bodyText = await res.text();
+          const bodyText = payrollLeakSurface(await res.json());
           for (const sentinel of sentinelValues) {
             expect(bodyText, `${restrictedKey} ${epPath} leaked ${sentinel}`).not.toContain(sentinel);
           }

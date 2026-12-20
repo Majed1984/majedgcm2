@@ -20,6 +20,7 @@ async function main() {
  const source=new PrismaClient({datasources:{db:{url:raw}}});
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'gcm-native-recovery-'));
  const names=['gcm_recovery_'+crypto.randomBytes(8).toString('hex'),'gcm_recovery_'+crypto.randomBytes(8).toString('hex')];
+ const fixtureId=crypto.randomUUID();
  const clients:any[]=[];const created:string[]=[];
  try {
   const serverVersion=await source.$queryRawUnsafe("SHOW server_version_num");
@@ -28,6 +29,14 @@ async function main() {
   // The preceding concurrency suite has stopped its app, leaving a frozen source fixture.
   if(await source.document.count())throw new Error('Native DB-only fixture unexpectedly contains document references; provide restored object mappings before combined acceptance.');
   const storage=new DocumentStorage({NODE_ENV:'test',DOCUMENT_LOCAL_ROOT:directory});
+  const restoredStorage=new DocumentStorage({NODE_ENV:'test',DOCUMENT_LOCAL_ROOT:path.join(directory,'restored')});
+  const bytes=crypto.randomBytes(512);
+  const reference=await storage.put(bytes,'application/octet-stream');
+  await source.$transaction([
+    source.client.create({data:{id:fixtureId,code:fixtureId,name:'Disposable recovery owner'}}),
+    source.document.create({data:{id:fixtureId,code:fixtureId,name:'Recovery sample',entityType:'CLIENT',entityId:fixtureId,
+      fileSize:bytes.length,uploadMetadata:JSON.stringify(reference)}})
+  ]);
   const expected=await captureRecoveryInventory(source,{storage,provider:"postgresql"});
   const dump=path.join(directory,'snapshot.sql');fs.closeSync(fs.openSync(dump,'wx',0o600));
   await run('pg_dump',['--clean','--if-exists','--no-owner','--no-privileges','--format=plain','-f',dump],{env:connection.env,timeout:120000,maxBuffer:1024*1024});
@@ -36,7 +45,10 @@ async function main() {
   const target=(name:string)=>{const url=new URL(raw);url.pathname='/'+name;return url.toString();};
   const started=performance.now();await restoreBackup(archive,target(names[0]));
   const recovered=new PrismaClient({datasources:{db:{url:target(names[0])}}});clients.push(recovered);
-  const actual=await captureRecoveryInventory(recovered,{storage,provider:"postgresql"}),comparison=compareRecoveryInventories(expected,actual);
+  const sample=await source.document.findUniqueOrThrow({where:{id:fixtureId}});
+  const restored=await restoredStorage.put(await storage.read(sample),'application/octet-stream');
+  await storage.remove(sample);
+  const actual=await captureRecoveryInventory(recovered,{storage:restoredStorage,restoredReferences:{[fixtureId]:restored},provider:"postgresql"}),comparison=compareRecoveryInventories(expected,actual);
   if(!comparison.passed)throw new Error('Native restored model data differs from its source snapshot.');
   let overwriteBlocked=false;try{await restoreBackup(archive,target(names[0]));}catch(e:any){overwriteBlocked=e.message.includes('COLLISION');}
   if(!overwriteBlocked)throw new Error('Existing recovery data was not protected.');
@@ -45,8 +57,11 @@ async function main() {
   const failed=new PrismaClient({datasources:{db:{url:target(names[1])}}});clients.push(failed);
   const tables=await failed.$queryRawUnsafe("SELECT count(*)::int AS count FROM pg_tables WHERE schemaname='public'");
   if(!failedRestore||tables[0].count!==0)throw new Error('Failed native restore did not roll back atomically.');
-  const result={passed:true,provider:'native-postgresql',tablesChecked:comparison.tablesChecked,modelDataAndBalancesMatch:true,existingTargetProtected:true,failedRestoreRolledBack:true,rehearsalElapsedMs:Math.round(performance.now()-started),documentRecovery:'NOT_EVALUATED_DB_ONLY_FIXTURE',productionAcceptance:false};
+  const result={passed:true,provider:'native-postgresql',tablesChecked:comparison.tablesChecked,modelDataAndBalancesMatch:true,existingTargetProtected:true,failedRestoreRolledBack:true,rehearsalElapsedMs:Math.round(performance.now()-started),documentRecovery:'ISOLATED_OBJECT_AND_OWNER_VERIFIED',documentsChecked:actual.documents.length,productionAcceptance:false};
   fs.mkdirSync('verification-artifacts',{recursive:true});fs.writeFileSync('verification-artifacts/native-recovery.json',JSON.stringify(result,null,2)+'\n',{mode:0o600});console.log(JSON.stringify(result));
- }finally{for(const client of clients)await client.$disconnect();for(const name of created)await source.$executeRawUnsafe(`DROP DATABASE "${name}" WITH (FORCE)`);await source.$disconnect();fs.rmSync(directory,{recursive:true,force:true});}
+ }finally{for(const client of clients)await client.$disconnect();for(const name of created)await source.$executeRawUnsafe(`DROP DATABASE "${name}" WITH (FORCE)`);await source.$transaction([
+    source.document.deleteMany({where:{id:fixtureId,entityId:fixtureId}}),
+    source.client.deleteMany({where:{id:fixtureId,code:fixtureId}})
+  ]);await source.$disconnect();fs.rmSync(directory,{recursive:true,force:true});}
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});

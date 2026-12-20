@@ -12,7 +12,8 @@ steps:
       - '-c'
       - |
         set -euo pipefail
-        apt-get update && apt-get install -y openssl ca-certificates python3 make g++
+        apt-get update && apt-get install -y openssl ca-certificates python3 make g++ chromium fonts-noto-core
+        export PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium PUPPETEER_SKIP_DOWNLOAD=true
         npm ci
         export NODE_ENV=test
         export DATABASE_URL="file:/tmp/gcm-ci-test.db"
@@ -21,9 +22,9 @@ steps:
         export ZATCA_SIMULATION_MODE="true"
         npx prisma generate
         npx prisma db push --skip-generate
-        npm test
         npm run lint
         npm run build
+        npm test
 
   # Step 2: Build Multi-Stage Production Container Image
   - name: 'gcr.io/cloud-builders/docker'
@@ -73,7 +74,7 @@ steps:
           -i "me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA" \
           -s "$PROJECT_ID:me-central2:gcm-postgres" \
           -e "DATABASE_URL=$$DATABASE_URL" \
-          -- npm run backfill:payroll-identities
+          -- node scripts/verify-cutover.cjs
     secretEnv: ['DATABASE_URL']
 
   # Step 5: Deploy to Google Cloud Run (Dammam, KSA) with /ready Startup Probe & /health Liveness Probe
@@ -88,6 +89,7 @@ steps:
         gcloud run deploy gcm-erp-production \
           --image="me-central2-docker.pkg.dev/$PROJECT_ID/gcm-erp/app:$COMMIT_SHA" \
           --region=me-central2 \
+          --no-traffic --tag="candidate-$SHORT_SHA" \
           --platform=managed \
           --allow-unauthenticated \
           --port=3000 \
@@ -98,11 +100,12 @@ steps:
           --min-instances=1 \
           --max-instances=10 \
           --add-cloudsql-instances="$PROJECT_ID:me-central2:gcm-postgres" \
-          --set-secrets="DATABASE_URL=gcm-erp-db-url:latest,JWT_SECRET=gcm-erp-jwt-secret:latest,CRON_SECRET=gcm-erp-cron-secret:latest,GEMINI_API_KEY=gcm-erp-gemini-key:latest,MFA_ENCRYPTION_KEY=gcm-erp-mfa-key:latest,METRICS_BEARER_TOKEN=gcm-erp-metrics-token:latest,GCS_BUCKET_NAME=gcm-erp-gcs-bucket:latest,ZATCA_SECRET=gcm-erp-zatca-secret:latest" \
-          --set-env-vars="NODE_ENV=production,TZ=Asia/Riyadh,DOCUMENT_STORAGE_PROVIDER=gcs,APP_URL=https://erp.gcm.com.sa,ZATCA_SIMULATION_MODE=false" \
+          --set-secrets="DATABASE_URL=gcm-erp-db-url:latest,JWT_SECRET=gcm-erp-jwt-secret:latest,CRON_SECRET=gcm-erp-cron-secret:latest,GEMINI_API_KEY=gcm-erp-gemini-key:latest,MFA_ENCRYPTION_KEY=gcm-erp-mfa-key:latest,METRICS_BEARER_TOKEN=gcm-erp-metrics-token:latest,GCS_BUCKET_NAME=gcm-erp-gcs-bucket:latest,ZATCA_CSID=gcm-erp-zatca-csid:latest,ZATCA_PRIVATE_KEY=gcm-erp-zatca-private-key:latest,ZATCA_SECRET=gcm-erp-zatca-secret:latest" \
+          --set-env-vars="NODE_ENV=production,TZ=Asia/Riyadh,DOCUMENT_STORAGE_PROVIDER=gcs,APP_URL=https://erp.gcm.com.sa,ZATCA_ENVIRONMENT=production,ZATCA_SIMULATION_MODE=false" \
           --startup-probe="httpGet.path=/ready,httpGet.port=3000,initialDelaySeconds=3,periodSeconds=5,timeoutSeconds=5,failureThreshold=12" \
           --liveness-probe="httpGet.path=/health,httpGet.port=3000,initialDelaySeconds=15,periodSeconds=30,timeoutSeconds=5,failureThreshold=3"
-        SERVICE_URL=$$(gcloud run services describe gcm-erp-production --region=me-central2 --format='value(status.url)')
+        SERVICE_URL=$$(gcloud run services describe gcm-erp-production --region=me-central2 --format=json | python3 -c 'import json,sys; print(next(t["url"] for t in json.load(sys.stdin)["status"]["traffic"] if t.get("tag")=="candidate-$SHORT_SHA"))' )
+        test -n "$$SERVICE_URL"
         curl -fsS "$$SERVICE_URL/health"
         curl -fsS "$$SERVICE_URL/ready"
 

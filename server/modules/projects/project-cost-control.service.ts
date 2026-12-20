@@ -55,7 +55,9 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
           },
         },
       },
-      costs: true,
+      costs: { include: { requisitionDispatch: { select: { assignment: {
+        select: { status: true, usages: { select: { id: true } } }
+      } } } } },
       invoiceRequests: true,
       amendments: true,
       boqItems: true,
@@ -127,8 +129,7 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
 
   // ProjectCost rows (actuals + source tracking + non-SMR/non-FLEET_COMMITMENT manual budgets)
   const bySource: Record<string, { count: number; estimated: number; actual: number }> = {};
-  let fleetGrossCommitment = 0;
-  let fleetActualCost = 0;
+
 
   for (const c of project.costs || []) {
     const cat = normalizeProjectCostCategory(c.category);
@@ -143,11 +144,7 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
 
     categoryMap[cat].actual += act;
 
-    if (src === "FLEET_COMMITMENT") {
-      fleetGrossCommitment += est;
-    } else if (src === "FLEET") {
-      fleetActualCost += act;
-    } else if (src === "MANUAL" && stageBudgetSum === 0 && est > 0) {
+    if (src === "MANUAL" && stageBudgetSum === 0 && est > 0) {
       categoryMap[cat].budget += est;
     }
   }
@@ -179,7 +176,7 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
   directPoOpenCommitment = roundHalala(directPoOpenCommitment);
 
   // C. Active Fleet commitments net of realized fleet actuals
-  const fleetOpenCommitment = roundHalala(Math.max(0, fleetGrossCommitment - fleetActualCost));
+  const fleetOpenCommitment = remainingFleetCommitment(project.costs || []);
 
   // D. Active Subcontract commitments net of approved Subcontractor IPCs (Wave P5)
   const subcontractOpenCommitment = roundHalala(
@@ -427,4 +424,20 @@ export async function computeProjectCostControlLedger(db: any, projectId: string
     byCategory,
     bySource,
   };
+}
+
+// An overrun or fuel expense on one asset cannot consume another dispatch's budget.
+export function remainingFleetCommitment(costs: Array<{
+  sourceModule: string; estimatedCost: number; actualCost: number; sourceKey?: string | null;
+  requisitionDispatch?: { assignment: { status: string; usages: {id:string}[] } } | null;
+}>) {
+  const posted = new Map(costs.filter(c => c.sourceModule === 'FLEET' && c.sourceKey)
+    .map(c => [c.sourceKey, c.actualCost]));
+  return roundHalala(costs.reduce((sum,c) => {
+    if (c.sourceModule !== 'FLEET_COMMITMENT') return sum;
+    const assignment = c.requisitionDispatch?.assignment;
+    if (assignment && ['RETURNED','CANCELLED','TRANSFERRED'].includes(assignment.status)) return sum;
+    const realized = assignment?.usages.reduce((n,u) => n + (posted.get('FLEET-USAGE-' + u.id) ?? 0),0) ?? 0;
+    return sum + Math.max(0,roundHalala(c.estimatedCost - realized));
+  },0));
 }
