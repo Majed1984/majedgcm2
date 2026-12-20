@@ -3,7 +3,7 @@ name: Enterprise change verification
 on:
   pull_request:
   push:
-    branches: [main, 'codex/**', 'fix/fourth-review', 'fix/error-leaks']
+    branches: [main, 'codex/**', 'fix/fourth-review', 'fix/error-leaks', 'fix/lockfile']
 
 permissions:
   contents: read
@@ -23,6 +23,12 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Lockfile in sync
+        run: |
+          set -e
+          npm ci --dry-run --ignore-scripts
+          npm ls --package-lock-only --all > /dev/null
+          node --experimental-strip-types scripts/check-lockfile-sync.ts
       - name: Install locked dependencies
         run: npm ci
       - name: Prepare browser binary
